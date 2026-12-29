@@ -76,4 +76,4 @@ owns: [evals/e2e/context/]
 
 **알릴 것**
 
-- GitHub CI의 `e2e` 작업이 커밋 3cfaa44에서 한 번 실패했다. 패키지를 읽는 서비스를 다시 띄운 뒤 게이트웨이가 원장에 닿지 못했고, 뒤의 시험 18개가 함께 실패했다. 같은 시험 코드의 앞 커밋 셋은 CI에서 통과했다. 본 것과 추정은 `docs/backlog/inbox/T-048-gateway-loses-the-ledger-after-reload-in-ci.md`에 있다. 공용 도구(`evals/e2e/conftest.py`)의 일이라 여기서 고치지 않았다.
+- GitHub CI의 `e2e` 작업이 커밋 3cfaa44에서 한 번 실패했다. 패키지를 읽는 서비스를 다시 띄운 뒤 약 5분 30초 동안 게이트웨이가 원장에 닿지 못해 시험 17개가 실패했다(이 작업의 3개, T-049의 14개). `evals/`가 똑같은 바로 앞 커밋 bb203cb는 CI에서 통과했다. 본 것과 추정은 `docs/backlog/inbox/T-048-gateway-loses-the-ledger-after-reload-in-ci.md`에 있다. 공용 도구(`evals/e2e/conftest.py`)의 일이라 여기서 고치지 않았다.
