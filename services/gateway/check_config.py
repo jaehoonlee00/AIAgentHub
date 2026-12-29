@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from yaml.constructor import ConstructorError
 
 CONFIG = "services/gateway/config.yaml"
 TEST_CONFIG = "services/gateway/config.test.yaml"
@@ -29,8 +30,24 @@ TEST_RULE = (
 # 허용 규칙은 이 모양만 받는다. 다른 모양은 누구에게 무엇을 여는지 검사할 수 없다.
 ALLOW = re.compile(
     r'jwt\.act\.sub == "(?P<agent>[a-z0-9][a-z0-9._-]{0,63})"'
-    r' && mcp\.tool\.name in \[(?P<tools>"[^"\\]+"(?:, "[^"\\]+")*)\]'
+    r' && mcp\.tool\.name in \[(?P<tools>"[a-z0-9_]+"(?:, "[a-z0-9_]+")*)\]'
 )
+# agentgateway는 YAML을 읽기 전에 설정 글 전체(주석도)에서 $X, ${X}, ${X:-값}을 환경 변수로 바꾼다.
+SUBSTITUTION = re.compile(r"\$[A-Za-z_{]")
+
+
+class UniqueKeyLoader(yaml.SafeLoader):
+    """같은 키가 두 번 나오면 거부한다. 어느 쪽을 쓰는지는 해석기마다 다를 수 있다."""
+
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
+        seen = set()
+        for key, _ in node.value:
+            if key.value in seen:
+                raise ConstructorError(
+                    problem=f"같은 키가 두 번 나온다: {key.value}", problem_mark=key.start_mark
+                )
+            seen.add(key.value)
+        return super().construct_mapping(node, deep)
 
 
 def dig(node: Any, *keys: str) -> Any:
@@ -49,16 +66,8 @@ def values_of(rules: list[Any], kind: str) -> list[Any]:
 
 
 def skeleton(config: Any) -> Any:
-    """환경마다 달라도 되는 값(대상 주소, jwks의 경로, allow 규칙)을 지운 설정."""
+    """기준 설정과 달라도 되는 allow 규칙을 뺀 설정."""
     config = copy.deepcopy(config)
-    jwks = dig(config, "mcp", "policies", "jwtAuth", "jwks")
-    if isinstance(jwks, dict) and isinstance(jwks.get("file"), str):
-        jwks["file"] = "*"
-    targets = dig(config, "mcp", "targets")
-    for target in targets if isinstance(targets, list) else []:
-        mcp = dig(target, "mcp")
-        if isinstance(mcp, dict) and isinstance(mcp.get("host"), str):
-            mcp["host"] = "*"
     authorization = dig(config, "mcp", "policies", "mcpAuthorization")
     if isinstance(authorization, dict):
         authorization["rules"] = [
@@ -111,13 +120,15 @@ class Checker:
         if text is None:
             return None
         try:
-            return yaml.safe_load(text)
+            return yaml.load(text, UniqueKeyLoader)
         except yaml.YAMLError as exc:
             self.err(name, f"YAML로 읽을 수 없다: {exc}")
             return None
 
     def check_common(self, name: str, config: Any, reference: Any) -> dict[str, set[str]]:
         """두 설정에 모두 걸리는 항목을 보고, 에이전트마다 허용된 도구를 돌려준다."""
+        if found := SUBSTITUTION.search(self.read(name) or ""):
+            self.err(name, f"환경 변수로 바뀌는 글이 있다: {found[0]}. 주석에도 쓰지 않는다")
         if dig(config, "mcp", "policies", "jwtAuth", "mode") != "strict":
             self.err(name, "jwtAuth.mode가 strict가 아니다. 토큰 없는 요청이 통과한다")
         for port in ("adminAddr", "statsAddr", "readinessAddr"):
@@ -148,7 +159,7 @@ class Checker:
             allowed.setdefault(agent, set()).update(json.loads(f"[{match['tools']}]"))
 
         if found := difference(skeleton(reference), skeleton(config)):
-            self.err(name, f"주소, 경로, allow 말고 기준 설정과 다른 곳이 있다: {found}")
+            self.err(name, f"allow 규칙 말고 기준 설정과 다른 곳이 있다: {found}")
         return allowed
 
     def check_agent_defs(self, allowed: dict[str, set[str]]) -> int:
@@ -175,13 +186,13 @@ class Checker:
         production, test = self.read(CONFIG), self.read(TEST_CONFIG)
         if production is None or test is None:
             return
-        lines = test.splitlines()
+        lines = test.split("\n")
         added = [index for index, line in enumerate(lines) if line.strip() == TEST_RULE]
         if len(added) != 1:
             self.err(TEST_CONFIG, f"{TEST_AGENT}의 allow 규칙이 계약에 적힌 한 줄이 아니다")
             return
         del lines[added[0]]
-        if lines != production.splitlines():
+        if lines != production.split("\n"):
             self.err(TEST_CONFIG, f"{TEST_AGENT}의 allow 한 줄 말고도 운영 설정과 다르다")
 
     def run(self) -> int:

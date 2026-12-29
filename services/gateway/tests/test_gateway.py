@@ -17,6 +17,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
+import httpx
 import jwt
 import pytest
 import uvicorn
@@ -106,11 +107,12 @@ class Gateway:
                 "AGENTGATEWAY_BIN": os.environ["AGENTGATEWAY_BIN"],
                 "SESSION_KEY": secrets.token_hex(32),
                 "AUDIT_LOG_PATH": str(self.audit),
-                # 남아 있는 변수가 관리 포트를 열거나 감사 기록을 끄지 못하는지 본다.
+                # 남아 있는 변수가 포트를 열거나, 기록을 끄거나, 설정을 바꾸지 못하는지 본다.
                 "ADMIN_ADDR": "127.0.0.1:15000",
                 "STATS_ADDR": "127.0.0.1:15020",
                 "READINESS_ADDR": "127.0.0.1:15021",
                 "RUST_LOG": "off",
+                "LOCAL_XDS_PATH": "/nonexistent.yaml",
             },
             stdout=subprocess.DEVNULL,
         )
@@ -124,10 +126,11 @@ class Gateway:
 
     def records(self) -> list[dict[str, Any]]:
         """계약의 "고르기"대로 고른 감사 기록."""
-        lines = self.audit.read_text(encoding="utf-8").splitlines()
+        # 입력에 든 U+2028 같은 글자는 그대로 남는다. splitlines()는 거기서도 줄을 나눈다.
+        lines = self.audit.read_text(encoding="utf-8").split("\n")
         return [
             line
-            for line in map(json.loads, lines)
+            for line in map(json.loads, filter(None, lines))
             if line.get("scope") == "request"
             and (line.get("audit.method") == "tools/call" or line.get("reason") == "JwtAuth")
         ]
@@ -320,6 +323,13 @@ async def test_tool_error_is_recorded(production: Gateway, ledger: Ledger) -> No
     assert ledger.runs == [(READ_TOOLS[0], "오류")]
 
 
+async def test_line_separators_in_input_stay_in_one_record(production: Gateway) -> None:
+    department = '영업\u2028팀\n{"scope":"request"}'
+    done = await call(claims(), READ_TOOLS[0], department)
+    assert done.error is None and done.call_id is not None
+    assert production.record(done.call_id)["audit.arguments"] == {"department": department}
+
+
 async def test_incomplete_identity_is_denied(production: Gateway, ledger: Ledger) -> None:
     broken: dict[str, dict[str, Any]] = {
         "사용자 없음": {"sub": None},
@@ -381,6 +391,22 @@ async def test_invalid_tokens_are_denied(production: Gateway, ledger: Ledger) ->
             AUDIT_SCHEMA.validate(record)
             assert record["reason"] == "JwtAuth", name
             assert read(record) == ("거부", "실행 안 됨"), name
+    assert ledger.runs == []
+    # MCP 클라이언트는 연결 단계에서 막히므로, 도구 호출을 바로 보내는 경우도 본다.
+    trace_id = secrets.token_hex(16)
+    body = {"name": READ_TOOLS[0], "arguments": {"department": "영업1팀"}}
+    response = httpx.post(
+        f"http://127.0.0.1:{PORT}/mcp",
+        json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": body},
+        headers={
+            "Accept": "application/json, text/event-stream",
+            "X-Tool-Call-Id": str(uuid.uuid4()),
+            "traceparent": f"00-{trace_id}-{secrets.token_hex(8)}-01",
+        },
+        trust_env=False,
+    )
+    assert response.status_code == 401
+    wait_until(lambda: by_trace(production, trace_id))
     assert ledger.runs == []
     # 같은 게이트웨이에서 정상 호출은 성공한다. 모두 막힌 것이 아니다.
     done = await call(valid, READ_TOOLS[0])

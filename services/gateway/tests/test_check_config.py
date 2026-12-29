@@ -60,13 +60,6 @@ def test_passes_without_agent_definitions(root: Path) -> None:
     assert "에이전트 정의 0" in output
 
 
-def test_addresses_and_paths_may_differ(root: Path) -> None:
-    edit(root, "http://expense-ledger:9101/mcp", "http://127.0.0.1:1234/mcp")
-    edit(root, "./jwks.json", "/run/keys/jwks.json")
-    code, output = check(root)
-    assert code == 0, output
-
-
 @pytest.mark.parametrize(
     ("old", "new", "message"),
     [
@@ -89,10 +82,20 @@ def test_addresses_and_paths_may_differ(root: Path) -> None:
             '"expense-agent" || mcp.tool.name in',
             "allow 규칙의 모양",
         ),
+        # agentgateway가 읽을 때 금지한 도구의 이름이나 새 규칙으로 바뀐다.
+        (
+            AGENT_RULE,
+            AGENT_RULE.replace("check_expense_policy", "request_${X:-budget}_transfer"),
+            "환경 변수로 바뀌는 글이 있다: ${",
+        ),
+        ("mcp:\n  port: 9102", "# $XC\nmcp:\n  port: 9102", "환경 변수로 바뀌는 글이 있다: $X"),
+        ("mode: strict", "mode: optional\n      mode: strict", "같은 키가 두 번 나온다: mode"),
         # 아래는 "허용"의 항목 밖이지만 기준 설정과 달라지면 경계나 감사 기록이 바뀐다.
         ("type(jwt.sub) == string && ", "", "mcpAuthorization.rules[0].require의 값이 다르다"),
         ("issuer: aiagenthub-api", "issuer: other", "jwtAuth.issuer의 값이 다르다"),
         ("[mcp-gateway]", "[mcp-gateway, other]", "jwtAuth.audiences의 값이 다르다"),
+        ("expense-ledger:9101", "elsewhere:9101", "mcp.targets[0].mcp.host의 값이 다르다"),
+        ("./jwks.json", "./other.json", "jwtAuth.jwks.file의 값이 다르다"),
         ("format: json", "format: text", "config.logging.format의 값이 다르다"),
         ("      audit.user: jwt.sub\n", "", "accessLog.add.audit.user가 없다"),
         ("mcp:\n  port: 9102", "binds: []\nmcp:\n  port: 9102", "binds는 기준 설정에 없다"),

@@ -1,5 +1,6 @@
 # 도구 경계의 설정. agentgateway 1.8.1. contracts/gateway/reference-config.yaml에서 출발했다.
-# 대상 주소, jwks의 경로, allow 규칙 말고는 기준 설정과 같아야 한다. check_config.py가 확인한다.
+# allow 규칙 말고는 기준 설정과 같아야 한다. check_config.py가 확인한다.
+# agentgateway는 주석까지 포함해 달러 기호 뒤의 이름을 환경 변수로 바꾼다. 그런 글을 쓰지 않는다.
 # 규칙을 고치면 config.test.yaml에도 똑같이 옮긴다. 두 파일은 expense-tester의 allow 한 줄만 다르다.
 config:
   # 관리 포트에는 인증이 없어 아예 열지 않는다. 상태 포트와 준비 확인 포트도 닫는다.

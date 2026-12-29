@@ -82,6 +82,17 @@ def test_unwritable_audit_file_stops_the_start(runner: Runner, target: str) -> N
     assert "이어 쓸 수 없다" in err
 
 
+def test_early_signal_leaves_nothing_behind(runner: Runner) -> None:
+    runner.fake("exec sleep 30")
+    for step in range(30):
+        process = runner.start()
+        time.sleep(step / 1000)
+        process.terminate()
+        process.communicate(timeout=10)
+        assert process.returncode in (-signal.SIGTERM, 128 + signal.SIGTERM)
+        assert not list(runner.directory.glob("*.pipe.*"))
+
+
 def test_binary_defaults_to_path(runner: Runner) -> None:
     del runner.env["AGENTGATEWAY_BIN"]
     runner.env["PATH"] = f"{runner.directory}:{runner.env['PATH']}"
@@ -98,12 +109,19 @@ def test_ipv6_default(runner: Runner, given: str | None, expected: str) -> None:
 
 
 def test_overriding_variables_do_not_reach_the_gateway(runner: Runner) -> None:
-    names = ("ADMIN_ADDR", "STATS_ADDR", "READINESS_ADDR", "RUST_LOG")
-    runner.env.update(dict.fromkeys(names, "off"))
+    for name in ("ADMIN_ADDR", "RUST_LOG", "LOCAL_XDS_PATH", "XDS_ADDRESS", "ANYTHING_ELSE"):
+        runner.env[name] = "off"
+    runner.env["SESSION_KEY"] = "0a $HOME `id`"
     runner.fake("env")
-    output = runner.run()[1]
-    assert "AUDIT_LOG_PATH=" in output
-    assert not [name for name in names if f"{name}=" in output]
+    passed = dict(line.split("=", 1) for line in runner.run()[1].splitlines())
+    # 가짜 실행 파일의 셸이 스스로 더하는 것은 뺀다.
+    for name in ("PWD", "OLDPWD", "SHLVL", "_"):
+        passed.pop(name, None)
+    assert passed == {
+        "PATH": runner.env["PATH"],
+        "SESSION_KEY": "0a $HOME `id`",
+        "IPV6_ENABLED": "false",
+    }
 
 
 @pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGINT])
