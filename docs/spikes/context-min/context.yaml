@@ -1,0 +1,64 @@
+# 버릴 자료. 컨텍스트 패키지의 형식은 T-034가 정한다.
+# 부착 지점 B, C, D, E를 돌려 보려고 지출·예산 도메인의 용어 넷과 조회 하나, 행동 계약 하나만 적었다.
+package: expense-context
+
+# 원장에서 읽는 값. 조회 조건은 이름 붙인 인자로만 받는다.
+measures:
+  allocated: >-
+    SELECT allocated FROM ledger.budgets
+    WHERE department = %(department)s AND expense_item = %(expense_item)s AND quarter = %(quarter)s
+  spent: >-
+    SELECT coalesce(sum(e.amount), 0) FROM ledger.expenses e JOIN ledger.trips t USING (trip_id)
+    WHERE t.department = %(department)s AND t.expense_item = %(expense_item)s AND t.quarter = %(quarter)s
+  committed: >-
+    SELECT coalesce(sum(committed), 0) FROM ledger.trips
+    WHERE department = %(department)s AND expense_item = %(expense_item)s AND quarter = %(quarter)s
+
+# 용어. formula는 measures의 이름과 사칙연산, greatest만 쓴다.
+terms:
+  allocated:
+    name: 편성
+    aliases: [배정]
+    definition: 그 부서, 비목, 분기에 배정된 예산.
+    formula: allocated
+  spent:
+    name: 집행
+    aliases: [지출, 쓴 돈]
+    definition: 이미 쓴 금액. 지출 건의 합계다.
+    formula: spent
+  committed:
+    name: 약정
+    aliases: []
+    definition: 쓰기로 했지만 아직 집행하지 않은 금액. 지출 내역에는 나오지 않는다.
+    formula: committed
+  available_balance:
+    name: 가용 잔액
+    aliases: [잔액, 남았, 남은]
+    definition: 편성에서 집행과 약정을 모두 뺀 금액. 음수면 그만큼 부족하다는 뜻이다.
+    formula: allocated - spent - committed
+    uses: [allocated, spent, committed]
+  overspent:
+    name: 초과 집행액
+    aliases: [초과]
+    definition: 집행이 편성을 넘은 금액. 약정은 넣지 않는다.
+    formula: greatest(spent - allocated, 0)
+    uses: [allocated, spent]
+
+# 지점 D. 정의된 조회 하나가 용어 여럿의 값을 한 번에 준다.
+queries:
+  budget_status:
+    terms: [allocated, spent, committed, available_balance, overspent]
+
+# 지점 C. 도구 호출의 행동 계약. c_gateway.py가 input만 게이트웨이 규칙으로 옮겨 본다.
+actions:
+  request_budget_transfer:
+    input:
+      - id: different_departments
+        rule: from_department != to_department
+        message: 보내는 부서와 받는 부서가 같다.
+      - id: amount_limit
+        rule: amount <= 5000000
+        message: 한 번에 전용할 수 있는 한도 5,000,000원을 넘는다.
+    preconditions:
+      - id: enough_available_balance
+        rule: 보내는 부서의 가용 잔액이 전용 금액 이상이다.
