@@ -2,7 +2,7 @@
 id: T-013
 title: 하네스의 루프, 도구 호출, 재개
 role: backend-dev
-status: doing
+status: done
 phase: 4
 milestone: M1
 depends_on: [T-006]
@@ -43,4 +43,18 @@ owns: [services/harness/]
 
 ## 결과
 
-(끝낼 때 채운다)
+**한 일.** `open_harness`와 하네스를 `services/harness/`에 만들었다. 정의와 도구 계약은 실행마다 새로 읽고, 모델 호출과 도구 호출은 미들웨어 하나(`middleware.py`)가 감싼다. 이 미들웨어가 모델의 예외를 실패 코드로 바꾸고, 호출 수를 세고, 도구를 게이트웨이용으로 바꿔 끼우고, 이벤트와 스팬을 만든다.
+
+**검증.** 가짜 모델, 가짜 MCP 서버, 진짜 PostgreSQL로 완료 기준을 모두 확인했다. 더해서 본 것:
+
+- 체크포인터가 쓰기를 멈추는 자리를 하나씩 옮겨 가며 모두 재개했다. 이 시험이 오류 하나를 찾았다. LangGraph의 `state.next`는 결과까지 쓴 단계를 빼고 알려 주어, 결과를 상태에 합치기 전에 죽으면 끝난 실행처럼 보인다. 그래서 `state.tasks`로 남은 단계를 본다.
+- 진짜 agentgateway와 `contracts/gateway/reference-config.yaml`로 토큰과 헤더가 통과하고, 감사 기록의 `audit.call_id`와 `trace.id`가 이벤트와 같다.
+
+**정한 것.**
+
+- Deep Agents의 대화 요약을 뺐다. 요약은 모델을 따로 불러 예외를 바꾸는 자리와 호출 수를 세는 자리를 거치지 않는다. 대화가 모델의 한도를 넘으면 `model_error`로 끝난다. 큰 도구 결과를 파일로 옮기는 기능도 껐다.
+- 모델 객체가 알려 주는 제공자 이름을 `aiagenthub`로 바꿨다. `openai`로 두면 `MODEL_NAME`에 따라 deepagents의 내장 프로필이 지침을 덧붙이고 게이트웨이를 거치지 않는 도구(`write_todos`)를 더한다.
+- 빈 답, JSON이 깨진 도구 입력, id 없는 도구 호출은 해석할 수 없는 응답(`model_error`)으로 본다. 408은 시간 초과로 보아 `model_unavailable`이다.
+- 에이전트 정의의 스키마는 패키지 안에 사본을 둔다. 환경 변수로 받는 경로에 없기 때문이다. 시험이 계약과 같은지 본다.
+
+**확인하지 못한 것.** 실제 모델(T-022). 스팬은 이름과 상태만 있고 속성과 전송은 T-016이 한다.
