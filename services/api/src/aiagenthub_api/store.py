@@ -1,0 +1,240 @@
+"""세션, 실행, 이벤트의 저장(contracts/db/app.sql).
+
+세션의 이벤트는 실행을 맡은 이 프로세스만 쓴다. 그래서 seq는 마지막 번호에 1을 더한다.
+"""
+
+import math
+from dataclasses import dataclass
+from typing import Any
+from uuid import UUID, uuid4
+
+from psycopg import AsyncConnection
+from psycopg.errors import UniqueViolation
+from psycopg.rows import DictRow, dict_row
+from psycopg.types.json import Jsonb
+from psycopg_pool import AsyncConnectionPool
+
+from aiagenthub_api.problems import Problem
+
+type Connection = AsyncConnection[DictRow]
+type Pool = AsyncConnectionPool[Connection]
+
+
+@dataclass(frozen=True)
+class Run:
+    """시작한 실행 하나."""
+
+    session_id: UUID
+    run_id: UUID
+    message_id: UUID  # 질문으로 시작한 실행의 run_id
+    message: str
+    agent_id: str
+    subject: str
+
+
+async def _check(conn: Connection) -> None:
+    """끊긴 연결을 내주지 않게 한다. DB를 다시 띄워도 이 프로세스는 이어서 돈다."""
+    await conn.execute("")
+
+
+def open_pool(database_url: str) -> Pool:
+    return AsyncConnectionPool(
+        database_url,
+        connection_class=AsyncConnection[DictRow],
+        kwargs={"row_factory": dict_row, "connect_timeout": 5},
+        min_size=1,
+        max_size=10,
+        timeout=10,
+        check=_check,
+        open=False,
+    )
+
+
+class Store:
+    def __init__(self, pool: Pool) -> None:
+        self._pool = pool
+
+    async def ping(self) -> None:
+        async with self._pool.connection(timeout=2) as conn:
+            await conn.execute("SELECT 1")
+
+    async def create_session(self, agent_id: str, user: str, message: str) -> Run:
+        run_id = uuid4()
+        run = Run(uuid4(), run_id, run_id, message, agent_id, user)
+        async with self._pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO app.sessions (session_id, agent_id, created_by) VALUES (%s, %s, %s)",
+                (run.session_id, agent_id, user),
+            )
+            await _insert_run(conn, run, requested_by=user)
+        return run
+
+    async def add_message(self, session_id: UUID, user: str, message: str) -> Run:
+        async with self._pool.connection() as conn:
+            latest = await _lock_latest_run(conn, session_id)
+            if latest["status"] != "completed":
+                raise Problem("resume_required")
+            run_id = uuid4()
+            run = Run(session_id, run_id, run_id, message, latest["agent_id"], user)
+            await _insert_run(conn, run, requested_by=user)
+        return run
+
+    async def resume(self, session_id: UUID, user: str) -> Run:
+        async with self._pool.connection() as conn:
+            latest = await _lock_latest_run(conn, session_id)
+            if latest["status"] == "completed":
+                raise Problem("nothing_to_resume")
+            run = Run(
+                session_id,
+                uuid4(),
+                latest["resumes_run_id"] or latest["run_id"],
+                latest["message"],
+                latest["agent_id"],
+                latest["subject"],
+            )
+            await _insert_run(conn, run, requested_by=user)
+        return run
+
+    async def append(self, run: Run, type: str, data: dict[str, Any]) -> None:
+        """실행이 낸 이벤트 하나를 저장한다."""
+        async with self._pool.connection() as conn:
+            await _insert_event(conn, run.session_id, run.run_id, type, data)
+            if type == "run.started":
+                await conn.execute(
+                    "UPDATE app.runs SET trace_id = %s WHERE run_id = %s",
+                    (data["trace_id"], run.run_id),
+                )
+
+    async def finish(self, run: Run, status: str, error_code: str | None = None) -> None:
+        async with self._pool.connection() as conn:
+            await _finish(conn, run.session_id, run.run_id, status, error_code)
+
+    async def interrupt_leftovers(self) -> list[tuple[UUID, UUID]]:
+        """앞선 프로세스가 running으로 남긴 실행을 모두 중단으로 바꾼다."""
+        async with self._pool.connection() as conn:
+            cursor = await conn.execute(
+                "SELECT session_id, run_id FROM app.runs WHERE status = 'running'"
+            )
+            leftovers = [(row["session_id"], row["run_id"]) for row in await cursor.fetchall()]
+            for session_id, run_id in leftovers:
+                await _finish(conn, session_id, run_id, "interrupted", None)
+        return leftovers
+
+    async def session(self, session_id: UUID) -> tuple[DictRow, list[DictRow]]:
+        """세션과, 시작한 순서로 늘어놓은 실행. 실행에는 마지막 답(answer)이 붙는다."""
+        async with self._pool.connection() as conn:
+            session = await _session(conn, session_id)
+            cursor = await conn.execute(
+                "SELECT r.*, CASE WHEN r.status = 'completed' THEN"
+                "  (SELECT e.data ->> 'text' FROM app.events e"
+                "   WHERE e.session_id = r.session_id AND e.run_id = r.run_id"
+                "   AND e.type = 'message.assistant' ORDER BY e.seq DESC LIMIT 1) END AS answer"
+                " FROM app.runs r WHERE r.session_id = %s ORDER BY r.started_at",
+                (session_id,),
+            )
+            return session, await cursor.fetchall()
+
+    async def require_session(self, session_id: UUID) -> None:
+        async with self._pool.connection() as conn:
+            await _session(conn, session_id)
+
+    async def events_after(self, session_id: UUID, seq: int, limit: int = 200) -> list[DictRow]:
+        async with self._pool.connection() as conn:
+            cursor = await conn.execute(
+                "SELECT seq, run_id, type, at, data FROM app.events"
+                " WHERE session_id = %s AND seq > %s ORDER BY seq LIMIT %s",
+                (session_id, seq, limit),
+            )
+            return await cursor.fetchall()
+
+
+async def _session(conn: Connection, session_id: UUID) -> DictRow:
+    cursor = await conn.execute("SELECT * FROM app.sessions WHERE session_id = %s", (session_id,))
+    session = await cursor.fetchone()
+    if session is None:
+        raise Problem("session_not_found")
+    return session
+
+
+async def _lock_latest_run(conn: Connection, session_id: UUID) -> DictRow:
+    """가장 최근 실행을 읽는다. 같은 세션에서 실행을 시작하려는 다른 요청은 기다리게 한다."""
+    await conn.execute(
+        "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"app.sessions/{session_id}",)
+    )
+    session = await _session(conn, session_id)
+    cursor = await conn.execute(
+        "SELECT * FROM app.runs WHERE session_id = %s ORDER BY started_at DESC LIMIT 1",
+        (session_id,),
+    )
+    latest = await cursor.fetchone()
+    assert latest is not None  # 세션은 첫 실행과 한 트랜잭션으로 만든다
+    if latest["status"] == "running":
+        raise Problem("run_in_progress")
+    return {**latest, "agent_id": session["agent_id"]}
+
+
+async def _insert_run(conn: Connection, run: Run, *, requested_by: str) -> None:
+    resumed = run.message_id != run.run_id
+    try:
+        await conn.execute(
+            "INSERT INTO app.runs"
+            " (run_id, session_id, resumes_run_id, message, subject, requested_by)"
+            " VALUES (%s, %s, %s, %s, %s, %s)",
+            (
+                run.run_id,
+                run.session_id,
+                run.message_id if resumed else None,
+                run.message,
+                run.subject,
+                requested_by,
+            ),
+        )
+    except UniqueViolation:
+        # one_running_run_per_session. 잠금을 거치지 않은 쓰기가 있어도 DB가 막는다.
+        raise Problem("run_in_progress") from None
+    if not resumed:
+        data = {"text": run.message, "user": run.subject}
+        await _insert_event(conn, run.session_id, run.run_id, "message.user", data)
+
+
+async def _insert_event(
+    conn: Connection, session_id: UUID, run_id: UUID, type: str, data: dict[str, Any]
+) -> None:
+    await conn.execute(
+        "INSERT INTO app.events (session_id, seq, run_id, type, data)"
+        " SELECT %(session)s, coalesce(max(seq), 0) + 1, %(run)s, %(type)s, %(data)s"
+        " FROM app.events WHERE session_id = %(session)s",
+        {"session": session_id, "run": run_id, "type": type, "data": Jsonb(_storable(data))},
+    )
+
+
+async def _finish(
+    conn: Connection, session_id: UUID, run_id: UUID, status: str, error_code: str | None
+) -> None:
+    cursor = await conn.execute(
+        "UPDATE app.runs SET status = %s, error_code = %s, finished_at = clock_timestamp()"
+        " WHERE run_id = %s AND status = 'running'",
+        (status, error_code, run_id),
+    )
+    if cursor.rowcount != 1:
+        raise RuntimeError("이미 끝난 실행이다")
+    data = {} if error_code is None else {"error_code": error_code}
+    await _insert_event(conn, session_id, run_id, f"run.{status}", data)
+
+
+def _storable(value: Any) -> Any:
+    """PostgreSQL의 jsonb가 받지 않는 값을 바꾼다.
+
+    NUL과 짝 없는 서로게이트는 U+FFFD로, NaN과 무한대는 null로 바꾼다.
+    모델이 만든 값에 섞일 수 있고, 그대로 두면 이벤트를 저장하지 못해 실행이 실패한다.
+    """
+    if isinstance(value, str):
+        text = value.replace("\0", "\ufffd")
+        return "".join("\ufffd" if "\ud800" <= c <= "\udfff" else c for c in text)
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, dict):
+        return {_storable(k): _storable(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_storable(v) for v in value]
+    return value
