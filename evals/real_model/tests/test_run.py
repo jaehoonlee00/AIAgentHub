@@ -127,6 +127,18 @@ def test_unreachable_api_is_a_failed_run(tmp_path: Path) -> None:
     assert [(c["runs"], c["passed"]) for c in report["criteria"]] == [(3, 0)] * 3
 
 
+def test_address_in_an_error_is_not_written(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # 어떤 경로도 없어 problem+json이 아닌 404가 온다.
+    with running(Starlette()) as url:
+        api = ApiClient(f"{url}/v1?key=not-to-be-written", "finance-01")
+        run.evaluate_all(api, "some-model", 3, tmp_path / "one.json")
+    written = (tmp_path / "one.json").read_text(encoding="utf-8") + capsys.readouterr().out
+    assert "HTTPStatusError" in written
+    assert "127.0.0.1" not in written and "not-to-be-written" not in written
+
+
 @pytest.fixture
 def no_runtime(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     failed = subprocess.CompletedProcess([], 1, "", "")

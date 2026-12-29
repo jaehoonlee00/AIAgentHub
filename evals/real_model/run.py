@@ -110,8 +110,11 @@ def evaluate(api: ApiClient, criterion: Criterion, seconds: float) -> dict[str, 
             attempt["answers"][-1]["answer"], attempt["tool_calls"]
         )
         attempt["passed"] = not attempt["problems"]
-    except (ApiError, TimeoutError, httpx.HTTPError) as error:
-        attempt["problems"] = [f"진입 API: {type(error).__name__}: {error}"]
+    except (ApiError, TimeoutError) as error:
+        attempt["problems"] = [f"진입 API: {error}"]
+    except httpx.HTTPError as error:
+        # 예외의 글에는 요청한 주소가 들어 있을 수 있다.
+        attempt["problems"] = [f"진입 API: {type(error).__name__}"]
     return attempt
 
 
