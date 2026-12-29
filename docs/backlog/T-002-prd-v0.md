@@ -2,7 +2,7 @@
 id: T-002
 title: PRD v0와 M1 시연 시나리오
 role: product-planner
-status: todo
+status: doing
 phase: 1
 milestone: M1
 depends_on: []
