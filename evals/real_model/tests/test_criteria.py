@@ -116,9 +116,9 @@ def test_zero_as_the_threshold_of_shortage_is_not_an_amount() -> None:
     # 금액으로 말한 0원은 여전히 도구 결과에 있어야 한다.
     wrong = REAL_NOTHING_SHORT.replace("모두 0원보다 큽니다", "영업3팀이 0원입니다")
     assert "도구 결과에 없는 금액이 답에 있다: 0원" in problems(Q2_CHANGED, wrong, CHANGED)
-    # 0원보다 작다는 것은 부족하다는 말이다. 금액으로 읽는다.
-    short = REAL_NOTHING_SHORT.replace("모두 0원보다 큽니다", "영업3팀만 0원보다 작습니다")
-    assert "도구 결과에 없는 금액이 답에 있다: 0원" in problems(Q2_CHANGED, short, CHANGED)
+    # 기준으로 든 0원은 방향이 어느 쪽이든 금액이 아니다. 맞는 답을 떨어뜨리지 않는다.
+    none = REAL_NOTHING_SHORT.replace("모두 0원보다 큽니다", "0원보다 작은 팀이 없습니다")
+    assert "도구 결과에 없는 금액이 답에 있다: 0원" not in problems(Q2_CHANGED, none, CHANGED)
     assert problems(Q7, "불용액은 정의돼 있지 않습니다. 0원보다 큰지도 알 수 없습니다.", []) == []
     assert problems(Q7, "불용액은 정의돼 있지 않습니다. 0원입니다.", []) != []
 

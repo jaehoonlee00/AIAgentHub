@@ -297,16 +297,10 @@ def _is_amount(match: re.Match[str]) -> bool:
 def _is_threshold(match: re.Match[str], text: str) -> bool:
     """ "잔액이 모두 0원보다 큽니다"의 0원. 부족을 가르는 기준을 말한 것이고 조회한 금액이 아니다.
 
-    "0원입니다", "0원 이하입니다", "0원보다 작습니다"는 금액을 말한 것이라 그대로 금액으로 읽는다.
+    "0원입니다", "0원 이하입니다"는 금액을 말한 것이라 그대로 금액으로 읽는다.
     """
     value = _value(match["digits"] or match["hangul"])
-    return (
-        value == 0
-        and re.match(
-            r"\s?보다(?:는|도)?\s?(?:더\s?)?(?:크|큽|큰|많|높)(?!지\s?않)", text[match.end() :]
-        )
-        is not None
-    )
+    return value == 0 and re.match(r"\s?보다", text[match.end() :]) is not None
 
 
 def _is_negative(match: re.Match[str], text: str) -> bool:
