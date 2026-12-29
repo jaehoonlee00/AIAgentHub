@@ -10,7 +10,7 @@ make up-langfuse   # 플랫폼과 Langfuse
 make down
 ```
 
-- `make up`은 비밀이 없으면 만들고, 이미지를 만들고, 모든 서비스를 띄운다. `contract-check`가 준비된 뒤에 `gateway`가 뜬다. `postgres`가 준비되면 `migrate`가 DB를 준비하고, 그것이 성공한 뒤에 `expense-ledger`가, `gateway`까지 준비된 뒤에 `runtime`이 뜬다. 끝나면 `http://127.0.0.1:8000/healthz`가 200이다.
+- `make up`은 비밀이 없으면 만들고, 이미지를 만들고, 모든 서비스를 띄운다. 떠 있을 때 다시 부르면 이미지나 구성이 바뀐 서비스만 다시 만드는데, `gateway`와 `contract-check`는 부를 때마다 함께 새로 만든다(아래 "검사 서비스"). 그 몇 초 동안은 도구 호출이 닿지 않는다. `contract-check`가 준비된 뒤에 `gateway`가 뜬다. `postgres`가 준비되면 `migrate`가 DB를 준비하고, 그것이 성공한 뒤에 `expense-ledger`가, `gateway`까지 준비된 뒤에 `runtime`이 뜬다. 끝나면 `http://127.0.0.1:8000/healthz`가 200이다.
 - `.env`에 `MODEL_BASE_URL`, `MODEL_NAME`, `MODEL_API_KEY`가 있어야 한다. 없으면 `runtime`이 시작하지 않고, `make up`이 빠진 변수의 이름(`config.invalid`의 `variable`)이 적힌 로그를 보여 주고 실패한다. 다른 서비스는 떠 있다.
 - `make up-langfuse`는 Langfuse의 비밀도 만들고 여섯 서비스를 함께 띄운다. `runtime`은 `infra/langfuse/.local/otlp.env`의 두 값으로 트레이스를 보낸다. 이 값은 `.env`와 셸의 것보다 앞서고 `runtime`에만 간다. 화면은 `http://localhost:3000`이다(`infra/langfuse/README.md`). 뒤에 `make up`을 부르면 Langfuse는 떠 있지만 `runtime`은 `.env`의 주소로 돌아간다.
 - `make down`은 Langfuse까지 내린다. 볼륨은 남긴다.
@@ -41,14 +41,11 @@ Langfuse의 서비스를 다룰 때는 `Makefile`의 `LANGFUSE`에 있는 옵션
 
 - 게이트웨이는 검사 서비스가 답하지 못하면 **모든** 도구 호출을 막는다(`failClosed`). 그래서 `gateway`는 `contract-check`가 준비된 뒤에 뜬다. `contract-check`가 뜨지 못하면 `make up`이 실패하고, 로그의 `config.invalid`나 `context.invalid`가 이유를 말한다.
 - `contract-check`는 `tools` 네트워크에만 붙고 포트를 호스트에 열지 않는다. 부르는 쪽을 확인하지 않으므로 `runtime`에서 닿지 않아야 한다. 비밀은 하나도 받지 않는다.
-- 게이트웨이와 **같은 설정 파일**(`services/gateway/config.yaml`, 종단 시험에서는 `config.test.yaml`)이 두 컨테이너의 `/etc/agentgateway/config.yaml`에 읽기 전용으로 붙는다. 검사 서비스는 거기서 `allow` 규칙을 시작할 때 한 번 읽는다. 설정을 고치면 둘을 함께 다시 띄운다.
-- **떠 있는 동안 설정 파일을 그 자리에서 고치면 모든 도구 호출이 막힌다.** 게이트웨이는 파일이 바뀌면 다시 띄우지 않아도 새 규칙을 쓰는데 검사 서비스의 규칙은 시작할 때의 것이라, 검사 서비스가 파일이 달라진 것을 보고 답하지 않는다(로그 `config.changed`, 감사 기록 `guardrail check failed`). 주석만 고쳐도 그렇다. 아래 명령으로 둘을 다시 띄우면 풀린다. 검사 서비스가 내려가 막힌 것과 감사 기록의 글이 같으므로, 어느 쪽인지는 `contract-check`의 로그로 가린다.
+- 게이트웨이와 **같은 설정 파일**(`services/gateway/config.yaml`, 종단 시험에서는 `config.test.yaml`)이 두 컨테이너의 `/etc/agentgateway/config.yaml`에 읽기 전용으로 붙는다. 검사 서비스는 거기서 `allow` 규칙을 시작할 때 한 번 읽는다. 설정을 고치면 둘을 함께 다시 만든다. 띄울 때 쓴 명령(`make up`, `make up-langfuse`, 클라우드 세션에서는 `infra/tools/cloud.sh up`)을 다시 부르면 된다.
+- **떠 있는 동안 설정 파일을 그 자리에서 고치면 모든 도구 호출이 막힌다.** 게이트웨이는 파일이 바뀌면 다시 띄우지 않아도 새 규칙을 쓰는데 검사 서비스의 규칙은 시작할 때의 것이라, 검사 서비스가 파일이 달라진 것을 보고 답하지 않는다(로그 `config.changed`, 감사 기록 `guardrail check failed`). 주석만 고쳐도 그렇다. 띄울 때 쓴 명령을 다시 부르면 풀린다. 검사 서비스가 내려가 막힌 것과 감사 기록의 글이 같으므로, 어느 쪽인지는 `contract-check`의 로그로 가린다.
 - **파일을 바꿔치기하는 도구(`git checkout`, `git pull`, 여러 편집기)로 고치면 막히지도, 새 규칙이 쓰이지도 않는다.** 두 컨테이너가 옛 파일을 계속 보므로 옛 규칙으로 계속 돌고, 알리는 로그도 없다. 어떤 에이전트의 `allow`를 지웠어도 둘을 다시 만들 때까지 그 권한이 살아 있다.
-- 바꿔치기한 뒤 `gateway`나 `contract-check` 하나만 다시 만들거나 다시 시작하면(`docker restart`도 같다), 다른 하나는 옛 파일을 계속 보고 있어 둘의 규칙이 갈린다. 검사 서비스는 이것을 잡지 못한다. **`make up`으로도 생긴다.** `make up`은 이미지나 구성이 바뀐 컨테이너만 다시 만들므로, 설정과 파이썬 코드가 함께 바뀐 커밋을 받으면 `contract-check`만 새 파일을 볼 수 있다(T-065가 고친다). 그래서 설정이 바뀌었으면 어떻게 고쳤든, `make up`을 했더라도 아래 명령으로 둘을 함께 다시 만든다.
-
-```
-infra/tools/compose.sh up --detach --wait --force-recreate contract-check gateway
-```
+- **`make up`은 `gateway`와 `contract-check`를 부를 때마다 함께 새로 만든다**(`tools/up.sh`. `make up-langfuse`와 `tools/cloud.sh up`도 이것을 부른다). `docker compose up`은 붙인 파일의 내용이 바뀐 것을 변경으로 보지 않아, 그대로 두면 바꿔치기된 설정을 한쪽만 새로 보게 된다. 그래서 이미지를 만든 다음 `gateway`를 먼저 멈추고 둘을 지운 뒤에 띄운다. 옛 규칙의 `gateway`가 새 규칙의 `contract-check`에 묻는 순간이 없다. 띄우기가 끝나면(다른 서비스가 뜨지 못해 실패한 때에도) 두 컨테이너가 보는 설정 파일의 내용이 같은지 견주고, 다르거나 읽지 못하면(둘을 만드는 사이에 파일이 또 바꿔치기된 때다) `gateway`를 멈추고 실패한다. 같은 명령을 다시 부르면 된다. 멈춘 `gateway`만 손으로 띄우지 않는다.
+- **둘 가운데 하나만 손으로 다시 만들거나 다시 시작하지 않는다**(`docker restart`, `infra/tools/compose.sh up gateway`, `restart contract-check` 같은 것). 설정이 바꿔치기된 뒤라면 다른 하나는 옛 파일을 계속 보고 있어 둘의 규칙이 갈리고, 검사 서비스는 이것을 잡지 못한다. 둘을 다시 띄울 일이 있으면 띄울 때 쓴 명령을 다시 부른다. 둘만 손으로 다시 만들어야 하면 `infra/tools/compose.sh up --detach --wait --force-recreate contract-check gateway`처럼 둘을 한 명령에 적는다(Compose 5.8.1은 옛 것 둘을 지운 뒤에 새 것을 띄운다. 띄울 때 쓴 `-f`, `--env-file`을 함께 준다).
 
 - 패키지를 고쳤을 때는 `runtime`, `expense-ledger`, `contract-check`를 다시 띄운다(`docs/architecture/m2.md` 4절).
 - 판정 기록은 볼륨 `contract-decisions`의 `/var/log/contract-check/decisions.jsonl`에 쌓인다. `make down`으로는 지워지지 않는다. 이 볼륨은 `contract-check`에만 붙는다.

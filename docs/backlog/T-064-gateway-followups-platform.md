@@ -2,7 +2,7 @@
 id: T-064
 title: 쓰는 HTTP 라이브러리를 의존성에 적고 M2 환경 변수의 빠짐을 시험이 잡게 하기
 role: platform-dev
-status: todo
+status: done
 phase: 4
 milestone: M2
 depends_on: [T-061]
@@ -30,4 +30,9 @@ T-044와 T-045가 남긴 `platform-dev`의 일 둘이다. 둘 다 지금 동작�
 
 ## 결과
 
-(끝낼 때 채운다)
+- 두 `pyproject.toml`의 `httpx==0.29.0`을 `httpx2==2.18.4`로 바꿨다. 2.18.4는 바꾸기 전 `uv.lock`에 있던 버전이다. `uv.lock`은 두 패키지의 `dependencies`와 `requires-dist`에서 이름 네 줄만 바뀌었고, 패키지의 추가나 버전의 변경은 없다(140개 그대로). `httpx`는 `evals`와 루트의 개발 의존성이 여전히 적고 있어 잠금 파일에 남는다.
+- 두 파일의 `import httpx2` 옆 주석을 "버전은 pyproject.toml에 고정한다"로 맞췄다. 코드는 바꾸지 않았다.
+- `test_every_variable_in_the_contract_is_listed`가 `contracts/common.md`의 변수 표를 모두(지금은 둘) 읽는다. 표가 둘보다 적게 읽히거나 M2의 변수가 이름 목록에 없으면 실패한다.
+- 빠진 변수는 없었다. `.env.example`은 바꾸지 않았다.
+- 확인: `.env.example`에서 `# CONTRACT_LOOKUP_URL=` 줄을 지우면 이 시험이 실패한다. `CONTEXT_PACKAGES_DIR=`를 지우면 이 시험과 `test_every_variable_compose_reads_is_listed`가 실패한다. 되돌리면 통과한다.
+- `make check` 통과(1131 passed, 1 skipped). `make check-integration` 통과(231 passed). 클라우드 세션에서 `BUILD_CA_FILE=/root/.ccr/ca-bundle.crt`를 주고 돌렸다.
