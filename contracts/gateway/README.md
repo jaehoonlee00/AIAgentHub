@@ -40,10 +40,11 @@
 | `config.yaml` | `services/gateway/config.yaml`. 시험 구성에서는 `services/gateway/config.test.yaml`을 이 이름으로 붙인다. 기본 구성에 운영 설정이 읽기 전용으로 붙는지는 `infra/`의 구성 시험이 확인한다 |
 | `jwks.json` | `infra/`의 명령이 만든 공개 키 (`contracts/common.md`의 "서명 키") |
 
-- 시작 명령은 `/etc/agentgateway/entrypoint.sh`다. 작업 디렉터리의 `config.yaml`로 게이트웨이를 띄우고, 게이트웨이의 표준 출력을 컨테이너의 표준 출력과 `AUDIT_LOG_PATH`에 함께 쓴다. 파일은 이어 쓴다. 시작 오류는 JSON이 아닌 글로 표준 오류에 나오므로 파일에 섞지 않는다. 이미지에 셸(`/bin/sh`)과 `tee`가 있어야 한다.
+- 시작 명령은 `/etc/agentgateway/entrypoint.sh`다. 작업 디렉터리의 `config.yaml`로 게이트웨이를 띄우고, 게이트웨이의 표준 출력을 컨테이너의 표준 출력과 `AUDIT_LOG_PATH`에 함께 쓴다. 파일은 이어 쓴다. 시작 오류는 JSON이 아닌 글로 표준 오류에 나오므로 파일에 섞지 않는다. 이미지에 셸(`/bin/sh`)과 `tee`, `mkfifo`, `rm`이 있어야 한다. 데비안과 알파인의 기본 이미지에는 모두 있다.
 - `entrypoint.sh`는 `SESSION_KEY`나 `AUDIT_LOG_PATH`가 비어 있거나 감사 기록 파일에 이어 쓸 수 없으면 게이트웨이를 띄우지 않고 0이 아닌 코드로 끝난다. 키 없이 띄우면 agentgateway가 키를 만들어 설정 파일에 써 넣는다. 띄운 뒤에 기록이 실패하는 것은 막지 않는다(ADR-T004-02).
 - `entrypoint.sh`는 SIGTERM을 게이트웨이에 넘기고, 게이트웨이의 종료 코드로 끝난다. 단순히 `agentgateway | tee`로 쓰면 시작에 실패해도 0으로 끝나고 `docker stop`에 바로 멈추지 않는다.
 - `entrypoint.sh`는 `IPV6_ENABLED`가 없거나 비어 있으면 `false`로 두고 내보낸다. IPv6가 없는 커널에서는 이 값이 없으면 게이트웨이가 시작하다 끝난다. `infra/`는 넘기지 않아도 된다.
+- `entrypoint.sh`는 환경 변수 `ADMIN_ADDR`, `STATS_ADDR`, `READINESS_ADDR`, `RUST_LOG`를 지우고 게이트웨이를 띄운다. 앞의 셋은 설정 파일의 `"off"`보다 앞서 포트를 열고, `RUST_LOG=off`는 감사 기록까지 끈다.
 - `entrypoint.sh`는 실행 권한(755)으로 커밋한다. 컨테이너는 root가 아닌 사용자로 돈다. `AUDIT_LOG_PATH`의 디렉터리는 `infra/`가 만들고 그 사용자가 쓸 수 있게 한다.
 - `entrypoint.sh`는 `AGENTGATEWAY_BIN`이 있으면 그 실행 파일을, 없으면 `PATH`의 `agentgateway`를 쓴다. 이미지에는 `PATH`에 둔다. 컨테이너 없이 시험할 때는 세 파일을 둔 디렉터리에서 `AGENTGATEWAY_BIN`을 주고 돌린다.
 - agentgateway의 버전과 SHA-256은 `scripts/agentgateway.env`에 있다. 이미지와 시험이 같은 파일을 읽는다.
