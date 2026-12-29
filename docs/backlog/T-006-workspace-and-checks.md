@@ -2,7 +2,7 @@
 id: T-006
 title: 패키지 뼈대와 검사 명령
 role: platform-dev
-status: todo
+status: done
 phase: 4
 milestone: M1
 depends_on: [T-005]
@@ -64,4 +64,9 @@ owns: [pyproject.toml, uv.lock, scripts/, Makefile, .github/, .gitignore, servic
 
 ## 결과
 
-(끝낼 때 채운다)
+- uv 워크스페이스와 패키지 다섯, 뒤의 작업이 쓸 의존성, 계약 검사(`scripts/check_contracts.py`), `make check-integration`, CI의 둘째 job을 만들었다. 게이트웨이 컨테이너의 약속은 `contracts/gateway/README.md`에, 시험을 돌리는 곳은 `docs/architecture/m1.md` 3절에 적었다.
+- agentgateway의 버전과 SHA-256은 `scripts/agentgateway.env`에 있다. T-009의 이미지도 이 파일을 읽는다.
+- 의존성은 137개이고(우리 패키지 포함) 모두 허용 목록 안이다. psycopg만 LGPL-3.0이다(ADR-0007). 표는 PR 설명에 있다.
+- 검증: `make check`와 `make check-integration`이 통과했다. 계약을 어긋나게 고치는 경우 17가지가 실패로 잡히는 시험이 있고, 실제 계약 파일을 고쳐서도 확인한 뒤 되돌렸다. `docs/spikes/`의 두 확인 스크립트를 이 잠금 파일의 버전으로 돌려도 모두 통과한다.
+- 정한 것: 비동기 시험은 `pytest-asyncio`의 자동 방식이다(표시 없이 `async def`로 쓴다). DB 마이그레이션 도구는 따로 넣지 않았다(psycopg로 SQL을 실행한다). `docs/spikes/`는 의존성을 따로 잠그는 버릴 코드라 타입 검사에서 뺐다.
+- 확인하지 못한 것: macOS와 arm64에서는 돌려 보지 않았다. 배포 파일의 SHA-256만 맞춰 두었다.

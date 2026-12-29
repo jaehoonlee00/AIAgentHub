@@ -2,7 +2,7 @@
 
 엔터프라이즈 Agentic AI 플랫폼을 오픈소스 기준으로 직접 세워 보는 사내 PoC·레퍼런스 구현이다. 개발은 여러 Claude 에이전트가 병렬로 하고, 사람은 최상위 결정만 내린다.
 
-이 저장소에는 아직 플랫폼 코드가 없다. 지금 들어 있는 것은 에이전트들이 일하는 데 필요한 규칙과 출발점이다.
+M1을 구현하는 중이다. 패키지의 뼈대와 검사 명령이 있고, 각 모듈의 구현은 `docs/backlog/`의 작업으로 진행한다.
 
 ## 구성
 
@@ -17,10 +17,20 @@ docs/03-workflow.md           단계, 병렬 작업 방식, 에이전트 사이�
 docs/04-module-map.md         경로별 내용과 담당 역할
 docs/decisions/               결정 기록 (ADR). 최상위 결정이 들어 있다
 docs/backlog/                 작업 파일. 첫 작업 5건이 들어 있다
-contracts/                    모듈 사이의 약속 (설계 단계에서 채운다)
+contracts/                    모듈 사이의 약속
+services/, db/, evals/        파이썬 패키지 (uv 워크스페이스, uv.lock은 하나)
 prompts/                      프로젝트 지침과 시작 메시지
-scripts/, Makefile            make check
+scripts/, Makefile            검사와 로컬 실행 명령
 ```
+
+## 검사 명령
+
+| 명령 | 도는 것 | 필요한 것 |
+|---|---|---|
+| `make check` | 키트 구조, 린트, 형식, 타입, 계약, 외부 구성요소가 필요 없는 시험 | uv |
+| `make check-integration` | 진짜 PostgreSQL이나 agentgateway가 필요한 시험. 컨테이너를 새로 띄우고 끝나면 지운다 | uv, Docker |
+
+시험 하나만 돌릴 때는 `uv run --all-packages pytest 경로`를 쓴다. `integration` 시험은 이 명령에서 빠진다. 폐쇄망에서는 `make check-integration`을 부르는 셸의 환경 변수 `POSTGRES_IMAGE`와 `AGENTGATEWAY_DOWNLOAD_BASE`로 내려받는 곳을 바꾼다(`.env`는 읽지 않는다).
 
 ## 에이전트가 일하는 두 가지 방식
 

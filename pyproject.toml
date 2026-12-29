@@ -1,4 +1,5 @@
-# 저장소 전체의 파이썬 개발 도구 구성. 배포하는 패키지가 아니다.
+# 파이썬 워크스페이스의 뿌리이자 저장소 전체의 개발 도구 구성. 배포하는 패키지가 아니다.
+# 각 패키지의 의존성은 그 디렉터리의 pyproject.toml에 있고 uv.lock은 여기 하나다.
 [project]
 name = "aiagenthub"
 version = "0.0.0"
@@ -6,10 +7,27 @@ requires-python = ">=3.13,<3.14"
 dependencies = []
 
 [dependency-groups]
-dev = ["pytest>=9.2,<10", "ruff>=0.17.8,<0.18", "ty>=1.5,<2"]
+dev = [
+    "pytest>=9.2,<10",
+    "pytest-asyncio>=1.5,<2",
+    "ruff>=0.17.8,<0.18",
+    "ty>=1.5,<2",
+    # 계약 검사와, 패키지가 아닌 곳(infra/, services/gateway/, scripts/)의 도구와 시험이 쓴다.
+    "httpx==0.29.0",
+    "jsonschema==4.26.0",
+    "mcp==2.4.1",
+    "openapi-spec-validator>=0.9,<0.10",
+    "psycopg[binary]==3.3.11",
+    "pyjwt[crypto]==2.15.1",
+    "pyyaml==6.0.5",
+    "rfc3339-validator>=0.1.4,<0.2",
+]
 
 [tool.uv]
 package = false
+
+[tool.uv.workspace]
+members = ["services/api", "services/harness", "services/mcp-servers/expense-ledger", "db", "evals"]
 
 [tool.ruff]
 line-length = 100
@@ -21,7 +39,18 @@ select = ["E", "F", "W", "I", "B", "UP"]
 # 문서 안의 코드 조각까지 형식을 강제하지 않는다.
 exclude = ["*.md"]
 
+[tool.ty.src]
+# 버릴 코드이고 의존성을 따로 잠근다.
+exclude = ["docs/spikes/"]
+
 [tool.pytest.ini_options]
 # 모듈마다 tests/를 두므로, 파일 이름이 겹쳐도 되게 한다.
-addopts = ["--import-mode=importlib", "--strict-markers"]
+# integration과 e2e는 기본으로 빼고, 돌릴 때 -m으로 고른다(make check-integration).
+addopts = ["--import-mode=importlib", "--strict-markers", "-m=not integration and not e2e"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "integration: DB, 게이트웨이 실행 파일, Docker가 필요한 시험. make check-integration이 돌린다",
+    "e2e: Compose로 전체를 띄우는 시험. make e2e가 돌린다",
+]
 xfail_strict = true

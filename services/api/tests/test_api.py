@@ -1,0 +1,550 @@
+"""가짜 하네스와 진짜 PostgreSQL로 진입 API 전체를 확인한다."""
+
+import json
+import os
+import secrets
+import signal
+import socket
+import subprocess
+import sys
+import time
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, LiteralString
+from uuid import uuid4
+
+import httpx
+import jwt
+import psycopg
+import pytest
+import yaml
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.serialization import (
+    Encoding,
+    NoEncryption,
+    PrivateFormat,
+)
+from jsonschema import Draft202012Validator
+from psycopg import sql
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
+from psycopg.errors import InsufficientPrivilege
+
+pytestmark = pytest.mark.integration
+
+ROOT = Path(__file__).resolve().parents[3]
+OPENAPI = yaml.safe_load((ROOT / "contracts/api/openapi.yaml").read_text("utf-8"))
+EVENT = json.loads((ROOT / "contracts/harness/event.schema.json").read_text("utf-8"))
+TOKEN = json.loads((ROOT / "contracts/gateway/token.schema.json").read_text("utf-8"))
+SESSION = "/v1/sessions/{session_id}"
+FULL_RUN = [
+    "message.user",
+    "run.started",
+    "tool.started",
+    "tool.completed",
+    "message.assistant",
+    "run.completed",
+]
+
+
+def validate(instance: Any, schema: dict[str, Any]) -> None:
+    checker = Draft202012Validator.FORMAT_CHECKER
+    Draft202012Validator(schema, format_checker=checker).validate(instance)
+
+
+class Server:
+    """진입 API 프로세스 하나. 죽였다가 같은 DB로 다시 띄울 수 있다."""
+
+    def __init__(self, directory: Path, database_url: str, admin_url: str) -> None:
+        self.directory = directory
+        self.admin_url = admin_url
+        self.key = ec.generate_private_key(ec.SECP256R1())
+        self.pem = self.key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption())
+        (directory / "key.pem").write_bytes(self.pem)
+        self.env = {
+            "PATH": os.environ["PATH"],
+            "DATABASE_URL": database_url,
+            "TOOL_TOKEN_PRIVATE_KEY_FILE": str(directory / "key.pem"),
+        }
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            self.port = probe.getsockname()[1]
+        self.client = httpx.Client(base_url=f"http://127.0.0.1:{self.port}", timeout=20)
+        self.start()
+
+    def start(self) -> None:
+        with open(self.directory / "log", "ab") as log:
+            self.process = subprocess.Popen(
+                [sys.executable, Path(__file__).with_name("fake_server.py"), str(self.port)],
+                cwd=self.directory,
+                env=self.env,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+            )
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline and self.process.poll() is None:
+            try:
+                if self.client.get("/healthz").status_code == 200:
+                    return
+            except httpx.TransportError:
+                time.sleep(0.05)
+        self.process.kill()
+        raise AssertionError(self.log())
+
+    def stop(self, number: int) -> int:
+        self.process.send_signal(number)
+        return self.process.wait(timeout=15)
+
+    def log(self) -> str:
+        return (self.directory / "log").read_text("utf-8")
+
+    def call(
+        self, method: str, path: str, *, user: str | None = "finance-01", **options: Any
+    ) -> httpx.Response:
+        """요청을 보내고, 응답이 OpenAPI에 적힌 상태와 형식인지 확인한다."""
+        session_id = options.pop("session_id", None)
+        headers = {**({"X-User-Id": user} if user else {}), **options.pop("headers", {})}
+        response = self.client.request(
+            method, path.replace("{session_id}", str(session_id)), headers=headers, **options
+        )
+        operation = OPENAPI["paths"].get(path, {}).get(method.lower())
+        if operation is None or response.status_code == 500:  # 명세 밖의 경로, 공통 오류
+            declared = OPENAPI["components"]["responses"]["Problem"]
+        else:
+            declared = operation["responses"][str(response.status_code)]
+            if "$ref" in declared:
+                declared = OPENAPI["components"]["responses"][declared["$ref"].split("/")[-1]]
+        media_type = response.headers.get("content-type", "").split(";")[0]
+        schema = declared["content"][media_type]["schema"]
+        if media_type.endswith("json"):
+            validate(response.json(), {**schema, "components": OPENAPI["components"]})
+        return response
+
+    def ask(self, message: str, **options: Any) -> str:
+        response = self.call("POST", "/v1/sessions", json={"message": message}, **options)
+        assert response.status_code == 202, response.text
+        return response.json()["session_id"]
+
+    def session(self, session_id: str) -> dict[str, Any]:
+        return self.call("GET", SESSION, session_id=session_id).json()
+
+    def events(self, session_id: str, after: int | None = None) -> list[dict[str, Any]]:
+        """스트림이 닫힐 때까지 읽는다. 끝난 실행이면 저장된 것, 아니면 끝날 때까지다."""
+        headers = {} if after is None else {"Last-Event-ID": str(after)}
+        response = self.call("GET", SESSION + "/events", session_id=session_id, headers=headers)
+        assert response.status_code == 200
+        return parse(response.text)
+
+    def wait_for(self, session_id: str, type: str) -> None:
+        """도는 실행이 그 이벤트를 저장할 때까지 기다린다."""
+        with self.client.stream(
+            "GET", f"/v1/sessions/{session_id}/events", headers={"X-User-Id": "x"}
+        ) as response:
+            for line in response.iter_lines():
+                if line == f"event: {type}":
+                    return
+        raise AssertionError(f"{type}이(가) 오지 않았다")
+
+    def release(self, session_id: str) -> None:
+        (self.directory / f"release-{session_id}").touch()
+
+    def requests(self, session_id: str) -> list[dict[str, Any]]:
+        lines = (self.directory / "requests.jsonl").read_text("utf-8").splitlines()
+        return [r for r in map(json.loads, lines) if r["session_id"] == session_id]
+
+
+def parse(stream: str) -> list[dict[str, Any]]:
+    events = []
+    for block in stream.split("\n\n"):
+        if not block or block.startswith(":"):
+            continue
+        fields = dict(line.split(": ", 1) for line in block.split("\n"))
+        assert list(fields) == ["id", "event", "data"]
+        event = json.loads(fields["data"])
+        validate(event, EVENT)
+        assert (fields["id"], fields["event"]) == (str(event["seq"]), event["type"])
+        events.append(event)
+    return events
+
+
+def types(events: list[dict[str, Any]]) -> list[str]:
+    return [event["type"] for event in events]
+
+
+@dataclass
+class Database:
+    """접속 주소 둘. pytest가 실패한 시험의 픽스처 값을 찍으므로 비밀번호를 repr에서 뺀다."""
+
+    url: str = field(repr=False)  # 진입 API가 쓰는 runtime 역할
+    admin_url: str = field(repr=False)
+
+
+@pytest.fixture
+def database() -> Iterator[Database]:
+    """준비 명령을 돌린 새 DB.
+
+    권한을 여기서 따로 주지 않는다. 진입 API가 실제로 갖는 권한으로 시험하려는 것이다.
+    """
+    server_url = os.environ["TEST_DATABASE_ADMIN_URL"]
+    name = f"api_{secrets.token_hex(4)}"
+    password = secrets.token_hex(16)
+    admin_url = make_conninfo(server_url, dbname=name)
+    with psycopg.connect(server_url, autocommit=True) as owner:
+        owner.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
+        try:
+            prepared = subprocess.run(
+                [sys.executable, "-m", "aiagenthub_db"],
+                env={
+                    "PATH": os.environ["PATH"],
+                    "DATABASE_ADMIN_URL": admin_url,
+                    "RUNTIME_DB_PASSWORD": password,
+                    "LEDGER_READER_DB_PASSWORD": secrets.token_hex(16),
+                },
+                capture_output=True,
+                text=True,
+            )
+            assert prepared.returncode == 0, prepared.stdout + prepared.stderr
+            yield Database(make_conninfo(admin_url, user="runtime", password=password), admin_url)
+        finally:
+            owner.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(name)))
+            # 역할은 DB가 아니라 서버에 속한다. 다른 시험에 남기지 않는다.
+            owner.execute("DROP ROLE IF EXISTS runtime, ledger_reader")
+
+
+@pytest.fixture
+def server(database: Database, tmp_path: Path) -> Iterator[Server]:
+    server = Server(tmp_path, database.url, database.admin_url)
+    yield server
+    server.process.kill()
+    server.process.wait()
+    server.client.close()
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "UPDATE app.events SET data = '{}'",
+        "UPDATE app.runs SET subject = 'finance-02'",
+        "UPDATE app.sessions SET created_by = 'finance-02'",
+        "DELETE FROM app.events",
+    ],
+)
+def test_role_cannot_rewrite_the_record(database: Database, statement: LiteralString) -> None:
+    """이 파일의 시험이 실제보다 넓은 권한으로 돌지 않는지 확인한다."""
+    with psycopg.connect(database.url) as conn:
+        # 스키마에 닿지 못해도 같은 오류가 난다. 읽기는 되는 것을 먼저 확인한다.
+        conn.execute("SELECT FROM app.events, app.runs, app.sessions")
+        with pytest.raises(InsufficientPrivilege):
+            conn.execute(statement)
+
+
+def test_question_follow_up_and_replay(server: Server) -> None:
+    session_id = server.ask("예산이 왜 초과됐어?")
+    first = server.events(session_id)
+    assert types(first) == FULL_RUN
+    assert first[0]["data"] == {"text": "예산이 왜 초과됐어?", "user": "finance-01"}
+    assert first[2]["data"]["arguments"] == {"department": "영업1팀", "limit": None}
+    # jsonb가 받지 않는 NUL은 바뀌고, 줄바꿈으로 오해받는 글자는 이스케이프되어 온전히 온다.
+    assert first[3]["data"]["result"] == "a\ufffdb\u2028c"
+
+    response = server.call(
+        "POST",
+        SESSION + "/messages",
+        session_id=session_id,
+        user="finance-02",
+        json={"message": "영업2팀은?"},
+    )
+    assert response.status_code == 202
+    everything = server.events(session_id)
+    assert types(everything) == FULL_RUN * 2
+    assert [event["seq"] for event in everything] == list(range(1, 13))
+    assert everything[:6] == first
+    for after in (0, 5, 11, 12, 99):
+        assert server.events(session_id, after) == everything[after:]
+
+    session = server.session(session_id)
+    assert (session["agent_id"], session["created_by"]) == ("expense-agent", "finance-01")
+    assert session["status"] == "completed"
+    one, two = session["runs"]
+    assert two["run_id"] == response.json()["run_id"]
+    assert [run["message"] for run in (one, two)] == ["예산이 왜 초과됐어?", "영업2팀은?"]
+    assert [run["answer"] for run in (one, two)] == ["답: 예산이 왜 초과됐어?", "답: 영업2팀은?"]
+    assert [run["subject"] for run in (one, two)] == ["finance-01", "finance-02"]
+    assert one["trace_id"] == first[1]["data"]["trace_id"]
+    assert one["resumes_run_id"] is None and one["error_code"] is None
+
+
+def test_stream_follows_a_run_and_reconnects_without_gaps(server: Server) -> None:
+    session_id = server.ask("hold")
+    server.wait_for(session_id, "tool.started")  # 여기서 연결을 끊어도 실행은 계속된다
+    assert server.session(session_id)["status"] == "running"
+
+    with ThreadPoolExecutor() as pool:
+        full = pool.submit(server.events, session_id)
+        rest = pool.submit(server.events, session_id, 3)
+        raw = pool.submit(
+            server.client.get,
+            f"/v1/sessions/{session_id}/events",
+            headers={"X-User-Id": "x", "Last-Event-ID": "3"},
+        )
+        time.sleep(1.5)
+        assert not full.done()
+        server.release(session_id)
+        assert types(full.result()) == FULL_RUN
+        assert rest.result() == full.result()[3:]
+        assert raw.result().text.startswith(": keep-alive\n\n")
+
+
+def test_only_one_of_simultaneous_requests_is_accepted(server: Server) -> None:
+    session_id = server.ask("질문")
+    server.events(session_id)
+
+    def send(_: int) -> httpx.Response:
+        return server.call(
+            "POST", SESSION + "/messages", session_id=session_id, json={"message": "hold"}
+        )
+
+    with ThreadPoolExecutor(8) as pool:
+        responses = list(pool.map(send, range(8)))
+    assert sorted(r.status_code for r in responses) == [202] + [409] * 7
+    assert {r.json()["code"] for r in responses if r.status_code == 409} == {"run_in_progress"}
+    resume = server.call("POST", SESSION + "/resume", session_id=session_id)
+    assert resume.json()["code"] == "run_in_progress"
+    server.release(session_id)
+    assert types(server.events(session_id)) == FULL_RUN * 2
+
+
+def test_killed_run_is_interrupted_and_resumed_for_the_original_user(server: Server) -> None:
+    session_id = server.ask("hold")
+    server.wait_for(session_id, "tool.started")
+    server.stop(signal.SIGKILL)
+    server.start()
+
+    interrupted = server.session(session_id)
+    assert interrupted["status"] == "interrupted"
+    before = server.events(session_id)
+    assert types(before) == ["message.user", "run.started", "tool.started", "run.interrupted"]
+
+    refused = server.call(
+        "POST", SESSION + "/messages", session_id=session_id, json={"message": "다음"}
+    )
+    assert (refused.status_code, refused.json()["code"]) == (409, "resume_required")
+
+    # 재개한 실행도 끊고, 다른 운영자가 한 번 더 재개한다.
+    server.call("POST", SESSION + "/resume", session_id=session_id, user="operator-01")
+    with server.client.stream(
+        "GET",
+        f"/v1/sessions/{session_id}/events",
+        headers={"X-User-Id": "x", "Last-Event-ID": "4"},
+    ) as response:
+        assert any(line == "event: tool.started" for line in response.iter_lines())
+    server.stop(signal.SIGKILL)
+    server.start()
+    server.release(session_id)
+    server.call("POST", SESSION + "/resume", session_id=session_id, user="operator-02")
+
+    after = server.events(session_id, len(before))
+    assert types(after) == ["run.started", "tool.started", "run.interrupted", *FULL_RUN[1:]]
+    session = server.session(session_id)
+    assert session["status"] == "completed"
+    original = session["runs"][0]["run_id"]
+    assert [run["resumes_run_id"] for run in session["runs"]] == [None, original, original]
+    assert {run["subject"] for run in session["runs"]} == {"finance-01"}
+    assert {run["message"] for run in session["runs"]} == {"hold"}
+    assert [run["requested_by"] for run in session["runs"]] == [
+        "finance-01",
+        "operator-01",
+        "operator-02",
+    ]
+
+    requests = server.requests(session_id)
+    assert {request["message_id"] for request in requests} == {original}
+    for request, run in zip(requests, session["runs"], strict=True):
+        claims = jwt.decode(
+            request["token"], server.key.public_key(), algorithms=["ES256"], audience="mcp-gateway"
+        )
+        validate(claims, TOKEN)
+        assert (claims["sub"], claims["act"]["sub"]) == ("finance-01", "expense-agent")
+        assert (claims["sid"], claims["run_id"]) == (session_id, run["run_id"])
+
+
+def test_termination_signal_records_the_interruption(server: Server) -> None:
+    session_id = server.ask("hold")
+    server.wait_for(session_id, "tool.started")
+    with ThreadPoolExecutor() as pool:  # 스트림이 열려 있어도 정해진 시간 안에 끝난다
+        pool.submit(
+            server.client.get, f"/v1/sessions/{session_id}/events", headers={"X-User-Id": "x"}
+        )
+        time.sleep(0.3)
+        server.process.send_signal(signal.SIGTERM)
+        time.sleep(1)
+        # 끝날 때까지 포트를 쥐고 있어, 새 프로세스가 끼어들어 도는 실행을 바꾸지 못한다.
+        assert server.process.poll() is None
+        with pytest.raises(OSError):
+            socket.create_server(("127.0.0.1", server.port))
+        assert server.process.wait(timeout=15) == 0
+    with psycopg.connect(server.admin_url) as conn:
+        row = conn.execute("SELECT status, finished_at IS NOT NULL FROM app.runs").fetchone()
+        last = conn.execute("SELECT type FROM app.events ORDER BY seq DESC LIMIT 1").fetchone()
+    assert (row, last) == (("interrupted", True), ("run.interrupted",))
+
+
+def test_second_process_on_the_same_port_leaves_the_running_run_alone(server: Server) -> None:
+    session_id = server.ask("hold")
+    server.wait_for(session_id, "tool.started")
+    second = subprocess.run(
+        [sys.executable, Path(__file__).with_name("fake_server.py"), str(server.port)],
+        cwd=server.directory,
+        env=server.env,
+        capture_output=True,
+        timeout=20,
+    )
+    assert second.returncode != 0
+    server.release(session_id)
+    assert types(server.events(session_id)) == FULL_RUN
+
+
+@pytest.mark.parametrize(
+    ("message", "code"),
+    [
+        ("fail:model_unavailable", "model_unavailable"),
+        ("fail:SECRET-CODE", "internal_error"),
+        ("crash", "internal_error"),
+    ],
+)
+def test_failed_run_can_be_resumed(server: Server, message: str, code: str) -> None:
+    session_id = server.ask(message)
+    events = server.events(session_id)
+    assert types(events) == ["message.user", "run.started", "run.failed"]
+    assert events[-1]["data"] == {"error_code": code}
+    run = server.session(session_id)["runs"][0]
+    assert (run["status"], run["error_code"], run["answer"]) == ("failed", code, None)
+    assert server.call("POST", SESSION + "/resume", session_id=session_id).status_code == 202
+
+
+def test_error_codes(server: Server) -> None:
+    done = server.ask("질문")
+    server.events(done)
+    ok = {"message": "질문"}
+    json_type = {"Content-Type": "application/json"}
+
+    def code(method: str, path: str, **options: Any) -> tuple[int, str]:
+        response = server.call(method, path, **options)
+        return response.status_code, response.json()["code"]
+
+    invalid = (400, "invalid_request")
+    for body in (
+        {},
+        {"message": ""},
+        {"message": "a" * 8001},
+        {"message": "a\0"},
+        {"message": 1},
+        {"message": "a", "extra": 1},
+        {"message": "a", "agent_id": "Bad Agent"},
+        {"message": "a", "agent_id": ""},
+        {"message": "a", "agent_id": None},
+        [],
+    ):
+        assert code("POST", "/v1/sessions", json=body) == invalid, body
+    for content in (b"{", b"", b"\xff", b'{"message": "\\ud800"}', b"[" * 100_000):
+        assert code("POST", "/v1/sessions", content=content, headers=json_type) == invalid, content
+    assert code("GET", SESSION, session_id="nope") == invalid
+    for value in ("-1", "x"):
+        headers = {"Last-Event-ID": value}
+        assert code("GET", SESSION + "/events", session_id=done, headers=headers) == invalid
+    assert server.ask("a" * 8000)
+
+    missing = (401, "missing_identity")
+    for user in (None, "Finance 01", "a" * 65, "-a"):
+        assert code("POST", "/v1/sessions", user=user, json=ok) == missing
+        assert code("POST", "/v1/sessions", user=user, json={}) == missing
+        assert code("POST", "/v1/sessions", user=user, content=b"{", headers=json_type) == missing
+        assert (
+            code("POST", "/v1/sessions", user=user, content=b"\xff", headers=json_type) == missing
+        )
+        for method, path in (("GET", ""), ("GET", "/events"), ("POST", "/resume")):
+            assert code(method, SESSION + path, user=user, session_id="nope") == missing
+    twice = [("X-User-Id", "finance-01"), ("X-User-Id", "finance-02")]
+    assert server.client.get(f"/v1/sessions/{done}", headers=twice).status_code == 401
+
+    for method, path, body in (
+        ("GET", "", None),
+        ("GET", "/events", None),
+        ("POST", "/resume", None),
+        ("POST", "/messages", ok),
+    ):
+        result = code(method, SESSION + path, session_id=uuid4(), json=body)
+        assert result == (404, "session_not_found")
+    assert code("POST", "/v1/sessions", json={**ok, "agent_id": "nobody"}) == (
+        404,
+        "agent_not_found",
+    )
+    assert code("GET", "/docs") == (404, "not_found")
+    assert code("DELETE", "/v1/sessions") == (405, "method_not_allowed")
+    assert code("POST", SESSION + "/resume", session_id=done) == (409, "nothing_to_resume")
+    assert code("POST", "/v1/sessions", json={**ok, "agent_id": "broken-agent"}) == (
+        500,
+        "internal_error",
+    )
+
+
+def test_secrets_and_messages_stay_out_of_logs_and_errors(server: Server) -> None:
+    session_id = server.ask("crash:SECRET-MESSAGE")
+    server.events(session_id)
+    responses = [
+        server.call("POST", "/v1/sessions", json={"message": ["SECRET-MESSAGE"]}),
+        server.call("POST", "/v1/sessions", json={"message": "a", "SECRET-FIELD": 1}),
+        server.call("POST", "/v1/sessions", json={"message": "a", "agent_id": "broken-agent"}),
+    ]
+    with psycopg.connect(server.admin_url) as conn:  # DB 오류의 글도 새지 않는다
+        conn.execute("ALTER TABLE app.runs ADD CHECK (message <> 'SECRET-MESSAGE')")
+    responses.append(server.call("POST", "/v1/sessions", json={"message": "SECRET-MESSAGE"}))
+    assert [response.status_code for response in responses] == [400, 400, 500, 500]
+    server.stop(signal.SIGTERM)
+
+    log = server.log()
+    lines = [json.loads(line) for line in log.splitlines()]  # 모든 줄이 JSON이다
+    assert all({"time", "level", "service", "event"} <= line.keys() for line in lines)
+    crashed = next(line for line in lines if line["event"] == "run.crashed")
+    assert (crashed["session_id"], crashed["error_type"]) == (session_id, "RuntimeError")
+    password = conninfo_to_dict(server.env["DATABASE_URL"])["password"]
+    token = server.requests(session_id)[0]["token"]
+    texts = log + "".join(response.text for response in responses)
+    for secret in ("SECRET", str(password), token, server.pem.decode().splitlines()[1]):
+        assert secret not in texts
+
+
+def test_database_failure_does_not_hang_the_stream(server: Server) -> None:
+    session_id = server.ask("hold")
+    server.wait_for(session_id, "tool.started")
+    with psycopg.connect(server.admin_url) as conn:
+        conn.execute("ALTER TABLE app.events RENAME TO events_gone")
+        conn.commit()
+        server.release(session_id)
+        deadline = time.monotonic() + 10
+        while "run.not_recorded" not in server.log() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        conn.execute("ALTER TABLE app.events_gone RENAME TO events")
+    # 계약의 "알려진 한계": 다시 띄울 때까지 running으로 남는다. 스트림은 닫힌다.
+    assert types(server.events(session_id)) == ["message.user", "run.started", "tool.started"]
+    assert server.session(session_id)["status"] == "running"
+    server.stop(signal.SIGTERM)
+    server.start()
+    assert server.session(session_id)["status"] == "interrupted"
+
+
+def test_health_follows_the_database(server: Server) -> None:
+    assert server.client.get("/healthz").status_code == 200
+    name = conninfo_to_dict(server.env["DATABASE_URL"])["user"]
+    with psycopg.connect(os.environ["TEST_DATABASE_ADMIN_URL"], autocommit=True) as conn:
+        role = sql.Identifier(str(name))
+        conn.execute(sql.SQL("ALTER ROLE {} NOLOGIN").format(role))
+        conn.execute(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = %s", (name,)
+        )
+        assert server.client.get("/healthz").status_code == 503
+        conn.execute(sql.SQL("ALTER ROLE {} LOGIN").format(role))
+    deadline = time.monotonic() + 20
+    while server.client.get("/healthz").status_code != 200:
+        assert time.monotonic() < deadline

@@ -2,7 +2,7 @@
 id: T-009
 title: Compose의 네트워크, 비밀, 이미지
 role: platform-dev
-status: todo
+status: done
 phase: 4
 milestone: M1
 depends_on: [T-006]
@@ -42,4 +42,19 @@ owns: [infra/compose.yaml, infra/images/, infra/tools/, infra/tests/, infra/READ
 
 ## 결과
 
-(끝낼 때 채운다)
+- `infra/compose.yaml`(네트워크 일곱, 서비스 다섯), 이미지 둘(`infra/images/`), 비밀을 만드는 `infra/tools/make_secrets.py`, 값을 붙여 Compose를 부르는 `infra/tools/compose.sh`를 만들었다. 쓰는 법과 한계는 `infra/README.md`에 있다.
+- `make up`은 비밀을 만들고, 이미지를 모두 만들고, `postgres`와 `gateway`를 띄우고, `migrate`를 한 번 돌린다. `runtime`과 `expense-ledger`는 프로필 `app`에 있다.
+- 검증
+  - 새 볼륨에서 `make up`이 끝나고, 다시 돌려도 끝난다. 예전 비밀번호로 만든 볼륨이면 `migrate` 단계에서 실패로 끝난다.
+  - `infra/tests/`의 시험이 완료 기준을 모두 확인한다. 네트워크 시험은 서비스 자리마다, 네트워크마다 임시 컨테이너를 띄워 모든 쌍의 연결을 본다.
+  - 구성을 일부러 깨뜨린 사본(`runtime`을 `tools`에 붙이기, `boundary`의 `internal` 끄기, 루프백 빼기, `runtime`에 원장 비밀번호 주기)에서 시험이 실패했다.
+  - 모델 설정에 가짜 값을 주고 `runtime`을 손으로 띄워 `/healthz`가 200인 것을 확인했다.
+- 정한 것
+  - `migrate`는 `up --wait`가 아니라 `run --rm`으로 돌린다. `up --wait`는 일회성 컨테이너의 실패를 알리지 않을 수 있다.
+  - `runtime`은 키를 만든 사용자의 번호로 돈다. 그래야 개인 키를 그 사용자만 읽게 두고도 컨테이너가 읽는다. root가 만들면 10001을 쓴다.
+  - 패키지는 `uv.lock`에서 버전과 해시만 뽑아 설치한다. 잠금 파일에 pypi.org의 파일 주소가 적혀 있어 그대로는 내부 저장소를 쓸 수 없다.
+  - `expense-ledger`의 명령에 `--host 0.0.0.0`을 붙였다. T-012가 PR 17에서 정하는 약속이다.
+- T-017이 알아 둘 것: 시험 키로 띄우려면 `LOCAL_DIR=infra/.local/test-keys`와 `-p`(다른 프로젝트 이름)를 함께 준다. 키는 그 아래 `keys/`에 생긴다. `infra/langfuse/compose.yaml`을 합칠 때도 `infra/tools/compose.sh -f infra/langfuse/compose.yaml ...`로 부른다.
+- `code-reviewer`와 `security-reviewer`가 검토했다. CI의 Docker에서 이미지가 만들어지지 않던 문제(`/dev/null`을 빌드 비밀로 읽지 못함)를 고쳤다. 결과는 PR 18에 있다.
+- 새로 생긴 일: `docs/backlog/inbox/T-009-otlp-ignore-proxy.md`
+- 확인하지 못한 것: arm64, macOS의 Docker Desktop, rootless Docker, 실제 내부 저장소로 바꿔 이미지를 만드는 것.

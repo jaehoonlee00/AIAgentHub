@@ -1,0 +1,189 @@
+"""모델 호출과 도구 호출을 감싼다. 실행마다 하나를 만든다."""
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable
+from contextlib import AbstractContextManager
+from typing import Any, cast
+from uuid import uuid4
+
+from langchain.agents.middleware import AgentMiddleware
+from langchain.agents.middleware.types import ModelRequest, ModelResponse, ToolCallRequest
+from langchain_core.messages import AIMessage, ToolMessage
+from langgraph.types import Command
+from mcp.types import Tool
+from opentelemetry import trace
+from opentelemetry.context import Context
+from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
+
+from aiagenthub_harness.contract import HarnessError, HarnessEvent, RunRequest
+from aiagenthub_harness.gateway import gateway_tool, reported_error
+from aiagenthub_harness.model import error_code, is_usable
+from aiagenthub_harness.settings import Settings
+from aiagenthub_harness.telemetry import (
+    clean,
+    common_attributes,
+    input_messages,
+    output_message,
+    to_json,
+)
+
+logger = logging.getLogger(__name__)
+
+# 모델에게 돌려주는 고정 문구. 예외의 글은 넣지 않는다.
+NOT_AVAILABLE = "이 도구는 없다. 주어진 도구만 쓸 수 있다."
+CALL_FAILED = "도구를 부르지 못했다. 결과를 받지 못했으므로 자료가 있는지 없는지 알 수 없다."
+
+
+class BoundaryMiddleware(AgentMiddleware):
+    def __init__(
+        self,
+        run: RunRequest,
+        settings: Settings,
+        tools: dict[str, Tool],
+        tracer: trace.Tracer,
+        run_context: Context,
+    ) -> None:
+        super().__init__()
+        self._run = run
+        self._settings = settings
+        self._definitions = tools
+        self._tracer = tracer
+        self._run_context = run_context
+        self._model_calls = 0
+        self._log_fields = {"session_id": run.session_id, "run_id": run.run_id}
+
+    def _span(
+        self, operation: str, target: str, attributes: dict[str, str]
+    ) -> AbstractContextManager[trace.Span]:
+        return self._tracer.start_as_current_span(
+            f"{operation} {target}",
+            context=self._run_context,
+            attributes=common_attributes(self._run, operation) | attributes,
+            # 예외의 글에 비밀이 섞일 수 있다.
+            record_exception=False,
+            set_status_on_exception=False,
+        )
+
+    async def awrap_model_call(
+        self,
+        request: ModelRequest[Any],
+        handler: Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]],
+    ) -> ModelResponse[Any]:
+        if self._model_calls >= self._settings.max_model_calls:
+            raise HarnessError("step_limit")
+        self._model_calls += 1
+
+        system = [request.system_message] if request.system_message else []
+        attributes = {
+            "gen_ai.request.model": self._settings.model_name,
+            "gen_ai.input.messages": input_messages([*system, *request.messages]),
+        }
+        with self._span("chat", self._settings.model_name, attributes) as span:
+            outcome = await self._ask(request, handler)
+            if isinstance(outcome, str):
+                _mark_failed(span, outcome)
+            else:
+                span.set_attributes(_answer_attributes(outcome))
+        if isinstance(outcome, str):
+            raise HarnessError(outcome)
+        return outcome
+
+    async def _ask(
+        self,
+        request: ModelRequest[Any],
+        handler: Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]],
+    ) -> ModelResponse[Any] | str:
+        """모델을 부른다. 실패하면 코드를 값으로 돌려줘 원래 예외가 따라 나가지 않게 한다."""
+        try:
+            response = await handler(request)
+        except Exception as error:
+            fields = {
+                "error_type": type(error).__name__,
+                "status_code": getattr(error, "status_code", None),
+            }
+            logger.warning("model.failed", extra=self._log_fields | fields)
+            return error_code(error)
+        if not is_usable(response):
+            logger.warning("model.unusable_response", extra=self._log_fields)
+            return "model_error"
+        return response
+
+    async def awrap_tool_call(
+        self,
+        request: ToolCallRequest,
+        handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]],
+    ) -> ToolMessage:
+        name = request.tool_call["name"]
+        call_id = str(uuid4())
+        emit = request.runtime.stream_writer
+        attributes = {
+            "gen_ai.tool.name": clean(name),
+            "aiagenthub.call_id": call_id,
+            "gen_ai.tool.call.id": clean(request.tool_call["id"] or ""),
+            "gen_ai.tool.call.arguments": to_json(request.tool_call["args"]),
+        }
+        with self._span("execute_tool", clean(name), attributes) as span:
+            started = {"call_id": call_id, "tool": name, "arguments": request.tool_call["args"]}
+            emit(HarnessEvent("tool.started", started))
+            error_kind, result = await self._call(request, handler, call_id)
+            span.set_attribute("gen_ai.tool.call.result", clean(result))
+            if error_kind is not None:
+                _mark_failed(span, error_kind)
+
+        completed = {"call_id": call_id, "tool": name, "status": "ok", "result": result}
+        if error_kind is not None:
+            completed |= {"status": "error", "error_kind": error_kind}
+        emit(HarnessEvent("tool.completed", completed))
+        return ToolMessage(
+            content=result,
+            name=name,
+            tool_call_id=request.tool_call["id"],
+            status="success" if error_kind is None else "error",
+        )
+
+    async def _call(
+        self,
+        request: ToolCallRequest,
+        handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]],
+        call_id: str,
+    ) -> tuple[str | None, str]:
+        """게이트웨이로 부르고 (error_kind, 모델에게 돌려줄 글)을 준다."""
+        definition = self._definitions.get(request.tool_call["name"])
+        if definition is None:
+            return "not_available", NOT_AVAILABLE
+        timeout = self._settings.tool_timeout
+        try:
+            headers = {
+                "Authorization": f"Bearer {self._run.tool_token()}",
+                "X-Tool-Call-Id": call_id,
+            }
+            TraceContextTextMapPropagator().inject(headers)
+            # 연결을 여는 시간까지 합쳐 제한한다.
+            async with asyncio.timeout(timeout):
+                tool = await gateway_tool(definition, self._settings.gateway_url, headers, timeout)
+                message = await handler(request.override(tool=tool))
+            if not isinstance(message, ToolMessage):
+                raise TypeError("도구가 메시지가 아닌 것을 돌려줬다")
+            return None, message.text
+        except Exception as error:
+            reported = reported_error(error)
+            if reported is not None:
+                return "call_failed", reported
+            fields = {"call_id": call_id, "error_type": type(error).__name__}
+            logger.warning("tool.failed", extra=self._log_fields | fields)
+            return "call_failed", CALL_FAILED
+
+
+def _mark_failed(span: trace.Span, error_type: str) -> None:
+    span.set_status(trace.StatusCode.ERROR)
+    span.set_attribute("error.type", error_type)
+
+
+def _answer_attributes(response: ModelResponse[Any]) -> dict[str, str | int]:
+    message = cast(AIMessage, response.result[-1])  # is_usable이 확인했다
+    attributes: dict[str, str | int] = {"gen_ai.output.messages": output_message(message)}
+    if message.usage_metadata:
+        attributes["gen_ai.usage.input_tokens"] = message.usage_metadata["input_tokens"]
+        attributes["gen_ai.usage.output_tokens"] = message.usage_metadata["output_tokens"]
+    return attributes

@@ -41,19 +41,49 @@ HTTP 오류는 RFC 9457(`application/problem+json`)에 `code`를 더한 형식�
 | `TOOL_TIMEOUT_SECONDS` | 하네스 | `60` | |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | 하네스 | 없음 | OTLP/HTTP 주소. 없으면 보내지 않고 시작할 때 경고를 남긴다 |
 | `OTEL_EXPORTER_OTLP_TRACES_HEADERS` | 하네스 | 없음 | Langfuse의 인증 헤더 (비밀) |
+| `OTEL_SDK_DISABLED` | 하네스 | 없음 | 넣지 않는다. `true`(대소문자 무관)면 하네스가 `config.invalid`로 시작하지 않는다. 추적이 꺼지면 `trace_id`가 0이 되고 `traceparent`가 나가지 않아 감사 기록과 이을 수 없다 |
 | `LEDGER_DATABASE_URL` | MCP 서버 | 필수 | `ledger_reader` 역할의 접속 주소 (비밀) |
 | `LANGSMITH_TRACING`, `LANGSMITH_TRACING_V2` | 하네스 | `false`로 명시 | 외부 전송 끄기 |
 | `TEST_DELAY_TOOL`, `TEST_DELAY_SECONDS` | MCP 서버 | 없음 | 시험에서만 (`tools/README.md`) |
 | `AUDIT_LOG_PATH` | 게이트웨이 | 필수 | 감사 기록 파일 |
 | `SESSION_KEY` | 게이트웨이 | 필수 | MCP 세션 id를 암호화하는 키. 16진수 64자 (비밀). 게이트웨이는 이 값이 없어도 뜨므로 `infra/`가 `${SESSION_KEY:?}`로 막는다 |
+| `IPV6_ENABLED` | 게이트웨이 | `false` | agentgateway가 IPv6 주소로 여는지. `entrypoint.sh`가 기본값을 정한다 |
 | `DATABASE_ADMIN_URL` | `migrate` | 필수 | 관리 역할의 접속 주소 (비밀) |
-| `RUNTIME_DB_PASSWORD`, `LEDGER_READER_DB_PASSWORD` | `migrate` | 필수 | 두 접속 역할의 비밀번호 (비밀) |
+| `RUNTIME_DB_PASSWORD`, `LEDGER_READER_DB_PASSWORD` | `migrate` | 필수 | 두 접속 역할의 비밀번호 (비밀). 관리 역할의 것까지 셋이 서로 달라야 한다 |
 
 컨테이너에는 표의 "쓰는 곳"에 맞는 변수만 하나씩 넘긴다. `.env`를 `env_file`로 통째로 넘기지 않는다. 특히 `runtime`에는 `ledger_reader`와 관리 역할의 비밀번호나 접속 주소를 주지 않는다. 같은 DB에 닿으므로 그 값이 있으면 도구 경계를 거치지 않고 원장을 읽을 수 있다.
+
+### 진입 API의 실행
+
+`python -m aiagenthub_api`는 `127.0.0.1:8000`에서 요청을 받는다. 컨테이너 안에서는 `--host 0.0.0.0`을 붙이고, 포트를 호스트의 루프백에만 연다. 포트는 `--port`로 바꾼다. 실행 주소만 환경 변수가 아니라 명령의 인자로 받는다. 실수로 인증 없는 API를 밖에 열지 않게 기본을 루프백으로 두려는 것이다. `0.0.0.0`으로 열면 `runtime`과 네트워크를 함께 쓰는 컨테이너도 이 API에 닿는다. M1에서는 받아들인다.
+
+시작하지 못하면 로그를 남기고 0이 아닌 코드로 끝난다. 설정이 없거나 틀리면 변수마다 `config.invalid`(`error`) 한 줄에 이름을 `variable`로 남긴다. 값은 남기지 않는다. 진입 API와 하네스가 각자 읽는 변수에 대해 남긴다. 그 밖의 이유(DB 연결 실패 등)면 진입 API가 `startup.failed`(`error`) 한 줄에 예외의 종류와 위치를 남긴다.
+
+### MCP 서버의 실행
+
+`python -m expense_ledger`는 `127.0.0.1:9101`에서 요청을 받는다. 컨테이너 안에서는 `--host 0.0.0.0`을 붙이고, 포트를 호스트에 열지 않는다. 포트는 `--port`로 바꾼다. MCP 서버는 신원을 확인하지 않으므로, 게이트웨이 밖에서 닿는 자리에 실수로 열지 않게 기본을 루프백으로 둔다.
+
+실행 주소는 진입 API처럼 환경 변수가 아니라 인자로만 받는다. `0.0.0.0`으로 열면 `db-ledger`를 함께 쓰는 `postgres`와 `migrate`도 게이트웨이를 거치지 않고 닿는다. M1에서는 받아들인다. `runtime`과는 네트워크를 함께 쓰지 않는다.
+
+시작하지 못하면 진입 API와 같은 로그를 남기고 0이 아닌 코드로 끝난다. `LEDGER_DATABASE_URL`이 없거나 접속 주소의 형식이 아니면, 또 `TEST_DELAY_TOOL`이 있는데 도구 이름이 아니거나 `TEST_DELAY_SECONDS`가 없거나 유한한 양수가 아니면 `config.invalid`다. 포트가 이미 쓰이는 것 같은 그 밖의 이유는 `startup.failed`다.
+
+DB에 닿지 못하는 것은 틀린 비밀번호를 포함해 시작 실패가 아니다. 서버는 뜨고, 그동안의 조회는 `isError`로 끝나며 호출마다 `tool.failed`(`error`) 한 줄에 도구 이름과 예외의 종류, 위치가 남는다. 그래서 컨테이너가 떠 있는 것만으로는 원장에 닿는지 알 수 없다.
 
 ### DB 준비
 
 `db/`는 마이그레이션, 역할 만들기, 합성 데이터 넣기를 명령 하나 `python -m aiagenthub_db`로 제공한다. 이미지는 `runtime`과 같은 파이썬 이미지를 쓴다. 여러 번 돌려도 결과가 같다. `infra/`는 이 명령을 일회성 컨테이너 `migrate`로 돌리고, 끝난 뒤에 `runtime`과 `expense-ledger`를 띄운다. 역할의 비밀번호는 `migrate`가 위 변수로 받아 정하고, `infra/`가 같은 값으로 `DATABASE_URL`과 `LEDGER_DATABASE_URL`을 만든다.
+
+관리 역할, `runtime`, `ledger_reader`의 비밀번호는 서로 달라야 한다. 같으면 `runtime`이 다른 역할로 접속해 도구 경계를 거치지 않고 원장을 읽을 수 있다. `migrate`는 같은 값을 발견하면 DB에 접속하지 않고 `config.invalid`로 끝난다. 관리 역할의 비밀번호는 `DATABASE_ADMIN_URL`이나 `PGPASSWORD`에 있을 때만 비교하므로 `passfile` 같은 다른 방법으로 주지 않는다.
+
+설정이 틀리면 변수마다 `config.invalid`(`error`) 한 줄을 남기고 0이 아닌 코드로 끝난다. `variable`에 이름이, `reason`에 이유가 붙는다. 값은 남기지 않는다.
+
+| `config.invalid`의 `reason` | 뜻 |
+|---|---|
+| `missing` | 값이 없다 |
+| `malformed` | `DATABASE_ADMIN_URL`이 접속 주소의 형식이 아니다 |
+| `reused` | 역할의 비밀번호가 다른 역할의 것과 같다 |
+
+DB 접속 실패 같은 그 밖의 이유는 `migrate.failed`(`error`) 한 줄에 예외의 종류와 위치를 남긴다. DB가 낸 오류면 `sqlstate`가, 마이그레이션 파일의 문제면 `migration`(파일 이름)과 `reason`(`failed`, `changed`, `unknown`)이 더 붙는다.
 
 ### 서명 키
 
@@ -76,9 +106,14 @@ HTTP 오류는 RFC 9457(`application/problem+json`)에 `code`를 더한 형식�
 {"time":"2026-12-29T02:26:38.383Z","level":"info","service":"runtime","event":"run.finished","session_id":"…","run_id":"…","status":"completed"}
 ```
 
-- 필수: `time`(UTC), `level`(`debug`, `info`, `warning`, `error`), `service`, `event`. 실행에 걸린 줄에는 `session_id`, `run_id`를 넣는다. `service`는 `runtime`(진입 API와 하네스) 또는 MCP 서버의 이름이다.
+- 필수: `time`(UTC), `level`(`debug`, `info`, `warning`, `error`), `service`, `event`. 실행에 걸린 줄에는 `session_id`, `run_id`를 넣는다. `service`는 `runtime`(진입 API와 하네스), `migrate`(DB 준비), 또는 MCP 서버의 이름이다.
 - 메시지 본문, 도구 입력과 결과, 헤더, 토큰, 키, 예외의 글을 넣지 않는다. 예외는 종류의 이름과 위치만 남긴다. 내용은 이벤트, 트레이스, 감사 기록에서 본다.
 - 라이브러리의 로그도 같은 형식으로 모으고 `WARNING` 이상만 남긴다. HTTP 클라이언트의 디버그 로그는 헤더를 찍을 수 있어 켜지 않는다.
+- `runtime`의 표준 출력은 진입 API가 맡는다.
+  - 진입 API가 `open_harness`를 열기 전에 파이썬 표준 `logging`의 뿌리에 JSON 처리기를 달고, `aiagenthub_api`와 `aiagenthub_harness` 로거를 `INFO`로, 나머지를 `WARNING`으로 둔다. 하네스는 처리기와 수준을 건드리지 않고 표준 출력에 직접 쓰지 않는다.
+  - 하네스는 `aiagenthub_harness`로 시작하는 로거에 `logger.warning("model.failed", extra={"session_id": …, "run_id": …, "status_code": 401})`처럼 남긴다. 메시지가 `event`가 되고 `extra`가 그 줄의 필드가 된다. 메시지에 값을 끼워 넣지 않는다.
+  - `extra`에 `time`, `level`, `service`, `event`와 `LogRecord`의 기본 속성 이름(`name`, `message`, `args`, `module` 등)을 쓰지 않는다. 기본 속성 이름을 쓰면 파이썬이 `KeyError`를 낸다.
+  - 처리기는 모든 로거에서 예외의 글과 스택을 버리고 `error_type`(종류)과 `error_at`(위치)만 남긴다. 위의 두 로거 밖에서 온 줄은 글도 버린다. `event`는 `library.log`이고 `logger`(로거 이름)와 `at`(위치)이 붙는다.
 - MCP 서버는 도구가 불릴 때마다 아래 줄을 남긴다. 시험이 이 줄의 수를 센다.
 
 ```json

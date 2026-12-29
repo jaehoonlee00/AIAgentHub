@@ -22,15 +22,38 @@
   - 관리, 상태, 준비 확인 포트가 `off`다. 설정 파일에 `session.key`가 없다.
   - `packages/agent-defs/`의 모든 에이전트에 규칙이 있고, 정의의 `tools`가 허용 목록 안에 있다.
   - 운영 설정의 어떤 규칙에도 `request_budget_transfer`가 없다.
+  - 설정 파일에 `$` 글자가 없다. 기준 설정에 있는 정규식의 끝(`$"`)만 예외다. agentgateway는 YAML을 읽기 전에 주석까지 포함해 `$이름`과 `${이름}`을 환경 변수로 바꾸므로, `"request_${X:-budget}_transfer"`처럼 다른 검사를 지나칠 수 있다.
+  - `allow` 규칙 말고는 기준 설정과 값이 같다. 주석은 달라도 된다. 대상 주소와 공개 키의 경로도 바꾸지 않는다. `integration` 시험이 만드는 임시 사본만 예외이고, `config.test.yaml`은 예외가 아니다.
 - 시험용 에이전트 `expense-tester`의 규칙은 시험 설정에만 둔다. 시험 설정은 운영 설정에 아래 `allow` 한 줄을 더한 것이다. `expense-tester`의 정의도 이 네 도구를 쓴다.
 
 ```yaml
 - allow: 'jwt.act.sub == "expense-tester" && mcp.tool.name in ["get_budget_status", "list_expenses", "check_expense_policy", "request_budget_transfer"]'
 ```
 
+## 게이트웨이 컨테이너
+
+이미지와 붙이는 일은 `infra/`가, 붙는 파일은 `services/gateway/`가 만든다.
+
+- 작업 디렉터리는 `/etc/agentgateway`다. 아래 셋이 모두 그 자리에 놓인다. 이미지에 넣지 않고, 디렉터리째가 아니라 하나씩 읽기 전용으로 붙인다.
+
+| 컨테이너의 파일 | 가져오는 곳 |
+|---|---|
+| `entrypoint.sh` | `services/gateway/entrypoint.sh` |
+| `config.yaml` | `services/gateway/config.yaml`. 시험 구성에서는 `services/gateway/config.test.yaml`을 이 이름으로 붙인다. 기본 구성에 운영 설정이 읽기 전용으로 붙는지는 `infra/`의 구성 시험이 확인한다 |
+| `jwks.json` | `infra/`의 명령이 만든 공개 키 (`contracts/common.md`의 "서명 키") |
+
+- 시작 명령은 `/etc/agentgateway/entrypoint.sh`다. 작업 디렉터리의 `config.yaml`로 게이트웨이를 띄우고, 게이트웨이의 표준 출력을 컨테이너의 표준 출력과 `AUDIT_LOG_PATH`에 함께 쓴다. 파일은 이어 쓴다. 시작 오류는 JSON이 아닌 글로 표준 오류에 나오므로 파일에 섞지 않는다. 이미지에 셸(`/bin/sh`)과 `env`, `tee`, `mkfifo`, `rm`이 있어야 한다. 데비안과 알파인의 기본 이미지에는 모두 있다.
+- `entrypoint.sh`는 `SESSION_KEY`나 `AUDIT_LOG_PATH`가 비어 있거나 감사 기록 파일에 이어 쓸 수 없으면 게이트웨이를 띄우지 않고 0이 아닌 코드로 끝난다. 키 없이 띄우면 agentgateway가 키를 만들어 설정 파일에 써 넣는다. 띄운 뒤에 기록이 실패하는 것은 막지 않는다(ADR-T004-02).
+- `entrypoint.sh`는 SIGTERM을 게이트웨이에 넘기고, 게이트웨이의 종료 코드로 끝난다. 단순히 `agentgateway | tee`로 쓰면 시작에 실패해도 0으로 끝나고 `docker stop`에 바로 멈추지 않는다.
+- `entrypoint.sh`는 `IPV6_ENABLED`가 없거나 비어 있으면 `false`로 두고 내보낸다. IPv6가 없는 커널에서는 이 값이 없으면 게이트웨이가 시작하다 끝난다. `infra/`는 넘기지 않아도 된다.
+- `entrypoint.sh`는 게이트웨이에 환경 변수 `PATH`, `SESSION_KEY`, `IPV6_ENABLED`만 넘긴다. agentgateway에는 설정 파일보다 앞서는 변수가 있기 때문이다. `ADMIN_ADDR`, `STATS_ADDR`, `READINESS_ADDR`는 설정이 `"off"`여도 포트를 열고, `LOCAL_XDS_PATH`는 다른 설정으로 띄우고, `RUST_LOG=off`는 감사 기록을 끈다. 관리 포트를 열지 않으므로 ADR-T003-01의 `UI_READ_ONLY`는 필요 없다.
+- `entrypoint.sh`는 실행 권한(755)으로 커밋한다. 컨테이너는 root가 아닌 사용자로 돈다. `AUDIT_LOG_PATH`의 디렉터리는 `infra/`가 만들고 그 사용자가 쓸 수 있게 한다. 파일 하나가 아니라 디렉터리를 볼륨으로 붙인다. `entrypoint.sh`가 시작할 때 그 자리에 이름 있는 파이프를 잠깐 만든다.
+- `entrypoint.sh`는 `AGENTGATEWAY_BIN`이 있으면 그 실행 파일을, 없으면 `PATH`의 `agentgateway`를 쓴다. 이미지에는 `PATH`에 둔다. 컨테이너 없이 시험할 때는 세 파일을 둔 디렉터리에서 `AGENTGATEWAY_BIN`을 주고 돌린다.
+- agentgateway의 버전과 SHA-256은 `scripts/agentgateway.env`에 있다. 이미지와 시험이 같은 파일을 읽는다.
+
 ## 감사 기록
 
-게이트웨이의 표준 출력(JSON 한 줄이 기록 하나)을 파일로도 이어 쓴다. 파일은 게이트웨이를 다시 띄워도 남는다. 경로는 `AUDIT_LOG_PATH`다.
+게이트웨이의 표준 출력(JSON 한 줄이 기록 하나)을 파일로도 이어 쓴다. 파일은 게이트웨이를 다시 띄워도 남는다. 경로는 `AUDIT_LOG_PATH`다. 줄은 `\n`으로만 나눈다. 입력에 든 U+2028 같은 글자가 그대로 남으므로 파이썬의 `splitlines()`를 쓰면 기록이 쪼개진다.
 
 **고르기.** `scope`가 `request`이고, `audit.method`가 `tools/call`이거나 `reason`이 `JwtAuth`인 줄이 감사 기록이다. 나머지(`initialize`, `tools/list` 등)는 연결 기록이다.
 

@@ -1,0 +1,16 @@
+[project]
+name = "aiagenthub-db"
+version = "0.0.0"
+description = "마이그레이션, 접속 역할, 합성 데이터"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "psycopg[binary]==3.3.11",
+]
+
+[dependency-groups]
+# runtime 역할로 체크포인터의 표를 만들 수 있는지 시험한다.
+dev = ["langgraph-checkpoint-postgres==3.3.0"]
+
+[build-system]
+requires = ["uv_build>=0.11.32,<0.12"]
+build-backend = "uv_build"

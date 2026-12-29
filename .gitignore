@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+infra/.local/
 
 # Claude Code 개인 설정
 .claude/settings.local.json
@@ -19,6 +20,9 @@ __pycache__/
 node_modules/
 dist/
 build/
+
+# 내려받은 실행 파일
+.cache/
 
 # 기타
 .DS_Store
