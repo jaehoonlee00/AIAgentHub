@@ -41,7 +41,7 @@ owns: [services/harness/]
 **정한 것.**
 
 - 메시지는 OpenTelemetry GenAI의 형식(`role`과 `parts`)으로 적는다.
-- 에이전트 정의를 읽지 못해도 해시는 필수 속성이다. 읽지 못한 파일은 빈 것으로 보고 해시한다. 이때 `error.type`은 `agent_definition_invalid`다.
+- 에이전트 정의를 읽지 못해도 해시는 필수 속성이다. 읽지 못한 파일은 빈 것으로 보고 해시한다. 이때 `error.type`은 `agent_definition_invalid`다. 폴더에 들어갈 권한이 없는 경우만 `internal_error`다.
 - 모델이 만든 글에 UTF-8로 쓸 수 없는 글자가 있으면 `?`로 바꾼다. 그대로 두면 스팬을 통째로 잃는다.
 - `OTEL_EXPORTER_OTLP_TRACES_HEADERS`의 형식이 틀리면 시작하지 않는다. 전송기가 틀린 헤더의 값을 경고에 적기 때문이다.
 - 계약에 없는 `OTEL_EXPORTER_OTLP_HEADERS`가 있으면 시작하지 않는다. 전송기가 검사하지 않은 헤더를 대신 읽는다.
