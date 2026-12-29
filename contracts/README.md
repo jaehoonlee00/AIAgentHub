@@ -5,7 +5,7 @@
 ## 규칙
 
 - 계약은 구현보다 먼저 `main`에 병합한다. DB의 표 정의(`contracts/db/*.sql`)는 예외로, 마이그레이션과 한 PR에 담는다. 이유와 방법은 `docs/03-workflow.md`의 "병렬로 일하는 방식"에 있다.
-- 구현 쪽의 사본을 시험이 글자까지 견주는 파일도 구현과 한 PR에서 바꾼다. 도구 파일(`tools/*.json`), 에이전트 정의의 스키마, 게이트웨이의 기준 설정이 그렇다. 먼저 정해 둘 내용은 `pending/`에 두고 구현 PR이 제자리로 옮긴다(ADR-T034-05).
+- 구현 쪽의 사본을 시험이 글자까지 견주는 파일도 구현과 한 PR에서 바꾼다. 도구 파일(`tools/*.json`), 에이전트 정의의 스키마, 게이트웨이의 기준 설정이 그렇다. 구현보다 먼저 정해 둘 내용이 있으면 `pending/`을 만들어 두고 구현 PR이 제자리로 옮긴다. 비면 지운다. 지금은 없다(ADR-T034-05).
 - 이 디렉터리를 바꾸는 PR은 `architect` 검토를 받는다.
 - 계약을 바꿀 때는 영향을 받는 모듈을 PR 설명에 적고, 그쪽에 필요한 작업을 `docs/backlog/inbox/`에 제안한다.
 - 호환성을 깨는 변경은 ADR을 남긴다.
@@ -20,10 +20,9 @@
 | `harness/` | 하네스의 파이썬 인터페이스와 이벤트 형식 | `services/harness/` → `services/api/` |
 | `agent-def/` | 에이전트 정의의 형식 | `packages/agent-defs/` → `services/harness/` |
 | `tools/` | MCP 도구의 입력과 출력 | `services/mcp-servers/` → `services/harness/` |
-| `gateway/` | 토큰, 허용 규칙, 감사 기록 | `services/api/`, `services/harness/` → `services/gateway/` → `evals/` |
+| `gateway/` | 토큰, 허용 규칙, 행동 계약의 검사와 판정 기록, 감사 기록 | `services/api/`, `services/harness/` → `services/gateway/` → `evals/` |
 | `db/` | 표와 접속 역할 | `db/` → `services/api/`, `services/mcp-servers/` |
 | `telemetry/` | 트레이스의 스팬과 속성 | `services/harness/` → Langfuse, `evals/` |
 | `context/` | 컨텍스트 패키지의 형식, 판, 고르는 규칙, 코드와 만나는 이름 | `packages/context/` → `services/harness/`, `services/mcp-servers/`, `services/gateway/` |
-| `pending/` | M2에서 정한 내용이고 약속이다. 구현 쪽의 사본을 시험이 글자까지 견줘서 아직 제자리에 있지 않을 뿐이다. 구현 PR이 제자리로 옮긴다 | `pending/README.md` |
 
 전체 그림과 수용 기준 대응표는 `docs/architecture/m1.md`와 `docs/architecture/m2.md`에 있다.

@@ -58,6 +58,7 @@ M2의 종단 시험 셋(T-048, T-049, T-050)과 실모델 평가(T-051)가 서�
 
 **알릴 것**
 
+- `docs/backlog/inbox/T-045-gateway-wiring-followups.md`를 지웠다. 남아 있던 세 항목(감사 기록 읽기, `contract-check` 되돌리기, 판정 기록 읽기)이 이 작업에서 끝났다.
 - PostgreSQL을 멈추면 사유가 `lookup_failed`가 아니라 `lookup_timeout`이다. `docs/backlog/inbox/T-047-stopped-database-is-a-timeout.md`에 적었다. T-049의 기대값에 닿는다.
 - `evals/e2e/base/`를 `owns`에 더했다. 연기 시험을 둘 자리가 원래 목록에 없었고, `smoke/`는 T-050의 것이다.
 - `infra/compose.e2e.yaml`과 `scripts/e2e.sh`는 고칠 것이 없었다. 게이트웨이의 설정을 바꾸는 도구는 쓰는 작업이 없어 만들지 않았다.
