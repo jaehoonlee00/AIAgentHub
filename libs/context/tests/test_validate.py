@@ -112,8 +112,7 @@ def test_values_given_directly_are_checked_like_a_file(doc: Doc) -> None:
     import unicodedata
 
     doc["groups"]["travel\u3164"] = doc["groups"]["travel"]
-    found = problems(doc)
-    assert found[0][0] == "groups의 키" and found[0][1].endswith(": U+3164"), found
+    one(doc, "groups의 키", "U+3164")  # 형식의 글에 틀린 키가 실리지 않게 글자에서 멈춘다
     del doc["groups"]["travel\u3164"]
     doc["title"] = unicodedata.normalize("NFD", "예산")
     one(doc, "title", "NFC가 아니다")

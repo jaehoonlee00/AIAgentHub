@@ -348,13 +348,18 @@ def validate_document(
 ) -> list[Problem]:
     """package.yaml을 읽은 값을 검사해 틀린 곳을 모두 돌려준다. 없으면 빈 목록이다.
 
-    형식(스키마)이 틀리면 거기서 멈춘다. 나머지 규칙은 형식이 맞는 값에서만 뜻이 있다.
+    글자(규칙 1)가 틀리면 거기서, 형식(스키마)이 틀리면 거기서 멈춘다.
+    나머지 규칙은 형식이 맞는 값에서만 뜻이 있다.
     doc에는 yamlio로 읽은 값을 준다. 겹친 키와 정수의 꼴은 읽을 때만 본다.
     파일을 검사하려면 check_packages나 load_packages를 쓴다.
     """
     bindings = default_bindings() if bindings is None else bindings
     problems: list[Problem] = []
+    # 계약의 순서대로 글자, 형식, 나머지 규칙을 보고 앞에서 틀리면 뒤를 보지 않는다.
+    # 글자에서 틀린 값의 형식을 보면 형식 오류의 글에 틀린 키와 값이 실린다.
     _text_problems(doc, "", problems)
+    if problems:
+        return problems
     problems.extend(_schema_problems(doc))
     if problems:
         return problems

@@ -61,7 +61,7 @@ def test_plain_values() -> None:
         ("a: 1_000", "십진수"),
         ("a: 1:30", "십진수"),
         ("a: 0b11", "십진수"),
-        ("a: +5", "십진수"),
+        ("a: +5", "+5는 안 된다"),
         ("a: 0x" + "f" * 6000, "십진수"),
         ("a: " + "9" * 19, "18자리"),
         ("a: -" + "9" * 19, "18자리"),
@@ -280,8 +280,13 @@ def test_only_regular_files_are_read(tmp_path: Path) -> None:
     assert "보통 파일이 아니다" in caught.value.problems[0][1]
     directory = tmp_path / "dir.yaml"
     directory.mkdir()
-    with pytest.raises(PackageFileError):
-        read_package_file(directory)
+    opened = len(os.listdir("/proc/self/fd")) if os.path.isdir("/proc/self/fd") else None
+    for _ in range(20):
+        with pytest.raises(PackageFileError) as caught:
+            read_package_file(directory)
+        assert "보통 파일이 아니다" in caught.value.problems[0][1]
+    if opened is not None:  # 열어 본 것을 닫는다
+        assert len(os.listdir("/proc/self/fd")) == opened
 
 
 def test_the_opened_file_is_the_one_that_is_checked(tmp_path: Path, monkeypatch) -> None:

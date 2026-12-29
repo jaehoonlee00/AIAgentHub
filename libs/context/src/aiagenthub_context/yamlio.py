@@ -114,7 +114,7 @@ class _Builder:
                 return node.value
             if node.tag == _INT:
                 if not _DECIMAL.fullmatch(node.value):
-                    reason = "정수는 십진수로만 적는다. 0x, 017, 1_000, 1:30은 안 된다"
+                    reason = "정수는 십진수로만 적는다. 0x, 017, 1_000, 1:30, +5는 안 된다"
                     self.problems.append((at, f"{reason} ({_line(node)})"))
                     return None
                 if len(node.value.lstrip("-")) > MAX_INT_DIGITS:
@@ -220,11 +220,19 @@ def read_package_file(path: Path) -> Any:
     try:
         # 보통 파일만 읽는다. FIFO나 장치를 package.yaml로 두면 읽기가 끝나지 않는다.
         # 먼저 열고, 연 것을 본다. 보고 나서 열면 그 사이에 파일이 FIFO로 바뀔 수 있다.
-        # O_NONBLOCK이 없으면 FIFO는 여는 데서 멈춘다. 심볼릭 링크는 따라간다.
-        descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+        # O_NONBLOCK이 없으면 FIFO는 여는 데서 멈춘다. O_NOCTTY는 터미널 장치를 가리키는 링크를
+        # 열 때 제어 터미널이 붙지 않게 한다. 심볼릭 링크는 따라간다.
+        flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0)
+        descriptor = os.open(path, flags)
+        try:
+            regular = stat.S_ISREG(os.fstat(descriptor).st_mode)
+        except BaseException:
+            os.close(descriptor)
+            raise
+        if not regular:
+            os.close(descriptor)
+            raise PackageFileError([("맨 위", "보통 파일이 아니다")])
         with os.fdopen(descriptor, "rb") as handle:
-            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
-                raise PackageFileError([("맨 위", "보통 파일이 아니다")])
             raw = handle.read(MAX_BYTES + 1)
     except FileNotFoundError:
         raise
