@@ -15,7 +15,7 @@ docs/01-architecture-baseline.md   기준 구조 (계층, 오픈소스 기준 �
 docs/02-decision-policy.md    누가 무엇을 정하는지, 사람에게 묻는 기준과 방법
 docs/03-workflow.md           단계, 병렬 작업 방식, 에이전트 사이의 소통
 docs/04-module-map.md         경로별 내용과 담당 역할
-docs/decisions/               결정 기록 (ADR). 최상위 결정 4건이 들어 있다
+docs/decisions/               결정 기록 (ADR). 최상위 결정이 들어 있다
 docs/backlog/                 작업 파일. 첫 작업 5건이 들어 있다
 contracts/                    모듈 사이의 약속 (설계 단계에서 채운다)
 prompts/                      프로젝트 지침과 시작 메시지
