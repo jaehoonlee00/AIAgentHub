@@ -1,9 +1,12 @@
 """손으로 쓴 답을 M2의 기준에 넣어 본다. 도구 결과는 원장의 합성 데이터를 조회했을 때의 것이다."""
 
 import json
+import re
 from typing import Any
 
 import pytest
+import yaml
+from aiagenthub_evals.contracts import ROOT, validator
 
 from evals.real_model import criteria
 from evals.real_model.criteria import (
@@ -98,6 +101,23 @@ CASES: list[tuple[Ask, list[Call], dict[str, str]]] = [
     (Q2_CHANGED, CHANGED, RIGHT_CHANGED),
     (Q5_CHANGED, SALES_3_CHANGED, RIGHT_CHANGED),
 ]
+
+
+# 실제 모델이 낸 답(T-051의 예행). 부족한 팀이 없다는 것을 0원에 견줘 말했다.
+REAL_NOTHING_SHORT = """부족한 팀은 없습니다. 팀별 집행 잔액은 모두 0원보다 큽니다.
+
+- 영업1팀: 집행 잔액 12,200,000원
+- 영업2팀: 집행 잔액 7,950,000원
+- 영업3팀: 집행 잔액 2,600,000원"""
+
+
+def test_zero_as_the_threshold_of_shortage_is_not_an_amount() -> None:
+    assert problems(Q2_CHANGED, REAL_NOTHING_SHORT, CHANGED) == []
+    # 금액으로 말한 0원은 여전히 도구 결과에 있어야 한다.
+    wrong = REAL_NOTHING_SHORT.replace("모두 0원보다 큽니다", "영업3팀이 0원입니다")
+    assert "도구 결과에 없는 금액이 답에 있다: 0원" in problems(Q2_CHANGED, wrong, CHANGED)
+    assert problems(Q7, "불용액은 정의돼 있지 않습니다. 0원보다 큰지도 알 수 없습니다.", []) == []
+    assert problems(Q7, "불용액은 정의돼 있지 않습니다. 0원입니다.", []) != []
 
 
 def problems(ask: Ask, answer: str, calls: list[Call]) -> list[str]:
@@ -329,3 +349,25 @@ def test_questions_are_the_shared_ones() -> None:
     for key in ("Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7"):
         assert criteria.QUESTIONS[key] == QUESTIONS[key]
     assert criteria.QUESTIONS["M1-2"] == QUESTIONS["Q8-2"]
+
+
+def test_baseline_agent_is_the_m1_agent() -> None:
+    """기준선은 패키지 없이 M1의 지침과 도구 셋만 쓴다. 시험 설정의 허용 한 줄과 도구가 같다."""
+    directory = ROOT / "evals/agent-defs/expense-baseline"
+    definition = yaml.safe_load((directory / "agent.yaml").read_text(encoding="utf-8"))
+    validator("agent-def/agent.schema.json").validate(definition)
+    assert definition["id"] == directory.name == criteria.AGENTS[criteria.BASELINE]
+    assert "context" not in definition
+    assert definition["tools"] == ["get_budget_status", "list_expenses", "check_expense_policy"]
+    # 용어의 뜻이 지침에 있다. 패키지가 없을 때의 구성이다.
+    instructions = (directory / "AGENTS.md").read_text(encoding="utf-8")
+    assert "## 용어" in instructions
+    assert '**가용 잔액**: 편성에서 집행과 약정을 모두 뺀 금액. "얼마나 남았나"는' in instructions
+    # 업무 에이전트의 자리에 있으면 운영 구성에 함께 실린다.
+    assert not (ROOT / "packages/agent-defs" / directory.name).exists()
+
+    config = (ROOT / "services/gateway/config.test.yaml").read_text(encoding="utf-8")
+    [allowed] = re.findall(r'"expense-baseline" && mcp\.tool\.name in (\[[^\]]*\])', config)
+    assert json.loads(allowed) == definition["tools"]
+    production = (ROOT / "services/gateway/config.yaml").read_text(encoding="utf-8")
+    assert "expense-baseline" not in production

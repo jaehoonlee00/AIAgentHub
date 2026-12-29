@@ -72,7 +72,7 @@
 | `scenarios` | M2의 질문(`QUESTIONS`)과 가짜 모델의 대본(`TURNS`, `conversation`, `query`), 엉뚱한 근거를 적는 대본(`misled`), 통과하는 전용 신청(`TRANSFER`) |
 | `logs` | `log_events`는 이벤트 하나의 줄을 모으고, `count_tool_received`는 MCP 서버가 받은 호출을 세고, `find_secrets`는 비밀 문자열을 찾는다 |
 
-시험용 에이전트 `expense-tester`의 정의는 `evals/agent-defs/`에 있다. 운영 구성에는 싣지 않는다.
+시험용 에이전트 `expense-tester`의 정의는 `evals/agent-defs/`에 있다. 운영 구성에는 싣지 않는다. M2 기준선 구성의 `expense-baseline`도 여기에 있다. 실모델 평가의 실행기를 가짜 모델로 돌리는 종단 시험은 `evals/e2e/real_model/`에 있다(T-051).
 
 ### 띄워 둔 전체 구성(`stack`)
 

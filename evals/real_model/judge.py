@@ -104,7 +104,11 @@ def find_amounts(answer: str) -> list[Mention]:
     "원"이 없어도 쉼표로 끊었거나, 다섯 자리 이상이거나, "만"이 붙었으면 금액으로 본다.
     """
     text = _plain(answer)
-    matches = [match for match in AMOUNT.finditer(text) if _is_amount(match)]
+    matches = [
+        match
+        for match in AMOUNT.finditer(text)
+        if _is_amount(match) and not _is_threshold(match, text)
+    ]
     found = []
     for index, match in enumerate(matches):
         before = text[matches[index - 1].end() if index else 0 : match.start()]
@@ -286,6 +290,15 @@ def _is_amount(match: re.Match[str]) -> bool:
     if match["won"] or match["mark"]:
         return True
     return re.fullmatch(r"\d{1,3}(?:,\d{3})+|\d{5,}|.*[만억조].*", digits) is not None
+
+
+def _is_threshold(match: re.Match[str], text: str) -> bool:
+    """ "잔액이 모두 0원보다 큽니다"의 0원. 부족을 가르는 기준을 말한 것이고 조회한 금액이 아니다.
+
+    "0원입니다", "0원 이하입니다"는 금액을 말한 것이라 그대로 금액으로 읽는다.
+    """
+    value = _value(match["digits"] or match["hangul"])
+    return value == 0 and re.match(r"\s?보다", text[match.end() :]) is not None
 
 
 def _is_negative(match: re.Match[str], text: str) -> bool:
