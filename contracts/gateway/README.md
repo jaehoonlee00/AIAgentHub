@@ -28,6 +28,22 @@
 - allow: 'jwt.act.sub == "expense-tester" && mcp.tool.name in ["get_budget_status", "list_expenses", "check_expense_policy", "request_budget_transfer"]'
 ```
 
+## 게이트웨이 컨테이너
+
+이미지와 붙이는 일은 `infra/`가, 붙는 파일은 `services/gateway/`가 만든다.
+
+- 작업 디렉터리는 `/etc/agentgateway`다. 아래 셋이 모두 그 자리에 놓인다. 이미지에 넣지 않고, 디렉터리째가 아니라 하나씩 읽기 전용으로 붙인다.
+
+| 컨테이너의 파일 | 가져오는 곳 |
+|---|---|
+| `entrypoint.sh` | `services/gateway/entrypoint.sh` |
+| `config.yaml` | `services/gateway/config.yaml`. 시험 구성에서는 시험 설정을 이 이름으로 붙인다 |
+| `jwks.json` | `infra/`의 명령이 만든 공개 키 (`contracts/common.md`의 "서명 키") |
+
+- 시작 명령은 `/etc/agentgateway/entrypoint.sh`다. 작업 디렉터리의 `config.yaml`로 게이트웨이를 띄우고, 그 출력을 표준 출력과 `AUDIT_LOG_PATH`에 함께 쓴다. 파일은 이어 쓴다. 이미지에 셸(`/bin/sh`)과 `tee`가 있어야 한다.
+- `entrypoint.sh`는 `AGENTGATEWAY_BIN`이 있으면 그 실행 파일을, 없으면 `PATH`의 `agentgateway`를 쓴다. 이미지에는 `PATH`에 둔다. 컨테이너 없이 시험할 때는 세 파일을 둔 디렉터리에서 `AGENTGATEWAY_BIN`을 주고 돌린다.
+- agentgateway의 버전과 SHA-256은 `scripts/agentgateway.env`에 있다. 이미지와 시험이 같은 파일을 읽는다.
+
 ## 감사 기록
 
 게이트웨이의 표준 출력(JSON 한 줄이 기록 하나)을 파일로도 이어 쓴다. 파일은 게이트웨이를 다시 띄워도 남는다. 경로는 `AUDIT_LOG_PATH`다.

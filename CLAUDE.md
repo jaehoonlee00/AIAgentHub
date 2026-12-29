@@ -54,7 +54,8 @@
 
 ## 명령
 
-- `make check`: 키트 구조 검사와 코드 검사를 돌린다. 코드 검사 명령은 `scripts/code-checks.sh`에 둔다(T-001에서 만든다).
+- `make check`: 키트 구조 검사와 코드 검사를 돌린다. 코드 검사 명령은 `scripts/code-checks.sh`에 둔다.
+- `make check-integration`: 진짜 DB나 게이트웨이가 필요한 시험(pytest 표시 `integration`)을 돌린다. Docker가 필요하다.
 
 클라우드 세션에서는 `gh pr create`, `gh pr list`, `gh pr merge`처럼 GraphQL을 쓰는 `gh` 명령이 막혀 있다. REST API를 쓴다. `{owner}`와 `{repo}`는 `gh`가 현재 저장소 값으로 채운다.
 
