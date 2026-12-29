@@ -23,11 +23,23 @@ python3 infra/langfuse/verify.py
 
 내릴 때는 `up --detach --wait` 대신 `down`을 쓴다. 데이터 볼륨은 남는다.
 
-`verify.py`는 `contracts/telemetry/`를 따르는 스팬 셋을 보내고, 세션 ID로 다시 읽어 입력과 출력을 비교한다. 성공하면 그 세션의 화면 주소를 찍는다.
+`verify.py`는 `contracts/telemetry/`를 따르는 스팬 셋을 보내고, 세션 ID로 다시 읽어 입력과 출력을 비교한다. 메시지는 하네스와 같이 계약의 `parts` 형식(`[{"role", "parts"}]`)으로 적고 출력에는 `finish_reason`을 넣는다. 성공하면 그 세션의 화면 주소를 찍는다.
 
 ## 화면 열기
 
 `http://localhost:3000`을 연다. 이메일과 비밀번호는 `infra/langfuse/.local/web.env`의 `LANGFUSE_INIT_USER_EMAIL`과 `LANGFUSE_INIT_USER_PASSWORD`다. 왼쪽의 Sessions에서 세션 ID로 찾는다. 포트는 `LANGFUSE_PORT`로 바꾸고, 그때는 `verify.py`에도 같은 값을 준다.
+
+## 시험 스팬이 화면에 나오는 모습
+
+2026-12-29에 `make up-langfuse` 뒤 `verify.py`를 돌리고, 찍힌 주소를 열어 보았다(4.106.0).
+
+- 세션에 트레이스 하나가 있고, 그 아래에 `invoke_agent langfuse-verify`, `chat verify-model`, `verify_tool`이 나무로 나온다. 도구 호출은 스팬 이름(`execute_tool verify_tool`)이 아니라 도구 이름으로 나온다.
+- 실행이나 모델 호출을 고르면 메시지가 User와 Assistant로 나뉘어 글만 나온다. JSON이 그대로 나오지 않는다. Raw로 바꾸면 `role`, `parts`, `finish_reason`이 보낸 대로 있다.
+- 도구 호출을 고르면 인자와 결과가 Input과 Output의 표로 나온다.
+- Messages 탭에는 모델 호출의 질문과 답이 대화로 나온다.
+- 모델 호출에 토큰 수(18)가 나오고 비용은 `no cost`다. 시험 모델의 이름에 단가가 없어서다.
+
+하네스가 보낸 트레이스의 모습은 `docs/prd/m1-verification.md`의 "Langfuse에서 본 것"에 있다.
 
 ## 비밀
 
