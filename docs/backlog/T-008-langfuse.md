@@ -76,6 +76,10 @@ owns: [infra/langfuse/]
 - 이미지를 다이제스트로 고정할지는 플랫폼의 이미지와 함께 정한다. 지금은 태그만 쓴다.
 - 네트워크 `observe`는 두 Compose 파일에 똑같이 `internal: true`로 적는다.
 
+**새로 생긴 일**
+
+- 설계 문서의 "띄워 보지 않았다"를 고치는 제안: `docs/backlog/inbox/T-008-langfuse-docs.md`
+
 **확인하지 못한 것**
 
 - Docker Desktop(macOS, Windows)에서는 띄워 보지 않았다.
