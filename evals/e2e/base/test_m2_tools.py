@@ -7,7 +7,6 @@ import json
 import time
 from hashlib import sha256
 
-import yaml
 from aiagenthub_evals.audit import expected_received
 from aiagenthub_evals.decisions import decisions_of
 from aiagenthub_evals.fake_otlp import SpanContext, span_context, span_problems
@@ -32,15 +31,6 @@ def balance_means_execution(package: dict) -> None:
     package["terms"]["balance"]["metric"] = "execution_balance"
 
 
-def use_context(stack) -> None:
-    """시연 에이전트의 사본이 패키지와 시맨틱 조회를 쓰게 한다. 이미 쓰고 있으면 그대로다."""
-    path = stack.agent_def("expense-agent") / "agent.yaml"
-    definition = yaml.safe_load(path.read_text(encoding="utf-8"))
-    definition["tools"] = list(dict.fromkeys([QUERY, *definition["tools"]]))
-    definition.setdefault("context", {"package": PACKAGE})
-    path.write_text(yaml.safe_dump(definition, allow_unicode=True), encoding="utf-8")
-
-
 def basis(span: dict) -> SpanContext:
     context = span_context(span)
     assert context is not None, "근거의 속성이 없는 스팬이다"
@@ -58,7 +48,6 @@ def tool_results(api, session_id: str) -> list[dict]:
 
 
 def test_edited_package_reaches_all_three_services(stack) -> None:
-    use_context(stack)
     first = stack.package_version()
     assert set(stack.context_versions().values()) == {first}
     second = stack.edit_package(balance_means_execution)
@@ -227,7 +216,6 @@ def test_everything_is_back_after_stopping_the_database(stack) -> None:
 
 
 def test_misled_model_leaves_no_trace_in_the_context(stack) -> None:
-    use_context(stack)
     stack.model.write_script({"turns": [misled(TURNS["Q1"])]})
     api = stack.api()
     session_id = api.start(QUESTIONS["Q1"])

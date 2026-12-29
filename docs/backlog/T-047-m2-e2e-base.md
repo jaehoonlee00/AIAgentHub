@@ -64,4 +64,3 @@ M2의 종단 시험 셋(T-048, T-049, T-050)과 실모델 평가(T-051)가 서�
 - PostgreSQL을 멈추면 사유가 `lookup_failed`가 아니라 `lookup_timeout`이다. `docs/backlog/inbox/T-047-stopped-database-is-a-timeout.md`에 적었다. T-049의 기대값에 닿는다.
 - `evals/e2e/base/`를 `owns`에 더했다. 연기 시험을 둘 자리가 원래 목록에 없었고, `smoke/`는 T-050의 것이다.
 - `infra/compose.e2e.yaml`과 `scripts/e2e.sh`는 고칠 것이 없었다. 게이트웨이의 설정을 바꾸는 도구는 쓰는 작업이 없어 만들지 않았다.
-- 하네스를 거친 조회의 시험은 `expense-agent` 정의의 사본에 `context`와 도구를 더해서 본다. T-046이 병합되면 더할 것이 없어질 뿐 시험은 그대로 돈다.
