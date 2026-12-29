@@ -26,6 +26,13 @@ M2의 구현 작업이 의존성 잠금 파일과 실행 구성을 다시 건드
 - `infra/images/python.Dockerfile`이 두 구성원을 설치한다. 검사 서비스의 이미지를 따로 둘지 같은 이미지를 쓸지는 여기서 정한다. 컨테이너를 구성에 넣는 것은 T-045다.
 - `infra/`의 구성(운영, 종단 시험, 클라우드)에서 `runtime`과 `expense-ledger`에 `packages/context`를 읽기 전용으로 붙이고 `CONTEXT_PACKAGES_DIR`을, `expense-ledger`에는 `CONTEXT_PACKAGE=finance-budget`도 넣는다(`contracts/common.md`). 서비스가 아직 읽지 않는 변수라 먼저 넣어도 깨지는 것이 없다. 종단 시험이 고친 패키지로 다시 띄울 수 있게, 붙이는 원본 디렉터리를 환경 변수로 바꿀 수 있게 한다. `.env.example`도 맞춘다.
 
+- 빠지기 쉬운 것(T-035의 `architect` 검토가 코드를 읽어 짚은 것이다).
+  - `infra/images/python.Dockerfile.dockerignore`는 허용 목록 방식이다. 두 구성원의 `pyproject.toml`과 `src`를 더하지 않으면 `uv export --frozen`이 구성원을 찾지 못한다.
+  - Dockerfile의 `uv pip install --no-deps` 목록에 `./libs/context`가 없으면 `uv pip check`가 실패한다.
+  - `ext_mcp.proto`에서 만든 코드는 `ruff`와 `ty`가 훑지 않게 루트의 `pyproject.toml`에서 뺀다.
+  - 검사 서비스는 게이트웨이의 설정 YAML을 직접 읽는다. `pyyaml`을 직접 의존성으로 선언한다.
+  - 구성에 `${...}`로 쓴 새 변수는 `.env.example`에 올라 있어야 한다(`scripts/tests/test_env_example.py`).
+
 ## 완료 기준
 
 - `uv lock --check`, `make check`, `make check-integration`, `make e2e`가 통과한다.

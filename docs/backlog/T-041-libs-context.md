@@ -33,6 +33,7 @@ owns: [libs/context/, scripts/code-checks.sh]
 ## 참고
 
 - 채우는 수용 기준: AC-M2-01. AC-M2-03, 05~08의 계산과 고르기는 여기서 만들고 서비스에서 쓰인다.
+- `scripts/code-checks.sh`는 `platform-dev`의 경로다. 검사 명령 한 줄을 넣는 일이라 이 작업에 묶었다.
 - 의존성을 더해야 하면 `uv.lock`을 고치지 않고 `docs/backlog/inbox/`에 제안한다.
 
 ## 결과

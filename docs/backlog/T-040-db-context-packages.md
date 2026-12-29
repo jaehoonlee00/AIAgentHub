@@ -30,6 +30,7 @@ owns: [db/, contracts/db/, contracts/pending/db/]
 ## 참고
 
 - 채우는 수용 기준: AC-M2-05, AC-M2-12의 자료와 보관.
+- 판의 값을 시험에 박지 않고 내용에서 계산한다. T-037이 함께 돌며 패키지를 고쳐 `contracts/context/README.md`의 예시 판이 바뀐다.
 - T-034는 `app-context-packages.sql`을 돌려 보지 않았다. 돌려서 고칠 것이 나오면 `architect` 검토에서 이유를 밝히고 고친다(ADR-T034-05).
 - 통합 시험은 세션 안에 띄운 PostgreSQL 하나를 쓴다. 리뷰어를 여럿 띄울 때 통합 시험을 동시에 돌리게 하지 않는다(`m1-retro.md` 4절).
 - 합성 데이터만 쓴다. 사람이 준비할 것은 없다.

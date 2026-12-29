@@ -6,7 +6,7 @@ status: todo
 phase: 2
 milestone: M2
 depends_on: []
-owns: [contracts/context/, contracts/gateway/README.md, contracts/gateway/contract-decision.schema.json, contracts/README.md, packages/context/]
+owns: [contracts/context/, contracts/gateway/README.md, contracts/gateway/contract-decision.schema.json, contracts/README.md, packages/context/, docs/architecture/m2.md]
 ---
 
 ## 목표
@@ -25,10 +25,12 @@ PR 44의 재검토가 남긴 막지 않는 제안 가운데 계약의 글에 닿
   - `undefined_name`이 방어용 사유라는 것(시험이 기대값으로 삼지 않게).
   - `contracts/README.md`의 "`pending/` … 아직 약속이 아니다"를 고친 `contracts/pending/README.md`와 같은 말로.
 
+- `docs/architecture/m2.md` 9절의 두 곳을 T-035의 분해에 맞춘다. 원장 MCP 서버의 PR이 구성을 "같은 PR에서" 고친다는 줄(구성의 변수와 붙이기는 T-036이 먼저 넣는다)과, 5번의 "4와 한 PR이어야 할 수 있다"(나눈다. T-035의 "결과").
+
 ## 완료 기준
 
 - `make check`가 통과한다. 패키지가 스키마와 검사 규칙에 맞고, 예시의 판과 해시가 계약의 규칙으로 계산한 값과 같다(계산한 방법을 PR에 적는다).
-- 저장소에 옛 판의 값이 남아 있지 않다(`git grep 504e80c3`이 비어 있다).
+- 저장소에 옛 판의 값이 남아 있지 않다(`git grep 504e80c3 -- contracts packages`가 비어 있다).
 - PRD 4.7절의 정답 값과 AC-M2-10의 (가)~(사)가 바뀌지 않는다.
 - `architect`(작성자와 다른 서브에이전트), `security-reviewer`, `code-reviewer` 검토를 받았다. 행동 계약의 글은 도구 경계다.
 

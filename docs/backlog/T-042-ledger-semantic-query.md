@@ -37,7 +37,8 @@ owns: [services/mcp-servers/expense-ledger/, contracts/tools/, contracts/pending
 - 채우는 수용 기준: AC-M2-05~09, AC-M2-04와 AC-M2-17의 `undefined`, AC-M2-10의 값, AC-M2-11의 `definitions`.
 - 구성의 변수와 붙이기는 T-036이 먼저 넣어 둔다. `infra/`를 고칠 일이 남았으면 한두 줄만 자기 PR에 넣고 PR 설명 맨 위에 적는다. `infra/`를 `doing` 중인 작업이 있으면 넣지 않는다.
 - PRD 4.7절의 정답 값은 손으로 따라 맞춘 것이다. 원장에서 계산한 값과 다르면 어느 쪽이 틀렸는지 가려 "결과"에 적고, PRD가 틀렸으면 `docs/backlog/inbox/`에 제안한다.
-- 검사 서비스가 한 칸의 값을 이 도구로 묻는다. 같은 키가 두 번 든 JSON 입력을 어떤 값으로 읽는지 시험으로 고정하고 "결과"에 적는다(T-044가 같은 값으로 읽어야 한다).
+- 검사 서비스가 한 칸의 값을 이 도구로 묻는다. 같은 키가 두 번 든 JSON 입력을 어떤 값으로 읽는지 시험으로 고정하고 "결과"에 적는다. T-044도 같은 것을 적는다. 둘 가운데 나중에 끝나는 쪽이 앞의 "결과"와 맞춘다.
+- 하네스(T-043)와 검사 서비스(T-044)의 시험이 `contracts/pending/tools/`를 읽고 있을 수 있다. 병합 전에 `git grep contracts/pending/tools`로 남은 참조를 보고, 경로를 박아 읽는 곳이 있으면 그 작업에 알린다.
 
 ## 결과
 

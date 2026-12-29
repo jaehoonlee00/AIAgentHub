@@ -5,7 +5,7 @@ role: qa-engineer
 status: todo
 phase: 5
 milestone: M2
-depends_on: [T-045]
+depends_on: [T-043, T-045]
 owns: [evals/src/, evals/tests/, evals/e2e/conftest.py, evals/README.md, infra/compose.e2e.yaml, scripts/e2e.sh]
 ---
 
@@ -30,7 +30,7 @@ M2의 종단 시험 셋(T-048, T-049, T-050)과 실모델 평가(T-051)가 서�
 
 ## 참고
 
-- T-046과 함께 돌 수 있다. `expense-agent`의 정의가 아직 M1의 것이어도 되게, 정의에 기대는 확인은 T-048에 둔다.
+- 하네스(T-043)가 패키지를 읽고 판을 남겨야 연기 시험의 "세 서비스의 판이 같다"를 볼 수 있어 T-043 뒤다. T-046과 함께 돌 수 있다. `expense-agent`의 정의가 아직 M1의 것이어도 되게, 정의에 기대는 확인은 T-048에 둔다.
 - 뒤의 세 작업은 `evals/src/`와 `conftest.py`를 고치지 않는다. 그 작업들의 파일을 읽고 필요한 도구가 빠지지 않았는지 확인한다.
 - Docker의 네트워크 주소 범위가 모자랄 수 있으니 리뷰어 여럿이 전체를 동시에 띄우게 하지 않는다(`m1-retro.md` 4절).
 
