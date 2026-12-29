@@ -70,17 +70,10 @@ CELLS: dict[tuple[str, str, str], tuple[int, int, int]] = {
 
 
 def lookup_tool_file() -> Path:
-    """query_budget_metric이 든 도구 파일.
-
-    T-042가 pending에서 옮기는 때가 이 작업의 앞일 수도 뒤일 수도 있다.
-    """
-    for path in (
-        ROOT / "contracts/tools/expense-ledger.json",
-        ROOT / "contracts/pending/tools/expense-ledger.json",
-    ):
-        if path.is_file() and LOOKUP_TOOL in _tools(path):
-            return path
-    raise AssertionError("query_budget_metric이 든 도구 파일이 없다")
+    """query_budget_metric이 든 도구 파일. T-042가 contracts/pending/에서 옮겨 놓았다."""
+    path = ROOT / "contracts/tools/expense-ledger.json"
+    assert LOOKUP_TOOL in _tools(path), "query_budget_metric이 든 도구 파일이 없다"
+    return path
 
 
 def _tools(path: Path) -> dict[str, Any]:

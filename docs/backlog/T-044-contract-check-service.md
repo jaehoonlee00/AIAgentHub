@@ -22,7 +22,7 @@ owns: [services/gateway/contract-check/]
 
 ## 완료 기준
 
-- gRPC 클라이언트로 `CheckRequest`를 직접 보내고, `contracts/pending/tools/`의 조회 도구를 흉내 내는 MCP 서버를 붙여 아래를 확인한다.
+- gRPC 클라이언트로 `CheckRequest`를 직접 보내고, `contracts/tools/`의 조회 도구(`query_budget_metric`)를 흉내 내는 MCP 서버를 붙여 아래를 확인한다.
   - AC-M2-10의 (가)~(사)가 계약의 판정과 사유로 끝난다. 별칭만 바꾼 패키지에서는 (라)가 여전히 거부되고, 기준 지표를 바꾼 패키지에서는 통과하며 판이 다르다.
   - 비목에 비목군의 이름을 넣은 신청(AC-M2-10의 (아)), 부서 이름 끝에 공백을 붙인 신청((자)), NFD로 적은 이름이 `not_defined`다.
   - 금액에 `true`, `1.5`, `1e400`, `9007199254740992`, 음수, 문자열을 넣으면 실행되지 않는다.
@@ -40,7 +40,7 @@ owns: [services/gateway/contract-check/]
 ## 참고
 
 - 채우는 수용 기준: AC-M2-10.
-- `query_budget_metric`을 흉내 내는 서버의 시험 자료는 도구 파일을 경로 하나로 박아 읽지 않는다. `contracts/tools/expense-ledger.json`에 `query_budget_metric`이 있으면 그것을, 없으면 `contracts/pending/tools/`의 것을 읽는다. T-042가 그 파일을 옮기는 때가 이 작업의 앞일 수도 뒤일 수도 있다.
+- `query_budget_metric`을 흉내 내는 서버의 시험 자료는 `contracts/tools/expense-ledger.json`을 읽는다. T-042(PR 54)가 `contracts/pending/tools/`에서 옮겨 놓았다.
 - `undefined_name`은 방어용 사유다. 종단·통합 시험의 기대값이 아니다. 단위 시험은 본다(PR 44의 `architect` 재검토, ADR-T037-01).
 - 검사 서비스는 DB의 접속 주소, 서명 키, 모델 키를 받지 않는다. 부르는 쪽을 확인하지 않으므로 네트워크로 막는다. 그 구성은 T-045가 한다.
 - `ext_mcp.proto`에서 만든 코드는 T-036이 넣어 둔다. 의존성을 더해야 하면 `uv.lock`을 고치지 않고 `docs/backlog/inbox/`에 제안한다.
@@ -59,7 +59,7 @@ owns: [services/gateway/contract-check/]
 
 ### 검증
 
-단위 시험 291개(`services/gateway/contract-check/tests/`). gRPC 클라이언트로 `CheckRequest`를 직접 보내고, 조회 도구를 흉내 내는 MCP 서버(`FakeLedger`)를 진짜 MCP 클라이언트로 부른다. 흉내 내는 서버의 정직한 결과가 도구 파일의 `outputSchema`에 맞는지도 본다.
+단위 시험 320개(`services/gateway/contract-check/tests/`). gRPC 클라이언트로 `CheckRequest`를 직접 보내고, 조회 도구를 흉내 내는 MCP 서버(`FakeLedger`)를 진짜 MCP 클라이언트로 부른다. 흉내 내는 서버의 정직한 결과가 도구 파일의 `outputSchema`에 맞는지도 본다.
 
 - AC-M2-10의 (가)~(자)와 NFD로 적은 이름, 별칭만 바꾼 패키지((라)가 여전히 거부, 판은 다르고 조항의 해시는 같다), 기준 지표를 바꾼 패키지((라)가 통과, 판과 조항의 해시가 다르다).
 - 금액 `true`, `1.5`, `1e400`, `9007199254740992`, 음수, 문자열 등은 `invalid_argument`로 실행되지 않는다.
@@ -68,11 +68,11 @@ owns: [services/gateway/contract-check/]
 - 판정 기록이 스키마에 맞고 `lookups`의 합이 흉내 내는 서버가 받은 수와 같다. 기록과 로그에 입력과 잔액이 없다(실제로 띄운 프로세스의 출력에서 본다).
 - 패키지 없이, 틀린 패키지로, 읽지 못하는 설정 파일로, 쓸 수 없는 기록 경로로 뜨지 않는다.
 
-**같은 키가 두 번 든 JSON 입력.** 어느 값으로도 읽지 않고 거부한다. `params`의 어느 깊이에 있든, 계약이 없는 도구여도 gRPC 오류로 답해 게이트웨이가 `guardrail check failed`로 막는다(`test_duplicate_keys_are_refused_not_read`). 검사 서비스가 거부하므로 T-042가 어느 값으로 읽든 "검사가 본 값과 실행되는 값이 다르다"는 일은 생기지 않는다. 게이트웨이가 `params`를 다시 써서 넘기는지(그러면 검사 서비스에는 겹친 키가 오지 않는다)는 확인하지 못했다. T-049가 전체를 띄워 본다.
+**같은 키가 두 번 든 JSON 입력.** 어느 값으로도 읽지 않고 거부한다. `params`의 어느 깊이에 있든, 계약이 없는 도구여도 gRPC 오류로 답해 게이트웨이가 `guardrail check failed`로 막는다(`test_duplicate_keys_are_refused_not_read`). T-042의 "결과"와 맞췄다. 원장 MCP 서버는 같은 입력을 **뒤의 값**으로 읽는다. 검사 서비스는 그런 입력을 통과시키지 않으므로 원장에 닿지 않고, "검사가 본 값과 실행되는 값이 다르다"는 일은 생기지 않는다. 원장이 `year`를 `2026.0`으로도 받게 된 것은 검사 서비스와 닿지 않는다. 검사 서비스는 분기의 글(`2026-Q4`)에서 뗀 정수만 보낸다. 게이트웨이가 `params`를 다시 써서 넘기는지(그러면 검사 서비스에는 겹친 키가 오지 않는다)는 확인하지 못했다. T-049가 전체를 띄워 본다.
 
 **조회 결과를 물은 것과 견주는 코드를 망가뜨린 확인.** `clauses.py`의 `read_reply`에서 ⑥(`metric.ref`와 `scope`를 견주는 곳)을 지우고 돌리면 시험 20개가 실패했다(`test_a_result_for_another_cell_is_lookup_failed` 13개, `test_a_result_for_another_cell_or_metric_does_not_run` 7개). 되돌렸고 커밋하지 않았다.
 
-**식별자의 정규식.** `tests/test_rules.py`가 `require`에서 값마다 `matches`의 인자를 뽑아 견준다. 견주는 파일은 `contracts/gateway/reference-config.yaml`, `contracts/pending/gateway/reference-config.yaml`(있을 때), `services/gateway/config.yaml`, `services/gateway/config.test.yaml`이다. `allow`의 정규식이 `services/gateway/check_config.py`의 것과 같은지도 본다.
+**식별자의 정규식.** 서비스가 시작할 때 붙여 준 설정 파일의 `require`와 견주고 다르면 뜨지 않는다(첫 `security-reviewer` 검토의 제안). 시험도 본다. `tests/test_rules.py`가 `require`에서 값마다 `matches`의 인자를 뽑아 견준다. 견주는 파일은 `contracts/gateway/reference-config.yaml`, `contracts/pending/gateway/reference-config.yaml`(있을 때), `services/gateway/config.yaml`, `services/gateway/config.test.yaml`이다. `allow`의 정규식이 `services/gateway/check_config.py`의 것과 같은지도 본다.
 
 **조회 한 번에 걸린 시간.** 흉내 내는 서버(같은 SDK의 서버, 같은 기계)에 100번 물어 가운데 값 60ms, 95번째 61ms, 가장 긴 것 64ms였다. **MCP 세션은 호출마다 새로 연다.** 원장 MCP 서버가 세션 없이 돌아 열어 둬서 아끼는 것이 요청 하나뿐이고, 원장이 다시 뜨면 열어 둔 연결이 끊긴 채 남아 다음 호출 하나가 `lookup_failed`로 막히기 때문이다. 진짜 원장에서는 DB 조회가 더해진다.
 
@@ -93,6 +93,13 @@ owns: [services/gateway/contract-check/]
 - 진짜 원장 MCP 서버(T-042)의 `query_budget_metric`으로 묻지 않았다. T-042가 병합되면 도구 파일이 `contracts/tools/`로 옮겨지고, 시험은 그쪽을 먼저 읽게 돼 있다.
 - 컨테이너로 띄워 보지 않았다. 구성은 T-045다.
 
+### 검토에서 고친 것
+
+- 도구의 이름을 읽을 수 없는 `tools/call`(`params`가 객체가 아니다, `name`이 글자열이 아니다)을 통과가 아니라 gRPC 오류로 답한다(`security-reviewer`의 막는 지적).
+- 늦은 조회가 CI에서 `lookup_failed`로 답했다. 타이머 셋이 같은 값이라 이벤트 루프가 밀리면 안쪽 것이 먼저 끝났다. 바깥의 타이머 하나가 제한을 걸게 하고, 제한 시각이 지난 뒤의 오류는 모두 `lookup_timeout`으로 읽는다(`code-reviewer`의 막는 지적).
+- 잔액을 보는 조항이 부서와 비목을 스스로 다시 보는 코드에 시험을 더했다. 그 네 줄을 지우면 이 시험이 실패한다.
+- 제안 가운데 반영한 것: 시작할 때 `require` 견주기, 설정 파일의 눈에 보이지 않는 글자 거부, 받는 물음의 크기 256KB, `O_NOFOLLOW`, 조회 실패의 종류를 남기는 `contract.lookup_failed` 로그.
+
 ### 새로 생긴 일
 
-없다. `.env.example`과 `infra/`에 새 변수를 넣는 일은 T-045의 산출물에 이미 있다. `uv.lock`과 `pyproject.toml`은 고치지 않았다(`httpx2`는 `mcp`가 끌어오는 것을 하네스처럼 직접 불러 쓴다).
+계약의 글과 T-045, T-047, T-049에 넘길 것을 `docs/backlog/inbox/T-044-contract-check-followups.md`에 제안했다. `.env.example`과 `infra/`에 새 변수를 넣는 일은 T-045의 산출물에 이미 있다. `uv.lock`과 `pyproject.toml`은 고치지 않았다(`httpx2`는 `mcp`가 끌어오는 것을 하네스처럼 직접 불러 쓴다).
