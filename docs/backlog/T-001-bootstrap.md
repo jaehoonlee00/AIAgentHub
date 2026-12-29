@@ -2,7 +2,7 @@
 id: T-001
 title: 개발 환경과 CI 부트스트랩
 role: platform-dev
-status: todo
+status: doing
 phase: 0
 milestone: M1
 depends_on: []

@@ -1,0 +1,27 @@
+# 저장소 전체의 파이썬 개발 도구 구성. 배포하는 패키지가 아니다.
+[project]
+name = "aiagenthub"
+version = "0.0.0"
+requires-python = ">=3.13,<3.14"
+dependencies = []
+
+[dependency-groups]
+dev = ["pytest>=9.2,<10", "ruff>=0.17.8,<0.18", "ty>=1.5,<2"]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+
+[tool.ruff.format]
+# 문서 안의 코드 조각까지 형식을 강제하지 않는다.
+exclude = ["*.md"]
+
+[tool.pytest.ini_options]
+# 모듈마다 tests/를 두므로, 파일 이름이 겹쳐도 되게 한다.
+addopts = ["--import-mode=importlib", "--strict-markers"]
+xfail_strict = true

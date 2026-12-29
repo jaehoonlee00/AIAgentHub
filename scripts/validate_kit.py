@@ -4,6 +4,7 @@
 에이전트 정의, 작업 파일, ADR, 설정 파일의 형식을 확인한다.
 표준 라이브러리만 쓴다.
 """
+
 import json
 import os
 import re
@@ -106,7 +107,9 @@ def check_backlog(agent_names):
         if fm is None:
             err(path, "frontmatter가 없다")
             continue
-        missing = [k for k in ("id", "title", "role", "status", "depends_on", "owns") if k not in fm]
+        missing = [
+            k for k in ("id", "title", "role", "status", "depends_on", "owns") if k not in fm
+        ]
         if missing:
             err(path, f"빠진 필드: {', '.join(missing)}")
             continue
@@ -132,7 +135,7 @@ def check_backlog(agent_names):
         fm["_path"] = path
         tasks[tid] = fm
 
-    for tid, fm in tasks.items():
+    for fm in tasks.values():
         for dep in fm["depends_on"]:
             if dep not in tasks:
                 err(fm["_path"], f"depends_on에 없는 작업이 있다: {dep}")
@@ -152,7 +155,7 @@ def check_backlog(agent_names):
     # 끝나지 않은 작업끼리 owns가 겹치면 둘 사이에 순서가 있어야 한다.
     open_ids = [t for t, fm in tasks.items() if fm["status"] != "done"]
     for i, a in enumerate(open_ids):
-        for b in open_ids[i + 1:]:
+        for b in open_ids[i + 1 :]:
             clash = [
                 (pa, pb)
                 for pa in tasks[a]["owns"]
