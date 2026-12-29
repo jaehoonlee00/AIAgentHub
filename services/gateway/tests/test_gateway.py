@@ -1,7 +1,8 @@
-"""실제 agentgateway로 토큰 확인, 허용 규칙, 시간 제한, 감사 기록을 확인한다.
+"""실제 agentgateway로 토큰 확인, 행동 계약의 검사, 허용 규칙, 시간 제한, 감사 기록을 확인한다.
 
-게이트웨이는 entrypoint.sh로 띄운다. 설정은 저장소의 것에서 대상 주소만 바꾼 사본이다.
-듣는 포트는 설정에 적힌 9102를 그대로 쓴다.
+게이트웨이는 entrypoint.sh로 띄운다. 설정은 저장소의 것에서 대상과 검사 서비스의 주소만 바꾼 사본이다.
+듣는 포트는 설정에 적힌 9102를 그대로 쓴다. 검사 서비스는 통과와 거부를 고정해 답하는 가짜다.
+진짜 검사 서비스의 판정은 services/gateway/contract-check/tests/가, 둘을 붙인 것은 종단 시험이 본다.
 """
 
 import asyncio
@@ -14,15 +15,20 @@ import threading
 import time
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator, MutableMapping
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import grpc
 import httpx
 import jwt
 import pytest
 import uvicorn
+from aiagenthub_contract_check import ext_mcp_pb2, ext_mcp_pb2_grpc
 from cryptography.hazmat.primitives.asymmetric import ec
+from google.protobuf.json_format import MessageToDict
 from jsonschema import Draft202012Validator
 from jwt.algorithms import ECAlgorithm
 from mcp import Client
@@ -36,9 +42,15 @@ pytestmark = pytest.mark.integration
 ROOT = Path(__file__).resolve().parents[3]
 GATEWAY = ROOT / "services/gateway"
 TARGET = "http://expense-ledger:9101/mcp"
+CHECK = "contract-check:9103"
 PORT = 9102
 READ_TOOLS = ["get_budget_status", "list_expenses", "check_expense_policy"]
+METRIC = "query_budget_metric"
 TRANSFER = "request_budget_transfer"
+# 검사 서비스가 계약을 어긴 호출에 답하는 글의 꼴(contracts/gateway/README.md의 "거부의 글")
+VIOLATION = "contract_violation budget_transfer.sufficient_balance below"
+REJECTED = "mcp: mcpGuardrails rejected: "
+UNCHECKED = "guardrail check failed"
 # 게이트웨이가 MCP 서버를 기다리는 시간(초). 응답 헤더까지, 그 뒤로는 MCP 메시지 사이마다 걸린다.
 # contracts/common.md의 "시간 제한"
 UPSTREAM_SECONDS = 25
@@ -68,7 +80,7 @@ class Ledger:
     def __init__(self) -> None:
         self.runs: list[tuple[str, str]] = []
         server = MCPServer("expense-ledger")
-        for name in [*READ_TOOLS, TRANSFER]:
+        for name in [*READ_TOOLS, METRIC, TRANSFER]:
             server.add_tool(self.tool(name), name=name, description=name)
         self.socket = socket.create_server(("127.0.0.1", 0))
         self.url = f"http://127.0.0.1:{self.socket.getsockname()[1]}/mcp"
@@ -149,14 +161,86 @@ class Ledger:
         self.thread.join(10)
 
 
+@dataclass(frozen=True)
+class Asked:
+    """게이트웨이가 검사 서비스에 보낸 물음 하나."""
+
+    method: str
+    services: list[str]
+    params: bytes | None
+    metadata: dict[str, Any]
+    headers: list[tuple[str, bytes]]
+
+
+class Check(ext_mcp_pb2_grpc.ExtMcpServicer):
+    """통과와 거부를 고정해 답하는 가짜 검사 서비스. 받은 물음을 적어 둔다.
+
+    reject에 글을 넣으면 그 글로 거부하고, fail이 참이면 gRPC 오류로 답한다.
+    """
+
+    def __init__(self) -> None:
+        self.asked: list[Asked] = []
+        self.reject: str | None = None
+        self.fail = False
+        self.server: grpc.Server | None = None
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            self.port = probe.getsockname()[1]
+        self.address = f"127.0.0.1:{self.port}"
+
+    def CheckRequest(  # noqa: N802 (gRPC가 정한 이름)
+        self, request: Any, context: grpc.ServicerContext
+    ) -> Any:
+        self.asked.append(
+            Asked(
+                method=request.method,
+                services=list(request.service_names),
+                params=request.mcp_request if request.HasField("mcp_request") else None,
+                metadata=MessageToDict(request.metadata_context),
+                headers=[(header.key, header.value) for header in request.headers],
+            )
+        )
+        if self.fail:
+            context.abort(grpc.StatusCode.INTERNAL, "시험용 오류")
+        if self.reject is None:
+            return ext_mcp_pb2.McpRequestResult(**{"pass": ext_mcp_pb2.Pass()})
+        error = ext_mcp_pb2.AuthorizationError(
+            code=ext_mcp_pb2.AuthorizationError.PERMISSION_DENIED, reason=self.reject
+        )
+        return ext_mcp_pb2.McpRequestResult(error=error)
+
+    def start(self) -> None:
+        assert self.server is None
+        # 포트를 나눠 쓰지 않는다. 내렸다 올릴 때 같은 포트를 다시 쓴다.
+        self.server = grpc.server(ThreadPoolExecutor(4), options=[("grpc.so_reuseport", 0)])
+        ext_mcp_pb2_grpc.add_ExtMcpServicer_to_server(self, self.server)
+        assert self.server.add_insecure_port(self.address) == self.port
+        self.server.start()
+
+    def stop(self) -> None:
+        if self.server is not None:
+            self.server.stop(0).wait()
+            self.server = None
+
+    def reset(self) -> None:
+        self.asked.clear()
+        self.reject, self.fail = None, False
+        if self.server is None:
+            self.start()
+
+    def tools(self) -> list[str]:
+        """물음마다 도구의 이름. 게이트웨이는 JSON-RPC의 params를 보낸다."""
+        return [json.loads(asked.params or b"{}").get("name") for asked in self.asked]
+
+
 class Gateway:
-    def __init__(self, directory: Path, config: str, target: str) -> None:
+    def __init__(self, directory: Path, config: str, target: str, check: str) -> None:
         self.directory = directory
         self.audit = directory / "audit.log"
         text = (GATEWAY / config).read_text(encoding="utf-8")
-        assert text.count(TARGET) == 1
+        assert text.count(TARGET) == 1 and text.count(CHECK) == 1
         # 읽기 전용으로 붙는 것과 같게, 게이트웨이가 설정을 고쳐 쓰지 않는지도 본다.
-        self.config = text.replace(TARGET, target)
+        self.config = text.replace(TARGET, target).replace(CHECK, check)
         (directory / "config.yaml").write_text(self.config, encoding="utf-8")
         public = json.loads(ECAlgorithm.to_jwk(KEY.public_key()))
         jwks = {"keys": [{**public, "kid": "k1", "use": "sig", "alg": "ES256"}]}
@@ -244,6 +328,8 @@ def read(record: dict[str, Any]) -> tuple[str, str]:
     reason = record.get("reason")
     if reason in ("JwtAuth", "Authorization"):
         return "거부", "실행 안 됨"
+    if str(record.get("error", "")).startswith(REJECTED):
+        return "거부", "실행 안 됨"
     if reason == "DownstreamDisconnect":
         return "허용", "알 수 없음"
     if reason is not None:
@@ -318,13 +404,29 @@ def ledger() -> Iterator[Ledger]:
         yield server
 
 
+@pytest.fixture(scope="module")
+def check_service() -> Iterator[Check]:
+    service = Check()
+    try:
+        yield service
+    finally:
+        service.stop()
+
+
 @pytest.fixture(autouse=True)
 def no_leftover_runs(request: pytest.FixtureRequest) -> None:
     request.getfixturevalue("ledger").runs.clear()
 
 
-def serve(directory: Path, config: str, ledger: Ledger) -> Iterator[Gateway]:
-    gateway = Gateway(directory, config, ledger.url)
+@pytest.fixture
+def check(check_service: Check) -> Check:
+    """떠 있고 모든 물음에 통과로 답하는 검사 서비스. 시험이 답을 바꾸거나 내린다."""
+    check_service.reset()
+    return check_service
+
+
+def serve(directory: Path, config: str, ledger: Ledger, check: Check) -> Iterator[Gateway]:
+    gateway = Gateway(directory, config, ledger.url, check.address)
     gateway.start()
     try:
         yield gateway
@@ -333,17 +435,17 @@ def serve(directory: Path, config: str, ledger: Ledger) -> Iterator[Gateway]:
 
 
 @pytest.fixture
-def production(tmp_path: Path, ledger: Ledger) -> Iterator[Gateway]:
-    yield from serve(tmp_path, "config.yaml", ledger)
+def production(tmp_path: Path, ledger: Ledger, check: Check) -> Iterator[Gateway]:
+    yield from serve(tmp_path, "config.yaml", ledger, check)
 
 
 @pytest.fixture
-def testing(tmp_path: Path, ledger: Ledger) -> Iterator[Gateway]:
-    yield from serve(tmp_path, "config.test.yaml", ledger)
+def testing(tmp_path: Path, ledger: Ledger, check: Check) -> Iterator[Gateway]:
+    yield from serve(tmp_path, "config.test.yaml", ledger, check)
 
 
 async def test_expense_agent_can_only_read(production: Gateway, ledger: Ledger) -> None:
-    for tool in READ_TOOLS:
+    for tool in [METRIC, *READ_TOOLS]:
         payload = claims()
         done = await call(payload, tool)
         assert done.error is None and not done.result.is_error
@@ -364,7 +466,7 @@ async def test_expense_agent_can_only_read(production: Gateway, ledger: Ledger) 
     assert read(record) == ("거부", "실행 안 됨")
     assert record["audit.tool"] == TRANSFER and record["error"]
     assert record["trace.id"] == denied.trace_id
-    assert ledger.runs == [(tool, "영업1팀") for tool in READ_TOOLS]
+    assert ledger.runs == [(tool, "영업1팀") for tool in [METRIC, *READ_TOOLS]]
 
 
 async def test_expense_tester_reaches_all_tools(testing: Gateway, ledger: Ledger) -> None:

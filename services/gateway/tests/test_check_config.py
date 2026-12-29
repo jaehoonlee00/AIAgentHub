@@ -11,8 +11,17 @@ ROOT = Path(__file__).resolve().parents[3]
 GATEWAY = Path("services/gateway")
 AGENT_RULE = (
     '      - allow: \'jwt.act.sub == "expense-agent" && mcp.tool.name in '
-    '["get_budget_status", "list_expenses", "check_expense_policy"]\'\n'
+    '["query_budget_metric", "get_budget_status", "list_expenses", "check_expense_policy"]\'\n'
 )
+FILES = (
+    "contracts/gateway/reference-config.yaml",
+    "services/gateway/config.yaml",
+    "services/gateway/config.test.yaml",
+)
+PROCESSORS = "mcp.policies.mcpGuardrails.processors"
+PROCESSOR = """      - kind: remote
+        host: contract-check:9103
+"""
 
 
 def check(root: Path) -> tuple[int, str]:
@@ -23,11 +32,7 @@ def check(root: Path) -> tuple[int, str]:
 
 @pytest.fixture
 def root(tmp_path: Path) -> Path:
-    for name in (
-        "contracts/gateway/reference-config.yaml",
-        "services/gateway/config.yaml",
-        "services/gateway/config.test.yaml",
-    ):
+    for name in FILES:
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / name, tmp_path / name)
     return tmp_path
@@ -107,6 +112,29 @@ def test_passes_without_agent_definitions(root: Path) -> None:
         ("format: json", "format: text", "config.logging.format의 값이 다르다"),
         ("      audit.user: jwt.sub\n", "", "accessLog.add.audit.user가 없다"),
         ("mcp:\n  port: 9102", "binds: []\nmcp:\n  port: 9102", "binds는 기준 설정에 없다"),
+        # 행동 계약의 검사. 처리기를 빼거나 무르게 한 설정이다.
+        ("failureMode: failClosed", "failureMode: failOpen", "failureMode가 failClosed가 아니다"),
+        ("        failureMode: failClosed\n", "", "failureMode가 failClosed가 아니다"),
+        ("- kind: remote", "- kind: expression", "kind가 remote가 아니다"),
+        ("tools/call: request", "tools/call: response", "methods가 tools/call: request 하나가"),
+        ("tools/call: request", "tools/list: request", "methods가 tools/call: request 하나가"),
+        (
+            "          tools/call: request\n",
+            "          tools/call: request\n          tools/list: request\n",
+            "methods가 tools/call: request 하나가",
+        ),
+        ("allowed: [traceparent]", "allowed: []", "requestHeaders.allowed가 비어 있다"),
+        ("          allowed: [traceparent]\n", "          {}\n", "requestHeaders.allowed가 비어"),
+        (
+            "allowed: [traceparent]",
+            "allowed: [traceparent, Authorization]",
+            "requestHeaders.allowed에 authorization이 있다",
+        ),
+        ("      processors:\n", "      processors: []\n      other:\n", "지금 0개다"),
+        (PROCESSOR, PROCESSOR.replace("remote", "expression") + PROCESSOR, "지금 2개다"),
+        ("contract-check:9103", "elsewhere:9103", "processors[0].host의 값이 다르다"),
+        ("          user: jwt.sub\n", "", "processors[0].metadata.user가 없다"),
+        ("    mcpGuardrails:\n      processors:\n", "    other:\n      processors:\n", "지금 0개다"),
         # 다른 자리의 제한을 더해 계약의 값을 바꾸지 못한다.
         (
             "      responseIdleTimeout: 25s\n",
@@ -131,11 +159,7 @@ def test_broken_config_fails(root: Path, old: str, new: str, message: str) -> No
 @pytest.mark.parametrize("key", ["backendRequestTimeout", "responseIdleTimeout"])
 def test_timeout_must_match_the_contract_even_if_reference_changes(root: Path, key: str) -> None:
     """기준 설정과 두 설정을 함께 바꿔도 계약의 값(contracts/common.md)에서 벗어나면 실패한다."""
-    for name in (
-        "contracts/gateway/reference-config.yaml",
-        "services/gateway/config.yaml",
-        "services/gateway/config.test.yaml",
-    ):
+    for name in FILES:
         path = root / name
         text = path.read_text(encoding="utf-8")
         assert text.count(f"{key}: 25s") == 1, name
@@ -167,11 +191,71 @@ def test_other_timeouts_fail_even_if_reference_changes(
     root: Path, old: str, new: str, message: str
 ) -> None:
     """두 값은 그대로 두고 그 값을 덮는 설정을 세 파일에 함께 넣어도 실패한다."""
-    for name in (
-        "contracts/gateway/reference-config.yaml",
-        "services/gateway/config.yaml",
-        "services/gateway/config.test.yaml",
-    ):
+    for name in FILES:
+        path = root / name
+        text = path.read_text(encoding="utf-8")
+        assert text.count(old) == 1, name
+        path.write_text(text.replace(old, new), encoding="utf-8")
+    code, output = check(root)
+    assert code == 1, output
+    assert f"config.yaml: {message}" in output
+    assert f"config.test.yaml: {message}" in output
+    assert "기준 설정과 다른 곳" not in output
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        (PROCESSOR, PROCESSOR + PROCESSOR, f"{PROCESSORS}의 처리기는 하나여야 한다. 지금 2개다"),
+        (
+            "    mcpGuardrails:\n      processors:\n" + PROCESSOR,
+            "    mcpGuardrails:\n      processors: []\n      unused:\n" + PROCESSOR,
+            f"{PROCESSORS}의 처리기는 하나여야 한다. 지금 0개다",
+        ),
+        ("- kind: remote", "- kind: expression", f"{PROCESSORS}[0].kind가 remote가 아니다"),
+        (
+            "failureMode: failClosed",
+            "failureMode: failOpen",
+            f"{PROCESSORS}[0].failureMode가 failClosed가 아니다",
+        ),
+        ("        failureMode: failClosed\n", "", f"{PROCESSORS}[0].failureMode가 failClosed가"),
+        (
+            "tools/call: request",
+            "tools/call: response",
+            f"{PROCESSORS}[0].methods가 tools/call: request 하나가 아니다",
+        ),
+        (
+            "          tools/call: request\n",
+            "          tools/call: request\n          tools/list: request\n",
+            f"{PROCESSORS}[0].methods가 tools/call: request 하나가 아니다",
+        ),
+        (
+            "allowed: [traceparent]",
+            "allowed: []",
+            f"{PROCESSORS}[0].requestHeaders.allowed가 비어 있다",
+        ),
+        (
+            "        requestHeaders:\n          allowed: [traceparent]\n",
+            "",
+            f"{PROCESSORS}[0].requestHeaders.allowed가 비어 있다",
+        ),
+        (
+            "allowed: [traceparent]",
+            "allowed: [traceparent, authorization]",
+            f"{PROCESSORS}[0].requestHeaders.allowed에 authorization이 있다",
+        ),
+        (
+            "allowed: [traceparent]",
+            'allowed: [traceparent, " AUTHORIZATION"]',
+            f"{PROCESSORS}[0].requestHeaders.allowed에 authorization이 있다",
+        ),
+    ],
+)
+def test_guardrail_must_hold_even_if_reference_changes(
+    root: Path, old: str, new: str, message: str
+) -> None:
+    """기준 설정과 두 설정을 함께 바꿔도 검사를 빼거나 무르게 하거나 토큰을 넘기면 실패한다."""
+    for name in FILES:
         path = root / name
         text = path.read_text(encoding="utf-8")
         assert text.count(old) == 1, name
@@ -201,12 +285,22 @@ def test_forbidden_tool_in_production_fails(root: Path) -> None:
     assert "운영 설정에서 request_budget_transfer를 허용한다" in output
 
 
-def test_test_agent_in_production_fails(root: Path) -> None:
-    rule = AGENT_RULE.replace("expense-agent", "expense-tester")
+@pytest.mark.parametrize("agent", ["expense-tester", "expense-baseline"])
+def test_test_agent_in_production_fails(root: Path, agent: str) -> None:
+    rule = AGENT_RULE.replace("expense-agent", agent)
     edit(root, AGENT_RULE, AGENT_RULE + rule, "config.yaml")
     code, output = check(root)
     assert code == 1
-    assert "시험용 에이전트 expense-tester의 규칙이 운영 설정에 있다" in output
+    assert f"시험용 에이전트 {agent}의 규칙이 운영 설정에 있다" in output
+
+
+def test_test_agent_hidden_in_another_shape_fails(root: Path) -> None:
+    """읽을 수 없는 모양의 규칙에 시험용 에이전트를 넣어도 이름으로 잡는다."""
+    rule = "      - allow: 'jwt.act.sub == \"expense-baseline\"'\n"
+    edit(root, AGENT_RULE, AGENT_RULE + rule, "config.yaml")
+    code, output = check(root)
+    assert code == 1
+    assert "시험용 에이전트 expense-baseline의 규칙이 운영 설정에 있다" in output
 
 
 def test_agent_definitions_are_checked(root: Path) -> None:
@@ -229,8 +323,18 @@ def test_agent_tool_outside_allow_list_fails(root: Path) -> None:
 @pytest.mark.parametrize(
     ("old", "new", "message"),
     [
-        ('"check_expense_policy", "request_budget_transfer"', '"check_expense_policy"', "한 줄이"),
-        ('"expense-tester"', '"other-tester"', "한 줄이"),
+        (
+            '"check_expense_policy", "request_budget_transfer"',
+            '"check_expense_policy"',
+            "expense-tester의 allow 규칙이 계약에 적힌 한 줄이",
+        ),
+        ('"expense-tester"', '"other-tester"', "expense-tester의 allow 규칙이 계약에 적힌 한 줄이"),
+        (
+            '"expense-baseline" && mcp.tool.name in ["get_budget_status", ',
+            '"expense-baseline" && mcp.tool.name in ["query_budget_metric", "get_budget_status", ',
+            "expense-baseline의 allow 규칙이 계약에 적힌 한 줄이",
+        ),
+        ('"expense-baseline"', '"other-baseline"', "expense-baseline의 allow 규칙이 계약에 적힌"),
         ("expense-ledger:9101", "elsewhere:9101", "운영 설정과 다르다"),
         ("# 도구 경계의 설정.", "# 다른 설명.", "운영 설정과 다르다"),
     ],

@@ -318,3 +318,34 @@ def test_starts_without_the_ledger(launch: Callable[..., Process]) -> None:
         assert reason is not None and reason.startswith(
             "contract_unchecked lookup_failed contract."
         )
+
+
+def test_does_not_follow_a_symlink_at_the_decision_log(
+    launch: Callable[..., Process], tmp_path: Path
+) -> None:
+    """판정 기록의 자리에 심볼릭 링크가 있으면 따라가 다른 파일에 쓰지 않고 뜨지 않는다."""
+    elsewhere = tmp_path / "elsewhere.jsonl"
+    elsewhere.write_text("", encoding="utf-8")
+    link = tmp_path / "decisions" / "decisions.jsonl"
+    link.symlink_to(elsewhere)
+    errors = refused(launch(CONTRACT_DECISION_LOG_PATH=str(link)))
+    assert [(line["event"], line["variable"]) for line in errors] == [
+        ("config.invalid", "CONTRACT_DECISION_LOG_PATH")
+    ]
+    assert elsewhere.read_text(encoding="utf-8") == ""
+
+
+def test_refuses_questions_over_the_size_limit(launch: Callable[..., Process]) -> None:
+    """받는 물음은 256KB까지다. 넘으면 gRPC 오류라서 게이트웨이가 그 호출을 막는다."""
+    process = launch()
+    process.wait_started()
+
+    def params(size: int) -> bytes:
+        return json.dumps({"name": "list_expenses", "arguments": {"note": "가" * size}}).encode()
+
+    with stopped(process):
+        # 계약이 없는 도구라 한도 안이면 통과다. json.dumps는 한글 한 자를 6바이트로 적는다.
+        assert process.ask(raw=params(200 * 1024 // 6)) is None
+        with pytest.raises(grpc.RpcError) as caught:
+            process.ask(raw=params(300 * 1024 // 6))
+        assert caught.value.code() == grpc.StatusCode.RESOURCE_EXHAUSTED
