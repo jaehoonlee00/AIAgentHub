@@ -1,1 +1,79 @@
-raise SystemExit("aiagenthub_db: 아직 구현되지 않았다 (T-010)")
+"""python -m aiagenthub_db. 변수와 로그 형식은 contracts/common.md에 있다."""
+
+import json
+import os
+import sys
+import traceback
+from datetime import UTC, datetime
+from pathlib import Path
+
+import psycopg
+from psycopg.conninfo import conninfo_to_dict
+
+from aiagenthub_db.prepare import prepare
+
+ROLE_VARIABLES = {
+    "runtime": "RUNTIME_DB_PASSWORD",
+    "ledger_reader": "LEDGER_READER_DB_PASSWORD",
+}
+
+
+def log(level: str, event: str, **fields: object) -> None:
+    now = datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    line = {"time": now, "level": level, "service": "migrate", "event": event, **fields}
+    print(json.dumps(line, ensure_ascii=False), flush=True)
+
+
+def read_config() -> tuple[str, dict[str, str]] | None:
+    """틀린 변수마다 이름을 한 줄씩 남긴다. 값은 남기지 않는다."""
+    admin_url = os.environ.get("DATABASE_ADMIN_URL", "")
+    passwords = {role: os.environ.get(name, "") for role, name in ROLE_VARIABLES.items()}
+    problems: dict[str, str] = {}
+    admin_password = None
+    if not admin_url:
+        problems["DATABASE_ADMIN_URL"] = "missing"
+    else:
+        try:
+            admin_password = conninfo_to_dict(admin_url).get("password")
+        except psycopg.Error:
+            problems["DATABASE_ADMIN_URL"] = "malformed"
+    # 비밀번호가 같으면 runtime이 다른 역할로 접속해 도구 경계를 거치지 않고 원장을 읽을 수 있다.
+    used = {admin_password}
+    for role, name in ROLE_VARIABLES.items():
+        if not passwords[role]:
+            problems[name] = "missing"
+        elif passwords[role] in used:
+            problems[name] = "reused"
+        used.add(passwords[role])
+    for name, reason in problems.items():
+        log("error", "config.invalid", variable=name, reason=reason)
+    return None if problems else (admin_url, passwords)
+
+
+def main() -> int:
+    config = read_config()
+    if config is None:
+        return 1
+    admin_url, passwords = config
+    try:
+        with psycopg.connect(admin_url, connect_timeout=10) as conn:
+            applied = prepare(conn, passwords)
+    except Exception as error:
+        # 예외의 글에는 접속 정보나 SQL이 섞일 수 있어 종류와 위치만 남긴다.
+        frame = [
+            f
+            for f in traceback.extract_tb(error.__traceback__)
+            if Path(f.filename).parent.name == "aiagenthub_db"
+        ][-1]
+        fields = {"error_type": type(error).__name__}
+        fields["error_at"] = f"aiagenthub_db/{Path(frame.filename).name}:{frame.lineno}"
+        if isinstance(error, psycopg.Error) and error.sqlstate:
+            fields["sqlstate"] = error.sqlstate
+        log("error", "migrate.failed", **fields)
+        return 1
+    log("info", "migrate.finished", applied=applied)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
