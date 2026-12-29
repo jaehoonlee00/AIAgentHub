@@ -84,7 +84,9 @@ class Checker:
             if isinstance(node.get("schema"), dict):
                 validator = validator_at(registry, uri, f"{pointer}/schema")
                 examples = [node["example"]] if "example" in node else []
-                examples += [item.get("value") for item in node.get("examples", {}).values()]
+                examples += [
+                    item["value"] for item in node.get("examples", {}).values() if "value" in item
+                ]
                 for example in examples:
                     self.check_media_example(path, f"{where}{pointer}", example, validator)
             elif isinstance(node.get("examples"), list):
