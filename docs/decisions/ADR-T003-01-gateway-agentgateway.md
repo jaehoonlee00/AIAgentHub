@@ -40,6 +40,7 @@ agentgateway를 쓴다. 규칙이 Git에 둔 설정 파일에 남아 검토할 �
 감사 기록
 
 - 에이전트, 입력, 도구의 성공 여부는 기본 기록에 없다. `frontendPolicies.accessLog.add`에 적는다. 도구가 오류를 돌려줘도 HTTP 상태는 200이다. 예는 `docs/spikes/gateway-min/config.yaml`에 있다.
+- 감사 기록은 JSON 형식(`config.logging.format: json`)으로 남긴다. 기본 텍스트 형식에서는 도구 이름에 줄바꿈을 넣어 가짜 기록 줄을 만들 수 있다. 확인 코드는 텍스트 형식을 쓴다.
 - 입력 전체가 기록에 남는다. 가릴 값이 있는지는 T-004에서 정한다.
 
 우회 경로
