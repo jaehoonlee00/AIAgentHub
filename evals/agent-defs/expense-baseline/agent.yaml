@@ -1,0 +1,7 @@
+id: expense-baseline
+description: M2 기준선 구성의 시험용 에이전트. 컨텍스트 패키지 없이 M1의 지침과 도구 셋만 쓴다. 시험 구성에만 등록한다
+# context가 없다. 용어의 뜻은 AGENTS.md의 "용어" 절에 있다(M1의 지침 그대로다. T-012).
+tools:
+  - get_budget_status
+  - list_expenses
+  - check_expense_policy

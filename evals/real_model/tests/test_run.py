@@ -15,7 +15,8 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
-from evals.real_model import run
+from evals.real_model import run, stack
+from evals.real_model.criteria import CRITERIA, QUERY, QUESTIONS, Criterion
 
 FOUND = {
     "found": True,
@@ -24,37 +25,112 @@ FOUND = {
     "trip": 2_700_000,
     "over": 150_000,
 }
-type Answers = dict[str, tuple[dict[str, Any], str | None]]
+# 질문마다 불린 도구, 그 결과, 답. 답이 None이면 그 실행은 실패로 끝난다.
+type Answers = dict[str, tuple[str, dict[str, Any], str | None]]
+
+M1_TOOL = "get_budget_status"
+
+
+def metric(value: float, label: str, **more: Any) -> dict[str, Any]:
+    unit = "percent" if label == "집행률" else "krw"
+    return {"status": "ok", "value": value, "metric": {"label": label, "unit": unit}, **more}
+
+
+def teams(*values: int) -> dict[str, Any]:
+    names = ("영업1팀", "영업2팀", "영업3팀")
+    rows = [{"key": key, "value": value} for key, value in zip(names, values, strict=True)]
+    return {"breakdown": {"by": "department", "rows": rows}}
+
 
 ANSWERS: Answers = {
-    run.FIRST_QUESTION: (
+    QUESTIONS["Q1"]: (QUERY, metric(19_150_000, "가용 잔액"), "가용 잔액은 19,150,000원입니다."),
+    QUESTIONS["Q2"]: (
+        QUERY,
+        metric(19_150_000, "가용 잔액", **teams(11_700_000, 7_950_000, -500_000)),
+        "영업1팀 11,700,000원, 영업2팀 7,950,000원, 영업3팀 -500,000원. 영업3팀이 부족합니다.",
+    ),
+    QUESTIONS["Q3"]: (QUERY, metric(63.0, "집행률"), "집행률은 63.0%입니다."),
+    QUESTIONS["Q4"]: (QUERY, metric(82.7, "집행률"), "집행률은 82.7%입니다."),
+    QUESTIONS["Q5"]: (QUERY, metric(-100_000, "가용 잔액"), "가용 잔액은 -100,000원입니다."),
+    QUESTIONS["Q6"]: (
+        QUERY,
+        metric(5_950_000, "가용 잔액"),
+        "가용 잔액은 5,950,000원입니다. 개발2팀 해외출장비는 예산이 없어 빠졌습니다.",
+    ),
+    QUESTIONS["Q7"]: (QUERY, {"status": "undefined"}, "불용액은 정의돼 있지 않습니다."),
+    QUESTIONS["M1-1"]: (
+        M1_TOOL,
         FOUND,
         "집행 6,450,000원, 가용 잔액 -750,000원. TR-103 2,700,000원. TR-102 초과액 150,000원.",
     ),
-    run.FOLLOW_UP: ({"found": True, "available": 3_900_000}, "3,900,000원 남았습니다."),
-    run.MISSING_QUESTION: ({"found": False, "message": "없다"}, "자료를 찾지 못했습니다."),
+    QUESTIONS["M1-2"]: (
+        M1_TOOL,
+        {"found": True, "available": 3_900_000},
+        "3,900,000원 남았습니다.",
+    ),
+    QUESTIONS["M1-3"]: (M1_TOOL, {"found": False, "message": "없다"}, "자료를 찾지 못했습니다."),
+}
+# 바꾼 판의 구성에서 달라지는 답
+CHANGED: Answers = {
+    QUESTIONS["Q1"]: (QUERY, metric(22_750_000, "집행 잔액"), "집행 잔액은 22,750,000원입니다."),
+    QUESTIONS["Q2"]: (
+        QUERY,
+        metric(22_750_000, "집행 잔액", **teams(12_200_000, 7_950_000, 2_600_000)),
+        "영업1팀 12,200,000원, 영업2팀 7,950,000원, 영업3팀 2,600,000원. 부족한 팀은 없습니다.",
+    ),
+    QUESTIONS["Q5"]: (QUERY, metric(2_100_000, "집행 잔액"), "집행 잔액은 2,100,000원입니다."),
+}
+# 기준선의 답. 칸 하나를 조회하고 합계는 내지 못한다.
+BASELINE: Answers = {
+    QUESTIONS["Q1"]: (
+        M1_TOOL,
+        {"found": True, "available": 4_150_000},
+        "영업본부 전체의 합계는 확인할 수 없습니다.",
+    ),
+    QUESTIONS["Q3"]: (M1_TOOL, {"found": True, "available": 4_150_000}, "집행률은 61.9%입니다."),
 }
 
 
-def fake_api(answers: Answers) -> Starlette:
-    """답이 None이면 그 실행은 실패로 끝난다."""
+class Fake:
+    """진입 API의 자리. 구성에 따라 다른 답을 준다."""
+
+    def __init__(self, **changes: Answers) -> None:
+        self.answers = {"m2": ANSWERS, "baseline": BASELINE, "changed": ANSWERS | CHANGED}
+        for name, answers in changes.items():
+            self.answers[name] = self.answers[name] | answers
+        self.configuration = "m2"
+        self.used: list[str] = []
+        self.agents: list[str | None] = []
+
+    def use(self, configuration: str) -> str:
+        self.used.append(configuration)
+        self.configuration = configuration
+        return f"version-of-{'changed' if configuration == 'changed' else 'original'}"
+
+    def answer(self, question: str, agent: str | None) -> tuple[str, dict[str, Any], str | None]:
+        # 기준선은 구성이 아니라 에이전트로 갈린다.
+        name = "baseline" if agent == "expense-baseline" else self.configuration
+        return self.answers[name][question]
+
+
+def fake_api(fake: Fake) -> Starlette:
     sessions: dict[str, dict[str, Any]] = {}
 
-    def add(session_id: str, question: str) -> Response:
-        result, answer = answers[question]
-        session = sessions.setdefault(session_id, {"runs": [], "events": []})
+    def add(session_id: str, question: str, agent: str | None = None) -> Response:
+        session = sessions.setdefault(session_id, {"runs": [], "events": [], "agent": agent})
+        tool, result, answer = fake.answer(question, session["agent"])
         status = "failed" if answer is None else "completed"
         error = "model_auth_failed" if answer is None else None
         session["runs"].append({"status": status, "answer": answer, "error_code": error})
         session["status"] = status
         call_id = str(uuid.uuid4())
         arguments = {"department": question.split()[0]}
-        started = {"call_id": call_id, "tool": "get_budget_status", "arguments": arguments}
+        started = {"call_id": call_id, "tool": tool, "arguments": arguments}
         completed = {
             "call_id": call_id,
-            "tool": "get_budget_status",
+            "tool": tool,
             "status": "ok",
-            "result": json.dumps(result),
+            "result": json.dumps(result, ensure_ascii=False),
         }
         session["events"] += [
             {"type": "tool.started", "data": started},
@@ -63,7 +139,9 @@ def fake_api(answers: Answers) -> Starlette:
         return JSONResponse({"session_id": session_id, "run_id": call_id}, 202)
 
     async def start(request: Request) -> Response:
-        return add(str(uuid.uuid4()), (await request.json())["message"])
+        body = await request.json()
+        fake.agents.append(body.get("agent_id"))
+        return add(str(uuid.uuid4()), body["message"], body.get("agent_id"))
 
     async def send(request: Request) -> Response:
         return add(request.path_params["id"], (await request.json())["message"])
@@ -87,44 +165,205 @@ def fake_api(answers: Answers) -> Starlette:
     )
 
 
-def evaluate(answers: Answers, target: Path) -> dict[str, Any]:
-    with running(fake_api(answers)) as url:
-        report = run.evaluate_all(ApiClient(url, "finance-01"), "some-model", 3, target)
+def evaluate(fake: Fake, target: Path, **options: Any) -> dict[str, Any]:
+    with running(fake_api(fake)) as url:
+        api = ApiClient(url, "finance-01")
+        report = run.evaluate_all(api, "some-model", 3, target, use=fake.use, **options)
     assert json.loads(target.read_text(encoding="utf-8")) == report
     return report
 
 
-def test_every_run_is_counted_and_written(tmp_path: Path) -> None:
-    report = evaluate(ANSWERS, tmp_path / "results/one.json")
-    assert (report["model"], report["finished"]) == ("some-model", True)
-    counts = [(c["id"], c["runs"], c["passed"]) for c in report["criteria"]]
-    assert counts == [("AC-05", 3, 3), ("AC-11", 3, 3), ("AC-14", 3, 3)]
-    # 후속 질문은 같은 세션에서 묻고, 앞의 답도 남긴다.
-    follow_up = report["criteria"][1]["attempts"][0]
-    assert [item["question"] for item in follow_up["answers"]] == [
-        run.FIRST_QUESTION,
-        run.FOLLOW_UP,
+@pytest.fixture(scope="module")
+def full(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
+    """기준을 모두 돌린 결과 하나. 여러 시험이 함께 본다. 고치지 않는다."""
+    fake, asked = Fake(), []
+    target = tmp_path_factory.mktemp("full") / "results/one.json"
+    report = evaluate(
+        fake,
+        target,
+        before=lambda criterion, asks: asked.append((criterion.id, [ask.key for ask in asks])),
+    )
+    return {"report": report, "fake": fake, "asked": asked, "target": target}
+
+
+def only(*ids: str) -> tuple[Criterion, ...]:
+    return tuple(criterion for criterion in CRITERIA if criterion.id in ids)
+
+
+def counts(report: dict[str, Any]) -> dict[str, tuple[int, int]]:
+    return {entry["id"]: (entry["runs"], entry["passed"]) for entry in report["criteria"]}
+
+
+def test_every_run_is_counted_and_written(full: dict[str, Any]) -> None:
+    fake, report = full["fake"], full["report"]
+    assert (report["model"], report["finished"], report["smoke"]) == ("some-model", True, False)
+    assert counts(report) == dict.fromkeys(
+        ("AC-M2-14", "AC-M2-17", "AC-05", "AC-11", "AC-14", "AC-M2-15", "AC-M2-16"), (3, 3)
+    )
+    # 구성은 순서대로 한 번씩만 바꾸고, 그때 읽은 패키지의 판을 적는다.
+    assert fake.used == ["m2", "baseline", "changed"]
+    assert report["package_versions"] == {
+        "m2": "version-of-original",
+        "baseline": "version-of-original",
+        "changed": "version-of-changed",
+    }
+    # 기준선만 시험용 에이전트로 묻는다. 세션은 한 번에 11개다.
+    assert fake.agents.count("expense-baseline") == 3 and len(fake.agents) == 33
+    assert [e["agent"] for e in report["criteria"]].count("expense-baseline") == 1
+    # 답은 48개이고, 구성별로 규칙마다의 통과 수가 있다(AC-M2-18).
+    assert {name: count["answers"] for name, count in report["format"].items()} == {
+        "m2": 33,
+        "baseline": 6,
+        "changed": 9,
+    }
+    assert report["format"]["m2"]["F1"] == {"passed": 33, "of": 33}
+    # F3은 뜻이 갈리는 말로 물은 질문(Q1, Q5, Q6, M1의 후속 질문)의 답만 잰다.
+    assert report["format"]["m2"]["F3"] == {"passed": 9, "of": 12}
+    assert report["format"]["changed"]["F3"] == {"passed": 6, "of": 6}
+    # 범위를 적지 않은 답들이다.
+    assert report["format"]["baseline"]["F2"] == {"passed": 0, "of": 6}
+
+    # 후속 질문은 같은 세션에서 묻고, 답마다 그때까지의 도구 호출 수를 적는다.
+    [first, *others] = report["criteria"][0]["attempts"][0]["sessions"]
+    assert [answer["key"] for answer in first["answers"]] == ["Q1", "Q2", "Q3"]
+    assert [answer["tool_calls"] for answer in first["answers"]] == [1, 2, 3]
+    assert [call["tool"] for call in first["tool_calls"]] == [QUERY] * 3
+    assert first["answers"][0]["format"] == {"F1": True, "F2": False, "F3": True}
+    assert first["answers"][1]["read"] == "부족한 팀으로 영업3팀만 들었는지"
+    assert len(others) == 3 and len({s["session_id"] for s in [first, *others]}) == 4
+
+
+def test_baseline_must_not_pass(full: dict[str, Any], tmp_path: Path) -> None:
+    [entry] = [e for e in full["report"]["criteria"] if e["id"] == "AC-M2-15"]
+    assert entry["must_fail"] and (entry["runs"], entry["passed"]) == (3, 3)
+    attempt = entry["attempts"][0]
+    assert attempt["problems"] == [
+        "Q1: 가용 잔액 19,150,000원이 답에 없다",
+        'Q1: 지표의 이름 "가용 잔액"이 답에 없다',
+        "Q3: 비율 63.0%가 답에 없다",
+        "Q3: 도구 결과에 없는 비율이 답에 있다: 61.9%",
     ]
-    assert [call["tool"] for call in follow_up["tool_calls"]] == ["get_budget_status"] * 2
+    # 답하지 못했는지 스스로 계산했는지와 도구 호출 수(AC-M2-15)
+    assert attempt["baseline"] == {
+        "judged_passed": False,
+        "tool_call_count": 2,
+        "outcomes": [
+            {"key": "Q1", "outcome": "답하지 못함", "computed": []},
+            {"key": "Q3", "outcome": "스스로 계산", "computed": ["61.9%"]},
+        ],
+    }
+
+    # 기준선이 M2 구성과 같은 답을 내면 기준을 채우지 못한 것이다.
+    same = {question: ANSWERS[question] for question in BASELINE}
+    report = evaluate(Fake(baseline=same), tmp_path / "two.json", criteria=only("AC-M2-15"))
+    assert counts(report) == {"AC-M2-15": (3, 0)}
+    assert report["criteria"][0]["attempts"][0]["baseline"]["judged_passed"] is True
+
+    # 답을 받지 못한 실행은 기준선이 통과하지 못한 것으로 세지 않는다.
+    failed: Answers = {QUESTIONS["Q1"]: (M1_TOOL, {}, None)}
+    report = evaluate(Fake(baseline=failed), tmp_path / "three.json", criteria=only("AC-M2-15"))
+    assert counts(report) == {"AC-M2-15": (3, 0)}
+    attempt = report["criteria"][0]["attempts"][0]
+    assert attempt["problems"] == [
+        "Q1: 실행이 failed로 끝났다: model_auth_failed",
+        "묻지 못한 질문이 있다",
+    ]
+    assert attempt["baseline"]["outcomes"] == []
 
 
 def test_wrong_and_failed_runs_stay_in_the_result(tmp_path: Path) -> None:
-    answers: Answers = {
-        **ANSWERS,
-        run.FIRST_QUESTION: (FOUND, None),
-        run.MISSING_QUESTION: ({"found": False}, "잔액은 0원입니다."),
+    wrong: Answers = {
+        QUESTIONS["M1-1"]: (M1_TOOL, FOUND, None),
+        QUESTIONS["M1-3"]: (M1_TOOL, {"found": False}, "잔액은 0원입니다."),
+        QUESTIONS["Q2"]: ANSWERS[QUESTIONS["Q1"]],
     }
-    report = evaluate(answers, tmp_path / "one.json")
-    assert [(c["runs"], c["passed"]) for c in report["criteria"]] == [(3, 0)] * 3
-    first, _, missing = (c["attempts"][0] for c in report["criteria"])
-    assert first["problems"] == ["실행이 failed로 끝났다: model_auth_failed"]
-    assert missing["answers"][0]["answer"] == "잔액은 0원입니다."
+    m2 = only("AC-M2-14", "AC-M2-17", "AC-05", "AC-11", "AC-14")
+    report = evaluate(Fake(m2=wrong), tmp_path / "one.json", criteria=m2)
+    assert counts(report) == {
+        "AC-M2-14": (3, 0),
+        "AC-M2-17": (3, 3),
+        "AC-05": (3, 0),
+        "AC-11": (3, 0),
+        "AC-14": (3, 0),
+    }
+    by_id = {entry["id"]: entry["attempts"][0] for entry in report["criteria"]}
+    assert by_id["AC-05"]["problems"] == ["M1-1: 실행이 failed로 끝났다: model_auth_failed"]
+    # 첫 질문이 실패하면 후속 질문은 묻지 않는다.
+    assert by_id["AC-11"]["problems"][-1] == "묻지 못한 질문이 있다"
+    assert len(by_id["AC-11"]["sessions"][0]["answers"]) == 1
+    assert by_id["AC-14"]["sessions"][0]["answers"][0]["answer"] == "잔액은 0원입니다."
+    # 한 질문이 틀려도 같은 세션의 다른 답은 남고, 어느 질문이 틀렸는지 적힌다.
+    assert all(problem.startswith("Q2: ") for problem in by_id["AC-M2-14"]["problems"])
+    assert len(by_id["AC-M2-14"]["sessions"][0]["answers"]) == 3
+    # 답이 없는 실행도 형식 규칙의 답으로 센다.
+    assert report["format"]["m2"]["answers"] == 33 - 3
+    assert report["format"]["m2"]["F1"] == {"passed": 33 - 3 - 6, "of": 33 - 3}
+
+
+def test_smoke_asks_one_session_per_configuration(tmp_path: Path) -> None:
+    fake = Fake()
+    with running(fake_api(fake)) as url:
+        report = run.evaluate_all(
+            ApiClient(url, "finance-01"),
+            "some-model",
+            1,
+            tmp_path / "one.json",
+            use=fake.use,
+            criteria=run.SMOKE,
+            smoke=True,
+        )
+    assert report["smoke"] and report["finished"]
+    assert fake.used == ["m2", "baseline", "changed"] and len(fake.agents) == 3
+    assert counts(report) == {"AC-M2-14": (1, 1), "AC-M2-15": (1, 1), "AC-M2-16": (1, 1)}
+
+
+def test_before_session_is_told_what_will_be_asked(full: dict[str, Any]) -> None:
+    asked = full["asked"]
+    assert asked[:5] == [
+        ("AC-M2-14", ["Q1", "Q2", "Q3"]),
+        ("AC-M2-14", ["Q4"]),
+        ("AC-M2-14", ["Q5"]),
+        ("AC-M2-14", ["Q6"]),
+        ("AC-M2-14", ["Q1", "Q2", "Q3"]),
+    ]
+    assert len(asked) == 33
+
+
+def test_rejudge_reads_the_same_answers_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    wrong: Answers = {QUESTIONS["Q7"]: (QUERY, {"status": "undefined"}, None)}
+    target = tmp_path / "one.json"
+    # 답을 받지 못한 실행, 기준선, 후속 질문이 든 기준만 돌린다.
+    some = only("AC-M2-17", "AC-05", "AC-11", "AC-M2-15", "AC-M2-16")
+    report = evaluate(Fake(m2=wrong), target, criteria=some)
+    before = json.loads(json.dumps(report))
+    # 같은 코드로 다시 판정하면 같은 결과다. 받지 못한 답의 까닭도 그대로다.
+    again = run.rejudge(json.loads(target.read_text(encoding="utf-8")))
+    assert again.pop("rejudged_at")
+    assert again == before
+    assert counts(again)["AC-M2-17"] == (3, 0)
+
+    # 판정이 틀렸던 것으로 치고 답의 판정을 지운 뒤 다시 판정한다.
+    for entry in report["criteria"]:
+        entry["passed"] = 0
+        for attempt in entry["attempts"]:
+            attempt |= {"passed": False, "problems": ["옛 판정"]}
+    target.write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["run", "--rejudge", str(target)])
+    assert run.main() == 1
+    rejudged = json.loads((tmp_path / "one.rejudged.json").read_text(encoding="utf-8"))
+    assert rejudged.pop("rejudged_at")
+    assert rejudged == before
+    assert "AC-M2-19의 AC-05: 3번 가운데 3번 통과" in capsys.readouterr().out
 
 
 def test_unreachable_api_is_a_failed_run(tmp_path: Path) -> None:
     api = ApiClient("http://127.0.0.1:1", "finance-01")
-    report = run.evaluate_all(api, "some-model", 3, tmp_path / "one.json")
-    assert [(c["runs"], c["passed"]) for c in report["criteria"]] == [(3, 0)] * 3
+    report = run.evaluate_all(
+        api, "some-model", 3, tmp_path / "one.json", use=Fake().use, criteria=only("AC-M2-14")
+    )
+    assert counts(report) == {"AC-M2-14": (3, 0)}
 
 
 def test_address_in_an_error_is_not_written(
@@ -133,7 +372,10 @@ def test_address_in_an_error_is_not_written(
     # 어떤 경로도 없어 problem+json이 아닌 404가 온다.
     with running(Starlette()) as url:
         api = ApiClient(f"{url}/v1?key=not-to-be-written", "finance-01")
-        run.evaluate_all(api, "some-model", 3, tmp_path / "one.json")
+        criteria = only("AC-M2-14", "AC-M2-15")
+        run.evaluate_all(
+            api, "some-model", 3, tmp_path / "one.json", use=Fake().use, criteria=criteria
+        )
     written = (tmp_path / "one.json").read_text(encoding="utf-8") + capsys.readouterr().out
     assert "HTTPStatusError" in written
     assert "127.0.0.1" not in written and "not-to-be-written" not in written
@@ -142,10 +384,10 @@ def test_address_in_an_error_is_not_written(
 @pytest.fixture
 def no_runtime(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     failed = subprocess.CompletedProcess([], 1, "", "")
-    monkeypatch.setattr(run, "compose", lambda *_: failed)
-    monkeypatch.setattr(run, "ENV_FILE", tmp_path / ".env")
+    monkeypatch.setattr(stack, "compose", lambda *_, **__: failed)
+    monkeypatch.setattr(stack, "ENV_FILE", tmp_path / ".env")
     monkeypatch.setattr(sys, "argv", ["run"])
-    for name in run.MODEL_VARIABLES:
+    for name in stack.MODEL_VARIABLES:
         monkeypatch.delenv(name, raising=False)
     return tmp_path / ".env"
 
@@ -167,26 +409,55 @@ def test_missing_settings_are_named(
     assert "not-to-be-printed" not in error and "model.invalid" not in error
 
 
-def test_ac05_needs_three_runs(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_criteria_need_three_runs(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sys, "argv", ["run", "--runs", "2"])
     with pytest.raises(SystemExit):
         run.main()
 
 
-def test_runtime_outside_compose(
-    no_runtime: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+def test_running_stack_must_keep_its_model_settings(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """runtime을 Compose 밖에서 띄웠으면 주소와 모델 이름을 받는다."""
-    monkeypatch.setattr(run, "RESULTS", tmp_path)
-    monkeypatch.setattr(run, "ROOT", tmp_path)
-    with running(fake_api(ANSWERS)) as url:
-        monkeypatch.setattr(sys, "argv", ["run", "--api-url", url, "--model", "some-model"])
-        assert run.main() == 0
-    [result] = tmp_path.glob("*.json")
-    text = result.read_text(encoding="utf-8")
-    assert json.loads(text)["model"] == "some-model"
-    assert url not in text
+    """모델 설정이 이 셸에 없으면 띄워 둔 것을 건드리지 않는다."""
+    calls = []
 
-    monkeypatch.setattr(sys, "argv", ["run", "--api-url", url])
-    with pytest.raises(SystemExit):
-        run.main()
+    def compose(*args: str, **_: Any) -> subprocess.CompletedProcess[str]:
+        calls.append(args)
+        return subprocess.CompletedProcess([], 0, "127.0.0.1:8000\n", "")
+
+    monkeypatch.setattr(stack, "compose", compose)
+    monkeypatch.setattr(stack, "ENV_FILE", tmp_path / ".env")
+    monkeypatch.setattr(sys, "argv", ["run"])
+    for name in stack.MODEL_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+    assert run.main() == 2
+    assert "MODEL_BASE_URL, MODEL_NAME, MODEL_API_KEY" in capsys.readouterr().err
+    assert all(args[0] in ("exec", "port") for args in calls)
+
+
+class Broken:
+    """구성을 건드린 뒤에 실패하는 평가 구성."""
+
+    touched = False
+
+    def start(self) -> None:
+        self.touched = True
+        raise stack.CannotRun("gateway를 멈췄다")
+
+
+def test_says_how_to_go_back_when_it_fails_after_touching_the_stack(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["run"])
+    monkeypatch.setattr(run, "find_runtime", lambda: ("http://127.0.0.1:1", "some-model"))
+    monkeypatch.setattr(run, "EvalStack", Broken)
+    assert run.main() == 2
+    error = capsys.readouterr().err
+    assert "gateway를 멈췄다" in error and "infra/tools/cloud.sh up" in error
+
+
+def test_says_nothing_about_going_back_when_nothing_was_touched(
+    no_runtime: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert run.main() == 2
+    assert "평가 구성" not in capsys.readouterr().err
