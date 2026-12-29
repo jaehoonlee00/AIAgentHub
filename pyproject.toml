@@ -13,10 +13,12 @@ dev = [
     "ruff>=0.17.8,<0.18",
     "ty>=1.5,<2",
     # 계약 검사와, 패키지가 아닌 곳(infra/, services/gateway/, scripts/)의 도구와 시험이 쓴다.
+    "grpcio==1.86.1",
     "httpx==0.29.0",
     "jsonschema==4.26.0",
     "mcp==2.4.1",
     "openapi-spec-validator>=0.9,<0.10",
+    "protobuf==7.37.1",
     "psycopg[binary]==3.3.11",
     "pyjwt[crypto]==2.15.1",
     "pyyaml==6.0.5",
@@ -27,10 +29,20 @@ dev = [
 package = false
 
 [tool.uv.workspace]
-members = ["services/api", "services/harness", "services/mcp-servers/expense-ledger", "db", "evals"]
+members = [
+    "libs/context",
+    "services/api",
+    "services/gateway/contract-check",
+    "services/harness",
+    "services/mcp-servers/expense-ledger",
+    "db",
+    "evals",
+]
 
 [tool.ruff]
 line-length = 100
+# ext_mcp.proto에서 만든 코드. 손으로 고치지 않는다(services/gateway/contract-check/README.md).
+extend-exclude = ["services/gateway/contract-check/src/aiagenthub_contract_check/ext_mcp_pb2*"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP"]
@@ -40,8 +52,11 @@ select = ["E", "F", "W", "I", "B", "UP"]
 exclude = ["*.md"]
 
 [tool.ty.src]
-# 버릴 코드이고 의존성을 따로 잠근다.
-exclude = ["docs/spikes/"]
+# docs/spikes/는 버릴 코드이고 의존성을 따로 잠근다. 뒤의 것은 ext_mcp.proto에서 만든 코드다.
+exclude = [
+    "docs/spikes/",
+    "services/gateway/contract-check/src/aiagenthub_contract_check/ext_mcp_pb2*",
+]
 
 [tool.pytest.ini_options]
 # 모듈마다 tests/를 두므로, 파일 이름이 겹쳐도 되게 한다.

@@ -6,8 +6,12 @@
 !db/src
 !evals/pyproject.toml
 !evals/src
+!libs/context/pyproject.toml
+!libs/context/src
 !services/api/pyproject.toml
 !services/api/src
+!services/gateway/contract-check/pyproject.toml
+!services/gateway/contract-check/src
 !services/harness/pyproject.toml
 !services/harness/src
 !services/mcp-servers/expense-ledger/pyproject.toml
