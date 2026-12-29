@@ -75,7 +75,7 @@ M2에서 더한다. 패키지의 형식, 고르는 규칙, 붙이는 글의 꼴�
 2. **에이전트 정의의 `context`를 실행을 시작할 때 본다.** `context.package`가 읽은 패키지 가운데 없거나 `context.always`에 그 패키지에 없는 id가 있으면 `agent_definition_invalid`다. `context`가 없는 에이전트는 M1과 똑같이 돈다. 아래 3~5를 하지 않는다.
 3. **모델을 부를 때마다 정의를 골라 지침 뒤에 붙인다.** 시스템 메시지에만 넣는다. 대화의 메시지로 넣지 않으므로 체크포인트에 남지 않는다. 재개한 실행에도 다시 붙는다. 붙인 글은 모델 호출 스팬의 `gen_ai.input.messages`에 들어 있어야 한다. Deep Agents의 `memory=`와 `skills=`는 쓰지 않는다(`docs/spikes/context-check.md`의 B).
 4. **도구 결과의 판을 견준다.** 결과의 글이 JSON 객체이고 맨 위에 `context`가 있으면, 그 `package`와 `version`이 이 에이전트의 패키지와 하네스가 읽은 판과 같아야 한다. 다르면 그 결과를 버리고 `error_kind`가 `context_mismatch`인 실패로 돌려준다. 모델에게는 고정 문구를 준다. 버린 결과는 체크포인트, 이벤트, 스팬에 넣지 않는다. 실행은 실패가 아니다(위 4번).
-5. **스팬에 판과 정의를 적는다**(`contracts/telemetry/README.md`의 "어떤 정의로 답했는지"). 모델 호출에는 붙인 정의를, 도구 호출에는 도구 결과의 `definitions`, `metric`, `scope`를 옮긴다. 모델의 출력에서 뽑지 않는다.
+5. **스팬에 판과 정의를 적는다**(`contracts/telemetry/README.md`의 "어떤 정의로 답했는지"). 모델 호출에는 붙인 정의를, 도구 호출에는 도구 결과의 `definitions`, `metric`, `scope`를 옮긴다. 모델의 출력에서 뽑지 않는다. 도구 결과도 믿지 않는 입력이다. `definitions`의 `id@해시`는 하네스가 읽은 패키지에서 계산한 것과 같은 것만 옮기고, 다른 것이 하나라도 있으면 4번처럼 `context_mismatch`로 다룬다.
 
 - `context_mismatch`는 세 서비스 가운데 한쪽만 다시 띄웠을 때 난다. 어긋난 판으로 낸 값이 답에 들어가지 않게 하려는 것이다.
 - 게이트웨이의 행동 계약 검사가 막은 호출은 도구의 오류 결과(`isError`)로 온다. 하네스는 M1처럼 그 글을 모델에게 돌려준다. 고칠 것이 없다(`contracts/gateway/README.md`).

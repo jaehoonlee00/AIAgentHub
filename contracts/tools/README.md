@@ -34,9 +34,11 @@ M2에서 더한다. 아래는 `contracts/pending/tools/expense-ledger.json`이 �
 | `status` | 뜻 | 결과에 있는 것 |
 |---|---|---|
 | `ok` | 범위 안에 예산이 한 칸이라도 있다 | `metric`, `value`, `base`, `scope`, `definitions`. `group_by`를 주었으면 `breakdown` |
-| `undefined` | 받은 이름 가운데 정의에 없는 것이 있다 | `undefined`(종류와 받은 이름). 금액 없음 |
-| `not_found` | 이름은 모두 정의에 있는데 범위 안에 예산이 한 칸도 없다 | `metric`, `scope`. 금액 없음 |
-| `not_computable` | 0으로 나누게 된다 | `metric`, `base`, `scope`. `value` 없음 |
+| `undefined` | 받은 이름 가운데 정의에 없는 것이 있다 | `message`, `undefined`(종류와 받은 이름). 금액 없음 |
+| `not_found` | 이름은 모두 정의에 있는데 범위 안에 예산이 한 칸도 없다 | `message`, `metric`, `scope`, `definitions`. 금액 없음 |
+| `not_computable` | 0으로 나누게 된다 | `message`, `metric`, `base`, `scope`, `definitions`. `value` 없음 |
+
+어느 `status`에나 `context`가 있다. 상태마다 반드시 있는 항목의 원본은 도구 파일의 `outputSchema`다. 이 표와 다르면 도구 파일이 맞다.
 
 - 어느 것도 `isError`가 아니다. `isError`는 M1처럼 입력이 형식에 맞지 않거나 DB에 닿지 못한 때만 쓴다.
 - `scope`는 정의가 가리킨 부서, 비목, 분기다. 그 조합 가운데 예산이 없는 칸은 `scope.missing`에 적고 합계에서 뺀다. 0원으로 더하지 않는다. 일부 칸만 있어도 `ok`다.

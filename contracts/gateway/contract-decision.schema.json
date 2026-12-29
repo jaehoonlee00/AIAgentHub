@@ -8,7 +8,7 @@
   "additionalProperties": false,
   "properties": {
     "time": { "type": "string", "format": "date-time", "description": "UTC" },
-    "call_id": { "type": "string", "format": "uuid", "description": "감사 기록의 audit.call_id, 스팬의 aiagenthub.call_id와 같다" },
+    "call_id": { "type": "string", "format": "uuid", "description": "감사 기록의 audit.call_id, 스팬의 aiagenthub.call_id와 같다. 부른 쪽이 정하는 값이라 같은 값이 여러 줄에 나올 수 있다" },
     "tool": { "type": "string", "pattern": "^[a-z0-9_]{1,64}$" },
     "agent": { "$ref": "#/$defs/identifier" },
     "user": { "$ref": "#/$defs/identifier" },
@@ -26,7 +26,7 @@
     "version": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "검사 서비스가 읽은 패키지의 판" },
     "clauses": {
       "type": "array",
-      "description": "본 조항. 적힌 순서이고, pass가 아닌 것이 나오면 거기서 끝난다",
+      "description": "본 조항. 패키지의 목록 순서이고, pass가 아닌 것이 나오면 거기서 끝난다",
       "items": {
         "type": "object",
         "required": ["ref", "result"],
@@ -66,12 +66,13 @@
       "run_id": "3f0e7a52-5c0e-4a39-9d5e-6a3f0f6f1a02",
       "outcome": "violation",
       "package": "finance-budget",
-      "version": "476b05563c691b840b0796b4523d87ed06172c4a0247578e3ccc7f6ef675ad0e",
+      "version": "504e80c3538c5cdb489dcfeba602bad0960e8e56e0acadb17e6462859e76eead",
       "clauses": [
-        { "ref": "contract.budget_transfer.sender_defined@0a1b2c3d4e5f", "result": "pass" },
-        { "ref": "contract.budget_transfer.receiver_defined@1a2b3c4d5e6f", "result": "pass" },
-        { "ref": "contract.budget_transfer.different_departments@2a3b4c5d6e7f", "result": "pass" },
-        { "ref": "contract.budget_transfer.sufficient_balance@3a4b5c6d7e8f", "result": "violated", "reason": "below" }
+        { "ref": "contract.budget_transfer.sender_defined@125b8f6293b0", "result": "pass" },
+        { "ref": "contract.budget_transfer.receiver_defined@9a9bcbb6d270", "result": "pass" },
+        { "ref": "contract.budget_transfer.item_defined@d55efbdf41ae", "result": "pass" },
+        { "ref": "contract.budget_transfer.different_departments@51a6146f11a4", "result": "pass" },
+        { "ref": "contract.budget_transfer.sufficient_balance@ba237d62687d", "result": "violated", "reason": "below" }
       ],
       "lookups": 1
     },
@@ -85,12 +86,13 @@
       "run_id": "3f0e7a52-5c0e-4a39-9d5e-6a3f0f6f1a02",
       "outcome": "unchecked",
       "package": "finance-budget",
-      "version": "476b05563c691b840b0796b4523d87ed06172c4a0247578e3ccc7f6ef675ad0e",
+      "version": "504e80c3538c5cdb489dcfeba602bad0960e8e56e0acadb17e6462859e76eead",
       "clauses": [
-        { "ref": "contract.budget_transfer.sender_defined@0a1b2c3d4e5f", "result": "pass" },
-        { "ref": "contract.budget_transfer.receiver_defined@1a2b3c4d5e6f", "result": "pass" },
-        { "ref": "contract.budget_transfer.different_departments@2a3b4c5d6e7f", "result": "pass" },
-        { "ref": "contract.budget_transfer.sufficient_balance@3a4b5c6d7e8f", "result": "unchecked", "reason": "lookup_failed" }
+        { "ref": "contract.budget_transfer.sender_defined@125b8f6293b0", "result": "pass" },
+        { "ref": "contract.budget_transfer.receiver_defined@9a9bcbb6d270", "result": "pass" },
+        { "ref": "contract.budget_transfer.item_defined@d55efbdf41ae", "result": "pass" },
+        { "ref": "contract.budget_transfer.different_departments@51a6146f11a4", "result": "pass" },
+        { "ref": "contract.budget_transfer.sufficient_balance@ba237d62687d", "result": "unchecked", "reason": "lookup_failed" }
       ],
       "lookups": 1
     }

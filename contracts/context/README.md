@@ -48,8 +48,8 @@
 | 뜻풀이만 두는 말 | `concept.<키>` | `concept.policy_excess` |
 | 계약의 조항 | `contract.<계약 키>.<조항 키>` | `contract.budget_transfer.sufficient_balance` |
 
-- **정의의 해시**는 `{"ref": <id>, "body": <그 정의의 내용>}`을 아래 "판"의 표준 꼴로 바꾼 것의 SHA-256에서 앞 12자다. 정의의 내용이 바뀌면 해시가 바뀐다. 그 정의가 기대는 다른 정의가 바뀐 것은 반영하지 않는다. 그것은 판이 잡는다.
-- 기록에는 `metric.available_balance@1f0c2a9b7d3e`처럼 id와 해시를 `@`로 이어 적는다.
+- **정의의 해시**는 `{"ref": <id>, "body": <그 정의의 내용>}`을 아래 "판"의 표준 꼴로 바꾼 것의 SHA-256에서 앞 12자다. 정의의 내용은 `package.yaml`에서 그 키 아래에 있는 값 전체다(`metrics.available_balance` 아래의 객체). 조항은 목록의 그 항목 전체이고 `key`도 든다. 이 문서와 `contracts/gateway/contract-decision.schema.json`의 예시에 적힌 해시와 판은 `packages/context/finance-budget/package.yaml`에서 이 규칙으로 계산한 값이다. 패키지를 고치면 예시는 옛 판의 것이 된다. 시험은 예시의 값을 정답으로 쓰지 않고 스스로 계산한다. 정의의 내용이 바뀌면 해시가 바뀐다. 그 정의가 기대는 다른 정의가 바뀐 것은 반영하지 않는다. 그것은 판이 잡는다.
+- 기록에는 `metric.available_balance@844d6e6f9cef`처럼 id와 해시를 `@`로 이어 적는다.
 
 ## 판
 
@@ -57,7 +57,7 @@
 
 - **표준 꼴**: `package.yaml`을 읽은 값을 JSON으로 쓴다. 객체의 키는 유니코드 코드 포인트 순으로 정렬하고, 공백을 넣지 않고(`,`와 `:`만), ASCII 밖의 글자를 그대로 두고, UTF-8로 쓴다. 파이썬으로는 `json.dumps(doc, sort_keys=True, ensure_ascii=False, separators=(",", ":"))`이다.
 - **판**: 표준 꼴의 SHA-256을 16진수 소문자 64자로 적은 것.
-- 주석, 줄 바꿈, 키의 순서를 바꾸는 것은 판을 바꾸지 않는다. 값이 하나라도 바뀌면 판이 바뀐다.
+- 주석, 줄 바꿈, 객체의 키의 순서를 바꾸는 것은 판을 바꾸지 않는다. 값이 하나라도 바뀌면 판이 바뀐다. 목록의 순서는 값이다. 조항을 목록으로 적는 까닭이 이것이다. 조항은 순서대로 보므로 순서가 바뀌면 판정이 달라질 수 있고, 그래서 판도 달라져야 한다.
 - 화면에 줄여 보일 때는 앞 12자를 쓴다. 기록에는 64자를 모두 남긴다.
 
 ### 판을 남기고 되찾기
@@ -70,7 +70,7 @@
 
 ## 읽는 때
 
-- 세 서비스는 **시작할 때 한 번** `CONTEXT_PACKAGES_DIR`의 패키지를 모두 읽어 검사한다. 도는 동안에는 다시 읽지 않는다. 정의를 바꾸면 세 서비스(`runtime`, `expense-ledger`, `contract-check`)를 다시 띄운다.
+- 세 서비스는 **시작할 때 한 번** `CONTEXT_PACKAGES_DIR`의 패키지를 모두 읽어 검사한다. 원장 MCP 서버도 모두 읽고, 계산에는 `CONTEXT_PACKAGE`의 패키지를 쓴다. 그래서 디렉터리의 패키지 하나가 틀리면 세 서비스 모두 뜨지 않는다. 패키지가 하나도 없는 디렉터리도 `CONTEXT_PACKAGES_DIR`의 `config.invalid`다. 도는 동안에는 다시 읽지 않는다. 정의를 바꾸면 세 서비스(`runtime`, `expense-ledger`, `contract-check`)를 다시 띄운다.
 - 읽은 패키지마다 `context.loaded`(`info`) 한 줄을 남긴다. `package`에 id, `version`에 판이 있다. 어느 프로세스가 어느 판을 들고 있는지는 이 줄로 안다.
 - 디렉터리가 없거나 읽을 수 없으면 `CONTEXT_PACKAGES_DIR`의 `config.invalid`다. 패키지가 검사에 실패하면 패키지마다 `context.invalid`(`error`) 한 줄에 `package`(디렉터리 이름)와 `problems`(틀린 곳의 수)를 남기고 0이 아닌 코드로 끝난다. 틀린 곳의 내용은 로그에 넣지 않는다. 검사 명령으로 본다.
 - 세 서비스가 따로 읽으므로 한쪽만 다시 띄우면 판이 어긋난다. 어긋난 판으로 낸 값은 쓰지 않는다.
@@ -84,11 +84,13 @@
 
 ## 검사
 
-`python -m aiagenthub_context check [디렉터리]`가 패키지를 검사한다. 디렉터리를 빼면 `packages/context`다. 틀린 곳마다 `<id>/package.yaml: <자리>: <이유>` 한 줄을 내고 1로 끝난다. 모두 맞으면 패키지마다 id와 판을 내고 0으로 끝난다. `make check`가 이 명령을 돌린다. 서비스가 시작할 때 하는 검사도 같은 코드다.
+`python -m aiagenthub_context check [디렉터리] [--tools-dir 디렉터리]`가 패키지를 검사한다. 디렉터리를 빼면 `packages/context`, `--tools-dir`을 빼면 `contracts/tools`다. 틀린 곳마다 `<id>/package.yaml: <자리>: <이유>` 한 줄을 내고 1로 끝난다. 모두 맞으면 패키지마다 id와 판을 내고 0으로 끝난다. 도구 파일의 디렉터리가 없으면 그것을 알리고 2로 끝난다. `make check`가 이 명령을 돌린다.
+
+서비스가 시작할 때 하는 검사도 같은 코드다. 다만 **규칙 7의 도구 파일을 보는 부분(가)은 검사 명령만 한다.** 컨테이너에는 `contracts/tools/`가 없다. 서비스는 도구 파일을 읽지 않고, 검사 서비스가 입력의 형을 가리는 기준도 도구 파일이 아니라 조항의 종류다(`contracts/gateway/README.md`의 "조항을 보는 방법"). 병합 전의 `make check`가 (가)를 잡는 막이다.
 
 스키마에 더해 아래를 본다.
 
-1. YAML이 "파일"의 제한을 지킨다. `id`가 디렉터리 이름과 같다.
+1. YAML이 "파일"의 제한을 지킨다. `id`가 디렉터리 이름과 같다. 파일은 256KB 이하이고 안전한 로더(`yaml.safe_load`와 같은 것)로 읽는다. 글 값 어디에도 제어 글자, 서식 글자, 줄·문단 나눔 글자(유니코드 범주 Cc, Cf, Zl, Zp)가 없다. 스키마의 패턴은 끝의 줄 바꿈, U+2028, 방향 바꿈 글자, 폭 없는 글자를 받으므로 이 규칙이 막는다. 이런 글자는 리뷰어 눈에 보이지 않는다.
 2. 묶음의 `members`가 모두 그 축의 `values`에 있다.
 3. 기초 지표의 `source`가 `bindings.json`의 `sources`에 있다.
 4. 파생 지표의 `formula`가 "식"의 문법에 맞고, 식에 나온 이름이 모두 **기초 지표**의 키다. `unit`이 `krw`면 `decimals`가 0이다.
@@ -97,8 +99,11 @@
    - 지표의 이름과 `metric`이 있는 말의 이름을 합쳐서 겹치지 않는다. "잔액"이 두 지표에 걸리면 여기서 실패한다.
    - 부서의 값과 부서 묶음의 이름을 합쳐서, 비목의 값과 비목 묶음의 이름을 합쳐서 겹치지 않는다.
    - 기간의 이름끼리 겹치지 않고 `Q1`~`Q4`와도 겹치지 않는다.
-7. 계약의 `tool`이 `contracts/tools/`에 있는 도구이고, 도구 하나에 계약이 하나다(패키지가 여럿이어도). 조항의 `argument`, `arguments`, `cell`, `at_least`가 그 도구의 `inputSchema`에 있는 항목이다. `metric_at_least`의 `metric`이 지표의 키이고 단위가 `krw`다.
-8. `bindings.json`의 `tool_outputs`가 가리키는 지표가 모두 있다. 원장 MCP 서버가 쓰는 패키지(`CONTEXT_PACKAGE`)에서만 본다.
+7. 계약.
+   - (가) 계약의 `tool`이 도구 파일에 있는 도구이고, 조항의 `argument`, `arguments`, `cell`, `at_least`가 그 도구의 `inputSchema`에 있는 항목이다. 검사 명령만 본다.
+   - (나) 도구 하나에 계약이 하나다(패키지가 여럿이어도). 조항의 `key`가 계약 안에서 겹치지 않는다. `metric_at_least`의 `metric`이 지표의 키이고 단위가 `krw`다.
+   - (다) `metric_at_least`의 `cell`이 가리키는 부서 항목과 비목 항목마다, 목록에서 **그 조항보다 앞에** 같은 항목을 그 축으로 보는 `defined` 조항이 있다. 잔액을 견주는 칸이 반드시 칸 하나가 되게 하려는 것이다. 이것이 없으면 묶음의 이름("출장비", "영업본부")을 넣어 여러 칸의 합으로 견주게 할 수 있다.
+8. `bindings.json`의 `tool_outputs`가 가리키는 지표를 **하나라도** 가진 패키지는 그 지표를 **모두** 가진다. 검사 명령은 모든 패키지에서 이것을 본다. 원장 MCP 서버는 여기에 더해 자기가 쓰는 패키지(`CONTEXT_PACKAGE`)가 그 지표를 모두 갖는지 본다. 하나도 없는 패키지를 `CONTEXT_PACKAGE`로 주면 검사 명령은 통과하고 서버가 `context.invalid`로 뜨지 않는다.
 
 ## 식
 
@@ -120,7 +125,7 @@
 
 ## 이름 풀기
 
-조회 도구(`query_budget_metric`)와 검사 서비스는 이름을 아래처럼 정의로 푼다. 모델이 고른 이름을 코드가 푸는 것이고, 모델에게 맡기지 않는다.
+조회 도구(`query_budget_metric`)는 이름을 아래처럼 정의로 푼다. 모델이 고른 이름을 코드가 푸는 것이고, 모델에게 맡기지 않는다. **행동 계약의 조항은 이 규칙을 쓰지 않는다.** 조항은 입력을 축의 값과 글자 그대로 견준다(`contracts/gateway/README.md`의 "조항을 보는 방법"). 조회는 사람의 말을 받는 것이고, 계약을 통과한 입력은 그대로 실행되기 때문이다.
 
 - 맞추는 꼴: NFC로 바꾸고, 앞뒤 공백을 떼고, 이어진 공백을 하나로 줄이고, ASCII 대문자를 소문자로 바꾼다. 그 뒤에 **글자가 모두 같아야** 맞는 것이다. 일부만 맞는 것은 받지 않는다.
 
@@ -153,13 +158,13 @@
 ```
 ## 용어 정의
 
-컨텍스트 패키지: finance-budget@476b05563c691b840b0796b4523d87ed06172c4a0247578e3ccc7f6ef675ad0e
+컨텍스트 패키지: finance-budget@504e80c3538c5cdb489dcfeba602bad0960e8e56e0acadb17e6462859e76eead
 
-- [group.sales_division@4c1d0e9a2b7f] 영업본부: 영업1팀, 영업2팀, 영업3팀
-- [period.second_half@0b6e3f1a9c2d] 하반기: 3분기, 4분기
-- [metric.allocated@7a9e2c4d1f3b] 편성: 그 부서, 비목, 분기에 배정된 예산.
-- [metric.available_balance@1f0c2a9b7d3e] 가용 잔액: 편성에서 집행과 약정을 모두 뺀 금액. 음수면 그만큼 부족하다는 뜻이다. 식: 편성 - 집행 - 약정
-- [term.balance@9d2b7c1e4a6f] 잔액 (남은 예산, 남았, 남은, 남아): 사용자가 … 가리키는 지표: 가용 잔액
+- [group.sales_division@6378d2d4f034] 영업본부: 영업1팀, 영업2팀, 영업3팀
+- [period.second_half@5bd26c1fc009] 하반기: 3분기, 4분기
+- [metric.allocated@aba28578aefd] 편성: 그 부서, 비목, 분기에 배정된 예산.
+- [metric.available_balance@844d6e6f9cef] 가용 잔액: 편성에서 집행과 약정을 모두 뺀 금액. 음수면 그만큼 부족하다는 뜻이다. 식: 편성 - 집행 - 약정
+- [term.balance@d944facf34b2] 잔액 (남은 예산, 남았, 남은, 남아): 사용자가 … 가리키는 지표: 가용 잔액
 ```
 
 - 고정된 것은 셋이다. `컨텍스트 패키지: <id>@<판>` 줄이 있다. 정의 하나가 한 줄이고 `- [<id>@<해시>] `로 시작한다. 고른 정의가 하나도 없으면 글을 붙이지 않는다. 그 밖의 문장은 하네스가 정한다.

@@ -106,22 +106,28 @@ contracts:
   budget_transfer:
     tool: request_budget_transfer
     description: 예산 전용 신청이 업무 규칙에 맞는지 본다. 누가 신청할 수 있는지는 이 계약의 일이 아니다.
+    # 조항은 목록의 순서대로 본다. 순서를 바꾸면 판이 바뀐다.
     clauses:
-      sender_defined:
+      - key: sender_defined
         description: 보내는 부서는 정의된 부서다.
         check: defined
         argument: from_department
         dimension: department
-      receiver_defined:
+      - key: receiver_defined
         description: 받는 부서는 정의된 부서다.
         check: defined
         argument: to_department
         dimension: department
-      different_departments:
+      - key: item_defined
+        description: 비목은 정의된 비목이다. 비목군의 이름은 받지 않는다.
+        check: defined
+        argument: expense_item
+        dimension: expense_item
+      - key: different_departments
         description: 보내는 부서와 받는 부서는 서로 다르다.
         check: distinct
         arguments: [from_department, to_department]
-      sufficient_balance:
+      - key: sufficient_balance
         description: 보내는 부서의 그 비목, 그 분기의 가용 잔액이 신청액 이상이다. 그 칸이 없으면 0원으로 보지 않고 거부한다.
         check: metric_at_least
         # 말(terms)이 아니라 지표를 가리킨다. "잔액"의 뜻을 바꿔도 이 판정은 바뀌지 않는다.
