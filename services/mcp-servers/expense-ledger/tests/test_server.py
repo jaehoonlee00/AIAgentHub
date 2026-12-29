@@ -583,6 +583,12 @@ async def test_scope_conditions_are_all_applied(seeded: Server) -> None:
     ]:
         result = await read(seeded, METRIC, {"metric": "잔액", **Q1, **change})
         assert (result["value"], result["metric"]["via"]) == (balance, "term.balance"), change
+    # 정수 값의 실수로 온 연도도 같은 해다. 원장에는 2026-Q3의 꼴로만 간다.
+    as_float = await read(seeded, METRIC, {"metric": "잔액", **Q1, "year": 2026.0})
+    assert (as_float["value"], as_float["scope"]["quarters"]) == (
+        19_150_000,
+        ["2026-Q3", "2026-Q4"],
+    )
     whole = {"organization": "영업본부", "expense_scope": "출장비", "year": 2026}
     assert (await read(seeded, METRIC, {"metric": "잔액", **whole}))["value"] == 21_550_000
     by_quarter = await read(
@@ -839,3 +845,17 @@ async def test_result_outside_the_contract_is_not_returned(seeded_url: str, tmp_
         assert (failed["tool"], failed["error_type"]) == (STATUS, "OutputMismatch")
         # 같은 패키지로도 시맨틱 조회는 약속 안이다.
         assert (await read(server, METRIC, {"metric": "편성", **Q1}))["value"] == -61_500_000
+
+
+async def test_budget_status_division_by_zero_is_an_error(seeded_url: str, tmp_path: Path) -> None:
+    """get_budget_status의 출력에는 값이 없는 자리가 없다. 0으로 나누면 값 없이 오류로 끝난다."""
+
+    def divide(doc: dict[str, Any]) -> None:
+        doc["metrics"]["overspent"]["formula"] = "spent / (allocated - allocated)"
+
+    changed = packages_with(tmp_path / "divide", divide)
+    with Server(tmp_path, seeded_url, CONTEXT_PACKAGES_DIR=changed) as server:
+        result = await call(server, STATUS, TEAM1)
+        assert result.is_error and result.structured_content is None
+        [failed] = [line for line in server.lines() if line["event"] == "tool.failed"]
+        assert (failed["tool"], failed["error_type"]) == (STATUS, "NotComputable")

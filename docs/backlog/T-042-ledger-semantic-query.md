@@ -69,8 +69,8 @@ owns: [services/mcp-servers/expense-ledger/, contracts/tools/, contracts/pending
 
 ### 검증
 
-- `make check`: 통과. 요약 줄은 `628 passed, 1 skipped, 204 deselected`.
-- `make check-integration`: 통과. `178 passed, 655 deselected`. 이 가운데 원장 MCP 서버의 것이 36개다.
+- `make check`: 통과. 요약 줄은 `631 passed, 1 skipped, 205 deselected`.
+- `make check-integration`: 첫 검토 전의 커밋에서 통과(`178 passed, 655 deselected`). 검토 뒤에 고친 커밋에서는 원장 MCP 서버의 통합 시험만 다시 돌렸다(`37 passed`).
 - 완료 기준마다의 시험(`services/mcp-servers/expense-ledger/tests/`). 단위 시험(`test_metrics.py`)은 PRD 4.6절의 33칸을 옮긴 가짜 원장 값으로, `integration` 시험(`test_server.py`)은 서버 프로세스를 띄워 MCP 클라이언트로, `db/`의 시드 파일을 넣은 진짜 PostgreSQL로 본다.
   - AC-M2-05: `test_ac_m2_05_*`. 호출 한 번, `tool.received` 1건, 결과 전체를 글자까지 견준다.
   - AC-M2-06: `test_ac_m2_06_*`. 부서별 값의 평균이 64.4인 것도 함께 본다.
@@ -79,6 +79,11 @@ owns: [services/mcp-servers/expense-ledger/, contracts/tools/, contracts/pending
   - Q8: `test_budget_status`(M1의 자료), `test_m1_budget_status_values_on_the_seed`(시드).
   - 이름이 SQL에 붙지 않는다: `test_names_never_reach_sql`, `test_sql_fragments_in_names_are_undefined`, `test_resolved_scope_holds_only_package_values`.
   - 뜨지 않는 경우: `test_does_not_start_without_a_valid_package`(변수 없음, 없는 id, 없는 디렉터리, 빈 디렉터리, 틀린 식, 없는 자료 이름, 도구의 지표가 없는 패키지, 옆의 패키지가 틀림). 로그에 패키지의 글이 없음도 본다.
+
+### 검토에서 고친 것
+
+- `code-reviewer`의 막는 지적: `year`를 글에 그대로 넣어, `inputSchema`가 받는 `2026.0`이 분기 `2026.0-Q3`이 되고 `isError`로 끝났다. 정수로 바꾼 뒤 쓴다. 시험 `test_integral_year_in_any_json_form_is_the_same_year`와 통합 시험의 한 경우를 넣었다.
+- 제안을 반영한 것: `get_budget_status`의 0으로 나누기에 `tool.failed`(`error_type: NotComputable`) 남기기, `read_cells`의 전제를 적은 주석, 제안 파일에 넷(다른 서버의 자료, 연도의 꼴, 값의 크기, `undefined`의 `name`).
 
 ### 남의 경로에 넣은 것
 

@@ -10,7 +10,7 @@ import pytest
 import yaml
 from aiagenthub_context import Package, load_packages
 from expense_ledger import config, context, ledger, metrics
-from expense_ledger.contract import TOOLS
+from expense_ledger.contract import TOOLS, input_problems
 from jsonschema import Draft202012Validator
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -383,6 +383,16 @@ def test_sql_fragments_in_names_are_undefined(build: Build, name: str) -> None:
         result = query(package, {}, **{"metric": "잔액", **Q1, kind: name})
         assert result["status"] == "undefined"
         assert result["undefined"] == [{"kind": kind, "name": name}]
+
+
+@pytest.mark.parametrize("year", [2026, 2026.0, 2.026e3])
+def test_integral_year_in_any_json_form_is_the_same_year(build: Build, year: float) -> None:
+    """inputSchema의 integer는 2026.0도 받는다. 분기의 글은 어느 꼴로 받아도 같다."""
+    assert not input_problems(METRIC, {"metric": "잔액", **Q1, "year": year})
+    result = query(build(), metric="잔액", **{**Q1, "year": year})
+    assert (result["value"], result["scope"]["quarters"]) == (19_150_000, ["2026-Q3", "2026-Q4"])
+    for wrong in (2026.5, True, "2026", 1999, 2101):
+        assert input_problems(METRIC, {"metric": "잔액", **Q1, "year": wrong}), wrong
 
 
 def test_resolved_scope_holds_only_package_values(build: Build) -> None:

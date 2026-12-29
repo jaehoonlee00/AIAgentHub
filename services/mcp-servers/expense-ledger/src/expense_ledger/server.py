@@ -75,6 +75,8 @@ class LedgerTools:
             # inputSchema는 지나지만 DB의 글이 될 수 없는 것(NUL 같은 글자)
             return _error("입력에 쓸 수 없는 글자가 있다.")
         except metrics.NotComputableError:
+            # 패키지의 식 탓이다. 운영자가 알 수 있게 남긴다.
+            logger.error("tool.failed", extra={"tool": params.name, "error_type": "NotComputable"})
             return _error("0으로 나누게 되어 값을 낼 수 없다. 0원이라는 뜻이 아니다.")
         except Exception:
             # 예외의 글에는 접속 정보나 SQL이 있을 수 있다.

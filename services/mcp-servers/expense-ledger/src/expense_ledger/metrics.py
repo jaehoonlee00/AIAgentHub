@@ -72,13 +72,15 @@ def resolve(package: Package, arguments: Mapping[str, Any]) -> Query | dict[str,
             ],
             "context": context_of(package),
         }
+    # JSON Schema의 integer는 2026.0도 받는다. 글에 넣기 전에 정수로 바꾼다.
+    year = int(arguments["year"])
     bases = [f"metric.{key}" for key in package.base_metrics(metric.metric)]
     used = [metric.ref, *bases, metric.via, organization.ref, expense_scope.ref, period.ref]
     return Query(
         metric=metric,
         departments=organization.values,
         expense_items=expense_scope.values,
-        quarters=tuple(f"{arguments['year']}-Q{quarter}" for quarter in period.quarters),
+        quarters=tuple(f"{year}-Q{quarter}" for quarter in period.quarters),
         group_by=arguments.get("group_by"),
         refs=tuple(dict.fromkeys(ref for ref in used if ref is not None)),
     )

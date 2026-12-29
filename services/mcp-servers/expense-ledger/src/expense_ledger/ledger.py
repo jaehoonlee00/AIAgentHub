@@ -155,6 +155,7 @@ async def read_cells(
             cursor = await conn.execute(SOURCE_SQL[source], scope)
             for department, expense_item, quarter, value in await cursor.fetchall():
                 # sum()은 numeric이다. 금액은 원 단위 정수라 잃는 것이 없다.
+                # 출장은 예산이 있는 칸에만 딸리고(외래 키) 같은 시점을 읽으므로 칸은 위에 있다.
                 cells[department, expense_item, quarter][source] = int(value)
     return cells
 
