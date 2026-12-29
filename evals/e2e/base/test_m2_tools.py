@@ -4,6 +4,7 @@
 """
 
 import json
+import time
 from hashlib import sha256
 
 import yaml
@@ -184,7 +185,17 @@ def test_question_while_the_check_is_down(stack) -> None:
     assert not stack.request_transfer().is_error
 
 
-def test_broken_package_and_stopped_database(stack) -> None:
+def test_broken_package_keeps_the_check_down(stack) -> None:
+    stack.package_file().write_text("schema_version: 1\n", encoding="utf-8")
+    log = stack.start_failure("contract-check")
+    assert log_events(log, "context.invalid") and not log_events(log, "contract.loaded")
+    assert stack.request_transfer().is_error
+    [record] = stack.audit(at_least=1)
+    assert record.refusal.kind == "guardrail check failed"
+    assert decisions_of(record.call_id, stack.decisions()) == []
+
+
+def test_stopped_database(stack) -> None:
     stack.stop_service("postgres")
     assert stack.request_transfer().is_error
     [record] = stack.audit(at_least=1)
@@ -195,13 +206,13 @@ def test_broken_package_and_stopped_database(stack) -> None:
     assert (decision.outcome, decision.clauses[-1].result) == ("unchecked", "unchecked")
     assert decision.clauses[-1].reason == record.refusal.reason
 
-    stack.package_file().write_text("schema_version: 1\n", encoding="utf-8")
-    log = stack.start_failure("contract-check")
-    assert log_events(log, "context.invalid") and not log_events(log, "contract.loaded")
+    # 다시 띄우면 바로 이어진다. 원장의 연결 풀이 다음에 시도할 때를 기다리지 않는다.
+    time.sleep(15)
+    stack.start_service("postgres")
+    assert not stack.request_transfer().is_error
+    # 다시 멈춰 두고 끝낸다. 되돌리는 것은 다음 시험이 본다.
+    stack.stop_service("postgres")
     assert stack.request_transfer().is_error
-    [_, record] = stack.audit(at_least=2)
-    assert record.refusal.kind == "guardrail check failed"
-    assert decisions_of(record.call_id, stack.decisions()) == []
 
 
 def test_everything_is_back_after_stopping_the_database(stack) -> None:
@@ -261,5 +272,6 @@ def test_repeated_key_shows_the_executed_value(stack) -> None:
 def test_places_to_look_for_secrets_in_m2(stack) -> None:
     call = stack.request_transfer()
     assert call.call_id in stack.decision_text()
-    assert "CONTRACT_LOOKUP_URL=" in stack.environment("contract-check")
+    names = {line.partition("=")[0] for line in stack.environment("contract-check").split("\n")}
+    assert "CONTRACT_LOOKUP_URL" in names
     assert stack.package_version() in stack.database_dump()

@@ -202,6 +202,7 @@ class Stack:
         self._settings = dict(self._defaults)
         self._old_logs: dict[str, str] = {}
         self._changed = False
+        self._database_stopped = False
         self._calls_before: Counter[str] = Counter()
         self._audit_before = 0
         self._decisions_before = 0
@@ -364,11 +365,19 @@ class Stack:
         """RESTORED에 있는 서비스 하나를 멈춘다. 파일로 남는 기록은 멈춘 뒤에도 읽는다."""
         assert service in RESTORED, f"되돌리지 못하는 서비스다: {service}"
         self._changed = True
+        if service == "postgres":
+            self._database_stopped = True
         self._run("stop", service)
 
     def start_service(self, service: str) -> None:
-        """멈춘 서비스를 다시 띄운다. 준비될 때까지 기다린다."""
-        self._up(service)
+        """멈춘 서비스를 다시 띄운다. 준비될 때까지 기다린다.
+
+        postgres면 DB를 쓰는 expense-ledger와 runtime도 다시 띄운다. 돌던 실행은 중단된다.
+        """
+        if service == "postgres":
+            self._start_database()
+        else:
+            self._up(service)
 
     def start_failure(self, service: str) -> str:
         """서비스를 다시 띄우려 해서 뜨지 않는 것을 확인하고, 그때 남긴 로그를 준다.
@@ -376,7 +385,7 @@ class Stack:
         뜨면 AssertionError다. 틀린 패키지로 검사 서비스를 띄울 때 쓴다.
         """
         self.stop_service(service)
-        before = len(self.logs(service))
+        before = self._container_streams(service)
         try:
             self._up(service)
         except RuntimeError:
@@ -385,7 +394,8 @@ class Stack:
             # 느려서 준비되지 못한 것과 스스로 끝난 것을 가린다.
             if state["State"] != "exited" or state["ExitCode"] == 0:
                 raise
-            return self.logs(service)[before:]
+            after = self._container_streams(service)
+            return "".join(new[len(old) :] for old, new in zip(before, after, strict=True))
         raise AssertionError(f"{service}이(가) 떴다")
 
     def set_model(self, base_url: str, name: str, key: str | None = None) -> None:
@@ -485,7 +495,8 @@ class Stack:
             # 아래에서 다시 띄우는 서비스가 원본을 읽게 먼저 되돌린다.
             self._copy_context_packages()
             if self._changed:
-                self._up("postgres")
+                if self._database_stopped:
+                    self._start_database()
                 for service in ("runtime", "expense-ledger"):
                     self._configure(service, **self._defaults_of(service))
                 self._up(*RESTORED)
@@ -525,14 +536,29 @@ class Stack:
         self._settings |= settings
         self._up(service)
 
+    def _start_database(self) -> None:
+        """DB를 띄우고, 새로 이어지게 DB를 쓰는 서비스를 다시 띄운다.
+
+        연결 풀은 실패할수록 간격을 늘려 다시 시도한다. DB가 돌아온 뒤에도 다음 시도까지 조회가
+        검사 서비스의 4초를 넘길 수 있고, healthcheck는 포트만 봐서 이것을 모른다.
+        """
+        self._up("postgres")
+        users = ("expense-ledger", "runtime")
+        self._run("restart", "--no-deps", *users)
+        self._up(*users)
+        self._database_stopped = False
+
     def _up(self, *services: str) -> None:
         # --no-deps가 없으면 migrate가 다시 돌고, 일부러 멈춘 서비스까지 뜬다.
         self._run("up", "--detach", "--wait", "--no-deps", *services)
 
     def _container_logs(self, service: str) -> str:
-        command = ["logs", "--no-log-prefix", "--no-color", service]
-        result = self._run(*command)
-        return result.stdout + result.stderr
+        return "".join(self._container_streams(service))
+
+    def _container_streams(self, service: str) -> tuple[str, str]:
+        """지금 컨테이너의 표준 출력과 표준 오류"""
+        result = self._run("logs", "--no-log-prefix", "--no-color", service)
+        return result.stdout, result.stderr
 
     def _call_headers(self, token: str | None) -> tuple[str, str, dict[str, str]]:
         """직접 보내는 호출의 call_id, trace_id, 헤더"""

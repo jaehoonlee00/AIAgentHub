@@ -51,6 +51,11 @@ def log(*lines: dict[str, Any]) -> str:
         ({"reason": "Authorization", "audit.is_error": False}, False, "not_executed"),
         ({"reason": "MCP", "error": f"{REJECTED} guardrail check failed"}, False, "not_executed"),
         ({"reason": "MCP", "error": f"{REJECTED} {VIOLATION}"}, False, "not_executed"),
+        (
+            {"reason": "DownstreamDisconnect", "error": f"{REJECTED} guardrail check failed"},
+            False,
+            "not_executed",
+        ),
         ({"reason": "MCP", "error": "mcp: upstream call timeout"}, True, "failure"),
         ({"reason": "DownstreamDisconnect"}, True, "unknown"),
         ({"reason": "DownstreamDisconnect", "audit.is_error": False}, True, "unknown"),
