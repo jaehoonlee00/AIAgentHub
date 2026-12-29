@@ -34,7 +34,7 @@ owns: [contracts/telemetry/README.md, docs/spikes/stack-check.md, docs/architect
 **한 일**
 
 - 세 문서의 "띄워 보지 않았다"를 T-008의 결과로 바꿨다. SeaweedFS의 집계 전송과 조회 API의 주소도 적었다.
-- 조정자의 요청으로 T-016의 제안(`inbox/T-016-trace-data-boundary.md`)도 함께 처리했다. `docs/architecture/m1.md` 7절에 트레이스 내용을 가리지 않는 것, 보내는 주소를 막지 않는 것, `observe` 구간이 평문인 것을 적었다.
+- 조정자의 요청으로 T-016의 제안(`inbox/T-016-trace-data-boundary.md`)도 함께 처리했다. `docs/architecture/m1.md` 7절에 트레이스 내용을 가리지 않는 것, 보내는 주소를 막지 않는 것, 내부 구간이 평문인 것을 적었다. 검토에서 나온 열람 권한과 보관 기간도 더했다.
 - 처리한 inbox 파일 둘을 지웠다.
 
 **검증**
@@ -44,4 +44,8 @@ owns: [contracts/telemetry/README.md, docs/spikes/stack-check.md, docs/architect
 
 **확인하지 못한 것**
 
-- 하네스가 보낸 트레이스가 Langfuse에서 보이는 모습. T-021이 확인한다.
+- 하네스가 보낸 트레이스가 Langfuse에서 보이는 모습. T-021이 확인한다. T-008의 시험 스팬은 메시지를 계약의 `parts`가 아니라 `content`로 적었으므로, `parts` 형식의 표시도 아직 모른다.
+
+**새로 생긴 일**
+
+- `docs/backlog/inbox/T-026-verify-message-format.md`

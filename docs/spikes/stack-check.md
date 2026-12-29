@@ -31,7 +31,7 @@
 | MCP 클라이언트 | langchain[mcp] → fastmcp | 1.7.1 → 4.2.12 | MIT → Apache-2.0 | 돌려 봄 | `langchain.mcp`의 docstring |
 | 관측 서버 | Langfuse | 4.106.0 (2026-12-27) | MIT. `ee/` 폴더는 별도 상용 라이선스 | 돌려 봄 (T-008) | https://langfuse.com/self-hosting |
 | 관측 SDK | langfuse (Python) | 5.3.0 (2026-12-02) | MIT | 설치와 라이선스만 | https://langfuse.com/docs/observability/sdk/overview |
-| 관측 | opentelemetry-sdk, exporter-otlp | 1.46.2 (2026-12-17) | Apache-2.0 | 설치와 라이선스만 | https://opentelemetry.io/docs/ |
+| 관측 | opentelemetry-sdk, exporter-otlp | 1.46.2 (2026-12-17) | Apache-2.0 | 돌려 봄 (T-008, T-016) | https://opentelemetry.io/docs/ |
 
 deepagents와 FastAPI는 아직 0.x다. 버전을 정확히 고정하고 올릴 때 이 문서의 확인을 다시 돌린다.
 
