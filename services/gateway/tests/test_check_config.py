@@ -147,6 +147,42 @@ def test_timeout_must_match_the_contract_even_if_reference_changes(root: Path, k
     assert "기준 설정과 다른 곳" not in output
 
 
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        (
+            "      responseIdleTimeout: 25s\n",
+            "      responseIdleTimeout: 25s\n      requestTimeout: 5s\n",
+            "mcp.policies.timeout에 다른 제한이 있다: requestTimeout",
+        ),
+        (
+            "      host: http://expense-ledger:9101/mcp\n",
+            "      host: http://expense-ledger:9101/mcp\n"
+            "    policies:\n      http:\n        requestTimeout: 300s\n",
+            "mcp.targets[0].policies가 있다",
+        ),
+    ],
+)
+def test_other_timeouts_fail_even_if_reference_changes(
+    root: Path, old: str, new: str, message: str
+) -> None:
+    """두 값은 그대로 두고 그 값을 덮는 설정을 세 파일에 함께 넣어도 실패한다."""
+    for name in (
+        "contracts/gateway/reference-config.yaml",
+        "services/gateway/config.yaml",
+        "services/gateway/config.test.yaml",
+    ):
+        path = root / name
+        text = path.read_text(encoding="utf-8")
+        assert text.count(old) == 1, name
+        path.write_text(text.replace(old, new), encoding="utf-8")
+    code, output = check(root)
+    assert code == 1, output
+    assert f"config.yaml: {message}" in output
+    assert f"config.test.yaml: {message}" in output
+    assert "기준 설정과 다른 곳" not in output
+
+
 def test_missing_allow_rule_fails(root: Path) -> None:
     edit(root, AGENT_RULE, "")
     code, output = check(root)
