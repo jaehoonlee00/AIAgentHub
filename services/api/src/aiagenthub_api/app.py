@@ -126,9 +126,7 @@ def create_app(
     return app
 
 
-async def _stream(
-    store: Store, runner: Runner, session_id: UUID, seq: int
-) -> AsyncIterator[str]:
+async def _stream(store: Store, runner: Runner, session_id: UUID, seq: int) -> AsyncIterator[str]:
     while True:
         changed = runner.changed(session_id)  # 읽기 전에 얻는다
         events = await store.events_after(session_id, seq)

@@ -2,7 +2,7 @@
 id: T-014
 title: 진입 API
 role: backend-dev
-status: doing
+status: done
 phase: 4
 milestone: M1
 depends_on: [T-006]
@@ -39,4 +39,11 @@ owns: [services/api/]
 
 ## 결과
 
-(끝낼 때 채운다)
+- `openapi.yaml`의 경로 전부, 백그라운드 실행과 이벤트 저장, SSE, 중단과 재개, 5분짜리 도구 토큰, 오류 형식, JSON 로그를 만들었다. 실행 명령은 `python -m aiagenthub_api`이고 컨테이너에서는 `--host 0.0.0.0`을 붙인다.
+- 먼저 `contracts/`만 고치는 PR 11로 하네스와의 빈 약속 셋(로그를 남기는 방법, 시작 실패의 모양, 실행 주소)을 정했다.
+- 검증: `make check`와 `make check-integration`이 통과했다. 통합 시험은 가짜 하네스를 끼운 진입 API를 하위 프로세스로 띄워, 계약의 `app.sql`을 적용한 진짜 PostgreSQL로 돈다. 응답을 모두 OpenAPI의 스키마와 맞춰 보고, SIGKILL 뒤의 중단 처리와 두 번의 재개, SIGTERM, 동시 요청, DB 장애, 로그와 오류에 비밀이 없는지를 확인한다.
+- 정한 것
+  - SIGTERM을 받으면 도는 실행을 취소하고 `interrupted`로 기록한 뒤 끝낸다. 열린 이벤트 스트림은 3초까지만 기다린다.
+  - PostgreSQL이 저장하지 못하는 글자(NUL, 짝 없는 서로게이트)는 요청이면 400이고, 하네스의 이벤트면 U+FFFD로 바꿔 저장한다.
+  - 없는 경로와 메서드의 404와 405는 신원을 보지 않고 낸다.
+- 확인하지 못한 것: 진짜 하네스와 이어 돌리지 않았다(T-017). `runtime` 역할은 시험에서 `app`의 SELECT, INSERT, UPDATE 권한으로 흉내 냈다. 실제 역할은 T-010이 만든다.
