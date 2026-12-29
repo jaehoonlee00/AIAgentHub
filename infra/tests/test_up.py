@@ -82,13 +82,36 @@ def test_nothing_is_started_when_the_pair_cannot_be_removed(tools: Path, failing
     assert not [call for call in calls if " up " in call]
 
 
-def test_failed_start_shows_the_logs(tools: Path) -> None:
+LOGS = "-p name logs --tail 20 migrate expense-ledger contract-check gateway runtime"
+
+
+def test_failed_start_shows_the_logs_and_still_compares(tools: Path) -> None:
+    # runtime만 뜨지 못한 때처럼 둘은 떠 있을 수 있다. 같은 파일을 보면 그대로 둔다.
     result, calls = up(tools, FAIL="up")
     assert result.returncode == 1
-    assert "띄우지 못했다" in result.stderr
-    assert (
-        calls[-1] == "-p name logs --tail 20 migrate expense-ledger contract-check gateway runtime"
-    )
+    assert "띄우지 못했다" in result.stderr and "gateway를 멈췄다" not in result.stderr
+    assert calls[4:] == [
+        LOGS,
+        f"-p name exec -T contract-check sha256sum {CONFIG}",
+        f"-p name exec -T gateway sha256sum {CONFIG}",
+    ]
+
+
+@pytest.mark.parametrize(
+    "seen",
+    [
+        {"SEEN_BY_CHECK": "old", "SEEN_BY_GATEWAY": "new"},
+        {"SEEN_BY_CHECK": ""},
+        {"FAIL": "up exec"},
+    ],
+)
+def test_failed_start_stops_a_gateway_that_sees_another_file(
+    tools: Path, seen: dict[str, str]
+) -> None:
+    result, calls = up(tools, **({"FAIL": "up"} | seen))
+    assert result.returncode == 1
+    assert "띄우지 못했다" in result.stderr and "gateway를 멈췄다" in result.stderr
+    assert LOGS in calls and calls[-1] == "-p name stop gateway"
 
 
 @pytest.mark.parametrize(

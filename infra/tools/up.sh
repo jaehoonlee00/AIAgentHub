@@ -17,18 +17,21 @@ config=/etc/agentgateway/config.yaml
 "$compose" "$@" stop gateway
 "$compose" "$@" rm --stop --force gateway contract-check
 
+started=1
 if ! "$compose" "$@" up --detach --wait; then
+  started=
   echo "띄우지 못했다. 아래는 로그의 끝부분이다. config.invalid가 있으면 그 variable이 없거나 틀린 변수다." >&2
   "$compose" "$@" logs --tail 20 migrate expense-ledger contract-check gateway runtime >&2 || true
-  exit 1
 fi
 
-# 둘을 만드는 사이에 파일이 바꿔치기되면 서로 다른 파일을 붙들고 뜬다. 두 컨테이너가 보는 파일을 견준다.
+# 둘을 만드는 사이에 파일이 바꿔치기되면 서로 다른 파일을 붙들고 뜬다. 두 컨테이너가 보는 파일의 내용을 견준다.
+# 띄우지 못한 때에도 견준다. 다른 서비스 때문에 실패했어도 둘은 떠 있을 수 있다. 읽지 못하면 다르다고 본다.
 seen_by_check=$("$compose" "$@" exec -T contract-check sha256sum "$config") || seen_by_check=
 seen_by_gateway=$("$compose" "$@" exec -T gateway sha256sum "$config") || seen_by_gateway=
 if [ -z "$seen_by_check" ] || [ "$seen_by_check" != "$seen_by_gateway" ]; then
   "$compose" "$@" stop gateway || true
-  echo "gateway와 contract-check가 같은 설정 파일을 보고 있는지 확인하지 못했다. gateway를 멈췄다." >&2
-  echo "띄우는 동안 설정 파일이 바뀌었으면 다시 부른다." >&2
+  echo "gateway와 contract-check가 같은 내용의 설정 파일을 보고 있는지 확인하지 못했다. gateway를 멈췄다." >&2
+  echo "띄우는 동안 설정 파일이 바뀌었으면 같은 명령을 다시 부른다. gateway만 손으로 띄우지 않는다." >&2
   exit 1
 fi
+[ -n "$started" ] || exit 1
