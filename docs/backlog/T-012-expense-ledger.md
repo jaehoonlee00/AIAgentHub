@@ -2,7 +2,7 @@
 id: T-012
 title: 지출 원장 MCP 서버
 role: backend-dev
-status: todo
+status: done
 phase: 4
 milestone: M1
 depends_on: [T-006]
@@ -37,4 +37,9 @@ owns: [services/mcp-servers/expense-ledger/]
 
 ## 결과
 
-(끝낼 때 채운다)
+- `services/mcp-servers/expense-ledger/`에 도구 넷과 시험을 만들었다. 금액 계산은 `ledger.py`의 순수 함수이고, 자료는 읽기 전용 트랜잭션 하나에서 읽는다.
+- 패키지의 `tools.json`은 `contracts/tools/expense-ledger.json`의 사본이다. 컨테이너에 `contracts/`가 없어도 돌게 하려는 것이다. 계약을 고치면 함께 고친다. 다르면 `make check`가 실패한다.
+- 실행 주소의 약속이 계약에 없어 PR 17로 먼저 정했다. 기본은 `127.0.0.1:9101`이고 컨테이너에서는 `--host 0.0.0.0`을 붙인다. 루프백으로 뜨면 MCP SDK가 `Host: expense-ledger:9101`을 421로 거부한다. T-009와 T-017의 Compose 명령에 이 인자가 있어야 한다.
+- DB에 닿지 못해도 서버는 뜬다. 조회는 최대 15초 뒤에 `isError`로 끝나고 `tool.failed` 로그가 남는다. 정의에 없는 도구 이름은 `tool.received`에 `unknown`으로 남는다.
+- 검증: 완료 기준을 `integration` 시험으로 확인했다. 새 방식과 옛 방식의 MCP 연결을 모두 본다. 손으로는 실제 agentgateway(운영 설정)를 거친 호출의 감사 기록 수와 `tool.received` 수가 같은 것, 표가 잠겨 있을 때 15초에 `isError`로 끝나고 이어서 회복하는 것을 확인했다.
+- 확인하지 못한 것: T-010의 마이그레이션과 시드로 만든 DB, Compose로 띄운 것(T-017), 실제 모델(T-020, T-022).
