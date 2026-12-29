@@ -1,4 +1,7 @@
-"""따로 만든 모듈이 이어지는지 질문 하나로 확인한다. 기준마다의 시험은 main_path/와 failure_boundary/에 있다."""
+"""따로 만든 모듈이 이어지는지 질문 하나로 확인한다.
+
+수용 기준마다의 시험은 main_path/와 failure_boundary/에 있다.
+"""
 
 import json
 

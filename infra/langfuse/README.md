@@ -19,7 +19,7 @@ docker compose --project-directory . -f infra/langfuse/compose.yaml up --detach 
 python3 infra/langfuse/verify.py
 ```
 
-플랫폼과 합쳐 부르려면 `docker compose --project-directory .` 대신 `infra/tools/compose.sh`를 쓴다. `infra/compose.yaml`과 거기에 필요한 값을 붙여 준다. 두 파일은 Compose 프로젝트 이름이 `aiagenthub`로 같아서 어느 쪽으로 띄워도 같은 볼륨을 쓴다.
+플랫폼과 함께 띄울 때는 `make up-langfuse`를 쓴다. 비밀을 만들고, `runtime`에 `otlp.env`의 두 값을 준다(`infra/README.md`). 두 파일은 Compose 프로젝트 이름이 `aiagenthub`로 같아서 어느 쪽으로 띄워도 같은 볼륨을 쓴다.
 
 내릴 때는 `up --detach --wait` 대신 `down`을 쓴다. 데이터 볼륨은 남는다.
 
@@ -31,7 +31,7 @@ python3 infra/langfuse/verify.py
 
 ## 비밀
 
-`make_secrets.py`가 `infra/langfuse/.local/`에 만든다. 커밋하지 않는다. 이미 있으면 덮어쓰지 않는다. 다른 디렉터리에 만들려면 인자로 준다. 다만 `compose.yaml`은 `.local/`만 읽는다.
+`make_secrets.py`가 `infra/langfuse/.local/`에 만든다. 커밋하지 않는다. 이미 있으면 덮어쓰지 않는다. 다른 디렉터리에 만들려면 인자로 주고, 띄울 때 `LANGFUSE_LOCAL_DIR`에 같은 경로를 준다.
 
 | 파일 | 받는 곳 |
 |---|---|

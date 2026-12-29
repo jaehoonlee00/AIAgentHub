@@ -1,15 +1,19 @@
 # 로컬 실행 구성
 
-`compose.yaml` 하나로 컨테이너와 네트워크를 띄운다. 명령은 모두 저장소 루트에서 실행한다. Docker와 uv가 필요하다. Langfuse는 `infra/langfuse/`에 따로 있다.
+`compose.yaml`이 플랫폼의 컨테이너와 네트워크를 띄운다. 명령은 모두 저장소 루트에서 실행한다. Docker와 uv가 필요하다. Langfuse의 구성은 `infra/langfuse/`에, 종단 시험이 덧붙이는 구성은 `compose.e2e.yaml`에 있다.
 
 ## 띄우고 내리기
 
 ```
-make up
+make up            # 플랫폼
+make up-langfuse   # 플랫폼과 Langfuse
 make down
 ```
 
-`make up`은 비밀이 없으면 만들고, 이미지를 모두 만들고, `postgres`와 `gateway`를 띄운 뒤 `migrate`를 한 번 돌려 DB를 준비한다. `expense-ledger`와 `runtime`은 Compose 프로필 `app`으로 나눠 두었고 아직 띄우지 않는다(T-017이 합친다). `make down`은 볼륨을 남긴다.
+- `make up`은 비밀이 없으면 만들고, 이미지를 만들고, 모든 서비스를 띄운다. `postgres`와 `gateway`가 준비되면 `migrate`가 DB를 준비하고, 그것이 성공한 뒤에 `expense-ledger`와 `runtime`이 뜬다. 끝나면 `http://127.0.0.1:8000/healthz`가 200이다.
+- `.env`에 `MODEL_BASE_URL`, `MODEL_NAME`, `MODEL_API_KEY`가 있어야 한다. 없으면 `runtime`이 시작하지 않고, `make up`이 빠진 변수의 이름(`config.invalid`의 `variable`)이 적힌 로그를 보여 주고 실패한다. 다른 서비스는 떠 있다.
+- `make up-langfuse`는 Langfuse의 비밀도 만들고 여섯 서비스를 함께 띄운다. `runtime`은 `infra/langfuse/.local/otlp.env`의 두 값으로 트레이스를 보낸다. 이 값은 `.env`의 것보다 앞서고 `runtime`에만 간다. 화면은 `http://localhost:3000`이다(`infra/langfuse/README.md`). 뒤에 `make up`을 부르면 Langfuse는 떠 있지만 `runtime`은 `.env`의 주소로 돌아간다.
+- `make down`은 Langfuse까지 내린다. 볼륨은 남긴다.
 
 다른 Compose 명령은 `docker compose` 대신 `infra/tools/compose.sh`로 부른다. `.env`, `scripts/agentgateway.env`, 만들어 둔 비밀을 읽어 준다.
 
@@ -17,6 +21,8 @@ make down
 infra/tools/compose.sh logs gateway
 infra/tools/compose.sh exec gateway tail -f /var/log/agentgateway/audit.log
 ```
+
+Langfuse의 서비스를 다룰 때는 `Makefile`의 `LANGFUSE`에 있는 옵션을 붙인다.
 
 설정은 `.env.example`을 `.env`로 복사해 바꾼다.
 
@@ -30,13 +36,13 @@ infra/tools/compose.sh exec gateway tail -f /var/log/agentgateway/audit.log
 | `keys/tool-token.pem` | 도구 토큰의 개인 키. `runtime`에만 붙는다 |
 | `keys/jwks.json` | 공개 키. `gateway`에만 붙는다 |
 
-- 다른 디렉터리에 만들려면 인자로 준다. 시험 키는 `uv run python infra/tools/make_secrets.py infra/.local/test-keys`로 만든다. 그 값으로 띄우려면 `LOCAL_DIR=infra/.local/test-keys infra/tools/compose.sh -p 다른이름 ...`처럼 준다. `-p`로 프로젝트 이름을 나누지 않으면 개발용 컨테이너와 감사 기록, DB 볼륨을 함께 쓰게 된다.
+- 다른 디렉터리에 만들려면 인자로 준다. 종단 시험은 `infra/.local/test-keys`에 따로 만든 키와 프로젝트 이름 `aiagenthub-e2e`를 쓴다. 손으로 그렇게 띄우려면 `LOCAL_DIR=... infra/tools/compose.sh -p 다른이름 ...`처럼 준다. `-p`로 프로젝트 이름을 나누지 않으면 개발용 컨테이너와 감사 기록, DB 볼륨을 함께 쓰게 된다.
 - `.env`에 같은 이름의 값을 적어도 만들어 둔 값이 앞선다. 값을 바꾸려면 `secrets.env`를 고친다.
 - 개인 키는 `runtime`을 돌리는 사용자만 읽는다. 그래서 `runtime`은 키를 만든 사용자의 번호(`RUNTIME_UID`)로 돈다. root가 만들면 키의 주인을 10001로 바꾸고 10001로 돈다. 컨테이너의 사용자 번호를 바꿔 붙이는 rootless Docker에서는 이 방식이 맞지 않을 수 있다(확인하지 않았다).
 
 ## 예전 볼륨이 있을 때
 
-DB의 관리 비밀번호는 볼륨을 처음 만들 때 정해진다. 예전 구성(`local-only`)으로 만든 볼륨이 있거나 `infra/.local/`을 지우고 다시 만들었으면, `postgres`는 뜨지만 `make up`이 `migrate` 단계에서 접속하지 못하고 실패한다. 데이터를 버려도 되면 볼륨을 지우고 다시 띄운다. 이 컴퓨터의 플랫폼 DB가 모두 사라진다.
+DB의 관리 비밀번호는 볼륨을 처음 만들 때 정해진다. 예전 구성(`local-only`)으로 만든 볼륨이 있거나 `infra/.local/`을 지우고 다시 만들었으면, `postgres`는 뜨지만 `migrate`가 접속하지 못해 `make up`이 실패한다(로그에 `migrate.failed`). 데이터를 버려도 되면 볼륨을 지우고 다시 띄운다. 이 컴퓨터의 플랫폼 DB가 모두 사라진다.
 
 ```
 make down
@@ -58,10 +64,13 @@ make up
 | `observe` | `runtime`, Langfuse의 웹 | 없음 |
 | `postgres-port` | `postgres` | 루프백 포트만 |
 
+Langfuse를 합치면 `langfuse-backend`와 `langfuse-ui`가 더해진다(`infra/langfuse/README.md`).
+
 - `internal` 네트워크에만 붙은 컨테이너는 포트를 열 수 없어 `postgres-port`를 따로 두었다. 주소 변환을 꺼서 바깥과 연결을 맺지 못하지만 완전한 차단은 아니다. 응답이 필요 없는 패킷과 이 컴퓨터로 가는 연결은 막지 않는다.
 - `internal`은 컨테이너에서 이 컴퓨터로 가는 연결까지 막지는 않는다. 모든 주소(`0.0.0.0`)에 연 이 컴퓨터의 서비스에는 닿을 수 있다.
 - `~/.docker/config.json`에 `proxies`가 있으면 Docker가 `HTTP_PROXY`, `HTTPS_PROXY`를 모든 컨테이너에 넣는다. `compose config`에는 보이지 않는다. 이 구성을 띄울 때는 그 설정을 쓰지 않는다.
-- 밖에 여는 포트는 진입 API(`API_PORT`, 8000)와 PostgreSQL(`POSTGRES_PORT`, 5432)이고 둘 다 `127.0.0.1`에만 연다.
+- 밖에 여는 포트는 진입 API(`API_PORT`, 8000), PostgreSQL(`POSTGRES_PORT`, 5432), Langfuse 화면(`LANGFUSE_PORT`, 3000)이고 모두 `127.0.0.1`에만 연다.
+- Docker가 네트워크에 나눠 줄 주소 범위는 기본으로 서른 개쯤이다. 개발용 구성과 Langfuse(아홉), 종단 시험(여덟), 구성 시험(열여섯)을 한꺼번에 띄우면 모자라 `all predefined address pools have been fully subnetted`로 실패한다. 하나를 내리고 다시 한다.
 
 ## 이미지
 
@@ -69,6 +78,9 @@ make up
 |---|---|---|
 | `aiagenthub-python:local` | `runtime`, `expense-ledger`, `migrate` | `images/python.Dockerfile` |
 | `aiagenthub-gateway:local` | `gateway` | `images/gateway.Dockerfile` |
+| `aiagenthub-python-test:local` | 종단 시험의 가짜 서버 | `images/python.Dockerfile`의 단계 `test` |
+
+시험용 이미지는 첫 이미지에 `evals` 패키지를 더한 것이다. `make up`은 만들지 않는다.
 
 내려받는 일은 이미지를 만들 때 끝나고 띄운 뒤에는 없다. 파이썬 패키지는 `uv.lock`의 해시로, agentgateway는 `scripts/agentgateway.env`의 SHA-256으로 확인한다. 바탕 이미지(파이썬, 데비안, PostgreSQL)는 태그만, 이미지를 만들 때 쓰는 `uv`는 버전만 고정했다. 같은 태그의 내용이 바뀌면 알아채지 못한다. PoC라서 생략한 것이다.
 
@@ -76,6 +88,29 @@ make up
 
 클라우드 세션에서는 root로 `dockerd`를 먼저 띄우고 `BUILD_CA_FILE=/root/.ccr/ca-bundle.crt`를 준다. `make check-integration`에도 필요하다.
 
+## 종단 시험
+
+```
+make e2e
+scripts/e2e.sh evals/e2e/smoke -x    # 일부만. 인자는 pytest로 간다
+```
+
+`evals/e2e/conftest.py`가 `compose.yaml`에 `compose.e2e.yaml`을 덧붙여 새 볼륨으로 띄우고, 끝나면 볼륨까지 지운다. 개발용 구성과 프로젝트 이름(`aiagenthub-e2e`), 키, 포트가 달라 함께 떠 있어도 된다. `.env`와 셸의 모델 설정은 읽지 않는다. 내려받는 곳을 바꾸는 변수(`BUILD_CA_FILE` 등)만 셸에서 받는다.
+
+| 덧붙는 것 | 내용 |
+|---|---|
+| `fake-model`, `fake-model-2` | 가짜 모델. `edge`에 붙는다 |
+| `fake-otlp` | 트레이스를 받는 가짜 서버. `observe`에 붙는다 |
+| `boundary-client` | `boundary`에서 게이트웨이를 직접 부르는 자리. 키는 없고 시험이 만든 토큰을 받는다 |
+| `gateway`의 설정 | `services/gateway/config.test.yaml` (`expense-tester` 허용) |
+| `runtime`의 정의 | `packages/agent-defs/`와 `evals/agent-defs/`를 `infra/.local/e2e-agent-defs/`에 모은 것 |
+| `expense-ledger`의 지연 | `TEST_DELAY_TOOL`, `TEST_DELAY_SECONDS` |
+
+- 가짜 서버의 포트(19201, 19211, 19202)와 진입 API(18000), PostgreSQL(15432)을 루프백에 연다. 가짜 서버에는 인증이 없다. 게이트웨이와 MCP 서버의 포트는 열지 않는다.
+- 시험은 픽스처 `stack`으로 서비스를 죽이고, 멈추고, 설정을 바꾼다. 시험이 끝나면 처음 상태로 되돌아간다. 쓰는 법은 `evals/e2e/smoke/test_controls.py`에 있다.
+- 실패하면 모든 서비스의 로그가 `infra/.local/e2e-logs/`에 남는다. CI는 그 끝부분을 보여 준다.
+- 도중에 끊겨 컨테이너가 남았으면 다음 `make e2e`가 지우고 시작한다.
+
 ## 시험
 
-`infra/tests/test_make_secrets.py`는 `make check`에서, `infra/tests/test_compose.py`는 `make check-integration`에서 돈다. 뒤의 것은 프로젝트 이름, 비밀, 포트를 따로 써서 띄워 둔 개발용 구성을 건드리지 않는다. 이미지 이름은 함께 쓴다.
+`infra/tests/test_make_secrets.py`는 `make check`에서, `infra/tests/test_compose.py`는 `make check-integration`에서 돈다. 뒤의 것은 변수, 포트, 네트워크, 붙는 파일을 세 구성(플랫폼만, Langfuse를 합친 것, 종단 시험) 모두에서 보고, 네트워크 분리는 Langfuse를 합친 전체를 띄워 본다. 프로젝트 이름, 비밀, 포트를 따로 써서 띄워 둔 개발용 구성을 건드리지 않는다. 이미지 이름은 함께 쓴다.

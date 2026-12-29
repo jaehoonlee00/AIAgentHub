@@ -1,0 +1,45 @@
+name: e2e
+
+# 전체를 띄우는 시험은 오래 걸린다. CI 실행 시간에 한도가 있어 결과가 달라질 수 있는 PR에서만 돈다.
+on:
+  pull_request:
+    paths:
+      - "services/**"
+      - "packages/**"
+      - "contracts/**"
+      - "db/**"
+      - "infra/**"
+      - "evals/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "Makefile"
+      - "scripts/e2e.sh"
+      - "scripts/agentgateway.env"
+      - ".github/workflows/e2e.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+      - name: make e2e
+        run: make e2e
+      # 시험용 키와 합성 데이터만 쓴다.
+      - name: 서비스 로그
+        if: failure()
+        run: |
+          for file in infra/.local/e2e-logs/*.log; do
+            [ -f "$file" ] || continue
+            echo "::group::$(basename "$file" .log)"
+            tail -n 500 "$file"
+            echo "::endgroup::"
+          done

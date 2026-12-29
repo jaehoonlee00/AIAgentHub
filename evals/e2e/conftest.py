@@ -144,7 +144,7 @@ class Stack:
         return ApiClient(f"http://127.0.0.1:{API_PORT}", user)
 
     def tool_calls(self) -> Counter[str]:
-        """이 시험이 시작된 뒤 MCP 서버가 받은 도구 호출 수. 컨테이너를 다시 만들어도 이어서 센다."""
+        """이 시험이 시작된 뒤 MCP 서버가 받은 호출 수. 컨테이너를 다시 만들어도 이어서 센다."""
         return count_tool_received(self.logs("expense-ledger")) - self._calls_before
 
     def audit(self, session_id: str | None = None, at_least: int = 0) -> list[AuditRecord]:
@@ -206,7 +206,9 @@ class Stack:
 
     def can_connect(self, service: str, host: str, port: int) -> bool:
         """service의 컨테이너에서 host:port로 TCP 연결이 맺어지는지."""
-        script = f"timeout 3 bash -c 'exec 3<>/dev/tcp/{host}/{port}' 2>/dev/null && echo yes || echo no"
+        script = (
+            f"timeout 3 bash -c 'exec 3<>/dev/tcp/{host}/{port}' 2>/dev/null && echo yes || echo no"
+        )
         return self._run("exec", "-T", service, "bash", "-c", script).stdout.strip() == "yes"
 
     # --- 시험이 바꾸는 것. 끝나면 되돌린다
@@ -215,7 +217,7 @@ class Stack:
         """진입 API와 하네스의 프로세스를 SIGKILL로 죽인다."""
         self._changed = True
         self._run("kill", "--signal", "SIGKILL", "runtime")
-        # kill은 신호만 보낸다. 끝난 것을 확인해야 뒤에 오는 일이 죽기 전의 프로세스와 섞이지 않는다.
+        # kill은 신호만 보낸다. 끝날 때까지 기다리고, 이미 끝났을 때의 실패는 넘긴다.
         self._run("wait", "runtime", check=False)
 
     def start_runtime(self) -> None:
