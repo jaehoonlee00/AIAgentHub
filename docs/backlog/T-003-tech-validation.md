@@ -2,7 +2,7 @@
 id: T-003
 title: 기준 스택 기술 검증
 role: architect
-status: todo
+status: doing
 phase: 2
 milestone: M1
 depends_on: []
