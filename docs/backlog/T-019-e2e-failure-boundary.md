@@ -2,7 +2,7 @@
 id: T-019
 title: 중단, 경계, 트레이스, 비밀의 종단 시험
 role: qa-engineer
-status: todo
+status: doing
 phase: 5
 milestone: M1
 depends_on: [T-016, T-017]
