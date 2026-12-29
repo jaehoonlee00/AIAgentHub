@@ -24,6 +24,6 @@
 | `db/` | 표와 접속 역할 | `db/` → `services/api/`, `services/mcp-servers/` |
 | `telemetry/` | 트레이스의 스팬과 속성 | `services/harness/` → Langfuse, `evals/` |
 | `context/` | 컨텍스트 패키지의 형식, 판, 고르는 규칙, 코드와 만나는 이름 | `packages/context/` → `services/harness/`, `services/mcp-servers/`, `services/gateway/` |
-| `pending/` | 구현 PR이 제자리로 옮길 계약. 아직 약속이 아니다 | `pending/README.md` |
+| `pending/` | M2에서 정한 내용이고 약속이다. 구현 쪽의 사본을 시험이 글자까지 견줘서 아직 제자리에 있지 않을 뿐이다. 구현 PR이 제자리로 옮긴다 | `pending/README.md` |
 
 전체 그림과 수용 기준 대응표는 `docs/architecture/m1.md`와 `docs/architecture/m2.md`에 있다.

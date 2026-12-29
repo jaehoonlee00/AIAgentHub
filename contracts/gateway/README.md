@@ -112,7 +112,10 @@ M2에서 더한다. 이 절은 `contracts/pending/gateway/reference-config.yaml`
 3. 그 에이전트에게 그 도구를 허용하는 `allow` 규칙이 없다 → 통과. 기록 없음. 원장에 묻지 않는다.
 4. 계약의 조항을 패키지에 적힌 목록의 순서대로 본다. 처음 어기거나 보지 못한 조항에서 멈춘다. 판정 기록을 남기고 답한다.
 
-- 2번이나 3번으로 넘긴 호출이 계약이 있는 도구의 것이면 `contract.deferred`(`info`) 로그 한 줄에 `call_id`와 `tool`을 남긴다. 판정 기록은 아니다. 허용된 감사 기록인데 판정 기록이 없는 호출을 뒤에서 찾는 데 쓴다.
+- 2번이나 3번으로 넘긴 호출이 계약이 있는 도구의 것이면 `contract.deferred`(`info`) 로그 한 줄에 `tool`과 `call_id`를 남긴다. 판정 기록은 아니다. 허용된 감사 기록인데 판정 기록이 없는 호출을 뒤에서 찾는 데 쓴다.
+  - `call_id`는 받은 값이 UUID 형식(`contracts/common.md`의 "식별자")일 때만 적는다. 없거나 형식이 틀리면 그 키를 빼고 줄은 남긴다. 2번으로 넘긴 호출은 `call_id`가 바로 그 없거나 틀린 값일 수 있고, 부른 쪽이 정한 글을 그대로 로그에 옮기지 않으려는 것이다. 나머지 네 값(`user`, `agent`, `session_id`, `run_id`)은 적지 않는다.
+  - `tool`은 계약이 걸린 도구의 이름과 글자까지 같은 값이므로 그대로 적는다.
+  - `call_id`가 없는 줄은 감사 기록과 이을 수 없다. 그런 호출은 게이트웨이가 `X-Tool-Call-Id`의 형식을 보고 거부하므로(아래 "감사 기록") 허용된 감사 기록 쪽에는 짝이 없다.
 
 - 검사 서비스는 `allow` 규칙을 게이트웨이와 **같은 설정 파일**에서 읽는다(`CONTRACT_CHECK_GATEWAY_CONFIG`). 규칙의 모양은 "허용" 절의 것만 받고, 다른 모양이 있으면 시작하지 않는다. 시작할 때 한 번 읽으므로, 설정을 바꾸면 게이트웨이와 검사 서비스를 함께 다시 띄운다. 한쪽만 다시 띄워 둘이 다른 규칙을 들고 있으면, 새로 허용된 에이전트의 호출이 검사 없이 지나갈 수 있다. `infra/`는 두 컨테이너에 같은 파일을 붙이고 함께 띄운다.
 
@@ -122,16 +125,18 @@ M2에서 더한다. 이 절은 `contracts/pending/gateway/reference-config.yaml`
 |---|---|---|---|
 | `defined` | 입력의 값이 그 축의 `values` 가운데 하나와 **글자까지 같다** | `not_defined`, `invalid_argument` | |
 | `distinct` | 두 값이 글자 그대로 견줘 다르다 | `same_value`, `invalid_argument` | |
-| `metric_at_least` | 그 칸의 지표 값이 입력의 금액 이상이다 | `below`, `no_cell`(그 칸의 예산이 없다), `not_defined`(부서나 비목이 축의 값이 아니다), `undefined_name`(지표가 정의에 없다), `invalid_argument` | `lookup_failed`, `lookup_timeout`, `version_mismatch` |
+| `metric_at_least` | 그 칸의 지표 값이 입력의 금액 이상이다 | `below`, `no_cell`(그 칸의 예산이 없다), `not_defined`(부서나 비목이 축의 값이 아니다), `undefined_name`(조회가 이름을 정의에서 찾지 못했다. 방어용이다. 아래), `invalid_argument` | `lookup_failed`, `lookup_timeout`, `version_mismatch` |
 
 - **조항은 입력을 맞추지 않고 글자 그대로 견준다.** 조회 도구의 "맞추는 꼴"(공백 떼기, NFC, 소문자)을 쓰지 않는다. `"영업1팀 "`(끝에 공백)이나 NFD로 적은 같은 이름은 `not_defined`다. 통과한 입력이 그대로 MCP 서버에 가서 실행되므로, 검사가 본 값과 실행되는 값이 같아야 한다. 맞춰서 견주면 `"영업1팀"`과 `"영업1팀 "`이 두 `defined`와 `distinct`를 모두 지나 같은 부서 사이의 신청이 실행된다.
 - 묶음의 이름("영업본부", "출장비")은 축의 값이 아니다. `defined`에서 `not_defined`다.
 - `metric_at_least`는 **칸 하나**만 본다. `cell`의 부서와 비목이 축의 `values`에 글자까지 같게 있는지를 스스로 다시 보고, 아니면 원장에 묻지 않고 `not_defined`로 답한다. 패키지의 검사(규칙 7의 다)가 앞선 `defined` 조항을 요구하지만 거기에 기대지 않는다.
-- 입력의 형은 도구 파일이 아니라 조항의 종류로 가린다. 검사 서비스는 도구 파일을 읽지 않는다. `defined`와 `distinct`가 가리키는 항목과 `cell`의 부서, 비목은 글자열(1~50자)이어야 한다. `cell`의 분기는 `^[0-9]{4}-Q[1-4]$`에 끝까지 맞는 글자열이어야 한다. `at_least`의 금액은 JSON의 수이고 정수 값이며 1 이상 9,007,199,254,740,991(2^53 - 1) 이하여야 한다. 게이트웨이가 입력을 배정밀도 실수로 넘기므로, 그보다 큰 수는 검사가 본 값과 실행되는 값이 다를 수 있어 받지 않는다. 어느 것이든 어기면 `invalid_argument`다.
+- 입력의 형은 도구 파일이 아니라 조항의 종류로 가린다. 검사 서비스는 도구 파일을 읽지 않는다. `defined`와 `distinct`가 가리키는 항목과 `cell`의 부서, 비목은 글자열이고 길이가 1 이상 50 이하여야 한다. 길이는 유니코드 코드 포인트의 수로 센다(JSON Schema의 `maxLength`와 같다. 파이썬의 `len()`). 바이트나 UTF-16 단위, 눈에 보이는 글자의 수가 아니다. 맞추지 않은 값 그대로 센다. `cell`의 분기는 `^[0-9]{4}-Q[1-4]$`에 끝까지 맞는 글자열이어야 한다. `at_least`의 금액은 JSON의 수이고 정수 값이며 1 이상 9,007,199,254,740,991(2^53 - 1) 이하여야 한다. 게이트웨이가 입력을 배정밀도 실수로 넘기므로, 그보다 큰 수는 검사가 본 값과 실행되는 값이 다를 수 있어 받지 않는다. 어느 것이든 어기면 `invalid_argument`다.
 
 - `invalid_argument`는 조항이 가리키는 입력 항목이 없거나 위의 형이 아닌 것이다(금액이 글자, 분기가 `2026-Q4` 꼴이 아님). 검사 서비스는 MCP 서버의 입력 검사보다 먼저 돈다.
-- `metric_at_least`의 값은 원장 MCP 서버의 `query_budget_metric`을 직접 불러 얻는다(`CONTRACT_LOOKUP_URL`. 게이트웨이를 거치지 않고 토큰도 없다). 입력은 지표의 키, 부서, 비목, 분기에서 뗀 연도와 `Q1`~`Q4`다. 결과가 `ok`이고, `scope.missing`이 비어 있고, **결과의 `scope`가 물은 부서 하나, 비목 하나, 분기 하나와 같을 때만** 값을 견준다. `not_found`이거나 빠진 칸이 있으면 `no_cell`, `undefined`면 `undefined_name`이다. 0원으로 보지 않는다. `ok`인데 `scope`가 물은 칸과 다르면 `lookup_failed`다(조회가 이름을 다르게 풀었다는 뜻이고, 견주지 않는다).
-- 묻지 못했거나(`isError`, 연결 실패) 4초 안에 답이 없으면 `lookup_failed`, `lookup_timeout`이다. 결과의 `context.version`이 검사 서비스가 읽은 판과 다르면 `version_mismatch`다. **보지 못한 호출은 실행하지 않는다.**
+- `metric_at_least`의 값은 원장 MCP 서버의 `query_budget_metric`을 직접 불러 얻는다(`CONTRACT_LOOKUP_URL`. 게이트웨이를 거치지 않고 토큰도 없다). 입력은 지표의 키, 부서, 비목, 분기에서 뗀 연도와 `Q1`~`Q4`다. 결과가 `ok`이고, `scope.missing`이 비어 있고, **결과의 `scope`가 물은 부서 하나, 비목 하나, 분기 하나와 같고 `metric.ref`가 `metric.<조항의 metric>`과 같을 때만** 값을 견준다. `not_found`이거나 빠진 칸이 있으면 `no_cell`, `undefined`면 `undefined_name`이다. 0원으로 보지 않는다. `ok`인데 `scope`가 물은 칸과 다르거나 `metric.ref`가 물은 지표와 다르면 `lookup_failed`다(조회가 이름을 다르게 풀었다는 뜻이고, 견주지 않는다). `not_computable`이거나 결과가 도구의 출력 형식에 맞지 않아도 `lookup_failed`다.
+- **결과를 읽는 순서.** ① 묻지 못했거나 제때 답이 없다(아래) → `lookup_failed`, `lookup_timeout`. ② 결과의 `context.version`이 검사 서비스가 읽은 판과 다르다 → `version_mismatch`. `status`가 무엇이든 판을 먼저 본다. 다른 판의 정의로 낸 `not_found`나 `undefined`를 이 판의 계약 위반(`no_cell`, `undefined_name`)으로 적지 않으려는 것이다. ③ 그 뒤에 `status`와 `scope`, `metric.ref`를 본다.
+- `undefined_name`은 방어용이다. 패키지의 검사(규칙 7의 나)가 조항의 `metric`이 지표의 키임을 보고, 부서와 비목은 이 조항이 묻기 전에 스스로 보고, 판이 같음을 ②에서 보았으므로, 검사를 통과한 패키지에서는 조회가 `undefined`로 답할 길이 없다. 그래도 그렇게 답하면 이 사유로 실행을 막는다. **종단 시험과 통합 시험은 이 사유를 기대값으로 삼지 않는다.** 조회 도구를 흉내 내는 서버로 하는 검사 서비스의 단위 시험만 본다. `scope`와 `metric.ref`가 달라서 나는 `lookup_failed`도 같다.
+- 묻지 못했거나(`isError`, 연결 실패) 4초 안에 답이 없으면 `lookup_failed`, `lookup_timeout`이다. 결과의 `context.version`이 검사 서비스가 읽은 판과 다르면 `version_mismatch`다(위의 ②). **보지 못한 호출은 실행하지 않는다.**
 - 검사 서비스는 원장의 DB에 닿지 않고 DB의 자격증명도 갖지 않는다. 값은 조회 도구와 같은 정의, 같은 코드로 계산된 것을 받는다.
 - 이 조회는 MCP 서버의 `tool.received` 로그에 한 줄로 남지만 게이트웨이의 감사 기록에는 없다. 그래서 `tool.received`의 수는 "MCP 서버에 닿은 허용된 감사 기록의 수 + 판정 기록의 `lookups`의 합"이다. 계약이 걸린 도구를 부르지 않는 실행(시연 에이전트의 대화)에서는 M1과 같다.
 - 검사는 호출 하나에 5초 안에 답한다. 넘기면 `lookup_timeout`으로 답한다(`contracts/common.md`의 "시간 제한").
