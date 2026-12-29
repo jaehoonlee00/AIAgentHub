@@ -213,3 +213,31 @@ def test_schema_reasons_are_cut_short(doc, write, capsys) -> None:
     doc["title"] = ["가" * 5000]
     code, out, _ = run(capsys, str(write(doc)), "--tools-dir", str(TOOLS_DIR))
     assert code == 1 and len(out) < 500 and "(줄임)" in out
+
+
+def test_invisible_department_value_fails_the_command_and_the_service(doc, write, capsys) -> None:
+    """부서의 값에 한글 채움 글자(U+3164)를 붙인 패키지는 틀린 패키지다."""
+    doc["dimensions"]["department"]["values"].append("영업1팀\u3164")
+    root = write(doc)
+    assert "영업1팀\u3164".encode() in (root / "finance-budget/package.yaml").read_bytes()
+    code, out, err = run(capsys, str(root), "--tools-dir", str(TOOLS_DIR))
+    assert (code, err) == (1, "")
+    assert out.splitlines() == [
+        "finance-budget/package.yaml: dimensions.department.values[5]: "
+        "글에 보이지 않는 글자가 있다(contracts/context/README.md의 검사 규칙 1): U+3164"
+    ]
+    with pytest.raises(InvalidPackagesError) as caught:
+        load_packages(root)
+    assert caught.value.report.problem_counts() == {"finance-budget": 1}
+
+
+def test_link_to_another_file_does_not_print_its_text(doc, write, tmp_path: Path, capsys) -> None:
+    """package.yaml이 다른 파일을 가리키는 링크여도, 객체가 아닌 그 파일의 글은 출력에 없다."""
+    secret = tmp_path / "env"
+    secret.write_text("SECRET_KEY=abc123\nTOKEN=xyz789\n", encoding="utf-8")
+    root = write(doc)
+    (root / "linked").mkdir()
+    (root / "linked/package.yaml").symlink_to(secret)
+    code, out, err = run(capsys, str(root), "--tools-dir", str(TOOLS_DIR))
+    assert (code, err) == (1, "")
+    assert out == "linked/package.yaml: 맨 위: 형식에 맞지 않는다: 맨 위의 값이 객체가 아니다\n"
