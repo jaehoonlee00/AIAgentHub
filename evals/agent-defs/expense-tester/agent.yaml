@@ -1,0 +1,7 @@
+id: expense-tester
+description: 도구 경계를 시험하는 에이전트. 시험 구성에만 등록한다
+tools:
+  - get_budget_status
+  - list_expenses
+  - check_expense_policy
+  - request_budget_transfer

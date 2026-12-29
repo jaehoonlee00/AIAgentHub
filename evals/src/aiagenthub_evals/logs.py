@@ -1,0 +1,63 @@
+"""서비스 로그를 읽는 도우미."""
+
+import json
+from collections import Counter
+from collections.abc import Mapping
+
+RECEIVED = "tool.received"
+MIN_SECRET_LENGTH = 12
+
+
+def count_tool_received(log: str) -> Counter[str]:
+    """MCP 서버가 받은 도구 호출 수를 도구 이름별로 센다. 모두 더한 수는 .total()이다.
+
+    log는 MCP 서버의 표준 출력이다. docker compose logs로 모을 때는 --no-log-prefix를 붙인다.
+    """
+    counts: Counter[str] = Counter()
+    for content in log.split("\n"):
+        if RECEIVED not in content:
+            continue
+        try:
+            line = json.loads(content)
+        except ValueError:
+            # 읽지 못한 줄을 넘기면 호출이 없었던 것처럼 보인다.
+            raise ValueError(f"{RECEIVED}가 있는 줄을 JSON으로 읽을 수 없다") from None
+        if isinstance(line, dict) and line.get("event") == RECEIVED:
+            counts[line["tool"]] += 1
+    return counts
+
+
+def find_secrets(secrets: Mapping[str, str], sources: Mapping[str, str | bytes]) -> list[str]:
+    """비밀이 나온 자리를 "비밀 이름: 출처 이름"으로 알려 준다. 비밀의 값은 넣지 않는다.
+
+    pg_dump는 bytea를 16진수로 적는다. 체크포인트가 bytea이므로 16진수로 적힌 것도 찾는다.
+    base64로 다시 바뀐 것은 찾지 못한다.
+    찾을 비밀이나 뒤질 출처가 없거나 비어 있으면 ValueError다. 모으지 못한 로그를 "없음"으로
+    보지 않게 한다.
+    PEM처럼 여러 줄인 비밀은 줄마다 찾는다. JSON 안에서는 줄바꿈이 다른 글자로 바뀐다.
+    """
+    if not secrets or not sources:
+        raise ValueError("찾을 비밀이나 뒤질 출처가 없다")
+    if empty := [name for name, content in sources.items() if not content.strip()]:
+        raise ValueError(f"비어 있는 출처가 있다: {', '.join(empty)}")
+    needles = {name: _needles(name, secret) for name, secret in secrets.items()}
+    found = []
+    for source, content in sources.items():
+        data = content.encode("utf-8", "surrogatepass") if isinstance(content, str) else content
+        lowered = data.lower()
+        for name, values in needles.items():
+            if any(value in data or value.hex().encode() in lowered for value in values):
+                found.append(f"{name}: {source}")
+    return found
+
+
+def _needles(name: str, secret: str) -> list[bytes]:
+    lines = [line.strip() for line in secret.splitlines()]
+    values = [
+        line.encode()
+        for line in lines
+        if len(line) >= MIN_SECRET_LENGTH and not line.startswith("-----")
+    ]
+    if not values:
+        raise ValueError(f"{name}이(가) 너무 짧아 우연히 같은 글과 가릴 수 없다")
+    return values
