@@ -1,8 +1,85 @@
 # 검사 서비스 (contract-check)
 
-게이트웨이가 도구 호출마다 묻는 행동 계약의 검사 서비스다. 약속은 `contracts/gateway/README.md`의 "행동 계약의 검사", 설계는 `docs/architecture/m2.md`에 있다.
+게이트웨이가 도구 호출마다 묻는 행동 계약의 검사 서비스다. 약속은 `contracts/gateway/README.md`의 "행동 계약의 검사", 설계는 `docs/architecture/m2.md`에 있다. 이 문서는 띄우는 법과, 계약이 정하지 않아 이 코드가 정한 것만 적는다.
 
-지금은 뼈대와 gRPC 코드만 있다(T-036). 서비스의 내용은 T-044가 채우고, 게이트웨이에 붙이고 컨테이너를 구성에 넣는 것은 T-045다.
+게이트웨이에 붙이고 컨테이너를 구성에 넣는 것은 T-045다. 그 전에는 이 서비스를 부르는 것이 없다.
+
+## 띄우기
+
+```
+python -m aiagenthub_contract_check [--host 127.0.0.1] [--port 9103]
+```
+
+| 변수 | 내용 |
+|---|---|
+| `CONTEXT_PACKAGES_DIR` | 컨텍스트 패키지의 디렉터리. 없으면 `packages/context` |
+| `CONTRACT_CHECK_GATEWAY_CONFIG` | 게이트웨이의 설정 파일. `allow` 규칙을 읽는다. 게이트웨이에 붙인 것과 같은 파일이어야 한다 |
+| `CONTRACT_LOOKUP_URL` | 원장 MCP 서버의 주소. 예: `http://expense-ledger:9101/mcp` |
+| `CONTRACT_DECISION_LOG_PATH` | 판정 기록 파일. 디렉터리가 있어야 하고 쓸 수 있어야 한다 |
+
+비밀은 받지 않는다. DB의 접속 주소, 서명 키, 모델 키를 주지 않는다. 부르는 쪽을 확인하지 않고 gRPC는 평문이므로, `runtime`이 닿지 않는 네트워크에 두고 포트를 호스트에 열지 않는다.
+
+시작할 때 한 번 패키지와 설정 파일을 읽는다. 아래에서는 로그 한 줄을 남기고 1로 끝난다.
+
+| 때 | 로그 |
+|---|---|
+| 필수 변수가 없다. `CONTRACT_LOOKUP_URL`이 `http`나 `https` 주소가 아니거나 사용자 이름이 들어 있다 | 변수마다 `config.invalid` |
+| 패키지의 디렉터리가 없거나 패키지가 하나도 없다 | `CONTEXT_PACKAGES_DIR`의 `config.invalid` |
+| 틀린 패키지가 있다 | 패키지마다 `context.invalid`(틀린 곳의 수만) |
+| 설정 파일을 읽지 못한다. `$`가 있다(정규식의 끝 `$"`는 뺀다). 눈에 보이지 않는 글자(유니코드 범주 Cc, Cf, Zl, Zp, Cs. 줄 바꿈과 탭은 뺀다)가 있다. `require`가 하나가 아니거나 그 안의 다섯 정규식이 이 코드의 것과 글자까지 같지 않다. `require`와 `allow` 말고 다른 규칙이 있다. `allow`가 계약의 모양이 아니다. `allow`가 하나도 없다. 한 에이전트의 `allow`가 둘이다 | `CONTRACT_CHECK_GATEWAY_CONFIG`의 `config.invalid` |
+| 판정 기록 파일을 이어 쓰게 열 수 없다 | `CONTRACT_DECISION_LOG_PATH`의 `config.invalid` |
+| 그 밖(포트를 이미 쓰고 있다 등) | `startup.failed` |
+
+원장 MCP 서버에 닿지 못하는 것은 시작 실패가 아니다. 그동안 잔액을 보는 조항은 `lookup_failed`다.
+
+## 로그
+
+`contracts/common.md`의 형식이고 `service`는 `contract-check`다. 도구의 입력, 원장의 값, 조회한 주소, 예외의 글을 넣지 않는다.
+
+| `event` | 때 | 붙는 것 |
+|---|---|---|
+| `context.loaded`, `contract.loaded`, `service.started`, `service.stopped` | 시작과 끝 | 패키지의 id와 판, 계약이 걸린 도구의 목록 |
+| `contract.checked` | 조항을 본 호출마다 | `call_id`, `tool`, `outcome`, `session_id`, `run_id` |
+| `contract.deferred` | 계약이 있는 도구인데 신원이 빠졌거나 허용되지 않아 계산 없이 넘긴 호출 | `tool`, 형식에 맞을 때만 `call_id` |
+| `contract.lookup_failed` (`warning`) | 원장에 묻지 못했다(연결 실패, 도구의 오류). 답은 `lookup_failed` | 위의 넷에서 `outcome`을 뺀 것, `error_type` |
+| `contract.failed` (`error`) | 조항을 보다 예상하지 못한 오류가 났다. 답은 `internal_error` | 위의 넷, `error_type`, `error_at` |
+| `contract.record_failed` (`error`) | 판정 기록을 쓰지 못했다. 답은 `record_failed` | 위와 같다 |
+| `check.failed` (`error`) | 판정의 순서 1~3번에서, 또는 판정 기록을 쓴 뒤에 오류가 났다. 답은 gRPC 오류 | 형식에 맞을 때만 `call_id`, `error_type`, `error_at` |
+
+## 원장에 묻는 연결
+
+잔액을 보는 조항은 원장 MCP 서버의 `query_budget_metric`을 MCP 클라이언트로 부른다. **물을 때마다 HTTP 연결과 MCP 세션을 새로 연다.** 열어 두지 않는다.
+
+- 원장 MCP 서버는 세션 없이 돈다(`stateless_http`). 열어 둔 세션으로 아끼는 것은 연결을 여는 요청 하나뿐이다.
+- 검사 서비스는 원장보다 먼저 뜰 수 있고 원장만 다시 뜰 수도 있다. 열어 둔 연결은 그때 끊긴 채 남고, 다음 조회가 한 번 실패해 실행될 호출 하나가 `lookup_failed`로 막힌다. 다시 잇는 코드와 그 시험이 든다.
+- 계약이 걸린 도구는 지금 모의 도구 하나이고 시연 에이전트는 부르지 못한다. 조회의 수가 적다.
+- 잰 값: 조회를 흉내 내는 서버(같은 SDK의 서버, 같은 기계)에 100번 물어 한 번에 가운데 값 60ms, 가장 긴 것 64ms였다. 제한은 4초다. 진짜 원장은 여기에 DB 조회가 더해진다. 그 값은 전체를 띄우는 T-049가 본다.
+
+환경 변수의 프록시(`HTTP_PROXY` 등)를 따르지 않는다. 4초는 바깥의 타이머 하나가 건다. HTTP와 MCP의 타이머는 2초 늦게 두고, 제한 시각이 지난 뒤에 올라온 것은 예외의 종류가 무엇이든 `lookup_timeout`이다.
+
+**동시에 도는 조회의 수에는 한도가 없다.** PoC에서 생략했다. 허용된 에이전트가 느린 조회를 여럿 걸 수 있다. 받는 물음의 크기는 256KB로 줄였다. 넘는 물음은 gRPC 오류다.
+
+## 계약에 없는데 이 코드가 정한 것
+
+- **같은 키가 두 번 든 JSON 입력은 어느 값으로도 읽지 않는다.** `params`의 어느 깊이에 있든, 계약이 없는 도구의 호출이어도 gRPC 오류로 답한다. 게이트웨이가 `guardrail check failed`로 막는다. 판정 기록은 없다. 원장 MCP 서버는 같은 입력을 뒤의 값으로 읽는다(T-042). 검사 서비스가 거부하므로 그런 입력은 원장에 닿지 않는다.
+- **도구의 이름을 읽을 수 없는 `tools/call`도 gRPC 오류다.** `params`가 없다, 읽을 수 없다(JSON이 아니다, UTF-8이 아니다, `NaN`, `Infinity`, 4,300자리를 넘는 정수), 객체가 아니다, `name`이 없거나 글자열이 아니다. "계약이 없는 도구"로 읽지 않는다. 게이트웨이가 보내는 꼴이 달라졌을 때 검사가 조용히 사라지지 않게 하려는 것이다.
+- 금액은 적힌 그대로 읽는다. `1000000.0`, `1e6`처럼 값이 정수인 수는 받는다(도구의 입력 스키마 `type: integer`도 받는다). `0.9999999999999999999`는 실수로 읽으면 1이 되지만 받지 않는다.
+- 조회 결과는 `structuredContent`만 읽는다. 없으면 `lookup_failed`다. `value`는 JSON의 정수만 받는다. `100.0`과 `true`는 `lookup_failed`다. `scope`는 키 넷(`departments`, `expense_items`, `quarters`, `missing`)이 모두 목록이어야 한다. `missing`이 없는 결과를 빈 것으로 보지 않는다.
+- `metadata_context`의 값이 글자열이 아니면(수, 참거짓, 목록) 형식이 틀린 것이다. 글자로 바꿔 견주지 않는다.
+- `lookups`는 조회를 **시작한** 횟수다. 원장에 닿지 못한 조회와 4초에 그만둔 조회도 센다. 원장이 받았는지 알 수 없어서다. 그래서 원장에 닿지 못한 동안에는 `tool.received`의 수보다 클 수 있다. 반대로 조회를 시작한 뒤 게이트웨이가 물음을 끊으면(취소) 판정 기록 없이 원장에 `tool.received`만 남는다.
+- 판정의 5초는 조회를 시작하기 전에 본다. 남은 시간이 4초보다 짧으면 조회의 제한을 그만큼 줄이고, 남지 않았으면 묻지 않고 `lookup_timeout`이다.
+- 판정 기록의 경로가 심볼릭 링크면 따라가지 않고 실패한다(`O_NOFOLLOW`).
+- 판정 기록은 쓸 때마다 파일을 열고, 한 줄을 쓰고, 디스크에 내린(`fsync`) 뒤에 답한다. 파일을 열어 두지 않는 것은 지워진 파일에 계속 쓰지 않으려는 것이다. 줄은 ASCII로만 쓴다.
+- 판정 기록을 쓴 뒤에 오류가 나면 기록을 한 줄 더 쓰지 않고 gRPC 오류로 답한다. 이때 `pass` 줄이 남은 호출이 실행되지 않았을 수 있다. 실행됐는지는 감사 기록이 말한다.
+- 거부의 답에 싣는 `code`는 언제나 `PERMISSION_DENIED`다. 위반과 검사하지 못함은 `reason`의 글로 가린다.
+- `tools/call`이 아닌 물음에는 통과로 답한다. 게이트웨이의 기준 설정은 `tools/call`만 묻는다.
+- 포트를 다른 프로세스와 나눠 쓰지 않는다(`grpc.so_reuseport`를 끈다). gRPC의 기본값이면 같은 포트에 둘이 떠서, 옛 규칙을 든 프로세스가 함께 답한다.
+- 식별자의 정규식이 `require`와 같은지는 두 곳이 본다. 시작할 때 붙여 준 설정 파일의 `require`에서 값마다 `matches`의 인자를 뽑아 견주고, 다르면 뜨지 않는다. 시험(`tests/test_rules.py`)은 제자리의 기준 설정, `contracts/pending/`의 것(있을 때), `services/gateway/`의 두 설정을 같은 방법으로 견준다.
+- `mcp.policies.mcpAuthorization.rules`만 읽는다. `mcp.targets[].policies`는 보지 않는다. 지금은 설정 검사(`make check`)가 대상에 `policies`가 없음을 본다.
+
+## 시험
+
+게이트웨이와 진짜 원장 없이 돈다(`make check`). `tests/conftest.py`의 `FakeLedger`가 조회 도구를 흉내 낸다. 입력은 `contracts/tools/expense-ledger.json`의 `inputSchema`로 보고, 정직한 결과가 `outputSchema`에 맞는지도 시험이 본다.
 
 ## gRPC 코드
 

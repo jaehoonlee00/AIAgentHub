@@ -1,0 +1,148 @@
+"""게이트웨이의 설정 파일에서 allow 규칙을 읽고, 신원의 다섯 값을 게이트웨이와 같은 형식으로 본다.
+
+약속은 contracts/gateway/README.md의 "판정의 순서"와 "다섯 값의 형식"에 있다.
+"""
+
+import json
+import re
+import unicodedata
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+import yaml
+from yaml.constructor import ConstructorError
+
+MAX_CONFIG_BYTES = 256 * 1024
+
+# 게이트웨이의 require 규칙(기준 설정)과 글자까지 같아야 한다. 더 좁으면 게이트웨이는 받고
+# 여기서는 넘긴 호출이 계약의 검사 없이 실행된다. 더 넓으면 게이트웨이가 거부할 호출에
+# 판정을 답하게 된다.
+# tests/test_rules.py가 기준 설정의 require에 이 글이 값마다 그대로 있는지 견준다.
+IDENTIFIER_PATTERN = "^[a-z0-9][a-z0-9._-]{0,63}$"
+UUID_PATTERN = "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+IDENTITY_PATTERNS: Mapping[str, str] = {
+    "user": IDENTIFIER_PATTERN,
+    "agent": IDENTIFIER_PATTERN,
+    "session_id": UUID_PATTERN,
+    "run_id": UUID_PATTERN,
+    "call_id": UUID_PATTERN,
+}
+_IDENTITY = {key: re.compile(pattern) for key, pattern in IDENTITY_PATTERNS.items()}
+
+# 허용 규칙은 이 모양만 받는다(contracts/gateway/README.md의 "허용"). 설정 검사
+# (services/gateway/check_config.py)의 ALLOW와 같은 글이고, 시험이 같은지 본다.
+ALLOW = re.compile(
+    r'jwt\.act\.sub == "(?P<agent>[a-z0-9][a-z0-9._-]{0,63})"'
+    r' && mcp\.tool\.name in \[(?P<tools>"[a-z0-9_]+"(?:, "[a-z0-9_]+")*)\]'
+)
+# agentgateway는 YAML을 읽기 전에 설정의 글에서 $X, ${X}를 환경 변수로 바꾼다. 여기서는 파일의 글을
+# 그대로 보므로, 달러 기호가 있으면 둘이 다른 규칙을 읽게 된다. 정규식의 끝(`$"`)만 받는다.
+SUBSTITUTION = re.compile(r"\$(?!\")")
+
+
+# require 규칙에서 값마다 정규식이 걸린 자리.
+_REQUIRE_SUBJECTS = {
+    "jwt.sub": "user",
+    "jwt.act.sub": "agent",
+    "jwt.sid": "session_id",
+    "jwt.run_id": "run_id",
+    'request.headers["x-tool-call-id"]': "call_id",
+}
+_MATCHES = re.compile(r'(?<![\w.])([\w.]+(?:\["[^"]*"\])?)\.matches\("([^"]*)"\)')
+# 눈에 보이지 않는 글자. PyYAML은 U+2028, U+2029, U+0085를 줄 바꿈으로 읽어, 주석에 숨긴 규칙이
+# 규칙으로 읽힌다. 다른 해석기는 다르게 읽을 수 있다.
+_INVISIBLE = ("Cc", "Cf", "Zl", "Zp", "Cs")
+
+
+def require_patterns(expression: object) -> dict[str, str]:
+    """require 규칙의 글에서 값마다 걸린 정규식을 뽑는다. 값이 겹치면 빈 것을 돌려준다."""
+    if not isinstance(expression, str):
+        return {}
+    found = _MATCHES.findall(expression)
+    patterns = {_REQUIRE_SUBJECTS.get(subject, subject): pattern for subject, pattern in found}
+    return patterns if len(patterns) == len(found) else {}
+
+
+class GatewayConfigError(Exception):
+    """설정 파일에서 allow 규칙을 읽지 못했다. 이유는 로그에 넣지 않는다(파일에서 온 글이다)."""
+
+
+class _UniqueKeyLoader(yaml.SafeLoader):
+    """같은 키가 두 번 나오면 거부한다. 어느 쪽을 쓰는지는 해석기마다 다를 수 있다."""
+
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
+        seen = set()
+        for key, _ in node.value:
+            if not isinstance(key, yaml.ScalarNode) or key.tag == "tag:yaml.org,2002:merge":
+                raise ConstructorError(problem="쓰지 않는 꼴의 키다")
+            if key.value in seen:
+                raise ConstructorError(problem="같은 키가 두 번 나온다")
+            seen.add(key.value)
+        return super().construct_mapping(node, deep)
+
+
+def valid_identity(key: str, value: object) -> bool:
+    """값이 글자열이고 그 키의 정규식에 끝까지 맞는가. 글자열이 아닌 값을 글로 바꿔 보지 않는다."""
+    # re.match나 re.search의 $는 끝의 줄 바꿈 앞에서도 맞는다. fullmatch로 본다.
+    return isinstance(value, str) and _IDENTITY[key].fullmatch(value) is not None
+
+
+def parse_allow_rules(text: str) -> dict[str, frozenset[str]]:
+    """설정의 글에서 에이전트마다 허용된 도구를 읽는다. 읽지 못하면 GatewayConfigError다."""
+    if SUBSTITUTION.search(text):
+        raise GatewayConfigError("달러 기호가 있다")
+    if any(unicodedata.category(char) in _INVISIBLE for char in text if char not in "\n\t"):
+        raise GatewayConfigError("눈에 보이지 않는 글자가 있다")
+    try:
+        config = yaml.load(text, Loader=_UniqueKeyLoader)  # noqa: S506 (SafeLoader를 이은 것)
+    except (yaml.YAMLError, RecursionError):
+        raise GatewayConfigError("YAML을 읽을 수 없다") from None
+    node: Any = config
+    for key in ("mcp", "policies", "mcpAuthorization", "rules"):
+        node = node.get(key) if isinstance(node, dict) else None
+    if not isinstance(node, list):
+        raise GatewayConfigError("규칙의 목록이 없다")
+    allowed: dict[str, frozenset[str]] = {}
+    requires = 0
+    for rule in node:
+        # require와 allow만 받는다. deny나 그 밖의 모양이 있으면
+        # 게이트웨이의 판정을 따라 할 수 없다.
+        if not isinstance(rule, dict) or len(rule) != 1:
+            raise GatewayConfigError("규칙의 모양이 다르다")
+        ((kind, expression),) = rule.items()
+        if kind == "require":
+            # 2번이 통과로 답해도 되는 까닭은 게이트웨이의 require가 같은 호출을 거부하기 때문이다.
+            # 붙여 준 파일의 require가 여기의 정규식과 글자까지 같은지 본다.
+            if require_patterns(expression) != IDENTITY_PATTERNS:
+                raise GatewayConfigError("require 규칙의 정규식이 다르다")
+            requires += 1
+            continue
+        match = (
+            ALLOW.fullmatch(expression) if kind == "allow" and isinstance(expression, str) else None
+        )
+        if match is None:
+            raise GatewayConfigError("allow 규칙의 모양이 다르다")
+        if match["agent"] in allowed:
+            raise GatewayConfigError("한 에이전트의 allow 규칙이 둘 이상이다")
+        allowed[match["agent"]] = frozenset(json.loads(f"[{match['tools']}]"))
+    if requires != 1:
+        raise GatewayConfigError("require 규칙이 하나가 아니다")
+    if not allowed:
+        # allow가 하나도 없으면 게이트웨이는 모든 도구를 연다.
+        # 여기서는 모두 넘기게 되어 검사가 사라진다.
+        raise GatewayConfigError("allow 규칙이 없다")
+    return allowed
+
+
+def load_allow_rules(path: Path) -> dict[str, frozenset[str]]:
+    """설정 파일을 읽는다. 파일을 읽지 못해도 GatewayConfigError다."""
+    try:
+        with path.open("rb") as handle:
+            raw = handle.read(MAX_CONFIG_BYTES + 1)
+        if len(raw) > MAX_CONFIG_BYTES:
+            raise GatewayConfigError("파일이 너무 크다")
+        text = raw.decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        raise GatewayConfigError("파일을 읽을 수 없다") from None
+    return parse_allow_rules(text)
