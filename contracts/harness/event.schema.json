@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aiagenthub.invalid/contracts/harness/event.schema.json",
+  "title": "세션 이벤트",
+  "description": "진입 API가 저장하고 SSE로 내보내는 형식. 하네스는 type과 data만 만들고, seq, run_id, at은 진입 API가 붙인다.",
+  "type": "object",
+  "required": ["seq", "run_id", "type", "at", "data"],
+  "additionalProperties": false,
+  "properties": {
+    "seq": { "type": "integer", "minimum": 1, "description": "세션 안에서 늘어나는 번호" },
+    "run_id": { "type": "string", "format": "uuid" },
+    "type": { "type": "string" },
+    "at": { "type": "string", "format": "date-time" },
+    "data": { "type": "object" }
+  },
+  "oneOf": [
+    {
+      "title": "사용자 메시지를 받았다 (API가 만든다)",
+      "properties": {
+        "type": { "const": "message.user" },
+        "data": {
+          "required": ["text", "user"],
+          "additionalProperties": false,
+          "properties": { "text": { "type": "string" }, "user": { "type": "string" } }
+        }
+      }
+    },
+    {
+      "title": "실행이 시작됐다 (하네스가 가장 먼저 만든다)",
+      "properties": {
+        "type": { "const": "run.started" },
+        "data": {
+          "required": ["trace_id"],
+          "additionalProperties": false,
+          "properties": { "trace_id": { "type": "string", "pattern": "^[0-9a-f]{32}$" } }
+        }
+      }
+    },
+    {
+      "title": "도구 호출을 시작한다 (하네스)",
+      "properties": {
+        "type": { "const": "tool.started" },
+        "data": {
+          "required": ["call_id", "tool", "arguments"],
+          "additionalProperties": false,
+          "properties": {
+            "call_id": { "$ref": "#/$defs/callId" },
+            "tool": { "type": "string" },
+            "arguments": { "type": "object" }
+          }
+        }
+      }
+    },
+    {
+      "title": "도구 호출이 끝났다 (하네스)",
+      "properties": {
+        "type": { "const": "tool.completed" },
+        "data": {
+          "required": ["call_id", "tool", "status", "result"],
+          "additionalProperties": false,
+          "properties": {
+            "call_id": { "$ref": "#/$defs/callId" },
+            "tool": { "type": "string" },
+            "status": { "enum": ["ok", "error"] },
+            "error_kind": {
+              "enum": ["not_available", "call_failed"],
+              "description": "status가 error일 때만 있다. not_available: 에이전트의 도구 목록에 없어 게이트웨이로 보내지 않았다. call_failed: 게이트웨이나 도구가 오류를 냈거나 닿지 못했다."
+            },
+            "result": { "type": "string", "description": "모델에게 돌려준 글" }
+          },
+          "if": { "properties": { "status": { "const": "error" } } },
+          "then": { "required": ["error_kind"] },
+          "else": { "not": { "required": ["error_kind"] } }
+        }
+      }
+    },
+    {
+      "title": "마지막 답 (하네스)",
+      "properties": {
+        "type": { "const": "message.assistant" },
+        "data": {
+          "required": ["text"],
+          "additionalProperties": false,
+          "properties": { "text": { "type": "string" } }
+        }
+      }
+    },
+    {
+      "title": "실행이 끝났다 (API가 만든다)",
+      "properties": {
+        "type": { "enum": ["run.completed", "run.interrupted"] },
+        "data": { "maxProperties": 0 }
+      }
+    },
+    {
+      "title": "실행이 실패했다 (API가 만든다)",
+      "properties": {
+        "type": { "const": "run.failed" },
+        "data": {
+          "required": ["error_code"],
+          "additionalProperties": false,
+          "properties": {
+            "error_code": {
+              "enum": ["model_auth_failed", "model_unavailable", "model_error", "step_limit", "agent_definition_invalid", "internal_error"]
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "callId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "도구를 부를 때마다 하네스가 새로 만드는 id. 트레이스와 감사 기록을 잇는다. 모델이 준 tool_call id가 아니다."
+    }
+  }
+}

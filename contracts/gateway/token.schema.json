@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aiagenthub.invalid/contracts/gateway/token.schema.json",
+  "title": "도구 토큰의 클레임",
+  "description": "진입 API가 만들고 게이트웨이가 검증하는 JWT. 서명은 ES256이고 헤더에 kid가 있다.",
+  "type": "object",
+  "required": ["iss", "aud", "sub", "act", "sid", "run_id", "iat", "exp"],
+  "additionalProperties": false,
+  "properties": {
+    "iss": { "const": "aiagenthub-api" },
+    "aud": { "const": "mcp-gateway" },
+    "sub": { "$ref": "#/$defs/identifier", "description": "질문을 보낸 사용자. 재개해도 바뀌지 않는다" },
+    "act": {
+      "type": "object",
+      "required": ["sub"],
+      "additionalProperties": false,
+      "properties": { "sub": { "$ref": "#/$defs/identifier", "description": "사용자를 대신해 부르는 에이전트의 id" } }
+    },
+    "sid": { "type": "string", "format": "uuid", "description": "세션 id" },
+    "run_id": { "type": "string", "format": "uuid" },
+    "iat": { "type": "integer" },
+    "exp": { "type": "integer", "description": "iat + 300초" }
+  },
+  "$defs": {
+    "identifier": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$" }
+  },
+  "examples": [
+    {
+      "iss": "aiagenthub-api",
+      "aud": "mcp-gateway",
+      "sub": "finance-01",
+      "act": { "sub": "expense-agent" },
+      "sid": "3f0e7a52-5c0e-4a39-9d5e-6a3f0f6f1a01",
+      "run_id": "0b0c2f0e-6a52-4c55-9a55-0f8f5f2f7f10",
+      "iat": 1798511000,
+      "exp": 1798511300
+    }
+  ]
+}

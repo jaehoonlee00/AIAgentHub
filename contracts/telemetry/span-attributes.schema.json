@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aiagenthub.invalid/contracts/telemetry/span-attributes.schema.json",
+  "title": "하네스가 남기는 스팬의 속성",
+  "description": "OpenTelemetry 스팬 하나의 속성. gen_ai.*는 OpenTelemetry의 GenAI 이름을 따른다. *.messages, *.arguments, *.result의 값은 JSON을 글로 바꾼 것이다.",
+  "type": "object",
+  "required": ["session.id", "user.id", "aiagenthub.run_id", "gen_ai.agent.name", "gen_ai.operation.name"],
+  "properties": {
+    "session.id": { "type": "string", "format": "uuid", "description": "Langfuse가 세션으로 묶는 값" },
+    "user.id": { "type": "string", "description": "질문을 보낸 사용자(subject)" },
+    "aiagenthub.run_id": { "type": "string", "format": "uuid" },
+    "gen_ai.agent.name": { "type": "string", "description": "에이전트 id" },
+    "gen_ai.operation.name": { "enum": ["invoke_agent", "chat", "execute_tool"] },
+    "error.type": { "type": "string", "description": "실패했을 때만. 오류 코드나 error_kind. 예외의 글은 넣지 않는다" }
+  },
+  "oneOf": [
+    {
+      "title": "실행 하나. 이름은 'invoke_agent <에이전트 id>'. 트레이스의 뿌리",
+      "required": ["aiagenthub.resumed", "aiagenthub.agent_definition_sha256", "gen_ai.input.messages"],
+      "properties": {
+        "gen_ai.operation.name": { "const": "invoke_agent" },
+        "aiagenthub.resumed": { "type": "boolean", "description": "재개한 실행이면 true (run_id가 message_id와 다르다)" },
+        "aiagenthub.agent_definition_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "agent.yaml과 AGENTS.md를 이 순서로 이어 붙인 바이트의 해시" },
+        "gen_ai.input.messages": { "type": "string" },
+        "gen_ai.output.messages": { "type": "string" }
+      }
+    },
+    {
+      "title": "모델 호출 하나. 이름은 'chat <모델 이름>'",
+      "required": ["gen_ai.request.model", "gen_ai.input.messages"],
+      "properties": {
+        "gen_ai.operation.name": { "const": "chat" },
+        "gen_ai.request.model": { "type": "string" },
+        "gen_ai.input.messages": { "type": "string", "description": "시스템 지침을 포함해 모델에 보낸 메시지" },
+        "gen_ai.output.messages": { "type": "string", "description": "성공했을 때 있다" },
+        "gen_ai.usage.input_tokens": { "type": "integer", "description": "모델이 알려 줄 때만" },
+        "gen_ai.usage.output_tokens": { "type": "integer" }
+      }
+    },
+    {
+      "title": "도구 호출 하나. 이름은 'execute_tool <도구 이름>'",
+      "required": ["gen_ai.tool.name", "aiagenthub.call_id", "gen_ai.tool.call.arguments"],
+      "properties": {
+        "gen_ai.operation.name": { "const": "execute_tool" },
+        "gen_ai.tool.name": { "type": "string" },
+        "aiagenthub.call_id": { "type": "string", "format": "uuid", "description": "감사 기록의 audit.call_id와 같다" },
+        "gen_ai.tool.call.id": { "type": "string", "description": "모델이 준 id" },
+        "gen_ai.tool.call.arguments": { "type": "string" },
+        "gen_ai.tool.call.result": { "type": "string", "description": "모델에게 돌려준 글. 오류여도 넣는다" }
+      }
+    }
+  ]
+}

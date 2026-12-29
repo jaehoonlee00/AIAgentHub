@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aiagenthub.invalid/contracts/gateway/audit-record.schema.json",
+  "title": "도구 경계의 감사 기록",
+  "description": "agentgateway가 쓰는 JSON 기록 가운데 감사 기록으로 고른 한 줄. 고르는 방법과 읽는 방법은 README.md에 있다. 여기에 없는 필드도 들어 있을 수 있다.",
+  "type": "object",
+  "required": ["time", "scope"],
+  "properties": {
+    "time": { "type": "string", "format": "date-time" },
+    "scope": { "const": "request" },
+    "trace.id": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+    "http.status": { "type": "integer" },
+    "duration": { "type": "string" },
+    "reason": { "type": "string", "description": "실패했을 때만 있다. Authorization, JwtAuth는 거부다" },
+    "error": { "type": "string", "description": "거부나 실패의 사유" },
+    "audit.user": { "type": "string" },
+    "audit.agent": { "type": "string" },
+    "audit.session_id": { "type": "string" },
+    "audit.run_id": { "type": "string" },
+    "audit.call_id": { "type": "string" },
+    "audit.method": { "type": "string" },
+    "audit.tool": { "type": "string" },
+    "audit.arguments": { "type": "object" },
+    "audit.is_error": { "type": "boolean" }
+  },
+  "anyOf": [
+    {
+      "title": "도구 호출. 신원이 빠져 거부된 호출에는 빠진 값의 필드가 없다",
+      "required": ["audit.method", "audit.tool", "audit.arguments"],
+      "properties": { "audit.method": { "const": "tools/call" } },
+      "if": { "not": { "properties": { "reason": { "const": "Authorization" } }, "required": ["reason"] } },
+      "then": { "required": ["audit.user", "audit.agent", "audit.session_id", "audit.run_id", "audit.call_id"], "properties": { "audit.call_id": { "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" } } }
+    },
+    {
+      "title": "토큰 검증에서 거부. 도구와 신원을 읽기 전이라 그 필드가 없다",
+      "required": ["reason", "error"],
+      "properties": { "reason": { "const": "JwtAuth" } }
+    }
+  ]
+}

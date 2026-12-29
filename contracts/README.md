@@ -10,4 +10,17 @@
 - 호환성을 깨는 변경은 ADR을 남긴다.
 - 기계가 읽을 수 있는 형식으로 쓴다(API는 OpenAPI, 데이터는 JSON Schema). 테스트에서 계약과 구현의 일치를 검사할 수 있어야 한다.
 
-구성은 T-004에서 설계자가 정한다.
+## 구성
+
+| 경로 | 약속 | 만드는 쪽 → 쓰는 쪽 |
+|---|---|---|
+| `common.md` | 오류 형식, 설정, 로깅, 식별자 | 모두 |
+| `api/openapi.yaml` | 진입 API | `services/api/` → 업무 앱, `evals/` |
+| `harness/` | 하네스의 파이썬 인터페이스와 이벤트 형식 | `services/harness/` → `services/api/` |
+| `agent-def/` | 에이전트 정의의 형식 | `packages/agent-defs/` → `services/harness/` |
+| `tools/` | MCP 도구의 입력과 출력 | `services/mcp-servers/` → `services/harness/` |
+| `gateway/` | 토큰, 허용 규칙, 감사 기록 | `services/api/`, `services/harness/` → `services/gateway/` → `evals/` |
+| `db/` | 표와 접속 역할 | `db/` → `services/api/`, `services/mcp-servers/` |
+| `telemetry/` | 트레이스의 스팬과 속성 | `services/harness/` → Langfuse, `evals/` |
+
+전체 그림과 수용 기준 대응표는 `docs/architecture/m1.md`에 있다.

@@ -1,0 +1,239 @@
+openapi: 3.1.0
+info:
+  title: AIAgentHub 진입 API
+  version: 0.1.0
+  description: |
+    세션을 만들고, 메시지를 보내고, 진행을 스트리밍으로 받고, 중단된 세션을 재개한다.
+
+    - 세션 하나에는 동시에 도는 실행(run)이 하나뿐이다.
+    - 메시지 전송과 재개는 실행을 시작만 하고 바로 돌아온다(202). 진행은 이벤트 스트림이나 세션 조회로 본다.
+    - 클라이언트가 스트림을 끊어도 실행은 계속된다.
+    - `X-User-Id`는 M1의 시험용 신원이다. 인증이 아니다(docs/architecture/m1.md 4절).
+servers:
+  - url: http://127.0.0.1:8000
+paths:
+  /v1/sessions:
+    post:
+      operationId: createSession
+      summary: 세션을 만들고 첫 메시지를 보낸다
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [message]
+              properties:
+                agent_id:
+                  $ref: '#/components/schemas/Identifier'
+                  description: 등록된 에이전트 정의의 id. 빼면 설정 DEFAULT_AGENT_ID를 쓴다.
+                message:
+                  $ref: '#/components/schemas/MessageText'
+      responses:
+        '202': { $ref: '#/components/responses/RunAccepted' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /v1/sessions/{session_id}:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+      - $ref: '#/components/parameters/UserId'
+    get:
+      operationId: getSession
+      summary: 세션의 상태와 실행 목록을 조회한다
+      responses:
+        '200':
+          description: 세션
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /v1/sessions/{session_id}/messages:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+      - $ref: '#/components/parameters/UserId'
+    post:
+      operationId: sendMessage
+      summary: 완료된 세션에 후속 메시지를 보낸다
+      description: |
+        세션 상태가 `completed`일 때만 받는다. `running`이면 409 `run_in_progress`,
+        `interrupted`나 `failed`면 409 `resume_required`다.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [message]
+              properties:
+                message:
+                  $ref: '#/components/schemas/MessageText'
+      responses:
+        '202': { $ref: '#/components/responses/RunAccepted' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /v1/sessions/{session_id}/resume:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+      - $ref: '#/components/parameters/UserId'
+    post:
+      operationId: resumeSession
+      summary: 중단되거나 실패한 세션을 마지막으로 저장된 자리에서 이어 돌린다
+      description: |
+        세션 상태가 `interrupted`나 `failed`일 때만 받는다. `running`이면 409 `run_in_progress`,
+        `completed`면 409 `nothing_to_resume`이다.
+        재개한 실행의 `subject`는 원래 질문을 보낸 사용자이고, `requested_by`는 재개를 요청한 사용자다.
+        요청 본문은 없다.
+      responses:
+        '202': { $ref: '#/components/responses/RunAccepted' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /v1/sessions/{session_id}/events:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+      - $ref: '#/components/parameters/UserId'
+      - name: Last-Event-ID
+        in: header
+        required: false
+        description: 이 번호보다 뒤의 이벤트부터 보낸다. 빼면 처음부터 보낸다.
+        schema: { type: integer, minimum: 0 }
+    get:
+      operationId: streamEvents
+      summary: 세션의 이벤트를 SSE로 받는다
+      description: |
+        저장된 이벤트를 `seq` 순서로 보낸 뒤, 도는 실행이 있으면 끝날 때까지 이어 보낸다.
+        도는 실행이 없으면 저장된 것을 다 보내고 연결을 닫는다.
+
+        SSE의 `id`는 `seq`, `event`는 `type`, `data`는 `contracts/harness/event.schema.json`을 따르는
+        JSON 한 줄이다. 15초 동안 보낼 것이 없으면 `: keep-alive` 주석을 보낸다.
+      responses:
+        '200':
+          description: 이벤트 스트림
+          content:
+            text/event-stream:
+              schema: { type: string }
+              example: |
+                id: 3
+                event: tool.started
+                data: {"seq":3,"run_id":"0b0c2f0e-6a52-4c55-9a55-0f8f5f2f7f10","type":"tool.started","at":"2026-12-29T02:26:38.383Z","data":{"call_id":"5a1f0a0e-3c0a-4a53-8f0b-6f1f6f1f2a11","tool":"get_budget_status","arguments":{"department":"영업1팀","expense_item":"국내출장비","quarter":"2026-Q4"}}}
+
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /healthz:
+    get:
+      operationId: health
+      summary: 요청을 받을 준비가 됐는지 확인한다
+      description: 신원이 필요 없다. DB에 접속할 수 있으면 200이다.
+      responses:
+        '200': { description: 준비됨 }
+        '503': { description: DB에 접속할 수 없음 }
+components:
+  parameters:
+    SessionId:
+      name: session_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    UserId:
+      name: X-User-Id
+      in: header
+      required: true
+      description: 시험용 사용자 신원. 없거나 형식이 맞지 않으면 401 `missing_identity`다.
+      schema: { $ref: '#/components/schemas/Identifier' }
+  responses:
+    RunAccepted:
+      description: 실행을 시작했다
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [session_id, run_id, status]
+            properties:
+              session_id: { type: string, format: uuid }
+              run_id: { type: string, format: uuid }
+              status: { const: running }
+    Problem:
+      description: 오류 (RFC 9457). 코드별 상태와 뜻은 contracts/common.md에 있다.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+  schemas:
+    Identifier:
+      type: string
+      description: 사용자와 에이전트의 id. 토큰, 감사 기록에도 같은 형식을 쓴다.
+      pattern: '^[a-z0-9][a-z0-9._-]{0,63}$'
+    MessageText:
+      type: string
+      minLength: 1
+      maxLength: 8000
+    Status:
+      type: string
+      enum: [running, completed, failed, interrupted]
+    Session:
+      type: object
+      required: [session_id, agent_id, created_by, status, created_at, runs]
+      properties:
+        session_id: { type: string, format: uuid }
+        agent_id: { $ref: '#/components/schemas/Identifier' }
+        created_by: { $ref: '#/components/schemas/Identifier' }
+        status:
+          $ref: '#/components/schemas/Status'
+          description: 가장 최근 실행의 상태와 같다.
+        created_at: { type: string, format: date-time }
+        runs:
+          type: array
+          description: 시작한 순서
+          items: { $ref: '#/components/schemas/Run' }
+    Run:
+      type: object
+      required: [run_id, resumes_run_id, message, subject, requested_by, status, error_code, answer, trace_id, started_at, finished_at]
+      properties:
+        run_id: { type: string, format: uuid }
+        resumes_run_id:
+          type: [string, 'null']
+          format: uuid
+          description: 재개한 실행이면 원래 메시지로 시작한 실행의 id. 여러 번 재개해도 첫 실행을 가리킨다. 메시지로 시작했으면 null.
+        message:
+          type: string
+          description: 이 실행이 답하는 질문. 재개한 실행이면 원래 질문이다.
+        subject:
+          $ref: '#/components/schemas/Identifier'
+          description: 질문을 보낸 사용자. 도구 경계에 전달되는 사용자다.
+        requested_by:
+          $ref: '#/components/schemas/Identifier'
+          description: 이 실행을 요청한 사용자. 재개면 재개를 요청한 사람이다.
+        status: { $ref: '#/components/schemas/Status' }
+        error_code:
+          type: [string, 'null']
+          enum: [model_auth_failed, model_unavailable, model_error, step_limit, agent_definition_invalid, internal_error, null]
+          description: status가 failed일 때의 코드 (contracts/harness/README.md).
+        answer:
+          type: [string, 'null']
+          description: status가 completed일 때의 마지막 답.
+        trace_id:
+          type: [string, 'null']
+          pattern: '^[0-9a-f]{32}$'
+        started_at: { type: string, format: date-time }
+        finished_at: { type: [string, 'null'], format: date-time }
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type: { const: about:blank }
+        title: { type: string }
+        status: { type: integer }
+        code:
+          type: string
+          enum: [invalid_request, missing_identity, not_found, method_not_allowed, session_not_found, agent_not_found, run_in_progress, resume_required, nothing_to_resume, internal_error]
+        detail: { type: string }
