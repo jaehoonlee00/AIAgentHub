@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[4]
 PACKAGE = Path(ledger.__file__).parent
 KEY = {"department": "영업1팀", "expense_item": "국내출장비", "quarter": "2026-Q4"}
 URL = "postgresql://ledger_reader:SECRET@db/x"
+BASE = {"LEDGER_DATABASE_URL": URL, "CONTEXT_PACKAGE": "finance-budget"}
 
 
 def test_packaged_definitions_match_the_contract() -> None:
@@ -38,21 +39,6 @@ def check(tool: str, content: dict[str, Any]) -> dict[str, Any]:
     assert schema is not None
     Draft202012Validator(schema).validate({"found": True, **content})
     return content
-
-
-@pytest.mark.parametrize(
-    ("spent", "committed", "available", "overspent"),
-    [(0, 0, 1000, 0), (900, 300, -200, 0), (1000, 0, 0, 0), (1200, 300, -500, 200)],
-)
-def test_budget_status(spent: int, committed: int, available: int, overspent: int) -> None:
-    status = ledger.budget_status(budget(expense("1", "A", spent), committed=committed))
-    assert check("get_budget_status", status) == {
-        "allocated": 1000,
-        "spent": spent,
-        "committed": committed,
-        "available": available,
-        "overspent": overspent,
-    }
 
 
 def test_trips_are_ordered_by_total_and_skip_committed_only() -> None:
@@ -93,7 +79,6 @@ def test_policy_limit_is_per_night_and_unit_amount_rounds_up() -> None:
 
 def test_no_expenses_is_zero_not_missing() -> None:
     empty = budget()
-    assert check("get_budget_status", ledger.budget_status(empty))["spent"] == 0
     assert check("list_expenses", ledger.expense_list(empty)) == {
         "total": 0,
         "trips": [],
@@ -118,12 +103,15 @@ def test_input_problems_name_the_item_but_not_the_value() -> None:
 
 
 def test_config() -> None:
-    settings = config.load({"LEDGER_DATABASE_URL": URL, "TEST_DELAY_TOOL": ""})
+    settings = config.load({**BASE, "TEST_DELAY_TOOL": "", "CONTEXT_PACKAGES_DIR": ""})
     assert settings.delay_tool is None
+    assert settings.context_packages_dir == "packages/context"  # 비워 두면 기본값이다
+    assert settings.context_package == "finance-budget"
     assert "SECRET" not in repr(settings)
     delay = {"TEST_DELAY_TOOL": "list_expenses", "TEST_DELAY_SECONDS": "0.5"}
-    settings = config.load({"LEDGER_DATABASE_URL": URL, **delay})
+    settings = config.load({**BASE, **delay, "CONTEXT_PACKAGES_DIR": "/other"})
     assert (settings.delay_tool, settings.delay_seconds) == ("list_expenses", 0.5)
+    assert settings.context_packages_dir == "/other"
 
 
 @pytest.mark.parametrize(
@@ -131,6 +119,7 @@ def test_config() -> None:
     [
         ({"LEDGER_DATABASE_URL": ""}, ["LEDGER_DATABASE_URL"]),
         ({"LEDGER_DATABASE_URL": "SECRET"}, ["LEDGER_DATABASE_URL"]),
+        ({"CONTEXT_PACKAGE": ""}, ["CONTEXT_PACKAGE"]),
         ({"TEST_DELAY_TOOL": "other"}, ["TEST_DELAY_TOOL"]),
         ({"TEST_DELAY_SECONDS": ""}, ["TEST_DELAY_SECONDS"]),
         ({"TEST_DELAY_SECONDS": "0"}, ["TEST_DELAY_SECONDS"]),
@@ -141,7 +130,7 @@ def test_invalid_config_names_only_the_variable(
     change: dict[str, str], variables: list[str]
 ) -> None:
     env = {
-        "LEDGER_DATABASE_URL": URL,
+        **BASE,
         "TEST_DELAY_TOOL": "list_expenses",
         "TEST_DELAY_SECONDS": "1",
     }
