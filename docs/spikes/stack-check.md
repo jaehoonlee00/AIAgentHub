@@ -9,7 +9,7 @@
 - 기준 스택은 그대로 쓸 수 있다. 기준 스택 밖으로 바꿔야 할 구성요소는 없다.
 - 하네스와 상태 저장, 재개는 가짜 모델로 돌려 확인했다. **실제 모델로는 돌리지 못했다.** 환경에 `MODEL_BASE_URL`, `MODEL_NAME`, `MODEL_API_KEY`가 없다.
 - 게이트웨이는 agentgateway로 정했다(ADR-T003-01).
-- `langchain-mcp-adapters`는 쓰지 않는다. 유지가 끝났고 MCP SDK 2.x에서 불러오기부터 실패한다. 후속인 `langchain[mcp]`를 쓴다(ADR-T003-02).
+- `langchain-mcp-adapters`는 쓰지 않는다. 유지가 끝났고 MCP SDK 2.x를 지원하지 않는다. 후속인 `langchain[mcp]`를 쓴다(ADR-T003-02).
 - Langfuse의 기본 Compose 구성에는 허용 목록 밖의 구성요소(MinIO, Redis)가 있다. Valkey와 SeaweedFS로 바꿔 띄운다.
 
 ## M1에 필요한 구성요소
@@ -22,7 +22,7 @@
 | 세션·상태 | langgraph | 1.3.6 (2026-12-22) | MIT | 돌려 봄 | https://docs.langchain.com/oss/python/langgraph/overview |
 | 세션·상태 | langgraph-checkpoint-postgres | 3.3.0 (2026-12-10) | MIT | 돌려 봄 | 위와 같음 |
 | 세션·상태 | psycopg, psycopg-binary / psycopg-pool | 3.3.11 (2026-12-23) / 3.3.4 (2026-12-08) | LGPL-3.0-only (ADR-0007) | 돌려 봄 | https://psycopg.org/ |
-| 세션·상태 | PostgreSQL | 18.7 (T-001에서 고정) | PostgreSQL | 돌려 봄 | https://www.postgresql.org/docs/ |
+| 세션·상태 | PostgreSQL | 18.7 (이미지 2026-12-26) | PostgreSQL | 돌려 봄 | https://www.postgresql.org/docs/ |
 | 진입 API | fastapi | 0.170.1 (2026-12-28) | MIT | 설치와 라이선스만 | https://fastapi.tiangolo.com/ |
 | 진입 API | uvicorn | 0.58.0 (2026-12-16) | BSD-3-Clause | 설치와 라이선스만 | https://uvicorn.dev/ |
 | 도구 경계 | agentgateway | 1.8.1 (커밋 2026-12-01) | Apache-2.0 | 돌려 봄 | https://agentgateway.dev/docs/standalone/latest/ |
@@ -67,12 +67,12 @@ deepagents와 FastAPI는 아직 0.x다. 버전을 정확히 고정하고 올릴 
 | Keycloak | 26.8.4 (2026-12-23) | Apache-2.0 |
 | Kubernetes Agent Sandbox | 1.0.15 (Python SDK 2026-12-17) | Apache-2.0 |
 | gVisor | release-20261229.0 | Apache-2.0 |
-| Kata Containers | 4.5.0 | Apache-2.0 |
+| Kata Containers | 4.5.0 (2026-12-18) | Apache-2.0 |
 | vLLM | 0.36.0 (2026-12-25) | Apache-2.0 |
 | SGLang | 1.0.1 (2026-12-19) | Apache-2.0 |
-| ClickHouse | 26.12.10 | Apache-2.0 |
+| ClickHouse | 26.12.10 (이미지 2026-12-28) | Apache-2.0 |
 | Valkey | 9.2.2 (2026-12-22) | BSD-3-Clause |
-| SeaweedFS | 4.59 | Apache-2.0 |
+| SeaweedFS | 4.59 (이미지 2026-12-21) | Apache-2.0 |
 
 ## 의존성 라이선스
 
@@ -166,11 +166,17 @@ AGENTGATEWAY=/경로/agentgateway uv run --locked python verify.py
 ```
 [통과] 허용된 도구만 보이고 호출된다: ['lookup_budget']
 [통과] 허용되지 않은 도구를 직접 불러도 막힌다: MCPError: unknown resource
-[통과] 권한 없는 신원에는 도구가 보이지 않고 호출도 막힌다: MCPError: unknown resource
+[통과] other-agent: 도구가 보이지 않고 호출도 막힌다: MCPError: unknown resource
+[통과] no-agent: 도구가 보이지 않고 호출도 막힌다: MCPError: unknown resource
+[통과] no-user: 도구가 보이지 않고 호출도 막힌다: MCPError: unknown resource
 [통과] 토큰이 없으면 연결되지 않는다: MCPError: Server returned an error response
 [통과] MCP 서버에서 실제로 실행된 도구: ['lookup_budget']
-[통과] 거부 기록에 신원, 에이전트, 도구, 입력, 이유, 트레이스 ID가 남는다:
-2026-12-29T02:11:47.101398Z	error	request gateway=default/default listener=mcp route=internal/default src.addr=127.0.0.1:42888 http.method=POST http.host=127.0.0.1 http.path=/mcp http.version=HTTP/1.1 http.status=400 trace.id=0af7651916cd43dd8448eb211c80319c span.id=1070979ee72316b4 jwt.sub=budget-agent protocol=mcp mcp.method.name=tools/call mcp.target=budget mcp.resource.type=tool gen_ai.tool.name=transfer_budget error="mcp: authorization denied for tool: transfer_budget" reason=Authorization duration=0ms agentgateway.user="budget-agent" agent="agent-x" tool.args={"department": "기획팀", "amount": 1}
+[통과] 관리 포트로 설정을 바꾸려 하면 막힌다: HTTP 403
+[통과] 도구가 낸 오류와 성공이 기록에서 구분된다
+[통과] 거부 기록에 사용자, 에이전트, 도구, 입력, 이유, 트레이스 ID가 남는다:
+2026-12-29T02:15:58.637230Z	error	request gateway=default/default listener=mcp route=internal/default src.addr=127.0.0.1:51328 http.method=POST http.host=127.0.0.1 http.path=/mcp http.version=HTTP/1.1 http.status=400 trace.id=0af7651916cd43dd8448eb211c80319c span.id=cf06e2aedc76d25e jwt.sub=user-1 protocol=mcp mcp.method.name=tools/call mcp.target=budget mcp.resource.type=tool gen_ai.tool.name=transfer_budget error="mcp: authorization denied for tool: transfer_budget" reason=Authorization duration=0ms agentgateway.user="user-1" agent="budget-agent" tool.args={"department": "기획팀", "amount": 1}
 ```
 
-클라우드 세션에는 IPv6가 없어 `IPV6_ENABLED=false`로 띄웠다. 이 설정이 없으면 시작하다가 끝난다. 이 세션의 네트워크 설정에서는 ghcr.io의 이미지 본문을 내려받지 못해(`pkg-containers.githubusercontent.com` 차단) 컨테이너로는 띄워 보지 못했다.
+클라우드 세션에는 IPv6가 없어 `IPV6_ENABLED=false`로 띄웠다. 이 설정이 없으면 시작하다가 끝난다. ContextForge는 PyPI 패키지를 SQLite로 띄워(`mcpgateway --host 127.0.0.1 --port 9103`) 같은 MCP 서버를 `POST /gateways`로 등록하고, 조회 도구만 묶은 가상 서버를 `POST /servers`로 만들어 같은 클라이언트로 불렀다. 관리자 토큰만 썼다. 한 번 한 비교라 스크립트는 남기지 않았다.
+
+이 세션의 네트워크 설정에서는 ghcr.io의 이미지 본문을 내려받지 못해(`pkg-containers.githubusercontent.com` 차단) 컨테이너로는 띄워 보지 못했다.

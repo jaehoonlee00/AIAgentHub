@@ -7,11 +7,13 @@
 
 ## 맥락
 
-널리 쓰이던 `langchain-mcp-adapters`(0.3.2)는 저장소에 더는 유지하지 않는다고 적혀 있고, MCP SDK 2.x와 함께 설치하면 불러오기부터 실패한다. 설치 단계에서는 막히지 않아 실행해야 드러난다.
+널리 쓰이던 `langchain-mcp-adapters`는 저장소에 더는 유지하지 않는다고 적혀 있고 MCP SDK 2.x를 지원하지 않는다. 0.3.2는 `mcp<2`를 요구해 설치가 막힌다. 버전을 고정하지 않으면 상한이 없는 0.3.1이 조용히 골라지고, 불러올 때 `ImportError`로 실패한다.
 
 ## 결정
 
 LangChain 본체의 `langchain.mcp`(`langchain[mcp]`)를 쓰고, MCP SDK는 2.x로 맞춘다. MCP 서버도 SDK 2.x의 `MCPServer`로 만든다.
+
+`langchain[mcp]`은 Unlicense 패키지(`email-validator`)를 요구한다. ADR-0010이 허용하지 않는 쪽으로 정해지면 이 결정을 다시 본다.
 
 ## 버린 대안
 
