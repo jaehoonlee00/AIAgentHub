@@ -8,7 +8,7 @@ from aiagenthub_evals.tokens import make_token, token_header
 
 # 비밀이 아닌 글을 질문과 도구 입력에 심는다. 기록에 실제로 남는 글을 찾아내는지 본다.
 PLANTED = "planted-marker-7f3a9c51"
-# 로그를 남기지 않는 시험용 컨테이너. 그 밖의 서비스는 로그가 비어 있으면 find_secrets가 오류를 낸다.
+# 로그를 남기지 않는 시험용 컨테이너. 다른 서비스의 로그가 비어 있으면 find_secrets가 오류를 낸다.
 SILENT = {"fake-model", "fake-model-2", "fake-otlp", "boundary-client"}
 
 
