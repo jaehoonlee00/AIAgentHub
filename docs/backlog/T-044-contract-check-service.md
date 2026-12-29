@@ -2,7 +2,7 @@
 id: T-044
 title: 행동 계약의 검사 서비스
 role: backend-dev
-status: todo
+status: done
 phase: 4
 milestone: M2
 depends_on: [T-036, T-041]
@@ -47,4 +47,52 @@ owns: [services/gateway/contract-check/]
 
 ## 결과
 
-(끝낼 때 채운다)
+`services/gateway/contract-check/`에 검사 서비스를 만들었다. 띄우는 법, 로그, 계약이 정하지 않아 코드가 정한 것은 그 디렉터리의 `README.md`에 있다.
+
+### 한 일
+
+- `python -m aiagenthub_contract_check`: 시작할 때 패키지를 모두 읽어 검사하고 게이트웨이의 설정 파일에서 `allow` 규칙을 읽는다. 읽지 못하면 계약의 로그(`config.invalid`, `context.invalid`, `startup.failed`)를 남기고 1로 끝난다.
+- 판정: "판정의 순서" 1~3번은 계산 없이 통과로 답하고, 4번은 조항을 순서대로 본다. 잔액을 보는 조항은 `query_budget_metric`에 칸 하나를 묻고 "결과를 읽는 순서"대로 읽는다.
+- 판정 기록: 답하기 전에 한 줄을 쓰고 디스크에 내린다. 쓰지 못하면 `record_failed`다.
+- 시간 제한: 조회 4초, 판정 5초.
+- PR 52(T-056, ADR-T056-01)의 `internal_error` 규칙과 `docs/backlog/inbox/T-056-contract-check-internal-error-tests.md`의 시험 둘을 넣고 그 inbox 파일을 지웠다.
+
+### 검증
+
+단위 시험 291개(`services/gateway/contract-check/tests/`). gRPC 클라이언트로 `CheckRequest`를 직접 보내고, 조회 도구를 흉내 내는 MCP 서버(`FakeLedger`)를 진짜 MCP 클라이언트로 부른다. 흉내 내는 서버의 정직한 결과가 도구 파일의 `outputSchema`에 맞는지도 본다.
+
+- AC-M2-10의 (가)~(자)와 NFD로 적은 이름, 별칭만 바꾼 패키지((라)가 여전히 거부, 판은 다르고 조항의 해시는 같다), 기준 지표를 바꾼 패키지((라)가 통과, 판과 조항의 해시가 다르다).
+- 금액 `true`, `1.5`, `1e400`, `9007199254740992`, 음수, 문자열 등은 `invalid_argument`로 실행되지 않는다.
+- 조회가 `not_found`, 늦은 답(4.0초에 그만두고 5초 안에 답한다), 오류, 다른 판, 다른 `scope`, 다른 `metric.ref`, `undefined`, 범위 밖의 연도(`1999-Q4`)를 돌려줄 때의 사유.
+- 허용되지 않은 에이전트와 신원이 빠지거나 형식이 틀린 호출은 흉내 내는 서버가 한 번도 불리지 않고 통과한다. `00000000-0000-0000-0000-000000000000` 같은 값은 넘기지 않고 검사한다.
+- 판정 기록이 스키마에 맞고 `lookups`의 합이 흉내 내는 서버가 받은 수와 같다. 기록과 로그에 입력과 잔액이 없다(실제로 띄운 프로세스의 출력에서 본다).
+- 패키지 없이, 틀린 패키지로, 읽지 못하는 설정 파일로, 쓸 수 없는 기록 경로로 뜨지 않는다.
+
+**같은 키가 두 번 든 JSON 입력.** 어느 값으로도 읽지 않고 거부한다. `params`의 어느 깊이에 있든, 계약이 없는 도구여도 gRPC 오류로 답해 게이트웨이가 `guardrail check failed`로 막는다(`test_duplicate_keys_are_refused_not_read`). 검사 서비스가 거부하므로 T-042가 어느 값으로 읽든 "검사가 본 값과 실행되는 값이 다르다"는 일은 생기지 않는다. 게이트웨이가 `params`를 다시 써서 넘기는지(그러면 검사 서비스에는 겹친 키가 오지 않는다)는 확인하지 못했다. T-049가 전체를 띄워 본다.
+
+**조회 결과를 물은 것과 견주는 코드를 망가뜨린 확인.** `clauses.py`의 `read_reply`에서 ⑥(`metric.ref`와 `scope`를 견주는 곳)을 지우고 돌리면 시험 20개가 실패했다(`test_a_result_for_another_cell_is_lookup_failed` 13개, `test_a_result_for_another_cell_or_metric_does_not_run` 7개). 되돌렸고 커밋하지 않았다.
+
+**식별자의 정규식.** `tests/test_rules.py`가 `require`에서 값마다 `matches`의 인자를 뽑아 견준다. 견주는 파일은 `contracts/gateway/reference-config.yaml`, `contracts/pending/gateway/reference-config.yaml`(있을 때), `services/gateway/config.yaml`, `services/gateway/config.test.yaml`이다. `allow`의 정규식이 `services/gateway/check_config.py`의 것과 같은지도 본다.
+
+**조회 한 번에 걸린 시간.** 흉내 내는 서버(같은 SDK의 서버, 같은 기계)에 100번 물어 가운데 값 60ms, 95번째 61ms, 가장 긴 것 64ms였다. **MCP 세션은 호출마다 새로 연다.** 원장 MCP 서버가 세션 없이 돌아 열어 둬서 아끼는 것이 요청 하나뿐이고, 원장이 다시 뜨면 열어 둔 연결이 끊긴 채 남아 다음 호출 하나가 `lookup_failed`로 막히기 때문이다. 진짜 원장에서는 DB 조회가 더해진다.
+
+**PR 46의 막지 않는 제안.** 조회 결과에 `scope.missing`이 없으면 `lookup_failed`, `value`가 `100.0`이나 `true`면 `lookup_failed`, 글자열이 아닌 식별자는 형식이 틀린 것으로 넘긴다. 셋 다 단위 시험으로 고정했다.
+
+### 계약이 정하지 않아 정한 것
+
+`services/gateway/contract-check/README.md`의 "계약에 없는데 이 코드가 정한 것"에 모두 있다. 다른 작업이 알아야 할 것만 옮긴다.
+
+- 1~3번의 오류와 판정 기록을 쓴 뒤의 오류에는 `check.failed`(`error`), 4번의 오류에는 `contract.failed`(`error`)를 남긴다. 예외는 종류와 위치만 적고, `call_id`는 `contract.deferred`와 같은 규칙으로 적는다. 판정 기록을 쓴 뒤의 오류에는 기록을 한 줄 더 쓰지 않고 gRPC 오류로 답한다. 한 `call_id`에 `pass` 줄이 있는데 실행되지 않은 호출이 생길 수 있다.
+- `lookups`는 조회를 시작한 횟수다. 원장에 닿지 못한 조회도 센다. 그동안에는 `tool.received`의 수와 맞지 않는다(T-047, T-049).
+- 판정 기록 파일을 열 수 없으면 뜨지 않는다(`CONTRACT_DECISION_LOG_PATH`의 `config.invalid`). 디렉터리가 먼저 있어야 한다(T-045).
+- gRPC 포트를 나눠 쓰지 않게 했다. 같은 포트에 두 번 띄우면 둘째가 `startup.failed`로 끝난다.
+
+### 확인하지 못한 것
+
+- 진짜 agentgateway와 붙여 보지 않았다. 거부의 `code`(`PERMISSION_DENIED`)가 감사 기록과 부른 쪽의 글을 바꾸는지, 게이트웨이가 보내는 `metadata_context`와 `mcp_request`의 실제 꼴은 T-045의 `integration` 시험과 T-049가 본다.
+- 진짜 원장 MCP 서버(T-042)의 `query_budget_metric`으로 묻지 않았다. T-042가 병합되면 도구 파일이 `contracts/tools/`로 옮겨지고, 시험은 그쪽을 먼저 읽게 돼 있다.
+- 컨테이너로 띄워 보지 않았다. 구성은 T-045다.
+
+### 새로 생긴 일
+
+없다. `.env.example`과 `infra/`에 새 변수를 넣는 일은 T-045의 산출물에 이미 있다. `uv.lock`과 `pyproject.toml`은 고치지 않았다(`httpx2`는 `mcp`가 끌어오는 것을 하네스처럼 직접 불러 쓴다).
