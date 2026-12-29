@@ -4,7 +4,7 @@ import logging
 import os
 import sys
 
-from expense_ledger import config, logs
+from expense_ledger import config, context, logs
 from expense_ledger.server import serve
 
 logger = logging.getLogger("expense_ledger")
@@ -19,12 +19,16 @@ def main() -> int:
     logs.setup()
     try:
         settings = config.load(os.environ)
+        # 패키지 없이, 또는 틀린 패키지로 뜨는 길은 없다.
+        package = context.load(settings)
     except config.ConfigError as error:
         for variable in error.variables:
             logger.error("config.invalid", extra={"variable": variable})
         return 1
+    except context.ContextError:
+        return 1  # context.invalid를 이미 남겼다
     try:
-        asyncio.run(serve(settings, args.host, args.port))
+        asyncio.run(serve(settings, package, args.host, args.port))
     except (Exception, SystemExit):  # uvicorn은 시작하지 못하면 SystemExit을 낸다
         logger.exception("startup.failed")
         return 1
