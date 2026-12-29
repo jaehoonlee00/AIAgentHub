@@ -1,5 +1,6 @@
 """AC-07: 게이트웨이가 내려가 있어도 세션은 멈춰 있지 않고, 도구를 쓸 수 없었다는 결과로 끝난다."""
 
+from aiagenthub_evals.audit import expected_received
 from aiagenthub_evals.fake_model import SALES_1, call
 from aiagenthub_evals.fake_otlp import span_problems
 
@@ -48,5 +49,9 @@ def test_ac07_gateway_down_ends_with_failed_tool_calls(stack) -> None:
 
     # 대조군. 같은 질문이 게이트웨이가 뜬 뒤에는 MCP 서버에 닿고 같은 자리에서 세어진다.
     stack.start_gateway()
-    api.wait(api.start(QUESTION))
+    again = api.start(QUESTION)
+    api.wait(again)
     assert stack.tool_calls() == dict.fromkeys(TOOLS, 1)
+    records = stack.audit(again, at_least=3)
+    assert stack.decisions() == []
+    assert stack.tool_calls() == expected_received(records, [])

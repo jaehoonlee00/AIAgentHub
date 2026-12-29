@@ -5,6 +5,7 @@
 
 import json
 
+from aiagenthub_evals.audit import expected_received
 from aiagenthub_evals.fake_otlp import span_problems
 
 QUESTION = "영업1팀 2026년 4분기 국내출장비가 왜 초과됐는지 알려 줘."
@@ -33,6 +34,9 @@ def test_one_question_goes_through_every_module(stack) -> None:
     assert {(r.user, r.agent) for r in records} == {("finance-01", "expense-agent")}
     assert [r.call_id for r in records] == [call["call_id"] for call in done]
     assert stack.tool_calls() == dict.fromkeys(TOOLS, 1)
+    # 시연 에이전트의 대화에는 검사 서비스의 조회가 없다. 받은 호출은 허용된 감사 기록뿐이다.
+    assert stack.decisions() == []
+    assert stack.tool_calls() == expected_received(records, [])
 
     assert [r["authorization"] for r in stack.model.requests()] == [f"Bearer {stack.model_key}"] * 4
     spans = stack.otlp.spans(session_id)
