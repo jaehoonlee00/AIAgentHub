@@ -2,7 +2,7 @@
 id: T-033
 title: M2 기술 검증, 컨텍스트 계층을 붙일 자리
 role: architect
-status: todo
+status: done
 phase: 2
 milestone: M2
 depends_on: [T-023]
@@ -36,4 +36,10 @@ owns: [docs/spikes/, docs/01-architecture-baseline.md]
 
 ## 결과
 
-(끝낼 때 채운다)
+- `docs/spikes/context-check.md`에 지점 B, C, D, E의 후보, 돌린 명령과 결과, 확인하지 못한 것을 적었다. 확인용 코드는 `docs/spikes/context-min/`에 있다. 네 지점을 모두 돌려 보았다.
+- 새 외부 구성요소와 새 의존성이 없다. 사람에게 물을 라이선스가 없다. 기준 구조와 다른 점도 없어 `docs/01-architecture-baseline.md`는 고치지 않았고 ADR도 없다.
+- B: 경계 미들웨어 앞에 미들웨어 하나를 더하면 요청마다 고른 조각이 모델과 `chat` 스팬에 간다. Deep Agents의 메모리와 스킬은 맞지 않는다.
+- C: agentgateway 1.8.1의 `mcpAuthorization` 규칙은 도구 인자를 보지 못한다. 인자 검사는 `mcpGuardrails`로 된다. 이때 막힌 호출이 감사 기록의 "읽기" 표로는 "허용, 실패"로 읽힌다. 원장을 봐야 하는 전제 조건은 직접 만들어야 한다.
+- D: YAML의 정의에서 만든 SQL 한 문장이 M1의 `get_budget_status`와 같은 값을 주고, 식을 바꾸면 값이 따라 바뀐다. 계산식을 YAML에 두는 것과 헌장 원칙 3의 관계는 T-034가 정한다.
+- E: `langfuse.observation.metadata.<키>` 속성으로 넣은 정의의 참조는 Langfuse의 화면과 API에서 찾아진다.
+- 돌리지 못한 것: 실제 모델로 답이 바뀌는지, 게이트웨이의 `remote` 처리기와 `extAuthz`, 실제 MCP 서버에 넣은 조회. 이유와 범위는 문서의 "확인하지 못한 것"에 있다.
