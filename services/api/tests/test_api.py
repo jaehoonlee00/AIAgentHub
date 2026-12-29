@@ -174,7 +174,7 @@ def types(events: list[dict[str, Any]]) -> list[str]:
 
 @dataclass
 class Database:
-    """접속 주소 둘. 시험이 실패해도 pytest가 비밀번호를 찍지 않게 repr에서 뺀다."""
+    """접속 주소 둘. pytest가 실패한 시험의 픽스처 값을 찍으므로 비밀번호를 repr에서 뺀다."""
 
     url: str = field(repr=False)  # 진입 API가 쓰는 runtime 역할
     admin_url: str = field(repr=False)
