@@ -38,7 +38,7 @@ owns: [contracts/context/README.md, contracts/harness/README.md, contracts/db/RE
 **정한 것.**
 
 - 판의 자리 선점은 **M2에서 하네스가 막는다**(ADR-T057-01). 하네스는 판을 넣은 뒤 그 줄을 다시 읽어 `package_id`와 `content`가 자기 것과 같은지 보고, 다르면 `context.record_mismatch`를 남기고 뜨지 않는다. 표의 `CHECK`는 하지 않는다. 마이그레이션이 없어 `db-dev`의 작업은 생기지 않았다.
-- 규칙 1의 보이지 않는 글자를 넓혔다(ADR-T057-02). 사용자 정의 영역과 배정되지 않은 자리, 보통 공백이 아닌 공백, 한글 채움 글자, 변형 선택자를 더했다. 코드는 아직 좁다.
+- 규칙 1의 보이지 않는 글자를 넓혔다(ADR-T057-02). 사용자 정의 영역과 배정되지 않은 자리, 보통 공백이 아닌 공백, 한글 채움 글자, 변형 선택자, 그리지 않는 결합 글자, 빈 꼴로 그려지는 글자를 더했다. 코드는 아직 좁다. 이 표가 보이지 않는 글자를 다 막지는 않는다. 축의 값이나 이름을 바꾸는 PR의 검토가 바뀐 줄을 바이트로 본다고 계약에 적었다. 첫 검토(커밋 4f199bb)에서 `security-reviewer`가 표에 빠진 글자를 막는 지적으로 냈다.
 - T-041이 코드로 정한 나머지는 코드대로 계약에 옮겼다.
 
 **한 일.**
@@ -59,6 +59,6 @@ owns: [contracts/context/README.md, contracts/harness/README.md, contracts/db/RE
 
 **새로 생긴 일.**
 
-- `docs/backlog/inbox/T-057-context-check-invisible-characters.md`: `libs/context/`가 계약의 넓힌 글자 범위를 따라오게 하는 작업(`backend-dev`).
+- `docs/backlog/inbox/T-057-context-check-invisible-characters.md`: `libs/context/`가 계약의 넓힌 글자 범위를 따라오게 하는 작업(`backend-dev`). M2 검증(T-053)이 이 작업에 기대야 한다.
 
 **정하지 않은 것.** 계약 문서의 예시 값을 계약 검사가 패키지와 견주게 하는 것은 두었다(ADR-T057-02).
