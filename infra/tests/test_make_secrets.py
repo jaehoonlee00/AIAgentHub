@@ -80,6 +80,16 @@ def test_existing_files_are_kept(made: Path) -> None:
     assert contents(made) == before
 
 
+def test_key_owned_by_another_user_is_reported(made: Path) -> None:
+    settings = made / "secrets.env"
+    uid = read_settings(made)["RUNTIME_UID"]
+    text = settings.read_text(encoding="utf-8")
+    settings.write_text(text.replace(f"RUNTIME_UID={uid}", f"RUNTIME_UID={uid}9"), encoding="utf-8")
+    result = run(made)
+    assert result.returncode != 0
+    assert "RUNTIME_UID" in result.stderr
+
+
 def test_mismatched_keys_are_reported(made: Path) -> None:
     (made / "keys/tool-token.pem").unlink()
     result = run(made)

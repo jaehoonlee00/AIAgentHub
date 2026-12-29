@@ -30,7 +30,7 @@ infra/tools/compose.sh exec gateway tail -f /var/log/agentgateway/audit.log
 | `keys/tool-token.pem` | 도구 토큰의 개인 키. `runtime`에만 붙는다 |
 | `keys/jwks.json` | 공개 키. `gateway`에만 붙는다 |
 
-- 다른 디렉터리에 만들려면 인자로 준다. 시험 키는 `uv run python infra/tools/make_secrets.py infra/.local/test-keys`로 만든다. 그 값으로 띄우려면 `LOCAL_DIR=infra/.local/test-keys infra/tools/compose.sh ...`처럼 준다.
+- 다른 디렉터리에 만들려면 인자로 준다. 시험 키는 `uv run python infra/tools/make_secrets.py infra/.local/test-keys`로 만든다. 그 값으로 띄우려면 `LOCAL_DIR=infra/.local/test-keys infra/tools/compose.sh -p 다른이름 ...`처럼 준다. `-p`로 프로젝트 이름을 나누지 않으면 개발용 컨테이너와 감사 기록, DB 볼륨을 함께 쓰게 된다.
 - `.env`에 같은 이름의 값을 적어도 만들어 둔 값이 앞선다. 값을 바꾸려면 `secrets.env`를 고친다.
 - 개인 키는 `runtime`을 돌리는 사용자만 읽는다. 그래서 `runtime`은 키를 만든 사용자의 번호(`RUNTIME_UID`)로 돈다. root가 만들면 키의 주인을 10001로 바꾸고 10001로 돈다. 컨테이너의 사용자 번호를 바꿔 붙이는 rootless Docker에서는 이 방식이 맞지 않을 수 있다(확인하지 않았다).
 
@@ -60,6 +60,7 @@ make up
 
 - `internal` 네트워크에만 붙은 컨테이너는 포트를 열 수 없어 `postgres-port`를 따로 두었다. 주소 변환을 꺼서 바깥과 연결을 맺지 못하지만 완전한 차단은 아니다. 응답이 필요 없는 패킷과 이 컴퓨터로 가는 연결은 막지 않는다.
 - `internal`은 컨테이너에서 이 컴퓨터로 가는 연결까지 막지는 않는다. 모든 주소(`0.0.0.0`)에 연 이 컴퓨터의 서비스에는 닿을 수 있다.
+- `~/.docker/config.json`에 `proxies`가 있으면 Docker가 `HTTP_PROXY`, `HTTPS_PROXY`를 모든 컨테이너에 넣는다. `compose config`에는 보이지 않는다. 이 구성을 띄울 때는 그 설정을 쓰지 않는다.
 - 밖에 여는 포트는 진입 API(`API_PORT`, 8000)와 PostgreSQL(`POSTGRES_PORT`, 5432)이고 둘 다 `127.0.0.1`에만 연다.
 
 ## 이미지
@@ -69,9 +70,9 @@ make up
 | `aiagenthub-python:local` | `runtime`, `expense-ledger`, `migrate` | `images/python.Dockerfile` |
 | `aiagenthub-gateway:local` | `gateway` | `images/gateway.Dockerfile` |
 
-내려받는 일은 이미지를 만들 때 끝나고 띄운 뒤에는 없다. 파이썬 패키지는 `uv.lock`의 해시로, agentgateway는 `scripts/agentgateway.env`의 SHA-256으로 확인한다. 이미지를 만들 때 쓰는 `uv`는 버전만 고정했다.
+내려받는 일은 이미지를 만들 때 끝나고 띄운 뒤에는 없다. 파이썬 패키지는 `uv.lock`의 해시로, agentgateway는 `scripts/agentgateway.env`의 SHA-256으로 확인한다. 바탕 이미지(파이썬, 데비안, PostgreSQL)는 태그만, 이미지를 만들 때 쓰는 `uv`는 버전만 고정했다. 같은 태그의 내용이 바뀌면 알아채지 못한다. PoC라서 생략한 것이다.
 
-폐쇄망에서는 `.env`의 `PYTHON_IMAGE`, `GATEWAY_BASE_IMAGE`, `POSTGRES_IMAGE`, `PACKAGE_INDEX_URL`, `AGENTGATEWAY_DOWNLOAD_BASE`를 내부 주소로 바꾼다. 내부 저장소가 사설 인증서를 쓰면 `BUILD_CA_FILE`에 인증서 묶음의 경로를 준다. 패키지를 받을 때만 쓰고 이미지에 남지 않는다. 이미지와 agentgateway는 Docker 데몬이 받으므로 데몬이 그 인증서를 믿어야 한다.
+폐쇄망에서는 `.env`의 `PYTHON_IMAGE`, `GATEWAY_BASE_IMAGE`, `POSTGRES_IMAGE`, `PACKAGE_INDEX_URL`, `AGENTGATEWAY_DOWNLOAD_BASE`를 내부 주소로 바꾼다. 내부 저장소가 사설 인증서를 쓰면 `BUILD_CA_FILE`에 인증서 묶음의 경로를 준다. 패키지를 받을 때만 쓰고 이미지에 남지 않는다. Docker가 저장소 밖의 파일이라 읽기를 거부하면(`additional privileges requested`) `infra/.local/`에 복사해 그 경로를 준다. 이미지와 agentgateway는 Docker 데몬이 받으므로 데몬이 그 인증서를 믿어야 한다.
 
 클라우드 세션에서는 root로 `dockerd`를 먼저 띄우고 `BUILD_CA_FILE=/root/.ccr/ca-bundle.crt`를 준다. `make check-integration`에도 필요하다.
 

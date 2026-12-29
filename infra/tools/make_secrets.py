@@ -90,6 +90,10 @@ def main() -> None:
         created.append("secrets.env")
     if create(private_path, new_private_key(), 0o600, runtime_uid if is_root else None):
         created.append("keys/tool-token.pem")
+    # 비밀과 키를 서로 다른 사용자가 만들면 runtime이 키를 읽지 못한다.
+    owner = private_path.stat().st_uid
+    if f"RUNTIME_UID={owner}" not in (directory / "secrets.env").read_text().splitlines():
+        sys.exit(f"개인 키의 주인({owner})이 secrets.env의 RUNTIME_UID와 다르다")
     expected = public_keys(private_path.read_bytes())
     # 공개 키는 게이트웨이의 사용자도 읽는다.
     if create(public_path, expected, 0o644):

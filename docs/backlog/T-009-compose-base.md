@@ -54,5 +54,7 @@ owns: [infra/compose.yaml, infra/images/, infra/tools/, infra/tests/, infra/READ
   - `runtime`은 키를 만든 사용자의 번호로 돈다. 그래야 개인 키를 그 사용자만 읽게 두고도 컨테이너가 읽는다. root가 만들면 10001을 쓴다.
   - 패키지는 `uv.lock`에서 버전과 해시만 뽑아 설치한다. 잠금 파일에 pypi.org의 파일 주소가 적혀 있어 그대로는 내부 저장소를 쓸 수 없다.
   - `expense-ledger`의 명령에 `--host 0.0.0.0`을 붙였다. T-012가 PR 17에서 정하는 약속이다.
-- T-017이 알아 둘 것: 시험 키로 띄우려면 `LOCAL_DIR=infra/.local/test-keys`를 준다. 키는 그 아래 `keys/`에 생긴다. `infra/langfuse/compose.yaml`을 합칠 때도 `infra/tools/compose.sh -f infra/langfuse/compose.yaml ...`로 부른다.
+- T-017이 알아 둘 것: 시험 키로 띄우려면 `LOCAL_DIR=infra/.local/test-keys`와 `-p`(다른 프로젝트 이름)를 함께 준다. 키는 그 아래 `keys/`에 생긴다. `infra/langfuse/compose.yaml`을 합칠 때도 `infra/tools/compose.sh -f infra/langfuse/compose.yaml ...`로 부른다.
+- `code-reviewer`와 `security-reviewer`가 검토했다. CI의 Docker에서 이미지가 만들어지지 않던 문제(`/dev/null`을 빌드 비밀로 읽지 못함)를 고쳤다. 결과는 PR 18에 있다.
+- 새로 생긴 일: `docs/backlog/inbox/T-009-otlp-ignore-proxy.md`
 - 확인하지 못한 것: arm64, macOS의 Docker Desktop, rootless Docker, 실제 내부 저장소로 바꿔 이미지를 만드는 것.

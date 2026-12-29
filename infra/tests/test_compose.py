@@ -136,6 +136,10 @@ def test_networks_match_the_architecture(config: dict[str, Any]) -> None:
     assert attached == NETWORKS
     internal = {name for name, network in config["networks"].items() if network.get("internal")}
     assert internal == NETWORKS.keys() - NOT_INTERNAL
+    # internal이 아니어도 postgres가 바깥과 연결을 맺지 못하게 주소 변환을 꺼 둔다.
+    assert config["networks"]["postgres-port"]["driver_opts"] == {
+        "com.docker.network.bridge.enable_ip_masquerade": "false"
+    }
 
 
 def test_mounts_and_privileges(config: dict[str, Any]) -> None:
@@ -143,6 +147,8 @@ def test_mounts_and_privileges(config: dict[str, Any]) -> None:
     for name, service in config["services"].items():
         assert not service.get("privileged") and "cap_add" not in service
         assert "no-new-privileges:true" in service["security_opt"]
+        if name != "postgres":
+            assert service["cap_drop"] == ["ALL"] and service["read_only"]
         for volume in service.get("volumes", []):
             if volume["type"] == "bind":
                 assert volume["read_only"], (name, volume)
