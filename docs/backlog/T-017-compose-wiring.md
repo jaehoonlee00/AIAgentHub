@@ -34,6 +34,7 @@ owns: [infra/, Makefile, .env.example, .github/, scripts/, evals/e2e/conftest.py
 
 - 모듈이 어긋난 것을 찾는 작업이다. 다른 모듈의 한두 줄은 `docs/03-workflow.md`에 따라 여기서 고치고, 계약의 문제는 `architect`에게 넘긴다. T-016이 `services/harness/`에서 진행 중이면 그 경로는 고치지 않고 `inbox/`에 제안한다.
 - 이 저장소는 비공개라 CI 실행 시간에 한도가 있다. 그래서 경로를 걸러 돈다. 유료로 늘려야 하면 사람에게 묻는다.
+- T-008, T-009, T-012, T-015의 "결과"에 이 작업이 알아야 할 것이 적혀 있다. 시작할 때 읽는다.
 
 ## 결과
 
