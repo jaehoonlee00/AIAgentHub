@@ -44,6 +44,7 @@ python -m aiagenthub_contract_check [--host 127.0.0.1] [--port 9103]
 | `contract.lookup_failed` (`warning`) | 원장에 묻지 못했다(연결 실패, 도구의 오류). 답은 `lookup_failed` | 위의 넷에서 `outcome`을 뺀 것, `error_type` |
 | `contract.failed` (`error`) | 조항을 보다 예상하지 못한 오류가 났다. 답은 `internal_error` | 위의 넷, `error_type`, `error_at` |
 | `contract.record_failed` (`error`) | 판정 기록을 쓰지 못했다. 답은 `record_failed` | 위와 같다 |
+| `config.changed` (`error`) | 게이트웨이의 설정 파일이 시작할 때 읽은 것과 다르거나 읽히지 않는다. 그 물음의 답은 gRPC 오류. 게이트웨이와 함께 다시 띄울 때까지 `tools/call`마다 남는다 | 형식에 맞을 때만 `call_id` |
 | `check.failed` (`error`) | 판정의 순서 1~3번에서, 또는 판정 기록을 쓴 뒤에 오류가 났다. 답은 gRPC 오류 | 형식에 맞을 때만 `call_id`, `error_type`, `error_at` |
 
 ## 원장에 묻는 연결

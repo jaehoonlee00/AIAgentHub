@@ -16,7 +16,7 @@ from aiagenthub_context import (
 from . import config, ext_mcp_pb2_grpc, logs
 from .lookup import LedgerLookup
 from .record import DecisionLog
-from .rules import GatewayConfigError, load_allow_rules
+from .rules import GatewayConfig, GatewayConfigError
 from .service import ContractChecker
 
 logger = logging.getLogger("aiagenthub_contract_check")
@@ -45,7 +45,7 @@ def build(settings: config.Settings) -> ContractChecker:
             logger.error("context.invalid", extra={"package": name, "problems": count})
         raise StartupRefused from None
     try:
-        allowed = load_allow_rules(settings.gateway_config)
+        gateway = GatewayConfig(settings.gateway_config)
     except GatewayConfigError:
         logger.error("config.invalid", extra={"variable": "CONTRACT_CHECK_GATEWAY_CONFIG"})
         raise StartupRefused from None
@@ -58,7 +58,13 @@ def build(settings: config.Settings) -> ContractChecker:
     for package in packages.values():
         logger.info("context.loaded", extra={"package": package.id, "version": package.version})
     tool = default_bindings()["contract_lookup"]["metric_at_least"]["tool"]
-    checker = ContractChecker(packages, allowed, LedgerLookup(settings.lookup_url, tool), decisions)
+    checker = ContractChecker(
+        packages,
+        gateway.allowed,
+        LedgerLookup(settings.lookup_url, tool),
+        decisions,
+        gateway.unchanged,
+    )
     # 계약을 지운 패키지와 처음부터 없는 패키지를 가리지 못한다. 무엇이 걸려 있는지는 이 줄로 안다.
     logger.info("contract.loaded", extra={"tools": checker.tools})
     return checker

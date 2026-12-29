@@ -149,14 +149,40 @@ def parse_allow_rules(text: str) -> dict[str, frozenset[str]]:
     return allowed
 
 
+def _read(path: Path) -> bytes:
+    with path.open("rb") as handle:
+        raw = handle.read(MAX_CONFIG_BYTES + 1)
+    if len(raw) > MAX_CONFIG_BYTES:
+        raise GatewayConfigError("파일이 너무 크다")
+    return raw
+
+
+class GatewayConfig:
+    """시작할 때 읽은 설정 파일. allow 규칙과, 그때의 파일 내용을 든다.
+
+    agentgateway는 도는 동안 설정 파일이 바뀌면 다시 띄우지 않아도 새 규칙을 쓴다(1.8.1에서
+    1초 안). 검사 서비스는 시작할 때 읽은 규칙으로 돌므로, 그 사이에 새로 허용된 에이전트의
+    호출을 "게이트웨이가 거부할 호출"로 보고 넘기면 계약의 검사 없이 실행된다. 그래서 물음마다
+    파일이 읽은 그대로인지 보고, 달라졌으면 답하지 않는다(unchanged).
+    """
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+        try:
+            self._raw = _read(path)
+            text = self._raw.decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            raise GatewayConfigError("파일을 읽을 수 없다") from None
+        self.allowed = parse_allow_rules(text)
+
+    def unchanged(self) -> bool:
+        """파일의 내용이 시작할 때 읽은 것과 바이트까지 같은가. 읽지 못해도 달라진 것이다."""
+        try:
+            return _read(self._path) == self._raw
+        except (OSError, GatewayConfigError):
+            return False
+
+
 def load_allow_rules(path: Path) -> dict[str, frozenset[str]]:
     """설정 파일을 읽는다. 파일을 읽지 못해도 GatewayConfigError다."""
-    try:
-        with path.open("rb") as handle:
-            raw = handle.read(MAX_CONFIG_BYTES + 1)
-        if len(raw) > MAX_CONFIG_BYTES:
-            raise GatewayConfigError("파일이 너무 크다")
-        text = raw.decode("utf-8")
-    except (OSError, UnicodeDecodeError):
-        raise GatewayConfigError("파일을 읽을 수 없다") from None
-    return parse_allow_rules(text)
+    return GatewayConfig(path).allowed

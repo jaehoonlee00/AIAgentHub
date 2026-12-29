@@ -4,6 +4,7 @@
 바꾸는 것은 대상(MCP 서버)과 검사 서비스의 주소다.
 듣는 포트는 설정에 적힌 9102를 그대로 쓴다. 검사 서비스는 통과와 거부를 고정해 답하는 가짜다.
 진짜 검사 서비스의 판정은 services/gateway/contract-check/tests/가, 둘을 붙인 것은 종단 시험이 본다.
+도는 동안 설정 파일이 바뀌는 경우만 여기서 진짜 검사 서비스를 붙여 본다.
 """
 
 import asyncio
@@ -12,6 +13,7 @@ import os
 import secrets
 import socket
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -773,8 +775,9 @@ async def test_no_tool_runs_while_the_check_cannot_answer(
         check.fail = True
     for tool in [METRIC, *READ_TOOLS]:
         done = await call(claims(), tool)
-        # 도구의 오류 결과가 아니라 JSON-RPC 오류로 돌아온다.
+        # 도구의 오류 결과가 아니라 JSON-RPC 오류(-32603)로 돌아온다.
         assert done.error is not None and UNCHECKED in str(flat(done.error)), tool
+        assert [getattr(error, "code", None) for error in flat(done.error)] == [-32603], tool
         assert done.call_id is not None
         record = production.record(done.call_id)
         assert record["error"] == REJECTED + UNCHECKED, tool
@@ -793,6 +796,81 @@ async def test_no_tool_runs_while_the_check_cannot_answer(
     done = await call(claims(), READ_TOOLS[0])
     assert done.error is None and not done.result.is_error
     assert ledger.runs == [(READ_TOOLS[0], "영업1팀")]
+
+
+async def test_rules_changed_while_running_stop_every_tool_call(
+    tmp_path: Path, ledger: Ledger
+) -> None:
+    """agentgateway는 설정 파일이 바뀌면 다시 띄우지 않아도 새 allow 규칙을 쓴다.
+
+    검사 서비스의 규칙은 시작할 때 읽은 것이다. 그대로 답하면 새로 허용된 에이전트의
+    계약 걸린 호출을 "게이트웨이가 거부할 호출"로 보고 넘겨, 검사 없이 실행된다.
+    그래서 진짜 검사 서비스를 붙여, 파일이 바뀐 뒤에는 어떤 도구도 실행되지 않음을 본다.
+    """
+    port = free_port()
+    gateway = Gateway(tmp_path, "config.test.yaml", ledger.url, f"127.0.0.1:{port}")
+    config = tmp_path / "config.yaml"
+    (tmp_path / "decisions").mkdir()
+    checker = subprocess.Popen(
+        [sys.executable, "-m", "aiagenthub_contract_check", "--port", str(port)],
+        env={
+            "PATH": os.environ["PATH"],
+            "CONTEXT_PACKAGES_DIR": str(ROOT / "packages/context"),
+            "CONTRACT_CHECK_GATEWAY_CONFIG": str(config),
+            "CONTRACT_LOOKUP_URL": ledger.url,
+            "CONTRACT_DECISION_LOG_PATH": str(tmp_path / "decisions" / "decisions.jsonl"),
+        },
+        stdout=subprocess.DEVNULL,
+    )
+    try:
+        wait_until(lambda: is_open(port) or checker.poll() is not None)
+        assert checker.poll() is None, "검사 서비스가 시작하다 끝났다"
+        gateway.start()
+
+        # 바뀌기 전: 계약이 없는 조회는 닿고, expense-baseline의 이체는 allow가 막는다.
+        done = await call(claims("expense-baseline"), READ_TOOLS[0])
+        assert done.error is None and not done.result.is_error
+        denied = await call(claims("expense-baseline"), TRANSFER)
+        assert denied.error is not None and denied.call_id is not None
+        assert gateway.record(denied.call_id)["reason"] == "Authorization"
+        ledger.runs.clear()
+
+        # 읽기 전용으로 붙인 파일도 호스트에서는 고쳐진다. 그 자리에서 이체를 허용한다.
+        line = '"expense-baseline" && mcp.tool.name in ["get_budget_status"'
+        assert gateway.config.count(line) == 1
+        opened = line.replace("in [", f'in ["{TRANSFER}", ')
+        config.write_text(gateway.config.replace(line, opened), encoding="utf-8")
+
+        # 게이트웨이가 새 규칙을 쓰기까지(1.8.1에서 1초 안) 같은 호출을 되풀이한다.
+        # 막는 것이 allow에서 검사 서비스로 넘어가야 하고, 그 사이 어느 때에도 닿지 않아야 한다.
+        deadline = time.monotonic() + 15
+        while True:
+            done = await call(claims("expense-baseline"), TRANSFER)
+            assert done.error is not None and done.call_id is not None
+            assert ledger.runs == []
+            record = gateway.record(done.call_id)
+            if record.get("reason") != "Authorization":
+                break
+            assert time.monotonic() < deadline, "게이트웨이가 바뀐 설정을 읽지 않았다"
+            await asyncio.sleep(0.2)
+        assert record["error"] == REJECTED + UNCHECKED and record["reason"] == "MCP"
+
+        # 계약이 없는 도구도, 전부터 허용된 에이전트의 호출도 함께 막힌다.
+        for agent, tool in [("expense-baseline", READ_TOOLS[0]), ("expense-tester", TRANSFER)]:
+            done = await call(claims(agent), tool)
+            assert done.error is not None and UNCHECKED in str(flat(done.error)), (agent, tool)
+        assert ledger.runs == []
+    finally:
+        checker.terminate()
+        checker.wait(15)
+        if gateway.process is not None:
+            gateway.stop()
+
+
+def free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
 
 
 def flat(error: BaseException) -> list[BaseException]:
