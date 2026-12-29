@@ -531,7 +531,7 @@ def test_restore_returns_the_recorded_content(ready: Database) -> None:
     assert version in changed.stderr.decode("utf-8")  # 지금 내용의 해시를 알린다
 
     # 틀린 내용이 먼저 차지한 판에는 맞는 내용을 넣어도 줄이 그대로다. 오류도 나지 않는다.
-    # 막지 않는 것으로 계약에 적혀 있다(contracts/db/README.md).
+    # 표는 막지 않는다. 하네스가 넣은 뒤 다시 읽어 알아챈다(contracts/db/README.md).
     with psycopg.connect(ready.url("runtime")) as conn:
         conn.execute(RECORD, (other, "finance-budget", package("집행 잔액")[1]))
     assert ready.restore(other).returncode == 1

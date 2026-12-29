@@ -27,7 +27,7 @@ HTTP 오류는 RFC 9457(`application/problem+json`)에 `code`를 더한 형식�
 
 | 변수 | 쓰는 곳 | 기본값 | 내용 |
 |---|---|---|---|
-| `DATABASE_URL` | 진입 API, 하네스 | 필수 | `runtime` 역할의 접속 주소 (비밀) |
+| `DATABASE_URL` | 진입 API, 하네스, 판으로 패키지의 내용을 되찾는 명령(`python -m aiagenthub_db.context_package`. `db/README.md`) | 필수 | `runtime` 역할의 접속 주소 (비밀) |
 | `DEFAULT_AGENT_ID` | 진입 API | `expense-agent` | |
 | `TOOL_TOKEN_PRIVATE_KEY_FILE` | 진입 API | 필수 | ES256 개인 키 PEM 파일의 경로 |
 | `TOOL_TOKEN_KEY_ID` | 진입 API | `k1` | JWT의 `kid` |
