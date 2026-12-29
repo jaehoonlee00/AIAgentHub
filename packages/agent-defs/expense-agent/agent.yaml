@@ -1,0 +1,6 @@
+id: expense-agent
+description: 부서의 예산 현황과 지출 내역을 조회해 초과 원인과 규정에 어긋난 지출을 설명한다
+tools:
+  - get_budget_status
+  - list_expenses
+  - check_expense_policy
