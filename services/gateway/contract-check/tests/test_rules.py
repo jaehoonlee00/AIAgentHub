@@ -1,0 +1,219 @@
+"""신원의 형식과 allow 규칙 읽기. contracts/gateway/README.md의 "판정의 순서"와 "다섯 값의 형식"."""
+
+import importlib.util
+import re
+from pathlib import Path
+
+import pytest
+import yaml
+from aiagenthub_contract_check import config
+from aiagenthub_contract_check.rules import (
+    ALLOW,
+    IDENTITY_PATTERNS,
+    MAX_CONFIG_BYTES,
+    GatewayConfigError,
+    load_allow_rules,
+    parse_allow_rules,
+    valid_identity,
+)
+
+from .conftest import GATEWAY_CONFIG, ROOT
+
+# 검사 서비스가 읽게 될 설정 파일과 그 기준. pending의 것은 T-045가 contracts/gateway/로 옮긴다.
+CONFIGS = [
+    "contracts/gateway/reference-config.yaml",
+    "contracts/pending/gateway/reference-config.yaml",
+    "services/gateway/config.yaml",
+    "services/gateway/config.test.yaml",
+]
+# require 규칙에서 값마다 정규식이 걸린 자리. 계약의 표(다섯 값의 형식)의 키로 옮긴다.
+REQUIRE_SUBJECTS = {
+    "jwt.sub": "user",
+    "jwt.act.sub": "agent",
+    "jwt.sid": "session_id",
+    "jwt.run_id": "run_id",
+    'request.headers["x-tool-call-id"]': "call_id",
+}
+MATCHES = re.compile(r'(?<![\w.])([\w.]+(?:\["[^"]*"\])?)\.matches\("([^"]*)"\)')
+UUID = "3f0e7a52-5c0e-4a39-9d5e-6a3f0f6f1a03"
+
+
+def existing_configs() -> list[str]:
+    found = [name for name in CONFIGS if (ROOT / name).is_file()]
+    # 기준 설정은 pending에 있든 제자리에 있든 하나는 반드시 본다.
+    assert "contracts/gateway/reference-config.yaml" in found
+    return found
+
+
+@pytest.mark.parametrize("name", existing_configs())
+def test_identity_patterns_are_literally_in_the_gateways_require(name: str) -> None:
+    document = yaml.safe_load((ROOT / name).read_text(encoding="utf-8"))
+    rules = document["mcp"]["policies"]["mcpAuthorization"]["rules"]
+    (require,) = [rule["require"] for rule in rules if "require" in rule]
+    found = MATCHES.findall(require)
+    # 값마다 정규식을 뽑아 견준다. 값과 정규식의 짝이 바뀐 변경도 잡는다.
+    assert {REQUIRE_SUBJECTS[subject]: pattern for subject, pattern in found} == IDENTITY_PATTERNS
+    assert len(found) == len(IDENTITY_PATTERNS)
+    assert require.count(".matches(") == len(IDENTITY_PATTERNS)
+
+
+def test_allow_shape_is_the_config_checkers() -> None:
+    path = ROOT / "services/gateway/check_config.py"
+    spec = importlib.util.spec_from_file_location("check_config", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.ALLOW.pattern == ALLOW.pattern
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("user", "finance-01"),
+        ("agent", "expense-tester"),
+        ("agent", "a" * 64),
+        ("call_id", UUID),
+        # 버전과 변형 자리를 보지 않는다. 게이트웨이가 받는 값을 좁게 보면 검사 없이 실행된다.
+        ("call_id", "00000000-0000-0000-0000-000000000000"),
+        ("session_id", "ffffffff-ffff-ffff-ffff-ffffffffffff"),
+        ("run_id", "3f0e7a52-5c0e-1a39-0d5e-6a3f0f6f1a03"),
+    ],
+)
+def test_identity_values_the_gateway_accepts(key: str, value: str) -> None:
+    assert valid_identity(key, value)
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("user", ""),
+        ("user", "Finance-01"),
+        ("user", "-finance"),
+        ("agent", "a" * 65),
+        ("agent", "expense-tester\n"),
+        ("agent", "expense tester"),
+        ("call_id", UUID.upper()),
+        ("call_id", "{" + UUID + "}"),
+        ("call_id", UUID.replace("-", "")),
+        ("call_id", UUID + "\n"),
+        ("call_id", " " + UUID),
+        ("session_id", "urn:uuid:" + UUID),
+        # 글자열이 아닌 값은 형식이 틀린 것이다. 글자로 바꿔 견주지 않는다.
+        ("user", 1),
+        ("user", 1.0),
+        ("user", True),
+        ("user", None),
+        ("call_id", ["3f0e7a52-5c0e-4a39-9d5e-6a3f0f6f1a03"]),
+        ("call_id", {"value": UUID}),
+    ],
+)
+def test_identity_values_the_gateway_rejects(key: str, value: object) -> None:
+    assert not valid_identity(key, value)
+
+
+def test_reads_the_rules_of_the_repositorys_configs() -> None:
+    production = load_allow_rules(ROOT / "services/gateway/config.yaml")
+    assert set(production) == {"expense-agent"}
+    assert "request_budget_transfer" not in production["expense-agent"]
+    test = load_allow_rules(ROOT / "services/gateway/config.test.yaml")
+    assert "request_budget_transfer" in test["expense-tester"]
+    assert test["expense-agent"] == production["expense-agent"]
+
+
+def test_reads_one_rule_per_agent() -> None:
+    assert parse_allow_rules(GATEWAY_CONFIG) == {
+        "expense-agent": frozenset({"query_budget_metric"}),
+        "expense-tester": frozenset({"request_budget_transfer"}),
+    }
+
+
+def rules(*lines: str) -> str:
+    body = "".join(f"      - {line}\n" for line in lines)
+    return f"mcp:\n  policies:\n    mcpAuthorization:\n      rules:\n{body}"
+
+
+GOOD = """allow: 'jwt.act.sub == "a" && mcp.tool.name in ["t"]'"""
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "mcp: {}",
+        "mcp:\n  policies:\n    mcpAuthorization:\n      rules: {}\n",
+        rules("require: 'true'"),  # allow가 없으면 게이트웨이는 모든 도구를 연다
+        rules(GOOD, "deny: 'true'"),
+        rules(GOOD, "allow: 'true'"),
+        rules(GOOD, """allow: 'jwt.act.sub == "b" || mcp.tool.name in ["t"]'"""),
+        rules(GOOD, """allow: 'jwt.act.sub == "b" && mcp.tool.name in ["t"] '"""),
+        rules(GOOD, """allow: 'jwt.act.sub == "b" && mcp.tool.name in []'"""),
+        rules(GOOD, """allow: 'jwt.act.sub == "a" && mcp.tool.name in ["u"]'"""),  # 같은 에이전트
+        rules(GOOD, "allow: 1"),
+        rules(GOOD, "allow: ['x']"),
+        rules(GOOD, "'x'"),
+        rules(GOOD, f"{GOOD}\n        deny: 'true'"),
+        rules(GOOD) + rules(GOOD),  # 같은 키(mcp)가 두 번
+        rules(GOOD, "require: 'x'\n        require: 'y'"),
+        rules(GOOD) + "# ${X}\n",  # agentgateway는 주석의 것도 환경 변수로 바꾼다
+        rules("""allow: 'jwt.act.sub == "a" && mcp.tool.name in ["t$X"]'"""),
+        rules(GOOD, """allow: 'jwt.act.sub == "${A:-b}" && mcp.tool.name in ["t"]'"""),
+        rules(GOOD) + "x: [" * 5000,
+        rules(GOOD) + "anchors: &a [1]\nagain: *a\nmerge:\n  <<: {a: 1}\n",
+    ],
+)
+def test_refuses_configs_it_cannot_follow(text: str) -> None:
+    with pytest.raises(GatewayConfigError):
+        parse_allow_rules(text)
+
+
+def test_accepts_the_dollar_that_ends_a_regex() -> None:
+    text = rules("""require: 'jwt.sub.matches("^[a-z]$")'""", GOOD)
+    assert parse_allow_rules(text) == {"a": frozenset({"t"})}
+
+
+def test_refuses_files_it_cannot_read(tmp_path: Path) -> None:
+    with pytest.raises(GatewayConfigError):
+        load_allow_rules(tmp_path / "none.yaml")
+    with pytest.raises(GatewayConfigError):
+        load_allow_rules(tmp_path)
+    binary = tmp_path / "binary.yaml"
+    binary.write_bytes(rules(GOOD).encode() + b"\xff")
+    with pytest.raises(GatewayConfigError):
+        load_allow_rules(binary)
+    large = tmp_path / "large.yaml"
+    large.write_text(rules(GOOD) + "#" * MAX_CONFIG_BYTES, encoding="utf-8")
+    with pytest.raises(GatewayConfigError):
+        load_allow_rules(large)
+
+
+ENV = {
+    "CONTRACT_CHECK_GATEWAY_CONFIG": "/etc/agentgateway/config.yaml",
+    "CONTRACT_LOOKUP_URL": "http://expense-ledger:9101/mcp",
+    "CONTRACT_DECISION_LOG_PATH": "/var/log/contract/decisions.jsonl",
+}
+
+
+def test_settings_from_environment() -> None:
+    settings = config.load(ENV)
+    assert settings.packages_dir == Path("packages/context")
+    assert settings.lookup_url == "http://expense-ledger:9101/mcp"
+    assert config.load(ENV | {"CONTEXT_PACKAGES_DIR": "/p"}).packages_dir == Path("/p")
+
+
+@pytest.mark.parametrize("variable", sorted(ENV))
+def test_settings_name_the_missing_variable(variable: str) -> None:
+    for env in ({k: v for k, v in ENV.items() if k != variable}, ENV | {variable: ""}):
+        with pytest.raises(config.ConfigError) as caught:
+            config.load(env)
+        assert caught.value.variables == [variable]
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["expense-ledger:9101", "ftp://ledger/mcp", "http://", "http://user:pw@ledger/mcp", "http://l:x/"],
+)
+def test_settings_refuse_lookup_urls_that_are_not_plain_http(url: str) -> None:
+    with pytest.raises(config.ConfigError) as caught:
+        config.load(ENV | {"CONTRACT_LOOKUP_URL": url})
+    assert caught.value.variables == ["CONTRACT_LOOKUP_URL"]
+    assert url not in str(caught.value)
