@@ -1,0 +1,347 @@
+"""infra/compose.yaml의 변수, 포트, 네트워크 분리를 확인한다. Docker가 필요하다.
+
+개발용으로 띄워 둔 것을 건드리지 않게 프로젝트 이름과 비밀 디렉터리를 따로 쓴다.
+"""
+
+import json
+import os
+import re
+import secrets
+import socket
+import subprocess
+import sys
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+pytestmark = pytest.mark.integration
+
+ROOT = Path(__file__).resolve().parents[2]
+COMPOSE = ROOT / "infra/tools/compose.sh"
+MODEL_KEY = "model-key-for-test"
+IMAGE = "aiagenthub-python:local"
+
+# docs/architecture/m1.md 5절의 표와 루프백 포트용 네트워크
+NETWORKS = {
+    "edge": {"runtime"},
+    "boundary": {"runtime", "gateway"},
+    "tools": {"gateway", "expense-ledger"},
+    "db-runtime": {"runtime", "postgres"},
+    "db-ledger": {"expense-ledger", "postgres", "migrate"},
+    "observe": {"runtime"},
+    "postgres-port": {"postgres"},
+}
+NOT_INTERNAL = {"edge", "postgres-port"}
+
+# contracts/common.md 표의 "쓰는 곳"
+USERS = {
+    "runtime": {"진입 API", "하네스"},
+    "expense-ledger": {"MCP 서버"},
+    "gateway": {"게이트웨이"},
+    "migrate": {"`migrate`"},
+}
+
+
+class Project:
+    def __init__(self, local: Path) -> None:
+        self.name = f"aiagenthub-test-{secrets.token_hex(4)}"
+        self.local = local
+        lines = (local / "secrets.env").read_text(encoding="utf-8").splitlines()
+        self.secrets = dict(line.split("=", 1) for line in lines if not line.startswith("#"))
+        # 셸의 환경 변수는 만들어 둔 비밀보다 앞서므로 같은 이름을 뺀다. 포트는 빈 것을 고르게 한다.
+        self.env = {k: v for k, v in os.environ.items() if k not in self.secrets}
+        self.env |= {"LOCAL_DIR": str(local), "MODEL_API_KEY": MODEL_KEY}
+        self.env |= {"POSTGRES_PORT": "0", "API_PORT": "0"}
+
+    def compose(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
+        command = [str(COMPOSE), "-p", self.name, "--profile", "*", *args]
+        return subprocess.run(command, env=self.env | env, capture_output=True, text=True)
+
+    def run(self, *args: str) -> str:
+        result = self.compose(*args)
+        assert result.returncode == 0, result.stderr[-3000:]
+        return result.stdout
+
+
+@pytest.fixture(scope="module")
+def project(tmp_path_factory: pytest.TempPathFactory) -> Project:
+    local = tmp_path_factory.mktemp("compose") / "local"
+    subprocess.run([sys.executable, ROOT / "infra/tools/make_secrets.py", local], check=True)
+    return Project(local)
+
+
+@pytest.fixture(scope="module")
+def config(project: Project) -> dict[str, Any]:
+    return json.loads(project.run("config", "--format", "json"))
+
+
+@pytest.fixture(scope="module")
+def images(project: Project) -> None:
+    project.run("build", "--quiet")
+
+
+# --- docker compose config의 결과
+
+
+def test_each_secret_reaches_only_its_users(project: Project, config: dict[str, Any]) -> None:
+    owners = {
+        project.secrets["POSTGRES_PASSWORD"]: {"postgres", "migrate"},
+        project.secrets["RUNTIME_DB_PASSWORD"]: {"runtime", "migrate"},
+        project.secrets["LEDGER_READER_DB_PASSWORD"]: {"expense-ledger", "migrate"},
+        project.secrets["SESSION_KEY"]: {"gateway"},
+        MODEL_KEY: {"runtime"},
+        "tool-token.pem": {"runtime"},
+        "jwks.json": {"gateway"},
+    }
+    services = {name: json.dumps(service) for name, service in config["services"].items()}
+    for value, expected in owners.items():
+        assert {name for name, text in services.items() if value in text} == expected
+
+
+def test_services_get_only_the_variables_in_the_contract(config: dict[str, Any]) -> None:
+    contract = (ROOT / "contracts/common.md").read_text(encoding="utf-8")
+    table = contract.split("| 변수 | 쓰는 곳 |")[1].split("\n\n")[0]
+    rows = [row.split("|")[1:3] for row in table.splitlines()[2:]]
+    for service, users in USERS.items():
+        allowed = {
+            name
+            for names, used_by in rows
+            if users & {user.strip() for user in used_by.split(",")}
+            for name in re.findall(r"`(\w+)`", names)
+        }
+        assert allowed
+        assert config["services"][service]["environment"].keys() <= allowed
+
+
+def test_ports_are_open_only_on_loopback(config: dict[str, Any]) -> None:
+    ports = {
+        name: [(port["host_ip"], port["target"]) for port in service.get("ports", [])]
+        for name, service in config["services"].items()
+    }
+    assert {name: opened for name, opened in ports.items() if opened} == {
+        "postgres": [("127.0.0.1", 5432)],
+        "runtime": [("127.0.0.1", 8000)],
+    }
+
+
+def test_networks_match_the_architecture(config: dict[str, Any]) -> None:
+    attached: dict[str, set[str]] = {name: set() for name in config["networks"]}
+    for name, service in config["services"].items():
+        assert "network_mode" not in service
+        for network in service["networks"]:
+            attached[network].add(name)
+    assert attached == NETWORKS
+    internal = {name for name, network in config["networks"].items() if network.get("internal")}
+    assert internal == NETWORKS.keys() - NOT_INTERNAL
+
+
+def test_mounts_and_privileges(config: dict[str, Any]) -> None:
+    mounts = {}
+    for name, service in config["services"].items():
+        assert not service.get("privileged") and "cap_add" not in service
+        assert "no-new-privileges:true" in service["security_opt"]
+        for volume in service.get("volumes", []):
+            if volume["type"] == "bind":
+                assert volume["read_only"], (name, volume)
+                mounts[name, volume["target"]] = volume["source"]
+    assert mounts["gateway", "/etc/agentgateway/config.yaml"] == str(
+        ROOT / "services/gateway/config.yaml"
+    )
+    assert mounts["runtime", "/app/packages/agent-defs"] == str(ROOT / "packages/agent-defs")
+    assert mounts["runtime", "/app/contracts"] == str(ROOT / "contracts")
+    assert len(mounts) == 6
+
+
+@pytest.mark.parametrize("name", ["SESSION_KEY", "POSTGRES_PASSWORD", "RUNTIME_UID"])
+def test_missing_secret_stops_compose(project: Project, name: str) -> None:
+    result = project.compose("config", "--quiet", **{name: ""})
+    assert result.returncode != 0
+    assert name in result.stderr
+
+
+def test_missing_model_settings_do_not_stop_compose(project: Project) -> None:
+    empty = dict.fromkeys(("MODEL_BASE_URL", "MODEL_NAME", "MODEL_API_KEY"), "")
+    assert project.compose("config", "--quiet", **empty).returncode == 0
+
+
+# --- 실제로 띄운 네트워크
+
+PORT = 9000
+LISTEN = f"""
+import socket, time
+server = socket.create_server(("0.0.0.0", {PORT}))
+while True:
+    server.accept()[0].close()
+"""
+CONNECT = """
+import json, socket, sys
+from concurrent.futures import ThreadPoolExecutor
+def reachable(target):
+    try:
+        socket.create_connection(target, 2).close()
+        return True
+    except OSError:
+        return False
+targets = json.loads(sys.argv[1])
+with ThreadPoolExecutor(32) as pool:
+    print(json.dumps(list(pool.map(reachable, targets))))
+"""
+
+
+def docker(*args: str) -> str:
+    result = subprocess.run(["docker", *args], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr[-3000:]
+    return result.stdout
+
+
+class Places:
+    """서비스 자리의 임시 컨테이너와, 네트워크마다 그것에만 붙인 `only-` 컨테이너."""
+
+    def __init__(self, name: str, config: dict[str, Any], directory: Path) -> None:
+        networks = {
+            n: {k: v for k, v in (c or {}).items() if k != "name"}
+            for n, c in config["networks"].items()
+        }
+        members = {name: list(service["networks"]) for name, service in config["services"].items()}
+        members |= {f"only-{network}": [network] for network in networks}
+        place = {"image": IMAGE, "command": ["python", "-c", LISTEN], "init": True}
+        services = {name: place | {"networks": attached} for name, attached in members.items()}
+        self.members = members
+        self.name = name
+        self.file = directory / "places.json"
+        self.file.write_text(json.dumps({"services": services, "networks": networks}))
+
+    def compose(self, *args: str) -> str:
+        return docker("compose", "-p", self.name, "-f", str(self.file), *args)
+
+    def start(self) -> None:
+        self.compose("up", "--detach", "--wait")
+        self.addresses = {}
+        for place in self.members:
+            inspected = json.loads(docker("inspect", self.container(place)))[0]
+            for network, settings in inspected["NetworkSettings"]["Networks"].items():
+                short = network.removeprefix(f"{self.name}_")
+                self.addresses[place, short] = settings["IPAddress"]
+
+    def container(self, place: str) -> str:
+        return f"{self.name}-{place}-1"
+
+    def reachable(self, source: str, targets: list[tuple[str, int]]) -> list[bool]:
+        return json.loads(
+            docker("exec", self.container(source), "python", "-c", CONNECT, json.dumps(targets))
+        )
+
+
+@pytest.fixture(scope="module")
+def places(images: None, config: dict[str, Any], tmp_path_factory: Any) -> Iterator[Places]:
+    name = f"aiagenthub-test-{secrets.token_hex(4)}"
+    places = Places(name, config, tmp_path_factory.mktemp("places"))
+    try:
+        places.start()
+        yield places
+    finally:
+        places.compose("down", "--volumes", "--timeout", "1")
+
+
+def test_runtime_cannot_reach_the_ledger_but_reaches_the_gateway(places: Places) -> None:
+    ledger = [
+        (address, PORT)
+        for (place, _), address in places.addresses.items()
+        if place == "expense-ledger"
+    ]
+    assert len(ledger) == 2
+    assert places.reachable("runtime", ledger) == [False, False]
+    assert places.reachable("runtime", [("expense-ledger", PORT), ("gateway", PORT)]) == [
+        False,
+        True,
+    ]
+    assert places.reachable("gateway", [("expense-ledger", PORT)]) == [True]
+
+
+def test_containers_connect_only_through_shared_networks(places: Places) -> None:
+    targets = list(places.addresses.items())
+    addresses = [(address, PORT) for _, address in targets]
+    with ThreadPoolExecutor(6) as pool:
+        reached_from = list(pool.map(lambda s: places.reachable(s, addresses), places.members))
+    for (source, attached), results in zip(places.members.items(), reached_from, strict=True):
+        for ((place, network), _), reached in zip(targets, results, strict=True):
+            assert reached == (network in attached), f"{source} -> {place} ({network})"
+
+
+def test_internal_networks_have_no_way_out(places: Places) -> None:
+    # 이 컴퓨터의 바깥쪽 주소를 "바깥"으로 쓴다. 인터넷에 기대지 않고, edge에서 닿는 것으로
+    # 시험이 제대로 도는지도 함께 본다.
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.connect(("192.0.2.1", 9))
+        address = probe.getsockname()[0]
+    with socket.create_server((address, 0)) as server:
+        outside = (address, server.getsockname()[1])
+        reached = {
+            network: places.reachable(f"only-{network}", [outside]) == [True]
+            for network in NETWORKS.keys() - {"postgres-port"}
+        }
+    assert reached == {network: network == "edge" for network in reached}
+
+
+# --- 실제 이미지로 띄운 서비스
+
+
+@pytest.fixture(scope="module")
+def running(images: None, project: Project) -> Iterator[Project]:
+    try:
+        # 프로필 없이, make up과 같은 것을 띄운다.
+        command = [str(COMPOSE), "-p", project.name, "up", "--detach", "--wait"]
+        result = subprocess.run(command, env=project.env, capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr[-3000:]
+        yield project
+    finally:
+        project.compose("down", "--volumes", "--timeout", "5")
+
+
+def test_gateway_listens_only_on_the_mcp_port(running: Project) -> None:
+    script = "id -u; cat /proc/net/tcp; test -s /proc/net/tcp6 && cat /proc/net/tcp6; true"
+    user, *lines = running.run("exec", "-T", "gateway", "sh", "-c", script).splitlines()
+    assert user == "10002"
+    listening = {
+        fields[1] for line in lines if (fields := line.split())[3:4] == ["0A"]
+    }  # 0A는 LISTEN
+    # 127.0.0.11은 Docker의 내부 DNS다.
+    ports = {
+        int(entry.split(":")[1], 16) for entry in listening if not entry.startswith("0B00007F")
+    }
+    assert ports == {9102}
+
+
+def test_gateway_cannot_change_its_settings(running: Project) -> None:
+    for name in ("config.yaml", "jwks.json", "entrypoint.sh"):
+        script = f": >> /etc/agentgateway/{name}"
+        assert running.compose("exec", "-T", "gateway", "sh", "-c", script).returncode != 0
+    running.run("exec", "-T", "gateway", "test", "-f", "/var/log/agentgateway/audit.log")
+
+
+def test_runtime_image_reads_its_key_and_definitions(running: Project) -> None:
+    script = (
+        "import os, aiagenthub_db, expense_ledger;"
+        "from aiagenthub_api import config; config.load(os.environ);"
+        "print(os.getuid(), open('/app/packages/agent-defs/expense-agent/agent.yaml').read())"
+    )
+    output = running.run("run", "--rm", "--no-deps", "-T", "runtime", "python", "-c", script)
+    user, definition = output.split(" ", 1)
+    assert user == running.secrets["RUNTIME_UID"]
+    assert (
+        definition.strip()
+        == (ROOT / "packages/agent-defs/expense-agent/agent.yaml")
+        .read_text(encoding="utf-8")
+        .strip()
+    )
+
+
+def test_other_users_cannot_read_the_private_key(running: Project) -> None:
+    command = ["run", "--rm", "--no-deps", "-T", "--user", "10099:10001", "runtime"]
+    result = running.compose(*command, "cat", "/run/secrets/tool-token.pem")
+    assert result.returncode != 0
+    assert "Permission denied" in result.stderr
+    assert "PRIVATE KEY" not in result.stdout

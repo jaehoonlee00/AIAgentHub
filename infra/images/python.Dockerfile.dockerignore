@@ -1,0 +1,14 @@
+# 적은 것만 이미지를 만드는 곳에 보낸다. .env와 infra/.local/이 들어가지 않게 하려는 것이다.
+*
+!pyproject.toml
+!uv.lock
+!db/pyproject.toml
+!db/src
+!evals/pyproject.toml
+!services/api/pyproject.toml
+!services/api/src
+!services/harness/pyproject.toml
+!services/harness/src
+!services/mcp-servers/expense-ledger/pyproject.toml
+!services/mcp-servers/expense-ledger/src
+**/__pycache__

@@ -1,0 +1,104 @@
+"""로컬에서 쓰는 DB 비밀번호, SESSION_KEY, 도구 토큰의 서명 키를 만든다.
+
+    uv run python infra/tools/make_secrets.py [디렉터리]
+
+디렉터리(기본 infra/.local) 아래에 secrets.env, keys/tool-token.pem, keys/jwks.json을 둔다.
+이미 있는 파일은 덮어쓰지 않는다. 약속은 contracts/common.md의 "서명 키"에 있다.
+"""
+
+import argparse
+import json
+import os
+import secrets
+import sys
+import tempfile
+from pathlib import Path
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from jwt.algorithms import ECAlgorithm
+
+DEFAULT_DIRECTORY = Path(__file__).resolve().parents[1] / ".local"
+KEY_ID = "k1"
+# root로 만들 때 runtime을 돌릴 사용자. 이미지의 기본 사용자와 같다(infra/images/python.Dockerfile).
+IMAGE_UID = 10001
+
+
+def create(path: Path, content: bytes, mode: int, owner: int | None = None) -> bool:
+    """없을 때만 만든다. 다 쓴 뒤에 이름을 붙이므로 중간에 끊겨도 반쪽 파일이 남지 않는다."""
+    if path.exists():
+        return False
+    descriptor, temporary = tempfile.mkstemp(dir=path.parent)
+    try:
+        with os.fdopen(descriptor, "wb") as file:
+            file.write(content)
+        os.chmod(temporary, mode)
+        if owner is not None:
+            os.chown(temporary, owner, -1)
+        os.link(temporary, path)
+    except FileExistsError:
+        return False
+    finally:
+        os.unlink(temporary)
+    return True
+
+
+def new_private_key() -> bytes:
+    return ec.generate_private_key(ec.SECP256R1()).private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+
+
+def public_keys(pem: bytes) -> bytes:
+    key = serialization.load_pem_private_key(pem, password=None)
+    if not isinstance(key, ec.EllipticCurvePrivateKey):
+        raise SystemExit("tool-token.pem이 ES256 개인 키가 아니다")
+    public = ECAlgorithm.to_jwk(key.public_key(), as_dict=True)
+    jwks = {"keys": [{**public, "kid": KEY_ID, "use": "sig", "alg": "ES256"}]}
+    return json.dumps(jwks, indent=2).encode() + b"\n"
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
+    parser.add_argument("directory", nargs="?", type=Path, default=DEFAULT_DIRECTORY)
+    directory: Path = parser.parse_args().directory
+
+    keys = directory / "keys"
+    for path in (directory, keys):
+        path.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+    # 컨테이너가 개인 키를 읽으려면 파일의 주인과 runtime의 사용자가 같아야 한다.
+    # runtime을 root로 돌리지 않으려고, root가 만들 때는 파일의 주인을 바꾼다.
+    is_root = os.getuid() == 0
+    runtime_uid = IMAGE_UID if is_root else os.getuid()
+    settings = {
+        "POSTGRES_PASSWORD": secrets.token_hex(32),
+        "RUNTIME_DB_PASSWORD": secrets.token_hex(32),
+        "LEDGER_READER_DB_PASSWORD": secrets.token_hex(32),
+        "SESSION_KEY": secrets.token_hex(32),
+        "TOOL_TOKEN_KEY_ID": KEY_ID,
+        "RUNTIME_UID": str(runtime_uid),
+    }
+    text = "# infra/tools/make_secrets.py가 만들었다. 커밋하지 않는다.\n"
+    text += "".join(f"{name}={value}\n" for name, value in settings.items())
+
+    private_path, public_path = keys / "tool-token.pem", keys / "jwks.json"
+    created = []
+    if create(directory / "secrets.env", text.encode(), 0o600):
+        created.append("secrets.env")
+    if create(private_path, new_private_key(), 0o600, runtime_uid if is_root else None):
+        created.append("keys/tool-token.pem")
+    expected = public_keys(private_path.read_bytes())
+    # 공개 키는 게이트웨이의 사용자도 읽는다.
+    if create(public_path, expected, 0o644):
+        created.append("keys/jwks.json")
+    elif json.loads(public_path.read_bytes()) != json.loads(expected):
+        sys.exit(f"개인 키와 공개 키가 서로 맞지 않는다. {keys}를 지우고 다시 만든다")
+
+    print(f"{directory}: " + (f"만들었다: {', '.join(created)}" if created else "이미 있다"))
+
+
+if __name__ == "__main__":
+    main()

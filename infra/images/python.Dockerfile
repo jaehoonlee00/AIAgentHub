@@ -1,0 +1,32 @@
+# runtime, expense-ledger, migrate가 함께 쓰는 이미지. 무엇을 띄울지는 infra/compose.yaml의 command가 정한다.
+# 빌드 맥락은 저장소 루트다. 들어가는 파일은 python.Dockerfile.dockerignore가 정한다.
+ARG PYTHON_IMAGE=python:3.13.18-slim-trixie
+
+FROM $PYTHON_IMAGE AS build
+ARG PACKAGE_INDEX_URL=https://pypi.org/simple
+ENV PIP_INDEX_URL=$PACKAGE_INDEX_URL UV_DEFAULT_INDEX=$PACKAGE_INDEX_URL \
+    PIP_ROOT_USER_ACTION=ignore PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    UV_NO_CACHE=1 UV_PYTHON_DOWNLOADS=never UV_COMPILE_BYTECODE=1 VIRTUAL_ENV=/app/.venv
+WORKDIR /src
+COPY . .
+# uv.lock에는 pypi.org의 파일 주소가 적혀 있어 그대로 설치하면 내부 저장소를 쓸 수 없다.
+# 버전과 해시만 뽑아 설치한다. 우리 패키지는 해시가 없어 따로 설치하고, 그때는 아무것도 받지 않는다.
+RUN --mount=type=secret,id=build_ca set -eu; \
+    if [ -s /run/secrets/build_ca ]; then \
+      export PIP_CERT=/run/secrets/build_ca SSL_CERT_FILE=/run/secrets/build_ca; \
+    fi; \
+    pip install --quiet --no-cache-dir uv==0.11.32; \
+    uv export --quiet --frozen --no-dev --no-emit-workspace \
+      --package aiagenthub-api --package expense-ledger --package aiagenthub-db \
+      --output-file /tmp/requirements.txt; \
+    uv venv --quiet "$VIRTUAL_ENV"; \
+    uv pip install --quiet --require-hashes --only-binary :all: -r /tmp/requirements.txt; \
+    uv pip install --quiet --offline --no-deps \
+      ./services/api ./services/harness ./services/mcp-servers/expense-ledger ./db; \
+    uv pip check --quiet
+
+FROM $PYTHON_IMAGE
+COPY --from=build /app/.venv /app/.venv
+ENV PATH=/app/.venv/bin:$PATH PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+WORKDIR /app
+USER 10001:10001
