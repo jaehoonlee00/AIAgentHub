@@ -39,7 +39,7 @@ T-045가 게이트웨이에 검사 서비스를 붙이면서 설계 문서 몇 �
 - `docs/architecture/m2.md`: 6절의 허용 규칙(두 겹으로 막는다), 8절의 생략한 것(확인하지 않는 범위를 "같은 파일을 보고 있는지"로 좁힘), 4절의 실패 표, 7절의 호출 수와 AC-M2-15의 절 이름, 9절과 10절의 옛 경로. 10절에서 T-045가 확인한 셋을 "확인하지 못한 것"에서 뺐다.
 - 계약: `contracts/README.md`(`pending/`), `contracts/tools/README.md`(겹친 키의 전제가 확인됐다), `contracts/common.md`(`CONTRACT_CHECK_GATEWAY_CONFIG`), `contracts/gateway/README.md`(남는 틈, 목록인 호출 id), `audit-record.schema.json`.
 - ADR-T034-03과 ADR-T059-01에 뒤에 바뀐 것을 덧붙였다. `docs/03-workflow.md`의 `pending/` 설명을 고쳤다.
-- `infra/README.md` 한 줄: 하나만 다시 **시작**해도 틈이 생긴다.
+- `infra/README.md`: `git checkout`으로 바뀐 때에 관한 글이 반대로 적혀 있던 것을 고쳤다. 하나만 다시 **시작**해도, `make up`을 해도 틈이 생긴다는 것을 적었다.
 - 제안함: T-044와 T-059의 제안 파일을 지웠다. T-045의 것은 T-047이 하고 있는 항목만 남겼다. T-049에 겹친 키를 확인하는 방법과 `call_failed`의 자동 시험을 옮겼다. T-055에서 이미 확인된 항목(묶음 요청)을 뺐다.
 
 **제안과 다르게 본 것**
@@ -49,12 +49,15 @@ T-045가 게이트웨이에 검사 서비스를 붙이면서 설계 문서 몇 �
 
 **확인한 것**
 
-- Docker 29.10.2에서 파일 하나를 붙인 컨테이너는 바꿔치기한 뒤에도 옛 내용을 보고, `docker restart`만 해도 새 내용을 본다. 디렉터리를 붙이면 다시 시작하지 않아도 새 내용을 본다. 작은 컨테이너로 한 번 보았다.
+- Docker 29.10.2에서 파일 하나를 붙인 컨테이너는 바꿔치기한 뒤에도 옛 내용을 보고, `docker restart`만 해도, 프로세스가 죽어 재시작 정책(`on-failure`)으로 다시 떠도 새 내용을 본다. 디렉터리를 붙이면 다시 시작하지 않아도 새 내용을 본다. 작은 컨테이너로 한 번 보았다.
 - 고친 스키마가 목록인 거부 기록을 받고, 목록인 허용 기록과 계약 위반 기록을 받지 않는다. 손으로 만든 기록으로 보았다. 진짜 기록으로 보는 시험은 T-063이다.
 
 **새로 생긴 일**
 
 - `docs/backlog/T-063-audit-call-id-list-reader.md` (`qa-engineer`)
 - `docs/backlog/T-064-gateway-followups-platform.md` (`platform-dev`)
+- `docs/backlog/T-065-make-up-recreates-gateway-pair.md` (`platform-dev`)
+
+**검토**(PR 61, 커밋 a60358c): 셋 모두 "수정 필요"였다. `infra/README.md`가 `git checkout` 뒤에도 막힌다고 적은 것과, 표준 명령 `make up`이 남겨 둔 틈을 만드는 것이 빠진 것이다. 둘을 고치고 제안도 모두 반영했다.
 
 **검증**: `make check`의 단계(키트 구조 검사, 린트, 형식, 타입, 계약 검사, 패키지 검사, 시험)가 통과했다. 시험은 1092개 통과, 1개 건너뜀이다. 코드를 고치지 않아 `make check-integration`은 돌리지 않았고 CI의 결과로 본다.

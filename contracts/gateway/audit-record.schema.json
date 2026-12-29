@@ -18,7 +18,7 @@
     "audit.session_id": { "type": "string" },
     "audit.run_id": { "type": "string" },
     "audit.call_id": {
-      "description": "X-Tool-Call-Id 헤더. 헤더가 둘 이상이면 목록이다. 목록은 실행되지 않은 호출의 기록에만 있다(아래 then)",
+      "description": "X-Tool-Call-Id 헤더. 헤더가 둘 이상이면 목록이다. 목록은 reason이 Authorization이거나 error가 guardrail check failed인, 실행되지 않은 호출의 기록에 있다",
       "anyOf": [
         { "type": "string" },
         { "type": "array", "items": { "type": "string" }, "minItems": 2 }

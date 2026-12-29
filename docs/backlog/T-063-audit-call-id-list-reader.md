@@ -5,7 +5,7 @@ role: qa-engineer
 status: todo
 phase: 5
 milestone: M2
-depends_on: [T-053, T-062]
+depends_on: [T-053, T-062, T-065]
 owns: [evals/src/aiagenthub_evals/audit.py, evals/tests/test_helpers.py, services/gateway/tests/test_gateway.py, contracts/gateway/README.md]
 ---
 

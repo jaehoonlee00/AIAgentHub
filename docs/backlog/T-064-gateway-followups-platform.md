@@ -6,7 +6,7 @@ status: todo
 phase: 4
 milestone: M2
 depends_on: [T-061]
-owns: [services/gateway/contract-check/pyproject.toml, services/harness/pyproject.toml, uv.lock, scripts/tests/test_env_example.py, .env.example]
+owns: [services/gateway/contract-check/pyproject.toml, services/gateway/contract-check/src/aiagenthub_contract_check/lookup.py, services/harness/pyproject.toml, services/harness/src/aiagenthub_harness/gateway.py, uv.lock, scripts/tests/test_env_example.py, .env.example]
 ---
 
 ## 목표
@@ -15,7 +15,7 @@ T-044와 T-045가 남긴 `platform-dev`의 일 둘이다. 둘 다 지금 동작�
 
 ## 산출물
 
-- 검사 서비스(`lookup.py`)와 하네스(`gateway.py`)는 `httpx2`를 불러 쓰는데 `pyproject.toml`에는 `httpx`가 적혀 있다. `httpx2`는 `mcp`나 `fastmcp`가 끌어와서 있을 뿐이다. 부르는 것을 적고, 부르지 않는 `httpx`는 뺀다. 버전은 지금 `uv.lock`에 있는 것을 유지한다. 새 패키지가 들어오지 않게 한다.
+- 검사 서비스(`lookup.py`)와 하네스(`gateway.py`)는 `httpx2`를 불러 쓰는데 `pyproject.toml`에는 `httpx`가 적혀 있다. `httpx2`는 `mcp`나 `fastmcp`가 끌어와서 있을 뿐이다. 부르는 것을 적고, 부르지 않는 `httpx`는 뺀다. 버전은 지금 `uv.lock`에 있는 것을 유지한다. 새 패키지가 들어오지 않게 한다. 두 파일의 `import httpx2` 옆 주석("버전도 mcp를 따른다", "버전도 fastmcp를 따른다")을 맞춘다. 코드는 바꾸지 않는다.
 - `scripts/tests/test_env_example.py`의 `test_every_variable_in_the_contract_is_listed`는 `contracts/common.md`의 첫 표만 읽는다. M2의 표(`CONTRACT_*` 등)도 읽게 한다. 빠진 변수가 드러나면 `.env.example`에 넣는다.
 
 ## 완료 기준
