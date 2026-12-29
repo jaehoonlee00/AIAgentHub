@@ -73,3 +73,7 @@ owns: [evals/e2e/context/]
 
 - 진짜 Langfuse의 화면(AC-M2-13)과 실제 모델(AC-M2-14~18)은 이 작업의 범위가 아니다.
 - 위의 수와 시간은 클라우드 세션에서 돌린 것이다. GitHub CI도 `evals/`를 고친 PR에서 `make e2e`를 돌린다(`.github/workflows/e2e.yml`). 그 결과는 PR의 검사에 있다.
+
+**알릴 것**
+
+- GitHub CI의 `e2e` 작업이 커밋 3cfaa44에서 한 번 실패했다. 패키지를 읽는 서비스를 다시 띄운 뒤 게이트웨이가 원장에 닿지 못했고, 뒤의 시험 18개가 함께 실패했다. 같은 시험 코드의 앞 커밋 셋은 CI에서 통과했다. 본 것과 추정은 `docs/backlog/inbox/T-048-gateway-loses-the-ledger-after-reload-in-ci.md`에 있다. 공용 도구(`evals/e2e/conftest.py`)의 일이라 여기서 고치지 않았다.
