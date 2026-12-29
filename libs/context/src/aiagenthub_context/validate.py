@@ -23,6 +23,7 @@ from .yamlio import bad_characters
 type Tools = Mapping[str, frozenset[str]]
 """도구의 이름마다 그 inputSchema에 있는 항목의 이름."""
 
+MAX_REASON = 300
 _REF_SECTIONS = {
     "dimension": "dimensions",
     "group": "groups",
@@ -70,6 +71,11 @@ def _where(error: ValidationError) -> str:
     return out or "맨 위"
 
 
+def _short(message: str) -> str:
+    """jsonschema의 오류 글은 값 전체를 싣는다. 검사 명령의 출력이 넘치지 않게 자른다."""
+    return message if len(message) <= MAX_REASON else f"{message[:MAX_REASON]}…(줄임)"
+
+
 def _branch_errors(error: ValidationError) -> list[ValidationError]:
     """oneOf에서 걸린 오류를, 종류(kind, check)가 맞는 갈래의 오류로 바꾼다.
 
@@ -94,7 +100,7 @@ def _schema_problems(doc: Any) -> list[Problem]:
     errors = sorted(_validator().iter_errors(doc), key=lambda e: list(map(str, e.absolute_path)))
     for error in errors:
         for found in _branch_errors(error):
-            problems.append(Problem(_where(found), f"형식에 맞지 않는다: {found.message}"))
+            problems.append(Problem(_where(found), f"형식에 맞지 않는다: {_short(found.message)}"))
     return problems
 
 
@@ -327,6 +333,8 @@ def validate_document(
     """package.yaml을 읽은 값을 검사해 틀린 곳을 모두 돌려준다. 없으면 빈 목록이다.
 
     형식(스키마)이 틀리면 거기서 멈춘다. 나머지 규칙은 형식이 맞는 값에서만 뜻이 있다.
+    doc에는 yamlio로 읽은 값을 준다. NFC, 키의 글자, 겹친 키, 정수의 꼴은 읽을 때만 본다.
+    파일을 검사하려면 check_packages나 load_packages를 쓴다.
     """
     bindings = default_bindings() if bindings is None else bindings
     problems: list[Problem] = []

@@ -3,8 +3,12 @@
 값은 글, 정수, 참거짓, 목록, 객체만 받는다. 날짜, 소수, 빈 값, 앵커와 별칭과 병합 키,
 같은 키를 두 번 쓰는 것, 꼬리표를 붙여 다른 형을 만드는 것은 받지 않는다.
 yaml.safe_load와 같은 안전한 로더(SafeLoader)로 마디까지만 만들고, 값은 여기서 짓는다.
+PyYAML의 값 짓는 코드를 빌리지 않는다. 정수는 십진수만 받는다. 16진수, 8진수(017), 60진수(1:30),
+밑줄(1_000)은 리뷰어가 본 글과 읽힌 값이 다르게 보이는 꼴이라 받지 않는다.
 """
 
+import re
+import stat
 import unicodedata
 from pathlib import Path
 from typing import Any
@@ -26,8 +30,11 @@ _KINDS = {
     "tag:yaml.org,2002:merge": "병합 키(<<)",
     "tag:yaml.org,2002:binary": "이진 값",
 }
-_BAD_CATEGORIES = {"Cc", "Cf", "Zl", "Zp"}
+# 규칙 1의 네 범주에, UTF-8로 쓸 수 없어 표준 꼴을 만들지 못하는 홀로 선 대리 문자(Cs)를 더한다.
+_BAD_CATEGORIES = {"Cc", "Cf", "Zl", "Zp", "Cs"}
 _BOOLS = yaml.SafeLoader.bool_values
+MAX_INT_DIGITS = 18
+_DECIMAL = re.compile(r"-?(0|[1-9][0-9]*)", re.ASCII)
 
 
 class PackageFileError(Exception):
@@ -39,7 +46,7 @@ class PackageFileError(Exception):
 
 
 def bad_characters(text: str) -> list[str]:
-    """글에 든 제어 글자, 서식 글자, 줄·문단 나눔 글자의 이름(U+XXXX). 없으면 빈 목록."""
+    """글에 든 제어·서식·줄 나눔 글자와 대리 문자의 이름(U+XXXX). 없으면 빈 목록."""
     return sorted(
         {f"U+{ord(ch):04X}" for ch in text if unicodedata.category(ch) in _BAD_CATEGORIES}
     )
@@ -61,7 +68,10 @@ class _Builder:
         bad = bad_characters(value)
         if bad:
             self.problems.append(
-                (where, f"{what}에 보이지 않는 글자가 있다(제어, 서식, 줄 나눔): {', '.join(bad)}")
+                (
+                    where,
+                    f"{what}에 쓸 수 없는 글자가 있다(제어, 서식, 줄 나눔, 대리): {', '.join(bad)}",
+                )
             )
         if not unicodedata.is_normalized("NFC", value):
             self.problems.append((where, f"{what}이 유니코드 NFC가 아니다"))
@@ -73,13 +83,23 @@ class _Builder:
                 self.text(at, node.value, "글")
                 return node.value
             if node.tag == _INT:
-                try:
-                    return yaml.SafeLoader.construct_yaml_int(_CONSTRUCTOR, node)
-                except ValueError:
-                    self.problems.append((at, "정수로 읽을 수 없다"))
+                if not _DECIMAL.fullmatch(node.value):
+                    self.problems.append(
+                        (
+                            at,
+                            f"정수는 십진수로만 적는다(0x, 017, 1_000, 1:30은 안 된다. {_line(node)})",
+                        )
+                    )
                     return None
+                if len(node.value.lstrip("-")) > MAX_INT_DIGITS:
+                    self.problems.append((at, f"정수는 {MAX_INT_DIGITS}자리까지다 ({_line(node)})"))
+                    return None
+                return int(node.value, 10)
             if node.tag == _BOOL:
-                return _BOOLS[node.value.lower()]
+                value = _BOOLS.get(node.value.lower())
+                if value is None:
+                    self.problems.append((at, f"참거짓으로 읽을 수 없다 ({_line(node)})"))
+                return value
             kind = _KINDS.get(node.tag, "받지 않는 형")
             self.problems.append(
                 (
@@ -117,10 +137,6 @@ class _Builder:
             return result
         self.problems.append((at, "읽을 수 없는 마디다"))
         return None
-
-
-# construct_yaml_int는 self를 쓰지 않고 마디의 글만 본다. 로더 하나를 만들어 두고 빌려 쓴다.
-_CONSTRUCTOR = yaml.SafeLoader("")
 
 
 def _too_deep(text: str) -> bool:
@@ -175,6 +191,9 @@ def parse_text(text: str) -> Any:
 def read_package_file(path: Path) -> Any:
     """package.yaml을 읽는다. 없으면 FileNotFoundError, 그 밖에 못 읽으면 PackageFileError다."""
     try:
+        # 보통 파일만 읽는다. FIFO나 장치를 package.yaml로 두면 읽기가 끝나지 않는다.
+        if not stat.S_ISREG(path.stat().st_mode):
+            raise PackageFileError([("맨 위", "보통 파일이 아니다")])
         with path.open("rb") as handle:
             raw = handle.read(MAX_BYTES + 1)
     except FileNotFoundError:

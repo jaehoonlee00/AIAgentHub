@@ -43,7 +43,7 @@ owns: [libs/context/, scripts/code-checks.sh]
 - 시험은 `libs/context/tests/`에 있다. 완료 기준의 여섯 항목을 모두 본다.
   - 저장소의 패키지가 통과하고, 판과 해시가 계약의 글대로 따로 계산한 값, 그리고 README의 예시 값과 같다(지금의 판 `c0cc995e3f04`).
   - AC-M2-01의 틀린 셋이 각각 한 줄로 실패한다. 규칙 1~8마다 어긴 패키지가 실패한다(7은 가, 나, 다, 라 따로).
-  - 식의 문법 밖 입력 37가지, SQL이나 표 이름처럼 보이는 `source`, `bindings.json`에 없는 `source`가 거부된다.
+  - 식의 문법 밖 입력 37가지, YAML의 받지 않는 꼴 39가지, SQL이나 표 이름처럼 보이는 `source`, `bindings.json`에 없는 `source`가 거부된다.
   - 고르기: Q1, M1의 첫 질문, Q7. 글에 `source`, 계약, 키로 적은 식, 원장의 이름이 없다.
   - 계산: PRD 4.6절의 칸으로 63.0%, 82.7%, 19,150,000이 나오고 평균 64.4%가 아니다. 0으로 나누면 값이 없다. AC-M2-07, 08의 변경도 본다.
   - 패키지가 없는 디렉터리, 없는 디렉터리, 읽지 못하는 디렉터리는 2로 끝난다.
@@ -51,6 +51,6 @@ owns: [libs/context/, scripts/code-checks.sh]
 
 ### 가정한 것과 확인하지 못한 것
 
-- 계약의 글로 정해지지 않아 코드가 정한 것이 다섯 가지 있다. `libs/context/README.md`의 끝과 `docs/backlog/inbox/T-041-context-contract-notes.md`에 적었다.
+- 계약의 글로 정해지지 않아 코드가 정한 것들이 있다. `libs/context/README.md`의 끝과 `docs/backlog/inbox/T-041-context-contract-notes.md`에 적었다.
 - 읽지 못하는 디렉터리의 시험은 root로는 건너뛴다(클라우드 세션이 root다). CI에서는 돈다.
 - 세 서비스에 붙여 돌려 보지 않았다. T-042, T-043, T-044가 쓴다.

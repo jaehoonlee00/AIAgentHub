@@ -165,3 +165,51 @@ def test_service_load_matches_the_command_except_tool_files(doc, write) -> None:
     root = write(doc)
     assert not check_packages(root, tools_dir=TOOLS_DIR).ok
     assert list(load_packages(root)) == ["finance-budget"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "schema_version: !!bool maybe",
+        'schema_version: !!int ""',
+        "schema_version: 1\nfloor: 0x" + "f" * 6000,
+        'schema_version: 1\ndescription: "x\\ud800y"',
+    ],
+)
+def test_no_input_escapes_as_another_exception(doc, write, capsys, text: str) -> None:
+    """파일의 글이 무엇이든 틀린 곳 한 줄로 끝나고, 다른 틀린 패키지도 함께 보고된다."""
+    write(doc, name="broken", text="id: [")
+    root = write(doc, name="odd", text=text)
+    code, out, err = run(capsys, str(root), "--tools-dir", str(TOOLS_DIR))
+    assert code == 1 and err == ""
+    lines = out.splitlines()
+    assert lines[0].startswith("broken/package.yaml: ") and lines[1].startswith(
+        "odd/package.yaml: "
+    )
+    with pytest.raises(InvalidPackagesError) as caught:
+        load_packages(root)
+    assert caught.value.report.problem_counts().keys() == {"broken", "odd"}
+    assert str(caught.value) == "틀린 패키지 2개"  # 파일에서 온 글은 예외의 글에 없다
+
+
+def test_unexpected_error_becomes_a_problem_without_its_message(doc, write, monkeypatch) -> None:
+    """마지막 막. 예상 밖의 예외는 그 패키지의 틀린 곳이 되고, 예외의 글은 싣지 않는다."""
+    from aiagenthub_context import loader
+
+    def explode(*args: object, **kwargs: object) -> None:
+        raise KeyError("파일에서 온 글 SECRET-MARKER")
+
+    write(doc, name="other", text="id: [")
+    root = write(doc)
+    monkeypatch.setattr(loader, "validate_document", explode)
+    report = check_packages(root)
+    lines = [p.line() for p in report.problems]
+    assert lines[0] == "finance-budget/package.yaml: 읽는 중에 오류가 났다 (KeyError)"
+    assert lines[1].startswith("other/package.yaml: ") and len(lines) == 2
+    assert not report.packages
+
+
+def test_schema_reasons_are_cut_short(doc, write, capsys) -> None:
+    doc["title"] = ["가" * 5000]
+    code, out, _ = run(capsys, str(write(doc)), "--tools-dir", str(TOOLS_DIR))
+    assert code == 1 and len(out) < 500 and "(줄임)" in out

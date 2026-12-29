@@ -39,6 +39,22 @@ def test_plain_values() -> None:
         ("a: !!binary aGk=", "이진 값"),
         ("a: !!set {x}", "받지 않는 형"),
         ("a: !custom x", "받지 않는 형"),
+        ("a: !!bool maybe", "참거짓으로 읽을 수 없다"),
+        ('a: !!bool ""', "참거짓으로 읽을 수 없다"),
+        ('a: !!int ""', "십진수"),
+        ('a: !!int "_"', "십진수"),
+        ('a: !!int "-"', "십진수"),
+        ('a: !!int "١٢"', "십진수"),
+        ("a: 0x10", "십진수"),
+        ("a: 017", "십진수"),
+        ("a: 1_000", "십진수"),
+        ("a: 1:30", "십진수"),
+        ("a: 0b11", "십진수"),
+        ("a: +5", "십진수"),
+        ("a: 0x" + "f" * 6000, "십진수"),
+        ("a: " + "9" * 19, "18자리"),
+        ("a: -" + "9" * 19, "18자리"),
+        ('a: "x\\ud800y"', "U+D800"),
         ("1: a", "키로"),
         ("? [a, b]\n: c", "키로"),
         ("true: a", "키로"),
@@ -50,6 +66,11 @@ def test_plain_values() -> None:
 )
 def test_rejected_yaml(text: str, word: str) -> None:
     assert word in reasons(text)
+
+
+def test_integers_are_decimal_only() -> None:
+    assert parse_text("a: 0\nb: -12\nc: " + "9" * 18) == {"a": 0, "b": -12, "c": int("9" * 18)}
+    assert parse_text('a: !!int "5"\nb: !!bool "no"\nc: !!str 5') == {"a": 5, "b": False, "c": "5"}
 
 
 def test_duplicate_key_names_the_place() -> None:
@@ -107,3 +128,18 @@ def test_file_limits(tmp_path: Path) -> None:
     assert "UTF-8" in caught.value.problems[0][1]
     with pytest.raises(FileNotFoundError):
         read_package_file(tmp_path / "none.yaml")
+
+
+def test_only_regular_files_are_read(tmp_path: Path) -> None:
+    """FIFO를 package.yaml로 두면 읽기가 끝나지 않는다. 보통 파일만 읽는다."""
+    import os
+
+    fifo = tmp_path / "package.yaml"
+    os.mkfifo(fifo)
+    with pytest.raises(PackageFileError) as caught:
+        read_package_file(fifo)
+    assert "보통 파일이 아니다" in caught.value.problems[0][1]
+    directory = tmp_path / "dir.yaml"
+    directory.mkdir()
+    with pytest.raises(PackageFileError):
+        read_package_file(directory)

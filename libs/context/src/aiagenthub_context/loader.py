@@ -67,8 +67,8 @@ class InvalidPackagesError(Exception):
     """
 
     def __init__(self, report: CheckReport) -> None:
-        counts = report.problem_counts()
-        super().__init__(f"틀린 패키지 {len(counts)}개: {', '.join(sorted(counts))}")
+        # 디렉터리 이름도 파일에서 온 글이다. 예외의 글에는 수만 넣는다.
+        super().__init__(f"틀린 패키지 {len(report.problem_counts())}개")
         self.report = report
 
 
@@ -109,6 +109,41 @@ def load_tools(tools_dir: Path) -> dict[str, frozenset[str]]:
     return tools
 
 
+def _check_one(
+    root: Path,
+    name: str,
+    bindings: Mapping[str, Any] | None,
+    tools: Tools | None,
+    contract_owner: dict[str, str],
+) -> tuple[list[Problem], Package | None]:
+    """패키지 하나를 읽어 검사한다. 맞으면 Package를, 틀리면 틀린 곳을 돌려준다."""
+    try:
+        doc = read_package_file(root / name / PACKAGE_FILE)
+    except FileNotFoundError:
+        return [Problem("", "파일이 없다")], None
+    except PackageFileError as exc:
+        return [Problem(where, reason) for where, reason in exc.problems], None
+    found = validate_document(doc, directory_name=name, bindings=bindings, tools=tools)
+    if found:
+        return found, None
+    package = Package(id=name, doc=doc)
+    # 도구 하나에 계약이 하나다. 패키지가 여럿이어도 같다(규칙 7의 나).
+    owners = dict(contract_owner)
+    for contract_key, contract in (doc.get("contracts") or {}).items():
+        owner = owners.setdefault(contract["tool"], name)
+        if owner != name:
+            found.append(
+                Problem(
+                    f"contracts.{contract_key}.tool",
+                    f"도구 '{contract['tool']}'의 계약이 패키지 {owner}에도 있다",
+                )
+            )
+    if found:
+        return found, None
+    contract_owner.update(owners)
+    return [], package
+
+
 def check_packages(
     directory: str | os.PathLike[str],
     *,
@@ -128,31 +163,14 @@ def check_packages(
     contract_owner: dict[str, str] = {}  # 도구의 이름 -> 그 계약을 가진 패키지
     for name in names:
         try:
-            doc = read_package_file(root / name / PACKAGE_FILE)
-        except FileNotFoundError:
-            problems.append(PackageProblem(name, "", "파일이 없다"))
-            continue
-        except PackageFileError as exc:
-            problems.extend(PackageProblem(name, where, reason) for where, reason in exc.problems)
-            continue
-        found: list[Problem] = validate_document(
-            doc, directory_name=name, bindings=bindings, tools=tools
-        )
-        if not found:
-            # 도구 하나에 계약이 하나다. 패키지가 여럿이어도 같다(규칙 7의 나).
-            for contract_key, contract in (doc.get("contracts") or {}).items():
-                owner = contract_owner.setdefault(contract["tool"], name)
-                if owner != name:
-                    found.append(
-                        Problem(
-                            f"contracts.{contract_key}.tool",
-                            f"도구 '{contract['tool']}'의 계약이 패키지 {owner}에도 있다",
-                        )
-                    )
-        if found:
-            problems.extend(PackageProblem(name, p.where, p.reason) for p in found)
-        else:
-            packages[name] = Package(id=name, doc=doc)
+            found, package = _check_one(root, name, bindings, tools, contract_owner)
+        except Exception as exc:  # noqa: BLE001
+            # 마지막 막. 패키지 하나를 읽다 난 예상 밖의 예외를 그 패키지의 틀린 곳으로 바꾼다.
+            # 예외의 글에는 파일의 내용이 실릴 수 있어서 종류만 적는다.
+            found, package = [Problem("", f"읽는 중에 오류가 났다 ({type(exc).__name__})")], None
+        problems.extend(PackageProblem(name, p.where, p.reason) for p in found)
+        if package is not None:
+            packages[name] = package
     return CheckReport(packages=packages, problems=tuple(problems))
 
 
