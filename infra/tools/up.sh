@@ -6,7 +6,7 @@ compose="$(dirname "$0")/compose.sh"
 
 "$compose" "$@" build
 if ! "$compose" "$@" up --detach --wait; then
-  echo "띄우지 못했다. 로그의 끝부분이다. config.invalid의 variable이 없거나 틀린 변수다." >&2
-  "$compose" "$@" logs --tail 20 migrate expense-ledger runtime >&2
+  echo "띄우지 못했다. 아래는 로그의 끝부분이다. config.invalid가 있으면 그 variable이 없거나 틀린 변수다." >&2
+  "$compose" "$@" logs --tail 20 migrate expense-ledger runtime >&2 || true
   exit 1
 fi

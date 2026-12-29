@@ -12,6 +12,10 @@ if [ -f "$LOCAL_DIR/secrets.env" ]; then
   set -- --env-file "$LOCAL_DIR/secrets.env" "$@"
 fi
 env_file=${ENV_FILE-.env}
+if [ -n "${ENV_FILE:-}" ] && [ ! -f "$ENV_FILE" ]; then
+  echo "compose.sh: ENV_FILE로 준 파일이 없다: $ENV_FILE" >&2
+  exit 1
+fi
 if [ -n "$env_file" ] && [ -f "$env_file" ]; then
   set -- --env-file "$env_file" "$@"
 fi

@@ -22,12 +22,13 @@ up:
 	@uv run --locked --quiet python infra/tools/make_secrets.py $(LOCAL_DIR)
 	@./infra/tools/up.sh
 
-# 위에 더해 Langfuse도 띄우고 트레이스를 그리로 보낸다.
+# 위에 더해 Langfuse도 띄우고 트레이스를 그리로 보낸다. 셸의 값이 otlp.env보다 앞서므로 지우고 부른다.
+# 주소만 셸의 것이 되면 Langfuse의 키가 엉뚱한 곳으로 간다.
 up-langfuse:
 	@uv run --locked --quiet python infra/tools/make_secrets.py $(LOCAL_DIR)
 	@python3 infra/langfuse/make_secrets.py
-	@./infra/tools/up.sh $(LANGFUSE)
+	@env -u OTEL_EXPORTER_OTLP_TRACES_ENDPOINT -u OTEL_EXPORTER_OTLP_TRACES_HEADERS ./infra/tools/up.sh $(LANGFUSE)
 
 # 로컬 실행 구성을 내린다. Langfuse를 쓴 적이 있으면 함께 내린다. 데이터 볼륨은 남는다.
 down:
-	$(COMPOSE) $(if $(wildcard infra/langfuse/.local),$(LANGFUSE)) down
+	$(COMPOSE) $(if $(wildcard infra/langfuse/.local/otlp.env),$(LANGFUSE)) down

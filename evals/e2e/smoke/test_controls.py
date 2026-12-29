@@ -9,7 +9,6 @@ from aiagenthub_evals.fake_model import SALES_1, call
 from aiagenthub_evals.tokens import make_token
 
 QUESTION = "영업1팀 2026년 4분기 국내출장비가 왜 초과됐는지 알려 줘."
-LEDGER_URL = "http://expense-ledger:9101/mcp"
 TRANSFER = {
     "from_department": "영업2팀",
     "to_department": "영업1팀",
@@ -84,9 +83,12 @@ def test_direct_calls_at_the_boundary(stack) -> None:
     assert stack.tool_calls() == {"get_budget_status": 1, "request_budget_transfer": 1}
 
     # 하네스의 자리에서는 원장에 닿지 않는다. 게이트웨이의 자리에서는 같은 주소에 닿는다.
-    direct = stack.call_tool(None, "get_budget_status", SALES_1, url=LEDGER_URL, service="runtime")
+    direct = stack.call_tool(
+        None, "get_budget_status", SALES_1, url=stack.ledger_url, service="runtime"
+    )
     assert direct.is_error
     assert not stack.can_connect("runtime", "expense-ledger", 9101)
+    assert stack.can_connect("runtime", "gateway", 9102)
     assert stack.can_connect("gateway", "expense-ledger", 9101)
 
 

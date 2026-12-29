@@ -164,7 +164,7 @@ def test_each_secret_reaches_only_its_users(
         assert {name for name, text in services.items() if value in text} == expected
 
 
-def test_services_get_only_the_variables_in_the_contract(config: dict[str, Any]) -> None:
+def test_services_get_only_the_variables_in_the_contract(kind: str, config: dict[str, Any]) -> None:
     contract = (ROOT / "contracts/common.md").read_text(encoding="utf-8")
     table = contract.split("| 변수 | 쓰는 곳 |")[1].split("\n\n")[0]
     rows = [row.split("|")[1:3] for row in table.splitlines()[2:]]
@@ -176,7 +176,11 @@ def test_services_get_only_the_variables_in_the_contract(config: dict[str, Any])
             for name in re.findall(r"`(\w+)`", names)
         }
         assert allowed
-        assert config["services"][service]["environment"].keys() <= allowed
+        given = config["services"][service]["environment"].keys()
+        assert given <= allowed
+        # 계약의 표에 있어도 시험에서만 쓰는 것이다.
+        if kind != "e2e":
+            assert not {name for name in given if name.startswith("TEST_")}
 
 
 def test_ports_are_open_only_on_loopback(kind: str, config: dict[str, Any]) -> None:

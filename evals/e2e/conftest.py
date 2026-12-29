@@ -111,9 +111,20 @@ class Stack:
         self.private_key_file = LOCAL / "keys/tool-token.pem"
         self.model_key = f"e2e-model-key-{secrets.token_hex(12)}"
 
-        example = (ROOT / ".env.example").read_text(encoding="utf-8")
-        ours = set(re.findall(r"^(?:# )?([A-Z][A-Z0-9_]*)=", example, re.M)) - DOWNLOADS
-        self._shell = {name: value for name, value in os.environ.items() if name not in ours}
+        # 구성이 읽는 이름은 .env.example에 없어도 지운다. 새 변수를 거기에 빠뜨려도 새지 않는다.
+        read = "".join(
+            (ROOT / name).read_text(encoding="utf-8")
+            for name in ("infra/compose.yaml", "infra/compose.e2e.yaml", "infra/tools/compose.sh")
+        )
+        listed = (ROOT / ".env.example").read_text(encoding="utf-8")
+        listed += (ROOT / "scripts/agentgateway.env").read_text(encoding="utf-8")
+        ours = set(re.findall(r"^(?:# )?([A-Z][A-Z0-9_]*)=", listed, re.M))
+        ours |= set(re.findall(r"\$\{(\w+)", read))
+        self._shell = {
+            name: value
+            for name, value in os.environ.items()
+            if name in DOWNLOADS or not (name in ours or name.startswith("COMPOSE_"))
+        }
         self._defaults = {
             "ENV_FILE": "",
             "LOCAL_DIR": str(LOCAL),
@@ -133,6 +144,10 @@ class Stack:
         self._changed = False
         self._calls_before: Counter[str] = Counter()
         self._audit_before = 0
+
+        # 컨테이너 안에서 본 주소. set_model과 call_tool에 넣는다.
+        self.model_url, self.model_2_url = MODEL_URL, MODEL_2_URL
+        self.gateway_url, self.ledger_url = GATEWAY_URL, LEDGER_URL
 
         self.model = FakeModel(f"http://127.0.0.1:{MODEL_PORT}")
         self.model_2 = FakeModel(f"http://127.0.0.1:{MODEL_2_PORT}")
@@ -170,7 +185,11 @@ class Stack:
             return file.read().decode("utf-8")
 
     def logs(self, service: str) -> str:
-        """서비스의 로그 전부. 설정을 바꾸느라 없앤 컨테이너의 것도 들어 있다."""
+        """서비스의 로그 전부. 설정을 바꾸느라 없앤 컨테이너의 것도 들어 있다.
+
+        가짜 서버와 boundary-client는 로그를 남기지 않아 빈 글이다.
+        find_secrets는 빈 출처를 오류로 보므로 그 넷은 따로 다룬다.
+        """
         return self._old_logs.get(service, "") + self._container_logs(service)
 
     def services(self) -> list[str]:
@@ -231,7 +250,10 @@ class Stack:
         self._up("gateway")
 
     def set_model(self, base_url: str, name: str, key: str | None = None) -> None:
-        """모델 설정만 바꿔 runtime을 다시 만든다. 주소는 MODEL_URL이나 MODEL_2_URL의 모양이다."""
+        """모델 설정만 바꿔 runtime을 다시 만든다. 주소는 model_url이나 model_2_url이다.
+
+        model.base_url은 이 컴퓨터에서 본 주소라 runtime에서는 닿지 않는다.
+        """
         self._configure(
             "runtime",
             MODEL_BASE_URL=base_url,
@@ -270,14 +292,16 @@ class Stack:
         self._audit_before = len(read_audit(self.audit_text()))
 
     def restore(self) -> None:
-        if self._changed:
-            for service in ("runtime", "expense-ledger"):
-                self._configure(service, **self._defaults_of(service))
-            self._up("gateway", "expense-ledger", "runtime")
-            self._changed = False
-        self._copy_agent_defs()
-        for fake in (self.model, self.model_2, self.otlp):
-            fake.reset()
+        try:
+            if self._changed:
+                for service in ("runtime", "expense-ledger"):
+                    self._configure(service, **self._defaults_of(service))
+                self._up("gateway", "expense-ledger", "runtime")
+                self._changed = False
+        finally:
+            self._copy_agent_defs()
+            for fake in (self.model, self.model_2, self.otlp):
+                fake.reset()
 
     def save_logs(self) -> None:
         shutil.rmtree(FAILURE_LOGS, ignore_errors=True)
@@ -295,12 +319,14 @@ class Stack:
         if all(self._settings.get(name, "") == value for name, value in settings.items()):
             return
         self._changed = True
-        # 다시 만들면 앞선 로그가 사라진다. 더 쓰지 않게 멈춘 뒤에 옮겨 둔다.
+        # 다시 만들면 앞선 로그가 사라진다. 더 쓰지 않게 멈춘 뒤에 옮겨 두고 컨테이너를 지운다.
+        # 새 컨테이너가 뜨지 못해도 옮겨 둔 로그는 남는다.
         self._run("stop", service)
         kept = self.logs(service)
+        self._run("rm", "--force", service)
+        self._old_logs[service] = kept
         self._settings |= settings
         self._up(service)
-        self._old_logs[service] = kept
 
     def _up(self, *services: str) -> None:
         # --no-deps가 없으면 migrate가 다시 돌고, 일부러 멈춘 서비스까지 뜬다.
@@ -315,7 +341,7 @@ class Stack:
         """두 곳의 정의를 모은다. 컨테이너에 붙어 있으므로 디렉터리 자체는 지우지 않는다."""
         AGENT_DEFS.mkdir(parents=True, exist_ok=True)
         for old in AGENT_DEFS.iterdir():
-            shutil.rmtree(old)
+            shutil.rmtree(old) if old.is_dir() else old.unlink()
         for source in (ROOT / "packages/agent-defs", ROOT / "evals/agent-defs"):
             shutil.copytree(source, AGENT_DEFS, dirs_exist_ok=True)
         # 컨테이너의 사용자가 읽을 수 있어야 한다.

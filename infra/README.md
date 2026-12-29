@@ -12,7 +12,7 @@ make down
 
 - `make up`은 비밀이 없으면 만들고, 이미지를 만들고, 모든 서비스를 띄운다. `postgres`와 `gateway`가 준비되면 `migrate`가 DB를 준비하고, 그것이 성공한 뒤에 `expense-ledger`와 `runtime`이 뜬다. 끝나면 `http://127.0.0.1:8000/healthz`가 200이다.
 - `.env`에 `MODEL_BASE_URL`, `MODEL_NAME`, `MODEL_API_KEY`가 있어야 한다. 없으면 `runtime`이 시작하지 않고, `make up`이 빠진 변수의 이름(`config.invalid`의 `variable`)이 적힌 로그를 보여 주고 실패한다. 다른 서비스는 떠 있다.
-- `make up-langfuse`는 Langfuse의 비밀도 만들고 여섯 서비스를 함께 띄운다. `runtime`은 `infra/langfuse/.local/otlp.env`의 두 값으로 트레이스를 보낸다. 이 값은 `.env`의 것보다 앞서고 `runtime`에만 간다. 화면은 `http://localhost:3000`이다(`infra/langfuse/README.md`). 뒤에 `make up`을 부르면 Langfuse는 떠 있지만 `runtime`은 `.env`의 주소로 돌아간다.
+- `make up-langfuse`는 Langfuse의 비밀도 만들고 여섯 서비스를 함께 띄운다. `runtime`은 `infra/langfuse/.local/otlp.env`의 두 값으로 트레이스를 보낸다. 이 값은 `.env`와 셸의 것보다 앞서고 `runtime`에만 간다. 화면은 `http://localhost:3000`이다(`infra/langfuse/README.md`). 뒤에 `make up`을 부르면 Langfuse는 떠 있지만 `runtime`은 `.env`의 주소로 돌아간다.
 - `make down`은 Langfuse까지 내린다. 볼륨은 남긴다.
 
 다른 Compose 명령은 `docker compose` 대신 `infra/tools/compose.sh`로 부른다. `.env`, `scripts/agentgateway.env`, 만들어 둔 비밀을 읽어 준다.
@@ -95,11 +95,11 @@ make e2e
 scripts/e2e.sh evals/e2e/smoke -x    # 일부만. 인자는 pytest로 간다
 ```
 
-`evals/e2e/conftest.py`가 `compose.yaml`에 `compose.e2e.yaml`을 덧붙여 새 볼륨으로 띄우고, 끝나면 볼륨까지 지운다. 개발용 구성과 프로젝트 이름(`aiagenthub-e2e`), 키, 포트가 달라 함께 떠 있어도 된다. `.env`와 셸의 모델 설정은 읽지 않는다. 내려받는 곳을 바꾸는 변수(`BUILD_CA_FILE` 등)만 셸에서 받는다.
+`evals/e2e/conftest.py`가 `compose.yaml`에 `compose.e2e.yaml`을 덧붙여 새 볼륨으로 띄우고, 끝나면 볼륨까지 지운다. 개발용 구성과 프로젝트 이름(`aiagenthub-e2e`), 키, 포트가 달라 함께 떠 있어도 된다. `.env`는 읽지 않는다. 구성이 읽는 변수 가운데 셸에서 받는 것은 내려받는 곳을 바꾸는 변수(`BUILD_CA_FILE` 등)뿐이고, 나머지는 셸에 있어도 지우고 띄운다.
 
 | 덧붙는 것 | 내용 |
 |---|---|
-| `fake-model`, `fake-model-2` | 가짜 모델. `edge`에 붙는다 |
+| `fake-model`, `fake-model-2` | 가짜 모델. `edge`에 붙어 `runtime`처럼 바깥으로 나갈 수 있다 |
 | `fake-otlp` | 트레이스를 받는 가짜 서버. `observe`에 붙는다 |
 | `boundary-client` | `boundary`에서 게이트웨이를 직접 부르는 자리. 키는 없고 시험이 만든 토큰을 받는다 |
 | `gateway`의 설정 | `services/gateway/config.test.yaml` (`expense-tester` 허용) |
