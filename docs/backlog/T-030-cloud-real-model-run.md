@@ -18,7 +18,7 @@ owns: [infra/, docs/prd/m1-demo.md, evals/real_model/README.md]
 - 띄우기, 프록시 포트가 바뀌었을 때 따라가기, 끝나면 내리기를 하는 명령 하나. 넘기는 대상은 세션 프록시의 포트 하나로 고정한다.
 - 출발지를 `runtime`의 주소로 제한하는 수단(프로그램 안의 검사나 호스트의 방화벽 규칙).
 - 클라우드 세션 밖(키를 `.env`에 넣는 보통의 컴퓨터)에서 `make up`만으로 실제 모델에 닿는지 확인한 결과. 이 길은 아직 아무도 확인하지 않았다.
-- `docs/prd/m1-demo.md`와 `evals/real_model/README.md`의 절차를 새 명령에 맞춘다. 두 문서에 남은 `docs/backlog/inbox/T-022-...`의 경로는 이 작업 번호로 바꾼다.
+- `docs/prd/m1-demo.md`와 `evals/real_model/README.md`의 절차를 새 명령에 맞춘다. `evals/real_model/README.md`가 가리키던 제안의 경로는 T-023이 이 작업으로 바꿔 두었다.
 
 ## 완료 기준
 
