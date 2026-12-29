@@ -31,15 +31,17 @@
 - **계약 먼저.** 두 모듈이 만나는 지점은 `contracts/`에 먼저 적는다. 설계자가 계약을 병합한 뒤 양쪽 개발 작업을 시작한다.
   - 예외는 DB의 표 정의다. `db/`의 시험이 마이그레이션 결과를 `contracts/db/*.sql`과 비교하므로, 한쪽만 고친 PR은 CI를 통과하지 못한다. `contracts/db/*.sql`과 `db/`의 새 마이그레이션, 그에 따르는 권한(`contracts/db/README.md`의 표 포함), 시드, 시험을 한 PR에 담고 `architect` 검토를 받는다. 그 표를 쓰는 모듈의 작업은 이 PR이 병합된 뒤에 시작한다. 모듈의 시험도 `contracts/db/*.sql`을 쓰므로, 열을 지우거나 이름을 바꾸는 것처럼 그 시험이 깨지는 변경은 나눈다. 새 열을 더하는 PR을 먼저 병합하고, 모듈을 옮긴 뒤, 옛 열을 지우는 PR을 연다.
   - 게이트웨이의 기준 설정도 예외다. `services/gateway/check_config.py`가 `services/gateway/`의 두 설정(`config.yaml`, `config.test.yaml`)을 `contracts/gateway/reference-config.yaml`과 비교해 `allow` 규칙 말고는 같기를 요구하므로, 그 밖의 곳을 한쪽만 고친 PR은 `make check`를 통과하지 못한다. 기준 설정과 두 설정을 한 PR에서 고치고 `architect`와 `security-reviewer` 검토를 받는다. `contracts/gateway/`의 글만 고치는 PR은 먼저 병합해도 된다.
+  - 구현 쪽의 사본을 시험이 글자까지 견주는 계약 파일 둘도 예외다. `contracts/tools/expense-ledger.json`은 원장 MCP 서버의 사본 `tools.json`과(`services/mcp-servers/expense-ledger/tests/test_units.py`), `contracts/agent-def/agent.schema.json`은 하네스의 사본 `agent.schema.json`과(`services/harness/tests/test_settings.py`) 같아야 하므로, 계약만 먼저 고친 PR은 `make check`를 통과하지 못한다. 계약 파일과 사본, 그것을 구현하는 코드를 한 PR에서 고치고 `architect` 검토를 받는다(ADR-T034-05).
+  - 위 예외의 파일에 들어갈 내용을 구현보다 먼저 정해 둬야 하면 `contracts/pending/`에 제자리에 놓일 파일 그대로 둔다. 구현하는 PR이 그 파일을 통째로 제자리로 옮기고 `pending/`에서 지운다. 옮기면서 내용을 바꾸려면 그 PR에서 `architect` 검토를 받고 이유를 PR 설명에 적는다. 파일마다 옮길 자리와 함께 바꿀 것은 `contracts/pending/README.md`에 있다(ADR-T034-05).
 - **경로로 나눈다.** 같은 역할을 여럿 띄울 수 있다(예: `backend-dev` 셋). 각자의 `owns`가 겹치지 않으면 된다.
 - **작게 자른다.** 작업 하나는 PR 하나로 끝나는 크기로 한다. 한 세션이 며칠씩 끌고 가는 작업은 중간에 어긋난 것을 알아채기 어렵다.
-- **자주 맞춘다.** 브랜치는 병합 전에 `main`을 다시 받아 맞춘다. 맞추는 때는 검토를 청하기 직전이다. 검토 뒤에 `main`이 나아갔을 때 다시 맞출지는 아래 "검토와 재검토"의 "병합하기 직전에"를 따른다.
+- **자주 맞춘다.** 브랜치는 병합 전에 `main`을 다시 받아 맞춘다. 맞추는 때는 검토를 청하기 직전이다. 그 뒤에 `main`이 나아갔을 때, 곧 브랜치가 담고 있지 않은 커밋이 `main`에 생겼을 때 다시 맞출지는 아래 "검토와 재검토"의 "병합하기 직전에"를 따른다.
 
 ## 남의 경로를 바꿔야 할 때
 
 | 상황 | 하는 일 |
 |---|---|
-| 계약을 바꿔야 한다 | `contracts/`만 고치는 작은 PR을 따로 열고 `architect` 검토를 받아 먼저 병합한다. 그다음 자기 작업을 맞춘다. DB의 표 정의면 `db/`의 마이그레이션도 그 PR에 넣는다(위의 "계약 먼저") |
+| 계약을 바꿔야 한다 | `contracts/`만 고치는 작은 PR을 따로 열고 `architect` 검토를 받아 먼저 병합한다. 그다음 자기 작업을 맞춘다. DB의 표 정의, 게이트웨이의 기준 설정, 사본을 견주는 계약 파일이면 위 "계약 먼저"의 예외를 따라 구현 쪽과 한 PR에서 고친다 |
 | 다른 모듈에 한두 줄 고칠 것이 있다 | 자기 PR에 넣되 PR 설명 맨 위에 적는다. 그 경로를 `doing` 중인 작업이 있으면 넣지 않고 아래 방법을 쓴다 |
 | 다른 모듈에 일이 필요하다 | `docs/backlog/inbox/`에 제안 파일을 만들고 결과 보고에 적는다 |
 
@@ -77,7 +79,8 @@
 1. PR의 마지막 커밋(`gh api repos/{owner}/{repo}/pulls/PR번호 --jq .head.sha`)이 `code-reviewer`가 마지막으로 "병합 가능"을 낸 커밋과 같은지 본다. 다르면 병합하지 않고 다시 검토받는다.
 2. `security-reviewer`나 `architect` 검토가 필요한 PR이면, 그 역할의 마지막 판정이 "병합 가능"이고 그 역할이 본 커밋 뒤의 변경이 위 표에서 그 역할에 걸리지 않는지 본다. `code-reviewer`가 "추가로 필요한 검토"에 적은 역할의 검토도 필요한 것이다.
 3. `make check`와 CI의 결과도 그 커밋의 것을 본다.
-4. 검토 뒤에 `main`이 나아갔는지 본다. GitHub가 충돌을 알리거나(`gh api repos/{owner}/{repo}/pulls/PR번호 --jq .mergeable`이 `false`), `main`에 새로 들어온 변경이 이 PR이 고친 파일이나 이 PR이 기대는 계약, 스키마, 검사를 바꿨으면 다시 맞추고, 그 커밋을 다시 검토받는다. 어느 쪽도 아니면 다시 맞추지 않고 병합한다. 애매하면 맞춘다.
+4. 브랜치가 담고 있는 `main` 뒤에 `main`이 나아갔는지 본다. 검토 뒤에 움직인 것만이 아니라 검토하는 중에, 또는 맞춘 뒤 검토를 청하기 전에 움직인 것도 여기에 든다. `git fetch origin main` 뒤 `git log --oneline 검토받은커밋..origin/main`이 브랜치에 없는 `main`의 커밋을, `git diff --name-only 검토받은커밋...origin/main`이 그 커밋들이 바꾼 파일을 보여 준다. GitHub가 충돌을 알리거나(`gh api repos/{owner}/{repo}/pulls/PR번호 --jq .mergeable`이 `false`), `main`에 새로 들어온 변경이 이 PR이 고친 파일이나 이 PR이 기대는 계약, 스키마, 검사를 바꿨으면 다시 맞추고, 그 커밋을 다시 검토받는다. 어느 쪽도 아니면 다시 맞추지 않고 병합한다. 애매하면 맞춘다.
+   - 다시 맞추지 않고 병합할 때는 병합 명령 앞에 PR 댓글 한 줄을 남긴다. 그때 본 `main`의 커밋(`git rev-parse origin/main`)과 맞추지 않은 이유(브랜치에 없는 커밋이 없다, 또는 새로 들어온 변경이 이 PR이 고친 파일과 겹치지 않고 기대는 계약, 스키마, 검사를 바꾸지 않는다)를 적는다. 이 확인은 작성자 혼자 하므로, 어떤 근거로 병합됐는지 나중에 볼 수 있게 하려는 것이다(ADR-0002).
 5. 병합 명령에 그 커밋을 `sha`로 준다(`CLAUDE.md`의 "명령"). 확인한 뒤에 커밋이 더해졌으면 GitHub가 병합을 거절한다.
 
 ## 에이전트 사이의 소통
@@ -90,7 +93,7 @@ Claude 프로젝트의 스레드는 서로 직접 대화하지 않는다. 조정
 | 정한 것과 그 이유 | `docs/decisions/` |
 | 해야 할 일 | `docs/backlog/` 또는 `docs/backlog/inbox/` |
 | 이번 변경의 내용과 검증 방법 | PR 설명 |
-| 검토 의견과 리뷰어가 본 커밋 | PR 댓글 |
+| 검토 의견과 리뷰어가 본 커밋, 다시 맞추지 않고 병합한 근거 | PR 댓글 |
 
 로컬 에이전트 팀에서는 팀원끼리 직접 메시지를 주고받는다. 기획과 설계처럼 서로 반박하며 다듬는 일에 쓴다. 이때도 합의한 결과는 위 표의 자리에 남긴다. 대화는 세션이 끝나면 사라진다.
 
