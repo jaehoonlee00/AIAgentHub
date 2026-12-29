@@ -461,6 +461,7 @@ def test_ledger_matches_the_m2_prd(ready: Database) -> None:
     assert [sum(column) for column in zip(*q1, strict=True)] == [61_500_000, 38_750_000, 3_600_000]
 
     # 한도의 규정이 있는 국내출장비에서 새 자료는 한도를 넘지 않는다. 넘는 둘은 M1의 것이다.
+    # 날짜는 그 칸의 분기 안에 있다.
     violations = ready.rows(
         "SELECT trip_id FROM ledger.expenses JOIN ledger.trips USING (trip_id)"
         " JOIN ledger.policies USING (expense_item, category) WHERE amount > unit_limit * nights"

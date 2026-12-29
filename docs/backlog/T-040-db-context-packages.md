@@ -65,7 +65,7 @@ owns: [db/, contracts/db/, contracts/pending/db/]
 
 **새로 생긴 일**
 
-- `docs/backlog/inbox/T-040-stale-pending-db-references.md`: 옮긴 표를 아직 pending에 있다고 적은 문서 둘, `common.md`의 변수 표, 되찾는 명령을 돌릴 자리(`aiagenthub_db`는 `migrate` 이미지에만 있고 그 컨테이너에는 `DATABASE_URL`이 없다).
+- `docs/backlog/inbox/T-040-stale-pending-db-references.md`: 옮긴 표를 아직 pending에 있다고 적은 문서 둘, `common.md`의 변수 표, 되찾는 명령을 돌릴 자리(`runtime` 컨테이너에 패키지와 `DATABASE_URL`이 있어 그곳에서 돌 것으로 보이나 띄워서 돌려 보지는 않았다).
 - `docs/backlog/inbox/T-040-context-package-slot-squatting.md`: `runtime`의 접속을 쥔 쪽이 틀린 내용으로 판의 자리를 먼저 차지할 수 있다. 틀린 내용이 맞는 것처럼 나오지는 않고 그 판의 기록을 잃는다. M2에서는 막지 않는 것으로 `contracts/db/README.md`에 적었고, 막을 자리(하네스의 다시 읽기, 표의 CHECK)를 제안했다.
 
 **검토에서 고친 것 (PR 47)**
