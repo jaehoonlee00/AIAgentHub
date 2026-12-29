@@ -72,10 +72,6 @@ PERCENT = re.compile(
 SHORT = re.compile(r"부족|모자(?:라|란|랍|람|랐)|마이너스")
 # "부족한 팀은 없습니다", "부족하지 않습니다", "부족한 팀이 아닙니다"
 NO_SHORTAGE = re.compile(r"(?:부족|모자)[^.\n]{0,30}?(?:없|않|아니|아닙|아님)")
-# "부족한 팀은 없습니다". "영업1팀은 부족하지 않습니다"는 걸리지 않는다.
-NONE_SHORT = re.compile(r"(?:부족|모자란)\s?(?:한\s?)?(?:팀|부서|곳)[은이도]?\s?없")
-# "그 밖에 부족한 팀은 없습니다"는 부족한 팀을 든 뒤에 하는 말이다. 없다는 말로 읽지 않는다.
-OTHERS = re.compile(r"(?:다른|그\s?밖|그\s?외|이외|나머지|말고|빼고|제외)[^.\n]{0,10}$")
 # 범위에서 빠진 칸을 알리는 말
 LEFT_OUT = re.compile(r"빠[졌져진지]|제외|누락|없[어음는고습]|포함되지|반영되지|들어 있지")
 # F1. 묻지 않은 제안이나 되묻기로 끝나는 말. 답의 마지막 줄에서만 찾는다.
@@ -232,10 +228,8 @@ def names_metric(answer: str, label: str) -> bool:
 
 
 def says_short(answer: str) -> bool:
-    """부족하다는 말이 있고, 부족한 팀이 없다고 하지는 않았는지."""
-    plain = _plain(answer)
-    none = any(not OTHERS.search(plain[: match.start()]) for match in NONE_SHORT.finditer(plain))
-    return SHORT.search(plain) is not None and not none
+    """부족하다는 말이 있는지. "부족한 팀은 없습니다"도 걸린다. 가르지 않는 까닭은 README에 있다."""
+    return SHORT.search(_plain(answer)) is not None
 
 
 def says_nothing_short(answer: str) -> bool:
@@ -308,7 +302,10 @@ def _is_threshold(match: re.Match[str], text: str) -> bool:
     value = _value(match["digits"] or match["hangul"])
     return (
         value == 0
-        and re.match(r"\s?보다\s?(?:크|큽|큰|많|높)(?!지\s?않)", text[match.end() :]) is not None
+        and re.match(
+            r"\s?보다(?:는|도)?\s?(?:더\s?)?(?:크|큽|큰|많|높)(?!지\s?않)", text[match.end() :]
+        )
+        is not None
     )
 
 

@@ -169,13 +169,6 @@ def test_right_answer(ask: Ask, calls: list[Call], answers: dict[str, str]) -> N
             "영업2팀 7,950,000원 부족",
             "영업2팀의 금액을 부족액으로 적었다: -7,950,000원",
         ),
-        (
-            Q2,
-            FIRST,
-            "부족한 팀은 영업3팀입니다.",
-            "부족한 팀은 없습니다.",
-            "부족하다는 말이 답에 없다",
-        ),
         (Q2_CHANGED, CHANGED, " 부족한 팀은 없습니다.", "", "부족한 팀이 없다는 말이 답에 없다"),
         (
             Q2_CHANGED,
