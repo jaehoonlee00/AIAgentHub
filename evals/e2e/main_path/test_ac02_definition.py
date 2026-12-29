@@ -2,7 +2,7 @@
 
 QUESTION = "영업1팀 2026년 4분기 국내출장비가 왜 초과됐는지 알려 줘."
 MARK = "표식-ac02-7f3a"
-TOOLS = ["get_budget_status", "list_expenses", "check_expense_policy"]
+TOOLS = ["query_budget_metric", "get_budget_status", "list_expenses", "check_expense_policy"]
 
 
 def requests_of_a_new_session(stack) -> list[dict]:
@@ -30,7 +30,7 @@ def test_ac02_instructions_and_tools_come_from_the_definition(stack) -> None:
     definition = stack.agent_def("expense-agent")
     with (definition / "AGENTS.md").open("a", encoding="utf-8") as file:
         file.write(f"\n{MARK}\n")
-    # 도구 하나를 뺀다. 목록이 코드에 박혀 있으면 그대로 셋이 나온다.
+    # 도구 하나를 뺀다. 목록이 코드에 박혀 있으면 그대로 넷이 나온다.
     settings = definition / "agent.yaml"
     text = settings.read_text(encoding="utf-8")
     assert text.count("  - list_expenses\n") == 1
@@ -39,4 +39,4 @@ def test_ac02_instructions_and_tools_come_from_the_definition(stack) -> None:
 
     for body in requests_of_a_new_session(stack):
         assert MARK in instructions(body)
-        assert tools(body) == ["check_expense_policy", "get_budget_status"]
+        assert tools(body) == ["check_expense_policy", "get_budget_status", "query_budget_metric"]
