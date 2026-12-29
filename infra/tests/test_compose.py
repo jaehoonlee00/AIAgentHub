@@ -1,4 +1,7 @@
-"""infra/compose.yaml의 변수, 포트, 네트워크 분리를 확인한다. Docker가 필요하다.
+"""Compose 구성의 변수, 포트, 네트워크 분리를 확인한다. Docker가 필요하다.
+
+구성을 보는 시험은 셋을 모두 본다. 플랫폼만(base), Langfuse를 합친 것(langfuse), 종단 시험(e2e).
+네트워크를 실제로 띄워 보는 시험은 Langfuse를 합친 전체로 한다.
 
 개발용으로 띄워 둔 것을 건드리지 않게 프로젝트 이름과 비밀 디렉터리를 따로 쓴다.
 """
@@ -10,6 +13,7 @@ import secrets
 import socket
 import subprocess
 import sys
+import urllib.request
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -34,7 +38,35 @@ NETWORKS = {
     "observe": {"runtime"},
     "postgres-port": {"postgres"},
 }
-NOT_INTERNAL = {"edge", "postgres-port"}
+NOT_INTERNAL = {"edge", "postgres-port", "langfuse-ui", "fake-otlp-port"}
+
+# 합칠 때 더 붙는 것. 여기에 없는 것이 플랫폼의 네트워크에 붙으면 실패한다.
+LANGFUSE = {"web", "worker", "postgres", "clickhouse", "valkey", "seaweedfs"}
+ADDED = {
+    "base": {},
+    "langfuse": {
+        "observe": {"langfuse-web"},
+        "langfuse-ui": {"langfuse-web"},
+        "langfuse-backend": {f"langfuse-{name}" for name in LANGFUSE},
+    },
+    "e2e": {
+        "edge": {"fake-model", "fake-model-2"},
+        "boundary": {"boundary-client"},
+        "observe": {"fake-otlp"},
+        "fake-otlp-port": {"fake-otlp"},
+    },
+}
+FULL = NETWORKS.keys() | ADDED["langfuse"].keys()
+PORTS = {"postgres": [("127.0.0.1", 5432)], "runtime": [("127.0.0.1", 8000)]}
+ADDED_PORTS = {
+    "base": {},
+    "langfuse": {"langfuse-web": [("127.0.0.1", 3000)]},
+    "e2e": {
+        "fake-model": [("127.0.0.1", 9201)],
+        "fake-model-2": [("127.0.0.1", 9201)],
+        "fake-otlp": [("127.0.0.1", 9202)],
+    },
+}
 
 # contracts/common.md 표의 "쓰는 곳"
 USERS = {
@@ -54,11 +86,30 @@ class Project:
         # 셸의 환경 변수는 만들어 둔 비밀보다 앞서므로 같은 이름을 뺀다. 포트는 빈 것을 고르게 한다.
         self.env = {k: v for k, v in os.environ.items() if k not in self.secrets}
         self.env |= {"LOCAL_DIR": str(local), "MODEL_API_KEY": MODEL_KEY}
-        self.env |= {"POSTGRES_PORT": "0", "API_PORT": "0"}
+        self.env |= {"POSTGRES_PORT": "0", "API_PORT": "0", "LANGFUSE_PORT": "0"}
+        # 개발용 .env의 값이 섞이지 않게 한다. 여기에는 부르지 않는 주소를 준다.
+        self.env |= {"ENV_FILE": "", "MODEL_BASE_URL": "http://127.0.0.1:9/v1", "MODEL_NAME": "m"}
+        self.env |= {"LANGFUSE_LOCAL_DIR": str(local / "langfuse")}
+        self.env |= {f"E2E_FAKE_{name}_PORT": "0" for name in ("MODEL", "MODEL_2", "OTLP")}
+        self.env |= {"E2E_AGENT_DEFS_DIR": str(ROOT / "evals/agent-defs")}
+        otlp = str(local / "langfuse/otlp.env")
+        self.options = {
+            "base": [],
+            "langfuse": ["--env-file", otlp, "-f", "infra/langfuse/compose.yaml"],
+            "e2e": ["-f", "infra/compose.e2e.yaml"],
+        }
 
     def compose(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
-        command = [str(COMPOSE), "-p", self.name, "--profile", "*", *args]
+        command = [str(COMPOSE), "-p", self.name, *args]
         return subprocess.run(command, env=self.env | env, capture_output=True, text=True)
+
+    def up(self, **env: str) -> subprocess.CompletedProcess[str]:
+        """make up이 비밀을 만든 뒤에 하는 일."""
+        command = [str(ROOT / "infra/tools/up.sh"), "-p", self.name]
+        return subprocess.run(command, env=self.env | env, capture_output=True, text=True)
+
+    def config(self, kind: str) -> dict[str, Any]:
+        return json.loads(self.run(*self.options[kind], "config", "--format", "json"))
 
     def run(self, *args: str) -> str:
         result = self.compose(*args)
@@ -70,12 +121,19 @@ class Project:
 def project(tmp_path_factory: pytest.TempPathFactory) -> Project:
     local = tmp_path_factory.mktemp("compose") / "local"
     subprocess.run([sys.executable, ROOT / "infra/tools/make_secrets.py", local], check=True)
+    langfuse = [sys.executable, ROOT / "infra/langfuse/make_secrets.py", local / "langfuse"]
+    subprocess.run(langfuse, check=True)
     return Project(local)
 
 
+@pytest.fixture(scope="module", params=["base", "langfuse", "e2e"])
+def kind(request: pytest.FixtureRequest) -> str:
+    return request.param
+
+
 @pytest.fixture(scope="module")
-def config(project: Project) -> dict[str, Any]:
-    return json.loads(project.run("config", "--format", "json"))
+def config(project: Project, kind: str) -> dict[str, Any]:
+    return project.config(kind)
 
 
 @pytest.fixture(scope="module")
@@ -86,7 +144,9 @@ def images(project: Project) -> None:
 # --- docker compose config의 결과
 
 
-def test_each_secret_reaches_only_its_users(project: Project, config: dict[str, Any]) -> None:
+def test_each_secret_reaches_only_its_users(
+    project: Project, kind: str, config: dict[str, Any]
+) -> None:
     owners = {
         project.secrets["POSTGRES_PASSWORD"]: {"postgres", "migrate"},
         project.secrets["RUNTIME_DB_PASSWORD"]: {"runtime", "migrate"},
@@ -96,12 +156,15 @@ def test_each_secret_reaches_only_its_users(project: Project, config: dict[str, 
         "tool-token.pem": {"runtime"},
         "jwks.json": {"gateway"},
     }
+    if kind == "langfuse":
+        otlp = (project.local / "langfuse/otlp.env").read_text(encoding="utf-8")
+        owners |= {line.split("=", 1)[1]: {"runtime"} for line in otlp.splitlines()}
     services = {name: json.dumps(service) for name, service in config["services"].items()}
     for value, expected in owners.items():
         assert {name for name, text in services.items() if value in text} == expected
 
 
-def test_services_get_only_the_variables_in_the_contract(config: dict[str, Any]) -> None:
+def test_services_get_only_the_variables_in_the_contract(kind: str, config: dict[str, Any]) -> None:
     contract = (ROOT / "contracts/common.md").read_text(encoding="utf-8")
     table = contract.split("| 변수 | 쓰는 곳 |")[1].split("\n\n")[0]
     rows = [row.split("|")[1:3] for row in table.splitlines()[2:]]
@@ -113,50 +176,60 @@ def test_services_get_only_the_variables_in_the_contract(config: dict[str, Any])
             for name in re.findall(r"`(\w+)`", names)
         }
         assert allowed
-        assert config["services"][service]["environment"].keys() <= allowed
+        given = config["services"][service]["environment"].keys()
+        assert given <= allowed
+        # 계약의 표에 있어도 시험에서만 쓰는 것이다.
+        if kind != "e2e":
+            assert not {name for name in given if name.startswith("TEST_")}
 
 
-def test_ports_are_open_only_on_loopback(config: dict[str, Any]) -> None:
+def test_ports_are_open_only_on_loopback(kind: str, config: dict[str, Any]) -> None:
     ports = {
         name: [(port["host_ip"], port["target"]) for port in service.get("ports", [])]
         for name, service in config["services"].items()
     }
-    assert {name: opened for name, opened in ports.items() if opened} == {
-        "postgres": [("127.0.0.1", 5432)],
-        "runtime": [("127.0.0.1", 8000)],
-    }
+    opened = {name: found for name, found in ports.items() if found}
+    assert opened == PORTS | ADDED_PORTS[kind]
 
 
-def test_networks_match_the_architecture(config: dict[str, Any]) -> None:
+def test_networks_match_the_architecture(kind: str, config: dict[str, Any]) -> None:
     attached: dict[str, set[str]] = {name: set() for name in config["networks"]}
     for name, service in config["services"].items():
         assert "network_mode" not in service
         for network in service["networks"]:
             attached[network].add(name)
-    assert attached == NETWORKS
-    internal = {name for name, network in config["networks"].items() if network.get("internal")}
-    assert internal == NETWORKS.keys() - NOT_INTERNAL
-    # internal이 아니어도 postgres가 바깥과 연결을 맺지 못하게 주소 변환을 꺼 둔다.
-    assert config["networks"]["postgres-port"]["driver_opts"] == {
-        "com.docker.network.bridge.enable_ip_masquerade": "false"
+    added = ADDED[kind]
+    assert attached == {
+        name: NETWORKS.get(name, set()) | added.get(name, set()) for name in NETWORKS | added
     }
+    internal = {name for name, network in config["networks"].items() if network.get("internal")}
+    assert internal == attached.keys() - NOT_INTERNAL
+    # 포트를 열려고 둔 네트워크로는 바깥과 연결을 맺지 못하게 주소 변환을 꺼 둔다.
+    for name in attached.keys() & NOT_INTERNAL - {"edge"}:
+        assert config["networks"][name]["driver_opts"] == {
+            "com.docker.network.bridge.enable_ip_masquerade": "false"
+        }
 
 
-def test_mounts_and_privileges(config: dict[str, Any]) -> None:
+def test_mounts_and_privileges(project: Project, kind: str, config: dict[str, Any]) -> None:
     mounts = {}
     for name, service in config["services"].items():
         assert not service.get("privileged") and "cap_add" not in service
         assert "no-new-privileges:true" in service["security_opt"]
-        if name != "postgres":
+        if name != "postgres" and not name.startswith("langfuse-"):
             assert service["cap_drop"] == ["ALL"] and service["read_only"]
         for volume in service.get("volumes", []):
             if volume["type"] == "bind":
                 assert volume["read_only"], (name, volume)
                 mounts[name, volume["target"]] = volume["source"]
+    # 시험용 허용 규칙과 정의는 종단 시험의 구성에만 붙는다.
+    e2e = kind == "e2e"
     assert mounts["gateway", "/etc/agentgateway/config.yaml"] == str(
-        ROOT / "services/gateway/config.yaml"
+        ROOT / "services/gateway" / ("config.test.yaml" if e2e else "config.yaml")
     )
-    assert mounts["runtime", "/app/packages/agent-defs"] == str(ROOT / "packages/agent-defs")
+    assert mounts["runtime", "/app/packages/agent-defs"] == (
+        project.env["E2E_AGENT_DEFS_DIR"] if e2e else str(ROOT / "packages/agent-defs")
+    )
     assert mounts["runtime", "/app/contracts"] == str(ROOT / "contracts")
     assert len(mounts) == 6
 
@@ -242,9 +315,9 @@ class Places:
 
 
 @pytest.fixture(scope="module")
-def places(images: None, config: dict[str, Any], tmp_path_factory: Any) -> Iterator[Places]:
+def places(images: None, project: Project, tmp_path_factory: Any) -> Iterator[Places]:
     name = f"aiagenthub-test-{secrets.token_hex(4)}"
-    places = Places(name, config, tmp_path_factory.mktemp("places"))
+    places = Places(name, project.config("langfuse"), tmp_path_factory.mktemp("places"))
     try:
         places.start()
         yield places
@@ -287,7 +360,7 @@ def test_internal_networks_have_no_way_out(places: Places) -> None:
         outside = (address, server.getsockname()[1])
         reached = {
             network: places.reachable(f"only-{network}", [outside]) == [True]
-            for network in NETWORKS.keys() - {"postgres-port"}
+            for network in FULL - {"postgres-port", "langfuse-ui"}
         }
     assert reached == {network: network == "edge" for network in reached}
 
@@ -298,13 +371,29 @@ def test_internal_networks_have_no_way_out(places: Places) -> None:
 @pytest.fixture(scope="module")
 def running(images: None, project: Project) -> Iterator[Project]:
     try:
-        # 프로필 없이, make up과 같은 것을 띄운다.
-        command = [str(COMPOSE), "-p", project.name, "up", "--detach", "--wait"]
-        result = subprocess.run(command, env=project.env, capture_output=True, text=True)
+        result = project.up()
         assert result.returncode == 0, result.stderr[-3000:]
         yield project
     finally:
         project.compose("down", "--volumes", "--timeout", "5")
+
+
+def test_everything_is_up(running: Project) -> None:
+    address = running.run("port", "runtime", "8000").strip()
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    assert opener.open(f"http://{address}/healthz", timeout=5).status == 200
+    assert "migrate.finished" in running.run("logs", "migrate")
+
+
+def test_missing_model_settings_are_named(running: Project) -> None:
+    # 구성을 하나 더 띄우면 Docker가 나눠 줄 네트워크 주소가 모자랄 수 있어 띄워 둔 것으로 한다.
+    try:
+        result = running.up(MODEL_BASE_URL="", MODEL_API_KEY="")
+        assert result.returncode != 0
+        named = set(re.findall(r'"variable": "(\w+)"', result.stderr))
+        assert named == {"MODEL_BASE_URL", "MODEL_API_KEY"}
+    finally:
+        assert running.up().returncode == 0
 
 
 def test_gateway_listens_only_on_the_mcp_port(running: Project) -> None:
