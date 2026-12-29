@@ -45,9 +45,11 @@ HTTP 오류는 RFC 9457(`application/problem+json`)에 `code`를 더한 형식�
 | `LANGSMITH_TRACING`, `LANGSMITH_TRACING_V2` | 하네스 | `false`로 명시 | 외부 전송 끄기 |
 | `TEST_DELAY_TOOL`, `TEST_DELAY_SECONDS` | MCP 서버 | 없음 | 시험에서만 (`tools/README.md`) |
 | `AUDIT_LOG_PATH` | 게이트웨이 | 필수 | 감사 기록 파일 |
-| `SESSION_KEY` | 게이트웨이 | 필수 | MCP 세션 id를 암호화하는 키. 16진수 64자 (비밀) |
+| `SESSION_KEY` | 게이트웨이 | 필수 | MCP 세션 id를 암호화하는 키. 16진수 64자 (비밀). 게이트웨이는 이 값이 없어도 뜨므로 `infra/`가 `${SESSION_KEY:?}`로 막는다 |
 | `DATABASE_ADMIN_URL` | `migrate` | 필수 | 관리 역할의 접속 주소 (비밀) |
 | `RUNTIME_DB_PASSWORD`, `LEDGER_READER_DB_PASSWORD` | `migrate` | 필수 | 두 접속 역할의 비밀번호 (비밀) |
+
+컨테이너에는 표의 "쓰는 곳"에 맞는 변수만 하나씩 넘긴다. `.env`를 `env_file`로 통째로 넘기지 않는다. 특히 `runtime`에는 `ledger_reader`와 관리 역할의 비밀번호나 접속 주소를 주지 않는다. 같은 DB에 닿으므로 그 값이 있으면 도구 경계를 거치지 않고 원장을 읽을 수 있다.
 
 ### DB 준비
 
@@ -60,7 +62,9 @@ HTTP 오류는 RFC 9457(`application/problem+json`)에 `code`를 더한 형식�
 | 파일 | 내용 | 붙이는 곳 |
 |---|---|---|
 | `tool-token.pem` | ES256 개인 키 (PKCS#8 PEM) | `runtime` |
-| `jwks.json` | 공개 키. `kid`는 `TOOL_TOKEN_KEY_ID`와 같다 | `gateway`의 설정 파일과 같은 디렉터리 |
+| `jwks.json` | 공개 키. `kid`는 `TOOL_TOKEN_KEY_ID`와 같다 | `gateway`의 작업 디렉터리 |
+
+개인 키 파일은 `runtime`의 실행 사용자만 읽게 한다. 두 파일은 디렉터리째가 아니라 하나씩 읽기 전용으로 붙인다.
 
 종단 시험은 시험 구성에서 새로 만든 키 쌍을 쓴다. 같은 명령에 디렉터리를 `infra/.local/test-keys/`로 주어 만들고, `evals/`는 `TEST_TOOL_TOKEN_PRIVATE_KEY_FILE`로 그 경로를 받는다. `evals/`는 그 개인 키로 게이트웨이를 직접 부르는 토큰(클레임이 빠진 것, `expense-tester`의 것)을 만든다. 배포한 환경의 키로 시험하지 않는다.
 
