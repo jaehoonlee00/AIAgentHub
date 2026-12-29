@@ -52,6 +52,9 @@ ALLOW = re.compile(
 # 기준 설정까지 함께 바꿔도 잡는다. 이 둘의 값이 달라지거나, 같은 일을 하는 다른 키가 생긴 때다.
 UPSTREAM_TIMEOUT = "25s"
 UPSTREAM_TIMEOUTS = ("backendRequestTimeout", "responseIdleTimeout")
+# 이름을 푼 주소를 담아 두는 시간. 0이면 연결할 때마다 다시 푼다(ADR-T066-01).
+# 기준 설정까지 함께 바꿔도 잡는다. 값이 없으면 옛 주소를 DNS가 준 시간만큼 쓴다.
+DNS_MAX_TTL = "0s"
 # agentgateway는 YAML을 읽기 전에 설정 글 전체(주석도)에서 $X, ${X}, ${X:-값}을 환경 변수로 바꾼다.
 # 기준 설정에 있는 정규식의 끝(`$"`)만 빼고 달러 기호를 모두 막는다.
 SUBSTITUTION = re.compile(r"\$(?!\").?")
@@ -159,6 +162,13 @@ class Checker:
                 self.err(name, f'config.{port}가 "off"가 아니다')
         if dig(config, "config", "session") is not None:
             self.err(name, "config.session이 있다. 세션 키는 SESSION_KEY로만 준다")
+        max_ttl = dig(config, "config", "dns", "maxTtl")
+        if type(max_ttl) is not str or max_ttl != DNS_MAX_TTL:
+            self.err(
+                name,
+                f"config.dns.maxTtl이 {DNS_MAX_TTL}가 아니다. "
+                "주소가 바뀐 MCP 서버와 검사 서비스의 옛 주소로 요청이 간다",
+            )
         for key in UPSTREAM_TIMEOUTS:
             value = dig(config, "mcp", "policies", "timeout", key)
             if type(value) is not str or value != UPSTREAM_TIMEOUT:

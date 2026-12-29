@@ -343,7 +343,41 @@ class Stack:
         )
         return self._run("exec", "-T", service, "bash", "-c", script).stdout.strip() == "yes"
 
+    def address(self, service: str, network: str = "tools") -> str:
+        """서비스의 컨테이너가 그 네트워크에서 받은 주소."""
+        container = self._run("ps", "--quiet", service).stdout.strip()
+        assert container, f"{service}의 컨테이너가 떠 있지 않다"
+        inspected = subprocess.run(
+            ["docker", "inspect", "--format", "{{json .NetworkSettings.Networks}}", container],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return json.loads(inspected.stdout)[f"{PROJECT}_{network}"]["IPAddress"]
+
     # --- 시험이 바꾸는 것. 끝나면 되돌린다
+
+    def swap_addresses(self) -> None:
+        """원장 MCP 서버와 검사 서비스가 tools 네트워크에서 서로의 주소를 받게 다시 띄운다.
+
+        Docker는 멈춘 컨테이너의 주소를 내놓고, 뜨는 컨테이너에 비어 있는 가장 낮은 주소를 준다.
+        둘을 멈추고 높은 주소를 쓰던 쪽부터 띄우면 맞바뀐다. 여러 서비스를 한꺼번에 다시 띄울 때
+        (reload_context) 뜨는 순서에 따라 저절로 나는 일을 일부러 만드는 것이다.
+        바뀐 주소는 되돌리지 않는다. 이름으로 찾는 쪽에는 다를 것이 없다.
+        """
+        pair = ("expense-ledger", "contract-check")
+        before = {service: self.address(service) for service in pair}
+        self._changed = True
+        self._run("stop", *pair)
+        for service in sorted(pair, key=lambda service: _address_order(before[service]))[::-1]:
+            self._run("start", service)
+        self._up(*pair)
+        after = {service: self.address(service) for service in pair}
+        swapped = {
+            "expense-ledger": before["contract-check"],
+            "contract-check": before["expense-ledger"],
+        }
+        assert after == swapped, f"주소가 맞바뀌지 않았다: {before} -> {after}"
 
     def kill_runtime(self) -> None:
         """진입 API와 하네스의 프로세스를 SIGKILL로 죽인다."""
@@ -611,6 +645,11 @@ class _PlainDumper(yaml.SafeDumper):
 
     def ignore_aliases(self, data: Any) -> bool:
         return True
+
+
+def _address_order(address: str) -> tuple[int, ...]:
+    """주소를 수로 견준다. 글자로 견주면 10이 9보다 앞선다."""
+    return tuple(int(part) for part in address.split("."))
 
 
 def _refill(directory: Path, *sources: Path) -> None:
