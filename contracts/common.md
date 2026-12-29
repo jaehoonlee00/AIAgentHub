@@ -8,6 +8,8 @@ HTTP 오류는 RFC 9457(`application/problem+json`)에 `code`를 더한 형식�
 |---|---|---|
 | `invalid_request` | 400 | 본문, 경로, 헤더의 형식이 틀렸다 (FastAPI의 기본 422 대신) |
 | `missing_identity` | 401 | `X-User-Id`가 없거나 형식이 틀렸다. 다른 검사보다 먼저 본다 |
+| `not_found` | 404 | 그런 경로가 없다 |
+| `method_not_allowed` | 405 | 그 경로에서 쓸 수 없는 메서드다 |
 | `session_not_found` | 404 | 그런 세션이 없다 |
 | `agent_not_found` | 404 | 그런 에이전트 정의가 없다 |
 | `run_in_progress` | 409 | 이미 도는 실행이 있다 |
@@ -40,7 +42,27 @@ HTTP 오류는 RFC 9457(`application/problem+json`)에 `code`를 더한 형식�
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | 하네스 | 없음 | OTLP/HTTP 주소. 없으면 보내지 않고 시작할 때 경고를 남긴다 |
 | `OTEL_EXPORTER_OTLP_TRACES_HEADERS` | 하네스 | 없음 | Langfuse의 인증 헤더 (비밀) |
 | `LEDGER_DATABASE_URL` | MCP 서버 | 필수 | `ledger_reader` 역할의 접속 주소 (비밀) |
+| `LANGSMITH_TRACING`, `LANGSMITH_TRACING_V2` | 하네스 | `false`로 명시 | 외부 전송 끄기 |
+| `TEST_DELAY_TOOL`, `TEST_DELAY_SECONDS` | MCP 서버 | 없음 | 시험에서만 (`tools/README.md`) |
 | `AUDIT_LOG_PATH` | 게이트웨이 | 필수 | 감사 기록 파일 |
+| `SESSION_KEY` | 게이트웨이 | 필수 | MCP 세션 id를 암호화하는 키. 16진수 64자 (비밀) |
+| `DATABASE_ADMIN_URL` | `migrate` | 필수 | 관리 역할의 접속 주소 (비밀) |
+| `RUNTIME_DB_PASSWORD`, `LEDGER_READER_DB_PASSWORD` | `migrate` | 필수 | 두 접속 역할의 비밀번호 (비밀) |
+
+### DB 준비
+
+`db/`는 마이그레이션, 역할 만들기, 합성 데이터 넣기를 명령 하나로 제공한다. 여러 번 돌려도 결과가 같다. `infra/`는 이 명령을 일회성 컨테이너 `migrate`로 돌리고, 끝난 뒤에 `runtime`과 `expense-ledger`를 띄운다. 역할의 비밀번호는 `migrate`가 위 변수로 받아 정하고, `infra/`가 같은 값으로 `DATABASE_URL`과 `LEDGER_DATABASE_URL`을 만든다.
+
+### 서명 키
+
+`infra/`의 명령이 키 쌍을 만들어 `infra/.local/keys/`에 둔다. 이 디렉터리는 커밋하지 않는다.
+
+| 파일 | 내용 | 붙이는 곳 |
+|---|---|---|
+| `tool-token.pem` | ES256 개인 키 (PKCS#8 PEM) | `runtime` |
+| `jwks.json` | 공개 키. `kid`는 `TOOL_TOKEN_KEY_ID`와 같다 | `gateway`의 설정 파일과 같은 디렉터리 |
+
+종단 시험은 시험 구성에서 새로 만든 키 쌍을 쓴다. `evals/`는 그 개인 키로 게이트웨이를 직접 부르는 토큰(클레임이 빠진 것, `expense-tester`의 것)을 만든다. 배포한 환경의 키로 시험하지 않는다.
 
 ## 로깅
 

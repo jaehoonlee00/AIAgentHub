@@ -19,10 +19,14 @@
 - 판정은 게이트웨이의 `allow` 규칙만으로 한다. 에이전트 정의의 `tools`는 모델에게 무엇을 보일지 정할 뿐 권한이 아니다.
 - 규칙은 에이전트마다 한 줄이고 모양은 기준 설정과 같다. `make check`에서 아래를 검사한다.
   - `mode: strict`, `require` 규칙 하나, `allow` 규칙이 하나 이상 있다. `deny`는 쓰지 않는다.
-  - 관리, 상태, 준비 확인 포트가 `off`다.
+  - 관리, 상태, 준비 확인 포트가 `off`다. 설정 파일에 `session.key`가 없다.
   - `packages/agent-defs/`의 모든 에이전트에 규칙이 있고, 정의의 `tools`가 허용 목록 안에 있다.
   - 운영 설정의 어떤 규칙에도 `request_budget_transfer`가 없다.
-- 시험용 에이전트 `expense-tester`의 규칙은 시험 설정에만 둔다. 시험 설정은 운영 설정에 `allow` 한 줄을 더한 것이다.
+- 시험용 에이전트 `expense-tester`의 규칙은 시험 설정에만 둔다. 시험 설정은 운영 설정에 아래 `allow` 한 줄을 더한 것이다. `expense-tester`의 정의도 이 네 도구를 쓴다.
+
+```yaml
+- allow: 'jwt.act.sub == "expense-tester" && mcp.tool.name in ["get_budget_status", "list_expenses", "check_expense_policy", "request_budget_transfer"]'
+```
 
 ## 감사 기록
 
@@ -35,13 +39,17 @@
 | 조건 | 허용 여부 | 성공 여부 |
 |---|---|---|
 | `reason`이 `JwtAuth` 또는 `Authorization` | 거부 | 실행 안 됨 |
+| `reason`이 `MCP`이고 `http.status`가 400 | 판정 전에 끝남 | 실행 안 됨 |
 | `reason`이 `DownstreamDisconnect` | 허용 | 알 수 없음. 하네스가 결과를 받기 전에 끊겼다 |
 | 그 밖의 `reason`이 있음 | 허용 | 실패 |
 | `audit.is_error`가 `true` | 허용 | 실패 (도구가 오류를 돌려줌) |
 | `audit.is_error`가 `false` | 허용 | 성공 |
+| 그 밖 | 허용 | 알 수 없음 |
 
 - 트레이스의 도구 호출과는 `audit.call_id` = `aiagenthub.call_id`로 잇는다. 호출마다 새 값이라 한 건만 나온다. 재개 뒤에 다시 부른 호출은 값이 다르다.
 - 도구 이름이 허용되지 않아도, 신원이 빠져도 거부 기록에 도구와 입력이 남는다. 토큰이 아예 없거나 만료됐거나 서명이 틀리면 사유만 남고 도구와 신원은 남지 않는다.
+- 하네스가 `not_available`로 막은 호출은 게이트웨이에 닿지 않는다. 이 시도는 이벤트와 트레이스에만 남는다.
+- 하네스를 거치지 않고 직접 부르는 시험도 `X-Tool-Call-Id`(UUID)와 `traceparent`를 보낸다. `X-Tool-Call-Id`가 없거나 형식이 틀리면 거부된다. `traceparent`가 없으면 기록에 `trace.id`가 없다.
 - MCP 세션을 열지 않고 `tools/call`만 보내면 권한 판정 전에 400(`reason: MCP`)으로 끝난다. 시험은 MCP 클라이언트로 한다.
 - MCP 서버가 내려가 있으면 `tools/call` 전의 연결 단계에서 실패할 수 있다. 이때는 도구 호출의 감사 기록이 없다.
 - 도구 입력은 가리지 않고 모두 남긴다. 합성 데이터만 쓰기 때문이다. 비밀을 입력으로 받는 도구를 만들지 않는다.

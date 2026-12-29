@@ -159,7 +159,7 @@
           },
           "trips": {
             "type": "array",
-            "description": "출장별 합계. 합계가 큰 순서",
+            "description": "집행이 있는 출장의 합계. 합계가 큰 순서. 약정만 있는 출장은 넣지 않는다",
             "items": {
               "type": "object",
               "additionalProperties": false,
@@ -318,7 +318,7 @@
           "checked_count": {
             "type": "integer",
             "minimum": 0,
-            "description": "대조한 지출 건수"
+            "description": "한도가 있어 대조한 지출 건수. 한도가 없는 종류(교통, 식비)는 세지 않는다"
           },
           "policies": {
             "type": "array",

@@ -216,7 +216,8 @@ components:
         status: { $ref: '#/components/schemas/Status' }
         error_code:
           type: [string, 'null']
-          description: status가 failed일 때의 코드 (contracts/common.md).
+          enum: [model_auth_failed, model_unavailable, model_error, step_limit, agent_definition_invalid, internal_error, null]
+          description: status가 failed일 때의 코드 (contracts/harness/README.md).
         answer:
           type: [string, 'null']
           description: status가 completed일 때의 마지막 답.
@@ -234,5 +235,5 @@ components:
         status: { type: integer }
         code:
           type: string
-          enum: [invalid_request, missing_identity, session_not_found, agent_not_found, run_in_progress, resume_required, nothing_to_resume, internal_error]
+          enum: [invalid_request, missing_identity, not_found, method_not_allowed, session_not_found, agent_not_found, run_in_progress, resume_required, nothing_to_resume, internal_error]
         detail: { type: string }

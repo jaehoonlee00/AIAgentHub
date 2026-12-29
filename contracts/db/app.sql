@@ -16,7 +16,7 @@ CREATE TABLE app.runs (
     run_id         uuid PRIMARY KEY,
     session_id     uuid NOT NULL REFERENCES app.sessions,
     -- 재개면 메시지로 시작한 원래 실행. 여러 번 재개해도 처음 것을 가리킨다.
-    resumes_run_id uuid REFERENCES app.runs,
+    resumes_run_id uuid,
     message        text NOT NULL,           -- 재개면 원래 질문을 그대로 옮긴다
     subject        text NOT NULL,           -- 질문을 보낸 사용자. 재개면 원래 값을 옮긴다
     requested_by   text NOT NULL,           -- 이 실행을 요청한 사용자
@@ -28,7 +28,9 @@ CREATE TABLE app.runs (
     finished_at    timestamptz,
     CHECK ((status = 'failed') = (error_code IS NOT NULL)),
     CHECK ((status = 'running') = (finished_at IS NULL)),
-    CHECK (resumes_run_id IS NOT NULL OR subject = requested_by)
+    CHECK (resumes_run_id IS NOT NULL OR subject = requested_by),
+    UNIQUE (session_id, run_id),
+    FOREIGN KEY (session_id, resumes_run_id) REFERENCES app.runs (session_id, run_id)
 );
 
 CREATE INDEX runs_by_session ON app.runs (session_id, started_at);
@@ -40,9 +42,10 @@ CREATE UNIQUE INDEX one_running_run_per_session ON app.runs (session_id) WHERE s
 CREATE TABLE app.events (
     session_id uuid NOT NULL REFERENCES app.sessions,
     seq        integer NOT NULL CHECK (seq >= 1),
-    run_id     uuid NOT NULL REFERENCES app.runs,
+    run_id     uuid NOT NULL,
     type       text NOT NULL,
     at         timestamptz NOT NULL DEFAULT clock_timestamp(),
     data       jsonb NOT NULL,
-    PRIMARY KEY (session_id, seq)
+    PRIMARY KEY (session_id, seq),
+    FOREIGN KEY (session_id, run_id) REFERENCES app.runs (session_id, run_id)
 );
