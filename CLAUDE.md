@@ -22,12 +22,12 @@
 2. `main`에서 브랜치 `t-xxx-짧은-설명`을 만든다.
 3. 작업 파일의 `owns` 경로 안에서만 고친다. 밖을 고쳐야 하면 `docs/03-workflow.md`의 "남의 경로를 바꿔야 할 때"를 따른다.
 4. `make check`를 통과시킨다.
-5. 같은 브랜치에서 작업 파일의 `status`를 `done`으로 바꾸고 결과 요약을 적는다.
+5. 같은 브랜치에서 작업 파일의 `status`를 `done`으로 바꾸고 결과 요약을 적는다. 검토를 청하기 전에 한다.
 6. PR을 열고, 아래 병합 조건을 채운 뒤 squash 병합한다.
 
 오래 걸리는 작업은 중간에 커밋하고 푸시한다. 클라우드 세션은 중단 뒤 새로 복제된 상태에서 이어질 수 있어서, 푸시하지 않은 변경은 사라질 수 있다.
 
-## 병합 조건 (ADR-0002)
+## 병합 조건 (ADR-0002, ADR-T029-01)
 
 사람의 승인 없이 `main`에 병합해도 된다. 대신 아래를 모두 채운다.
 
@@ -35,7 +35,11 @@
 - `code-reviewer` 서브에이전트가 diff를 검토했고 막는 지적(blocking)이 남아 있지 않다. 검토 결과는 PR에 남긴다.
 - 인증, 권한, 비밀, 샌드박스, 도구 경계에 닿는 변경이면 `security-reviewer` 검토도 받는다.
 - `contracts/`나 DB 스키마를 바꾸면 `architect` 검토도 받는다.
+- 병합하는 커밋이 검토받은 커밋이다. 검토 뒤에 커밋을 더했으면 무엇을 고쳤든 그 변경을 다시 검토받는다. `code-reviewer`는 언제나 다시 본다. 지적을 반영한 변경은 그 지적을 낸 역할도, 위 두 조건에 닿는 변경은 그 역할도 다시 본다. 다시 받지 않아도 되는 커밋은 없다.
+- 검토 결과마다 리뷰어가 본 커밋을 적어 PR에 남긴다.
 - 이 변경에 걸린 사람 결정(L0)이 열려 있지 않다.
+
+검토를 청하고, 다시 받고, 병합 직전에 확인하는 방법은 `docs/03-workflow.md`의 "검토와 재검토"에 있다.
 
 리뷰어는 반드시 별도 서브에이전트로 띄운다. 작성한 대화의 맥락 없이 diff와 문서만 보게 하려는 것이다. `main`에 직접 푸시하거나 강제 푸시하지 않는다. 잘못 병합한 것은 되돌리는 PR로 고친다.
 
@@ -62,7 +66,11 @@
 - PR 열기: `gh api repos/{owner}/{repo}/pulls -f title='제목' -f head='브랜치' -f base='main' -f body='설명'`
 - CI 결과: `gh api repos/{owner}/{repo}/commits/커밋/check-runs --jq '.check_runs[] | {name, status, conclusion}'`
 - 검토 결과 남기기: `gh api repos/{owner}/{repo}/issues/PR번호/comments -f body='내용'`
-- squash 병합: `gh api -X PUT repos/{owner}/{repo}/pulls/PR번호/merge -f merge_method=squash`
+- PR의 마지막 커밋: `gh api repos/{owner}/{repo}/pulls/PR번호 --jq .head.sha`
+- 검토 뒤의 변경: `git diff 검토한커밋..HEAD` (PR만 볼 때는 `gh api repos/{owner}/{repo}/compare/검토한커밋...마지막커밋 --jq '.files[].filename'`)
+- squash 병합: `gh api -X PUT repos/{owner}/{repo}/pulls/PR번호/merge -f merge_method=squash -f sha=검토받은커밋`
+
+`sha`에는 `code-reviewer`가 마지막으로 "병합 가능"을 낸 커밋의 전체 해시를 넣는다. PR의 마지막 커밋이 그것과 다르면 GitHub가 병합을 거절한다. `sha`를 빼고 병합하지 않는다.
 
 ## 보안
 
