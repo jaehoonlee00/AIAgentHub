@@ -2,7 +2,7 @@
 id: T-041
 title: 컨텍스트 라이브러리와 검사 명령
 role: backend-dev
-status: todo
+status: doing
 phase: 4
 milestone: M2
 depends_on: [T-036, T-037]
