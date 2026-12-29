@@ -1,0 +1,14 @@
+# 버릴 코드. 저장소 전체의 도구 구성과 섞이지 않게 따로 잠근다.
+[project]
+name = "harness-min"
+version = "0.0.0"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "deepagents==0.7.58",
+    "langchain-openai==1.8.11",
+    "langgraph-checkpoint-postgres==3.3.0",
+    "psycopg[binary]==3.3.11",
+]
+
+[tool.uv]
+package = false
