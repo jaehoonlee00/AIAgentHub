@@ -23,7 +23,7 @@
 | AC-13 | 자동 | `evals/e2e/failure_boundary/test_ac13_trace_to_audit.py` | T-019 | `FakeOtlp.spans`, `read_audit` |
 | AC-14 | 실모델 | `evals/real_model/` | T-020 | `ApiClient` |
 | AC-15 | 자동 | `evals/e2e/failure_boundary/test_ac15_boundary.py` | T-019 | `make_token`, `read_audit`, `count_tool_received` |
-| AC-16 | 자동 | `evals/e2e/failure_boundary/test_ac16_secrets.py` | T-019 | `FakeModel.script(error_status=401)`, `FakeOtlp.raw`, `token_header`, `find_secrets` |
+| AC-16 | 자동 | `evals/e2e/failure_boundary/test_ac16_secrets.py` | T-019 | `FakeModel.script(error_status=401)`, `FakeOtlp.raw`와 `rejected`, `token_header`, `find_secrets` |
 
 ## 도구
 

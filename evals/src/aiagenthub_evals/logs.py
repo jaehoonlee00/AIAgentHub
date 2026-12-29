@@ -38,7 +38,7 @@ def find_secrets(secrets: Mapping[str, str], sources: Mapping[str, str | bytes])
     """
     if not secrets or not sources:
         raise ValueError("찾을 비밀이나 뒤질 출처가 없다")
-    if empty := [name for name, content in sources.items() if not content]:
+    if empty := [name for name, content in sources.items() if not content.strip()]:
         raise ValueError(f"비어 있는 출처가 있다: {', '.join(empty)}")
     needles = {name: _needles(name, secret) for name, secret in secrets.items()}
     found = []

@@ -191,7 +191,7 @@ def test_tokens_made_by_the_api_are_found(key: ec.EllipticCurvePrivateKey) -> No
 
 @pytest.mark.parametrize(
     ("secrets", "sources"),
-    [({}, {"로그": "x"}), ({"키": "k" * 20}, {}), ({"키": "k" * 20}, {"로그": ""})],
+    [({}, {"로그": "x"}), ({"키": "k" * 20}, {}), ({"키": "k" * 20}, {"로그": "\n"})],
 )
 def test_nothing_to_search_is_an_error(secrets: dict[str, str], sources: dict[str, str]) -> None:
     with pytest.raises(ValueError):
