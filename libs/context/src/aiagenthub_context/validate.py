@@ -1,0 +1,345 @@
+"""패키지 하나의 검사. 규칙의 번호는 contracts/context/README.md의 "검사"를 따른다.
+
+검사 명령과 서비스의 시작이 같은 이 코드를 쓴다. 도구 파일을 보는 규칙 7의 (가)만
+tools를 주었을 때(검사 명령) 본다.
+"""
+
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass
+from functools import cache
+from importlib import resources
+from typing import Any
+
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import ValidationError, best_match
+from jsonschema.protocols import Validator
+
+from . import formula as formula_mod
+from .names import QUARTER_NAMES, normalize
+from .package import DIMENSIONS, names_of
+from .yamlio import bad_characters
+
+type Tools = Mapping[str, frozenset[str]]
+"""도구의 이름마다 그 inputSchema에 있는 항목의 이름."""
+
+_REF_SECTIONS = {
+    "dimension": "dimensions",
+    "group": "groups",
+    "period": "periods",
+    "metric": "metrics",
+    "term": "terms",
+    "concept": "concepts",
+}
+
+
+@dataclass(frozen=True)
+class Problem:
+    """틀린 곳 하나. where는 package.yaml 안의 자리, reason은 이유다."""
+
+    where: str
+    reason: str
+
+
+def _resource(name: str) -> Any:
+    text = resources.files(__package__).joinpath(name).read_text(encoding="utf-8")
+    return json.loads(text)
+
+
+@cache
+def package_schema() -> dict[str, Any]:
+    """contracts/context/package.schema.json의 사본. 시험이 계약과 같은지 본다."""
+    return _resource("package.schema.json")
+
+
+@cache
+def default_bindings() -> dict[str, Any]:
+    """contracts/context/bindings.json의 사본. 시험이 계약과 같은지 본다."""
+    return _resource("bindings.json")
+
+
+@cache
+def _validator() -> Validator:
+    return Draft202012Validator(package_schema())
+
+
+def _where(error: ValidationError) -> str:
+    out = ""
+    for part in error.absolute_path:
+        out += f"[{part}]" if isinstance(part, int) else (f".{part}" if out else str(part))
+    return out or "맨 위"
+
+
+def _branch_errors(error: ValidationError) -> list[ValidationError]:
+    """oneOf에서 걸린 오류를, 종류(kind, check)가 맞는 갈래의 오류로 바꾼다.
+
+    지표와 조항은 종류에 따라 갈래가 갈린다. 종류가 다른 갈래의 이유("'derived'여야 한다")를
+    내면 어디가 틀렸는지 읽히지 않는다.
+    """
+    if error.validator != "oneOf" or not error.context:
+        return [error]
+    branches: dict[object, list[ValidationError]] = {}
+    for sub in error.context:
+        branches.setdefault(sub.relative_schema_path[0], []).append(sub)
+    matching = [
+        subs for subs in branches.values() if not any(sub.validator == "const" for sub in subs)
+    ]
+    if len(matching) != 1:
+        return [best_match(iter([error])) or error]
+    return matching[0]
+
+
+def _schema_problems(doc: Any) -> list[Problem]:
+    problems = []
+    errors = sorted(_validator().iter_errors(doc), key=lambda e: list(map(str, e.absolute_path)))
+    for error in errors:
+        for found in _branch_errors(error):
+            problems.append(Problem(_where(found), f"형식에 맞지 않는다: {found.message}"))
+    return problems
+
+
+def _text_problems(value: Any, where: str, out: list[Problem]) -> None:
+    """규칙 1의 글자. yamlio가 읽을 때도 보지만, 읽은 값을 직접 받은 때에도 막는다."""
+    if isinstance(value, str):
+        bad = bad_characters(value)
+        if bad:
+            out.append(
+                Problem(
+                    where, f"글에 보이지 않는 글자가 있다(제어, 서식, 줄 나눔): {', '.join(bad)}"
+                )
+            )
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            _text_problems(item, f"{where}[{index}]", out)
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            _text_problems(item, f"{where}.{key}" if where else str(key), out)
+
+
+class _NameSpace:
+    """이름이 겹치는지 보는 한 무리(규칙 6)."""
+
+    def __init__(self, out: list[Problem]) -> None:
+        self.out = out
+        self.owners: dict[str, str] = {}
+
+    def add(self, name: str, owner: str, where: str) -> None:
+        other = self.owners.setdefault(name, owner)
+        if other != owner:
+            self.out.append(Problem(where, f"이름 '{name}'이(가) {other}와(과) 겹친다"))
+
+    def add_definition(self, section: str, key: str, body: Mapping[str, Any]) -> None:
+        owner = f"{section}.{key}"
+        for name in names_of(key, body):
+            self.add(name, owner, owner)
+
+
+def _check_names(doc: Mapping[str, Any], out: list[Problem]) -> None:
+    groups = doc.get("groups") or {}
+    terms = doc.get("terms") or {}
+    metric_space = _NameSpace(out)
+    for key, body in doc["metrics"].items():
+        metric_space.add_definition("metrics", key, body)
+    for key, body in terms.items():
+        if "metric" in body:
+            metric_space.add_definition("terms", key, body)
+    for dimension in DIMENSIONS:
+        space = _NameSpace(out)
+        for index, value in enumerate(doc["dimensions"][dimension]["values"]):
+            where = f"dimensions.{dimension}.values[{index}]"
+            space.add(normalize(value), where, where)
+        for key, body in groups.items():
+            if body["dimension"] == dimension:
+                space.add_definition("groups", key, body)
+    period_space = _NameSpace(out)
+    for name in QUARTER_NAMES:
+        period_space.add(name, f"분기 {name.upper()}", "")
+    for key, body in (doc.get("periods") or {}).items():
+        period_space.add_definition("periods", key, body)
+
+
+def _check_metrics(doc: Mapping[str, Any], bindings: Mapping[str, Any], out: list[Problem]) -> None:
+    metrics = doc["metrics"]
+    sources = bindings["sources"]
+    base_keys = {key for key, body in metrics.items() if body["kind"] == "base"}
+    for key, body in metrics.items():
+        where = f"metrics.{key}"
+        if body["kind"] == "base":
+            if body["source"] not in sources:
+                out.append(
+                    Problem(
+                        f"{where}.source",
+                        f"'{body['source']}'은(는) bindings.json의 sources에 없다",
+                    )
+                )
+            continue
+        try:
+            parsed = formula_mod.parse(body["formula"])
+        except formula_mod.FormulaError as exc:
+            out.append(Problem(f"{where}.formula", f"식의 문법에 맞지 않는다: {exc}"))
+        else:
+            for name in parsed.names():
+                if name in base_keys:
+                    continue
+                reason = (
+                    f"'{name}'은(는) 파생 지표다. 식에는 기초 지표만 쓴다"
+                    if name in metrics
+                    else f"'{name}'은(는) 정의된 기초 지표가 아니다"
+                )
+                out.append(Problem(f"{where}.formula", reason))
+        if body.get("unit", "krw") == "krw" and body.get("decimals", 0) != 0:
+            out.append(Problem(f"{where}.decimals", "단위가 krw면 decimals는 0이다"))
+
+
+def _check_refs(doc: Mapping[str, Any], out: list[Problem]) -> None:
+    metrics = doc["metrics"]
+    for section in ("terms", "concepts"):
+        for key, body in (doc.get(section) or {}).items():
+            where = f"{section}.{key}"
+            if "metric" in body and body["metric"] not in metrics:
+                out.append(
+                    Problem(f"{where}.metric", f"'{body['metric']}'은(는) 지표의 키가 아니다")
+                )
+            for index, ref in enumerate(body.get("uses", [])):
+                kind, _, rest = ref.partition(".")
+                at = f"{where}.uses[{index}]"
+                if kind == "contract":
+                    out.append(Problem(at, f"'{ref}'은(는) 계약의 조항이다. uses로 가리킬 수 없다"))
+                elif rest not in (doc.get(_REF_SECTIONS[kind]) or {}):
+                    out.append(Problem(at, f"'{ref}'은(는) 없는 정의다"))
+
+
+def _check_groups(doc: Mapping[str, Any], out: list[Problem]) -> None:
+    for key, body in (doc.get("groups") or {}).items():
+        dimension = body["dimension"]
+        values = doc["dimensions"][dimension]["values"]
+        for index, member in enumerate(body["members"]):
+            if member not in values:
+                out.append(
+                    Problem(
+                        f"groups.{key}.members[{index}]",
+                        f"'{member}'은(는) dimensions.{dimension}의 values에 없다",
+                    )
+                )
+
+
+def _check_contracts(doc: Mapping[str, Any], tools: Tools | None, out: list[Problem]) -> None:
+    metrics = doc["metrics"]
+    seen_tools: dict[str, str] = {}
+    for contract_key, contract in (doc.get("contracts") or {}).items():
+        where = f"contracts.{contract_key}"
+        tool = contract["tool"]
+        other = seen_tools.setdefault(tool, contract_key)
+        if other != contract_key:
+            out.append(
+                Problem(f"{where}.tool", f"도구 '{tool}'의 계약이 contracts.{other}에도 있다")
+            )
+        arguments: frozenset[str] | None = None
+        if tools is not None:
+            arguments = tools.get(tool)
+            if arguments is None:
+                out.append(Problem(f"{where}.tool", f"'{tool}'은(는) 도구 파일에 없는 도구다"))
+
+        def need_argument(at: str, name: str, arguments: frozenset[str] | None = arguments) -> None:
+            if arguments is not None and name not in arguments:
+                out.append(Problem(at, f"'{name}'은(는) 그 도구의 inputSchema에 없는 항목이다"))
+
+        keys: set[str] = set()
+        defined: set[tuple[str, str]] = set()  # 앞선 defined 조항이 본 (항목, 축)
+        for index, clause in enumerate(contract["clauses"]):
+            at = f"{where}.clauses[{index}]"
+            if clause["key"] in keys:
+                out.append(Problem(f"{at}.key", f"조항의 키 '{clause['key']}'이(가) 겹친다"))
+            keys.add(clause["key"])
+            check = clause["check"]
+            if check == "defined":
+                need_argument(f"{at}.argument", clause["argument"])
+                defined.add((clause["argument"], clause["dimension"]))
+            elif check == "distinct":
+                first, second = clause["arguments"]
+                need_argument(f"{at}.arguments[0]", first)
+                need_argument(f"{at}.arguments[1]", second)
+                if not any(
+                    (first, dimension) in defined and (second, dimension) in defined
+                    for dimension in DIMENSIONS
+                ):
+                    out.append(
+                        Problem(
+                            f"{at}.arguments",
+                            "두 항목을 같은 축으로 보는 defined 조항이 "
+                            "이 조항보다 앞에 항목마다 있어야 한다",
+                        )
+                    )
+            elif check == "metric_at_least":
+                metric = clause["metric"]
+                if metric not in metrics:
+                    out.append(Problem(f"{at}.metric", f"'{metric}'은(는) 지표의 키가 아니다"))
+                elif metrics[metric].get("unit", "krw") != "krw":
+                    out.append(Problem(f"{at}.metric", f"'{metric}'의 단위가 krw가 아니다"))
+                cell = clause["cell"]
+                for name in ("department", "expense_item", "quarter"):
+                    need_argument(f"{at}.cell.{name}", cell[name])
+                need_argument(f"{at}.at_least", clause["at_least"])
+                for dimension in DIMENSIONS:
+                    if (cell[dimension], dimension) not in defined:
+                        out.append(
+                            Problem(
+                                f"{at}.cell.{dimension}",
+                                f"'{cell[dimension]}'을(를) {dimension} 축으로 보는 defined 조항이 "
+                                "이 조항보다 앞에 있어야 한다",
+                            )
+                        )
+
+
+def tool_output_metrics(bindings: Mapping[str, Any]) -> tuple[str, ...]:
+    """bindings.json의 tool_outputs가 가리키는 지표의 키."""
+    keys: dict[str, None] = {}
+    for outputs in bindings["tool_outputs"].values():
+        for metric in outputs.values():
+            keys.setdefault(metric)
+    return tuple(keys)
+
+
+def _check_tool_outputs(
+    doc: Mapping[str, Any], bindings: Mapping[str, Any], out: list[Problem]
+) -> None:
+    wanted = tool_output_metrics(bindings)
+    metrics = doc["metrics"]
+    if any(key in metrics for key in wanted):
+        for key in wanted:
+            if key not in metrics:
+                out.append(
+                    Problem(
+                        "metrics",
+                        f"지표 '{key}'이(가) 없다. bindings.json의 tool_outputs가 가리키는 지표는 "
+                        "하나라도 두면 모두 둔다",
+                    )
+                )
+
+
+def validate_document(
+    doc: Any,
+    *,
+    directory_name: str | None = None,
+    bindings: Mapping[str, Any] | None = None,
+    tools: Tools | None = None,
+) -> list[Problem]:
+    """package.yaml을 읽은 값을 검사해 틀린 곳을 모두 돌려준다. 없으면 빈 목록이다.
+
+    형식(스키마)이 틀리면 거기서 멈춘다. 나머지 규칙은 형식이 맞는 값에서만 뜻이 있다.
+    """
+    bindings = default_bindings() if bindings is None else bindings
+    problems: list[Problem] = []
+    _text_problems(doc, "", problems)
+    problems.extend(_schema_problems(doc))
+    if problems:
+        return problems
+    if directory_name is not None and doc["id"] != directory_name:
+        problems.append(Problem("id", f"'{doc['id']}'이(가) 디렉터리 이름과 다르다"))
+    _check_groups(doc, problems)
+    _check_metrics(doc, bindings, problems)
+    _check_refs(doc, problems)
+    _check_names(doc, problems)
+    _check_contracts(doc, tools, problems)
+    _check_tool_outputs(doc, bindings, problems)
+    return problems

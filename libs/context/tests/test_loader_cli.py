@@ -1,0 +1,167 @@
+"""디렉터리를 읽는 일과 검사 명령. 끝나는 꼴은 contracts/context/README.md의 "검사"와 "읽는 때"."""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from aiagenthub_context import (
+    ContextDirectoryError,
+    InvalidPackagesError,
+    check_packages,
+    load_packages,
+)
+from aiagenthub_context.__main__ import main
+
+from .conftest import PACKAGES_DIR, ROOT, TOOLS_DIR
+
+
+def run(capsys: pytest.CaptureFixture[str], *args: str) -> tuple[int, str, str]:
+    code = main(["check", *args])
+    captured = capsys.readouterr()
+    return code, captured.out, captured.err
+
+
+def test_command_passes_on_the_repository_package(capsys) -> None:
+    code, out, err = run(capsys, str(PACKAGES_DIR), "--tools-dir", str(TOOLS_DIR))
+    version = load_packages(PACKAGES_DIR)["finance-budget"].version
+    assert (code, out, err) == (0, f"finance-budget@{version}\n", "")
+
+
+def test_command_defaults_and_module_entry_point() -> None:
+    """디렉터리를 빼면 packages/context와 contracts/tools다. python -m으로 돈다."""
+    result = subprocess.run(
+        [sys.executable, "-m", "aiagenthub_context", "check"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith("finance-budget@")
+
+
+def test_make_check_runs_the_command() -> None:
+    script = (ROOT / "scripts/code-checks.sh").read_text(encoding="utf-8")
+    assert "run python -m aiagenthub_context check\n" in script
+
+
+def test_command_prints_one_line_per_problem_and_exits_1(doc, write, capsys) -> None:
+    """AC-M2-01: 틀린 셋이 각각 실패하고 어느 항목이 왜 틀렸는지 나온다."""
+    doc["groups"]["travel"]["members"] = ["국내출장비", "항공출장비"]
+    doc["metrics"]["execution_balance"]["aliases"] = ["잔액"]
+    doc["metrics"]["execution_rate"]["formula"] = "spent / budget_total"
+    code, out, err = run(capsys, str(write(doc)), "--tools-dir", str(TOOLS_DIR))
+    assert code == 1 and err == ""
+    assert out.splitlines() == [
+        "finance-budget/package.yaml: groups.travel.members[1]: "
+        "'항공출장비'은(는) dimensions.expense_item의 values에 없다",
+        "finance-budget/package.yaml: metrics.execution_rate.formula: "
+        "'budget_total'은(는) 정의된 기초 지표가 아니다",
+        "finance-budget/package.yaml: terms.balance: "
+        "이름 '잔액'이(가) metrics.execution_balance와(과) 겹친다",
+    ]
+
+
+def test_each_ac_m2_01_change_fails_alone(doc, write, capsys) -> None:
+    import copy
+
+    changes = {
+        "groups.travel.members[1]": lambda d: d["groups"]["travel"].update(
+            members=["국내출장비", "항공출장비"]
+        ),
+        "terms.balance": lambda d: d["metrics"]["execution_balance"].update(aliases=["잔액"]),
+        "metrics.execution_rate.formula": lambda d: d["metrics"]["execution_rate"].update(
+            formula="spent / budget_total"
+        ),
+    }
+    for where, change in changes.items():
+        changed = copy.deepcopy(doc)
+        change(changed)
+        code, out, _ = run(capsys, str(write(changed)), "--tools-dir", str(TOOLS_DIR))
+        assert code == 1
+        assert out.count("\n") == 1 and f"package.yaml: {where}: " in out
+
+
+def test_missing_or_unreadable_directory_exits_2(tmp_path: Path, capsys) -> None:
+    code, out, err = run(capsys, str(tmp_path / "none"))
+    assert (code, out) == (2, "") and "패키지의 디렉터리가 없다" in err
+    a_file = tmp_path / "file"
+    a_file.write_text("x")
+    code, out, err = run(capsys, str(a_file))
+    assert (code, out) == (2, "") and "읽을 수 없다" in err
+    with pytest.raises(ContextDirectoryError):
+        load_packages(tmp_path / "none")
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root는 권한 없는 디렉터리도 읽는다")
+def test_directory_without_permission_exits_2(tmp_path: Path, capsys) -> None:
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0)
+    try:
+        code, _, err = run(capsys, str(locked))
+    finally:
+        locked.chmod(0o700)
+    assert code == 2 and "읽을 수 없다" in err
+
+
+def test_directory_without_any_package_exits_2(tmp_path: Path, capsys) -> None:
+    """패키지가 하나도 없는 것을 통과로 두지 않는다. 서비스에서는 config.invalid다."""
+    (tmp_path / "README.md").write_text("파일은 보지 않는다")
+    (tmp_path / ".git").mkdir()
+    code, out, err = run(capsys, str(tmp_path), "--tools-dir", str(TOOLS_DIR))
+    assert (code, out) == (2, "") and "패키지가 하나도 없다" in err
+    with pytest.raises(ContextDirectoryError, match="하나도 없다"):
+        load_packages(tmp_path)
+
+
+def test_missing_tools_directory_exits_2(tmp_path: Path, capsys) -> None:
+    code, out, err = run(capsys, str(PACKAGES_DIR), "--tools-dir", str(tmp_path / "none"))
+    assert (code, out) == (2, "") and "도구 파일의 디렉터리가 없다" in err
+    (tmp_path / "broken.json").write_text("{")
+    code, _, err = run(capsys, str(PACKAGES_DIR), "--tools-dir", str(tmp_path))
+    assert code == 2 and "도구 파일을 읽을 수 없다" in err
+
+
+def test_directory_without_package_yaml_is_a_wrong_package(doc, write, capsys) -> None:
+    """이름을 잘못 적었거나 한 단계 깊이 넣은 패키지가 조용히 빠지지 않는다."""
+    root = write(doc)
+    (root / "empty").mkdir()
+    nested = root / "deep" / "finance-budget"
+    nested.mkdir(parents=True)
+    (nested / "package.yaml").write_text((root / "finance-budget/package.yaml").read_text())
+    (root / ".hidden").mkdir()
+    code, out, _ = run(capsys, str(root), "--tools-dir", str(TOOLS_DIR))
+    assert code == 1
+    assert out.splitlines() == ["deep/package.yaml: 파일이 없다", "empty/package.yaml: 파일이 없다"]
+    with pytest.raises(InvalidPackagesError) as caught:
+        load_packages(root)
+    assert caught.value.report.problem_counts() == {"deep": 1, "empty": 1}
+    assert "파일이 없다" not in str(caught.value)  # 틀린 곳의 내용은 예외의 글에 넣지 않는다
+
+
+def test_wrong_directory_name_and_unreadable_yaml(doc, write, capsys) -> None:
+    write(doc, name="budget")
+    root = write(doc, name="broken", text="id: [")
+    code, out, _ = run(capsys, str(root), "--tools-dir", str(TOOLS_DIR))
+    assert code == 1
+    lines = out.splitlines()
+    assert lines[0].startswith("broken/package.yaml: 맨 위: YAML로 읽을 수 없다")
+    assert lines[1] == "budget/package.yaml: id: 'finance-budget'이(가) 디렉터리 이름과 다르다"
+
+
+def test_output_cannot_carry_terminal_control_characters(doc, write, capsys) -> None:
+    doc["title"] = "제목\u001b[2J"
+    code, out, _ = run(capsys, str(write(doc)), "--tools-dir", str(TOOLS_DIR))
+    assert code == 1
+    assert "\u001b" not in out and "U+001B" in out
+
+
+def test_service_load_matches_the_command_except_tool_files(doc, write) -> None:
+    """서비스는 도구 파일을 읽지 않는다. 규칙 7의 (가)는 검사 명령만 본다."""
+    doc["contracts"]["budget_transfer"]["tool"] = "transfer_budget"
+    root = write(doc)
+    assert not check_packages(root, tools_dir=TOOLS_DIR).ok
+    assert list(load_packages(root)) == ["finance-budget"]

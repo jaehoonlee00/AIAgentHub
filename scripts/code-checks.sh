@@ -23,6 +23,8 @@ run ruff check .
 run ruff format --check .
 run ty check
 run python scripts/check_contracts.py
+# 컨텍스트 패키지(packages/context)의 검사. 규칙은 contracts/context/README.md의 "검사"에 있다.
+run python -m aiagenthub_context check
 run pytest -q
 
 exit "$fail"
