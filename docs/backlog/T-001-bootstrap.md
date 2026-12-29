@@ -41,7 +41,8 @@ PR #2.
 - `make check`: ruff(린트·형식), ty(타입), pytest(테스트)를 돌린다. Python 3.13과 uv를 쓰고 버전은 `uv.lock`에 고정한다. 의존성을 바꾸면 `uv lock`을 돌려 함께 커밋한다.
 - `make up` / `make down`: PostgreSQL 18.7을 `127.0.0.1:5432`에 띄우고 내린다. 데이터는 볼륨에 남는다.
 - 모델 변수 이름: `MODEL_BASE_URL`, `MODEL_NAME`, `MODEL_API_KEY`.
-- CI: 기존 `check.yml`에 uv 설치와 읽기 전용 권한만 더했다.
+- CI: 기존 `check.yml`에 uv 설치와 읽기 전용 권한을 더하고, 체크아웃에 토큰을 남기지 않게 했다.
+- `scripts/code-checks.sh`가 없으면 `make check`가 실패한다. 전에는 경고만 내고 통과했다.
 
 **검증**
 
