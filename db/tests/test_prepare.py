@@ -2,11 +2,13 @@
 
 import json
 import os
+import re
 import secrets
 import subprocess
 import sys
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -17,12 +19,14 @@ from aiagenthub_db.prepare import prepare
 from langgraph.checkpoint.postgres import PostgresSaver
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
-from psycopg.errors import InsufficientPrivilege
+from psycopg.errors import CheckViolation, InsufficientPrivilege
 
 pytestmark = pytest.mark.integration
 
-CONTRACTS = Path(__file__).resolve().parents[2] / "contracts/db"
+ROOT = Path(__file__).resolve().parents[2]
+CONTRACTS = ROOT / "contracts/db"
 TABLES = [
+    "app.context_packages",
     "app.events",
     "app.runs",
     "app.sessions",
@@ -52,6 +56,12 @@ class Database:
         return subprocess.run(
             [sys.executable, "-m", "aiagenthub_db"], env=env, capture_output=True, text=True
         )
+
+    def restore(self, *arguments: str, **env: str) -> subprocess.CompletedProcess[bytes]:
+        """판으로 패키지 내용을 되찾는 명령. runtime 역할로 접속한다."""
+        env = {"PATH": os.environ["PATH"], "DATABASE_URL": self.url("runtime"), **env}
+        command = [sys.executable, "-m", "aiagenthub_db.context_package", *arguments]
+        return subprocess.run(command, env=env, capture_output=True)
 
     def url(self, role: str) -> str:
         return make_conninfo(self.admin_url, user=role, password=self.passwords[role])
@@ -174,6 +184,7 @@ def test_table_privileges(ready: Database) -> None:
     )
     assert granted == [
         *[("ledger_reader", name, "SELECT") for name in TABLES if name.startswith("ledger.")],
+        ("runtime", "app.context_packages", "INSERT SELECT"),
         ("runtime", "app.events", "INSERT SELECT"),
         ("runtime", "app.runs", "INSERT SELECT"),
         ("runtime", "app.sessions", "INSERT SELECT"),
@@ -261,7 +272,7 @@ def test_checkpointer_creates_its_tables(ready: Database) -> None:
 
 
 def test_ledger_matches_the_prd(ready: Database) -> None:
-    """docs/prd/prd-v0.md 4.4절의 표."""
+    """docs/prd/prd-v0.md 4.4절의 표. M2의 칸을 더해도 M1의 값은 그대로다."""
     balances = ready.rows(
         "SELECT department, allocated, spent, committed, allocated - spent - committed FROM ("
         " SELECT department, allocated, coalesce(sum(spent), 0)::bigint AS spent,"
@@ -269,7 +280,8 @@ def test_ledger_matches_the_prd(ready: Database) -> None:
         " FROM ledger.budgets JOIN ledger.trips USING (department, expense_item, quarter)"
         " LEFT JOIN (SELECT trip_id, sum(amount) AS spent FROM ledger.expenses GROUP BY 1) t"
         " USING (trip_id)"
-        " WHERE expense_item = '국내출장비' AND quarter = '2026-Q4' GROUP BY 1, 2) b ORDER BY 1",
+        " WHERE expense_item = '국내출장비' AND quarter = '2026-Q4'"
+        " AND department IN ('영업1팀', '영업2팀') GROUP BY 1, 2) b ORDER BY 1",
         "ledger_reader",
     )
     assert balances == [
@@ -401,3 +413,148 @@ def test_server_log_does_not_get_the_passwords(empty: Database) -> None:
     assert "ALTER ROLE" in text
     for password in empty.passwords.values():
         assert password not in text
+
+
+def prd_cells() -> list[tuple[str, str, str, int, int, int, bool]]:
+    """docs/prd/prd-m2.md 4.6절의 칸: 부서, 비목, 분기, 편성, 집행, 약정, M1의 칸인지."""
+    text = (ROOT / "docs/prd/prd-m2.md").read_text("utf-8")
+    section = text.split("### 4.6 합성 자료")[1].split("### 4.7")[0]
+    row = re.compile(
+        r"\| (\S+) \| (\S+) \| (\d{4}-Q[1-4]) \| ([\d,]+) \| ([\d,]+) \| ([\d,]+)"
+        r" \| (-?[\d,]+) \| (M1 )?\|"
+    )
+    cells = []
+    for line in section.splitlines():
+        if found := row.fullmatch(line):
+            department, item, quarter, *amounts, m1 = found.groups()
+            allocated, spent, committed, available = (int(a.replace(",", "")) for a in amounts)
+            assert allocated - spent - committed == available, line
+            cells.append((department, item, quarter, allocated, spent, committed, bool(m1)))
+    return cells
+
+
+def test_ledger_matches_the_m2_prd(ready: Database) -> None:
+    cells = prd_cells()
+    assert (len(cells), sum(not m1 for *_, m1 in cells)) == (33, 27)
+    # 지출과 약정을 따로 더한다. 한 번에 조인하면 지출이 여럿인 출장의 약정이 여러 번 더해진다.
+    ledger = ready.rows(
+        "SELECT department, expense_item, quarter, allocated,"
+        " coalesce((SELECT sum(amount) FROM ledger.expenses JOIN ledger.trips USING (trip_id)"
+        "  WHERE (department, expense_item, quarter)"
+        "   = (b.department, b.expense_item, b.quarter)), 0)::bigint,"
+        " coalesce((SELECT sum(committed) FROM ledger.trips t"
+        "  WHERE (t.department, t.expense_item, t.quarter)"
+        "   = (b.department, b.expense_item, b.quarter)), 0)::bigint"
+        " FROM ledger.budgets b",
+        "ledger_reader",
+    )
+    assert sorted(ledger) == sorted(cell[:6] for cell in cells)
+    # 칸이 없는 것이지 0원이 아니다(PRD 4.6절).
+    assert not [cell for cell in ledger if cell[:2] == ("개발2팀", "해외출장비")]
+
+    # PRD 4.7절의 Q1: 영업본부, 2026년 하반기, 출장비.
+    q1 = [
+        cell[3:]
+        for cell in ledger
+        if cell[0].startswith("영업") and cell[1].endswith("출장비") and cell[2] >= "2026-Q3"
+    ]
+    assert [sum(column) for column in zip(*q1, strict=True)] == [61_500_000, 38_750_000, 3_600_000]
+
+    # 한도의 규정이 있는 국내출장비에서 새 자료는 한도를 넘지 않는다. 넘는 둘은 M1의 것이다.
+    # 날짜는 그 칸의 분기 안에 있다.
+    violations = ready.rows(
+        "SELECT trip_id FROM ledger.expenses JOIN ledger.trips USING (trip_id)"
+        " JOIN ledger.policies USING (expense_item, category) WHERE amount > unit_limit * nights"
+        " ORDER BY 1"
+    )
+    assert violations == [("TR-081",), ("TR-102",)]
+    outside = ready.rows(
+        "SELECT expense_id FROM ledger.expenses JOIN ledger.trips USING (trip_id)"
+        " WHERE to_char(spent_on, 'YYYY-\"Q\"Q') <> quarter"
+    )
+    assert outside == []
+
+
+def package(text: str) -> tuple[str, str]:
+    """표준 꼴의 내용과 거기서 계산한 판. 판의 값을 시험에 박지 않는다."""
+    document = {"id": "finance-budget", "terms": {"balance": {"label": text}}}
+    content = json.dumps(document, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return sha256(content.encode("utf-8")).hexdigest(), content
+
+
+RECORD = (
+    "INSERT INTO app.context_packages (version, package_id, content) VALUES (%s, %s, %s)"
+    " ON CONFLICT (version) DO NOTHING"
+)
+
+
+def test_runtime_records_a_version_once_and_cannot_change_it(ready: Database) -> None:
+    version, content = package("잔액")
+    with psycopg.connect(ready.url("runtime")) as conn:
+        for _ in range(2):  # 다시 뜬 하네스가 같은 판을 또 넣는다
+            conn.execute(RECORD, (version, "finance-budget", content))
+    assert ready.rows("SELECT version, package_id, content FROM app.context_packages") == [
+        (version, "finance-budget", content)
+    ]
+    for statement in (
+        "UPDATE app.context_packages SET content = 'x'",
+        "UPDATE app.context_packages SET recorded_at = now()",
+        "DELETE FROM app.context_packages",
+        "TRUNCATE app.context_packages",
+    ):
+        assert ready.denied("runtime", statement)
+    assert ready.denied("ledger_reader", "SELECT * FROM app.context_packages")
+    with psycopg.connect(ready.url("runtime")) as conn:
+        for bad in ((version.upper(), "finance-budget"), (version[:12], "finance-budget")):
+            with pytest.raises(CheckViolation), conn.transaction():
+                conn.execute(RECORD, (*bad, content))
+        with pytest.raises(CheckViolation), conn.transaction():
+            conn.execute(RECORD, (package("다른 내용")[0], "Finance Budget", content))
+
+
+def test_restore_returns_the_recorded_content(ready: Database) -> None:
+    version, content = package("잔액 (남은 예산)")
+    other, _ = package("집행 잔액")
+    with psycopg.connect(ready.url("runtime")) as conn:
+        conn.execute(RECORD, (version, "finance-budget", content))
+        # 내용을 바꿔 넣은 줄. 판은 다른 내용의 것이다.
+        conn.execute(RECORD, (other, "finance-budget", content))
+
+    found = ready.restore(version)
+    assert found.returncode == 0, found.stderr
+    assert found.stdout == content.encode("utf-8")
+    assert sha256(found.stdout).hexdigest() == version
+    assert found.stderr.decode("utf-8").startswith("finance-budget ")
+
+    changed = ready.restore(other)
+    assert (changed.returncode, changed.stdout) == (1, b"")
+    assert version in changed.stderr.decode("utf-8")  # 지금 내용의 해시를 알린다
+
+    # 틀린 내용이 먼저 차지한 판에는 맞는 내용을 넣어도 줄이 그대로다. 오류도 나지 않는다.
+    # 막지 않는 것으로 계약에 적혀 있다(contracts/db/README.md).
+    with psycopg.connect(ready.url("runtime")) as conn:
+        conn.execute(RECORD, (other, "finance-budget", package("집행 잔액")[1]))
+    assert ready.restore(other).returncode == 1
+
+    missing = ready.restore(package("남긴 적 없는 내용")[0])
+    assert (missing.returncode, missing.stdout) == (3, b"")
+
+
+def test_restore_refuses_bad_input_without_showing_secrets(ready: Database) -> None:
+    version, _ = package("잔액")
+    for arguments in ((), (version[:12],), (version.upper(),), (version + "\n",), (version, "x")):
+        result = ready.restore(*arguments)
+        assert (result.returncode, result.stdout) == (2, b""), arguments
+    assert ready.restore(version, DATABASE_URL="").returncode == 2
+
+    wrong = make_conninfo(ready.admin_url, user="runtime", password="wrong-password")
+    for url in (wrong, "postgresql://runtime:wrong-password@127.0.0.1:1/x", "wrong-password x"):
+        result = ready.restore(version, DATABASE_URL=url)
+        assert (result.returncode, result.stdout) == (4, b""), result.stderr
+        assert b"wrong-password" not in result.stderr
+        assert len(result.stderr.splitlines()) == 1
+
+    # ledger_reader는 이 표를 읽지 못한다.
+    result = ready.restore(version, DATABASE_URL=ready.url("ledger_reader"))
+    assert (result.returncode, result.stdout) == (4, b"")
+    assert ready.passwords["ledger_reader"].encode() not in result.stderr

@@ -8,6 +8,7 @@ REVOKE ALL ON SCHEMA app, checkpoint, ledger FROM PUBLIC, runtime, ledger_reader
 REVOKE ALL ON ALL TABLES IN SCHEMA app, ledger FROM PUBLIC, runtime, ledger_reader;
 
 GRANT USAGE ON SCHEMA app TO runtime;
+-- app.context_packages도 여기서 읽기와 추가만 받는다. 남긴 판은 고치거나 지우지 못한다.
 GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA app TO runtime;
 -- 실행의 상태만 고친다. 신원과 질문, app.events는 한 번 쓰면 고치지 못한다.
 -- 지우는 기능은 없어서 DELETE는 어디에도 주지 않는다.

@@ -1,6 +1,4 @@
--- contracts/db/app.sql의 끝에 더할 표. PostgreSQL 18.
--- 하네스가 시작할 때 읽은 컨텍스트 패키지를 판마다 한 줄 남긴다. 트레이스에 남은 판으로 그때의 내용을 되찾는 자리다.
--- 고치거나 지우지 않는다. runtime 역할에는 app의 다른 표처럼 읽기와 추가만 준다.
+-- 약속은 contracts/db/app.sql에 있다. 권한은 grants.sql이 app의 모든 표에 주는 읽기와 추가다.
 
 CREATE TABLE app.context_packages (
     version     text PRIMARY KEY CHECK (version ~ '^[0-9a-f]{64}$'),
