@@ -76,15 +76,6 @@ def since_question(body: dict[str, Any]) -> list[dict[str, Any]]:
     return messages[last + 1 :]
 
 
-def ledger_tools_file() -> Path:
-    """query_budget_metric이 든 도구 파일. T-042가 옮기기 전이면 pending의 것이다."""
-    for folder in ("contracts/tools", "contracts/pending/tools"):
-        path = ROOT / folder / "expense-ledger.json"
-        if path.is_file() and QUERY in path.read_text(encoding="utf-8"):
-            return path
-    raise FileNotFoundError(f"{QUERY}이 든 도구 파일이 없다")
-
-
 def query_result(package: Package, arguments: dict[str, Any]) -> dict[str, Any]:
     """query_budget_metric을 흉내 낸다. 이름은 패키지로 풀고 금액은 지어낸 BASE다.
 
@@ -464,7 +455,7 @@ def tools_dir(tmp_path: Path) -> Path:
     """query_budget_metric이 든 도구 파일만 둔 디렉터리. context가 있는 에이전트의 시험이 쓴다."""
     target = tmp_path / "tools"
     target.mkdir()
-    shutil.copy(ledger_tools_file(), target / "expense-ledger.json")
+    shutil.copy(ROOT / "contracts/tools/expense-ledger.json", target / "expense-ledger.json")
     return target
 
 

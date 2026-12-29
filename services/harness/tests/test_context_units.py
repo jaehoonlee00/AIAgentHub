@@ -3,7 +3,8 @@
 import json
 import logging
 import shutil
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,7 @@ from aiagenthub_harness.context import (
     check_result,
     definition_attributes,
     load_context,
+    record_packages,
 )
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -165,6 +167,43 @@ def test_load_context_refuses(
     assert record["levelno"] == logging.ERROR
     assert str(tmp_path) not in str(record) + str(caught.value)
     assert caught.value.__cause__ is None and caught.value.__context__ is None
+
+
+class NoRows:
+    """남긴 줄을 돌려주지 않는 가짜 연결. 받은 명령과 값을 남긴다.
+
+    runtime 역할은 줄을 지울 수 없어 진짜 DB로는 이 경우를 만들지 못한다.
+    """
+
+    def __init__(self) -> None:
+        self.executed: list[tuple[str, tuple[Any, ...]]] = []
+
+    @asynccontextmanager
+    async def connection(self) -> AsyncGenerator["NoRows"]:
+        yield self
+
+    async def execute(self, query: str, params: tuple[Any, ...]) -> "NoRows":
+        self.executed.append((" ".join(query.split()), params))
+        return self
+
+    async def fetchone(self) -> None:
+        return None
+
+
+async def test_record_packages_refuses_when_the_recorded_row_is_gone(
+    package: Package, caplog: pytest.LogCaptureFixture
+) -> None:
+    pool: Any = NoRows()
+    with pytest.raises(ContextStartupError) as caught:
+        await record_packages(pool, {package.id: package})
+    assert str(caught.value) == "남긴 판의 줄이 없다"
+    # 넣은 뒤에 그 판을 다시 읽었고, 줄이 없자 거기서 멈췄다.
+    insert, reread = pool.executed
+    assert insert[0].startswith("INSERT INTO app.context_packages")
+    assert insert[1] == (package.version, package.id, package.content)
+    assert reread[0].startswith("SELECT") and reread[1] == (package.version,)
+    # 내용이 다른 때와 다른 길이다. 그 로그는 남지 않는다.
+    assert not caplog.records
 
 
 def parse(tmp_path: Path, package: Package, context: Any) -> Any:
