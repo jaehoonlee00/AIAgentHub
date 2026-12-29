@@ -80,7 +80,13 @@ def test_direct_calls_at_the_boundary(stack) -> None:
     records = {record.call_id: record for record in stack.audit(at_least=3)}
     assert records[allowed.call_id].allowed and records[tester.call_id].allowed
     assert records[denied.call_id].reason == "Authorization"
-    assert stack.tool_calls() == {"get_budget_status": 1, "request_budget_transfer": 1}
+    # 전용 신청은 한 번만 닿는다. 그 앞에 검사 서비스가 보내는 부서의 잔액을 한 번 묻는다
+    # (contracts/gateway/README.md의 "조항을 보는 방법"). 거부된 신청에는 묻지 않는다.
+    assert stack.tool_calls() == {
+        "get_budget_status": 1,
+        "request_budget_transfer": 1,
+        "query_budget_metric": 1,
+    }
 
     # 하네스의 자리에서는 원장에 닿지 않는다. 게이트웨이의 자리에서는 같은 주소에 닿는다.
     direct = stack.call_tool(

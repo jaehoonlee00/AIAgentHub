@@ -70,7 +70,7 @@ CELLS: dict[tuple[str, str, str], tuple[int, int, int]] = {
 
 
 def lookup_tool_file() -> Path:
-    """query_budget_metric이 든 도구 파일. T-042가 contracts/pending/에서 옮겨 놓았다."""
+    """query_budget_metric이 든 도구 파일."""
     path = ROOT / "contracts/tools/expense-ledger.json"
     assert LOOKUP_TOOL in _tools(path), "query_budget_metric이 든 도구 파일이 없다"
     return path

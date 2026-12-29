@@ -2,7 +2,7 @@
 
 게이트웨이가 도구 호출마다 묻는 행동 계약의 검사 서비스다. 약속은 `contracts/gateway/README.md`의 "행동 계약의 검사", 설계는 `docs/architecture/m2.md`에 있다. 이 문서는 띄우는 법과, 계약이 정하지 않아 이 코드가 정한 것만 적는다.
 
-게이트웨이에 붙이고 컨테이너를 구성에 넣는 것은 T-045다. 그 전에는 이 서비스를 부르는 것이 없다.
+게이트웨이의 기준 설정(`mcpGuardrails`)이 이 서비스를 부르고, 컨테이너는 `infra/compose.yaml`의 `contract-check`다. 진짜 게이트웨이를 붙여 확인한 것은 `contracts/gateway/README.md`의 "게이트웨이를 붙여 확인한 것"에 있다.
 
 ## 띄우기
 
@@ -26,7 +26,7 @@ python -m aiagenthub_contract_check [--host 127.0.0.1] [--port 9103]
 | 필수 변수가 없다. `CONTRACT_LOOKUP_URL`이 `http`나 `https` 주소가 아니거나 사용자 이름이 들어 있다 | 변수마다 `config.invalid` |
 | 패키지의 디렉터리가 없거나 패키지가 하나도 없다 | `CONTEXT_PACKAGES_DIR`의 `config.invalid` |
 | 틀린 패키지가 있다 | 패키지마다 `context.invalid`(틀린 곳의 수만) |
-| 설정 파일을 읽지 못한다. `$`가 있다(정규식의 끝 `$"`는 뺀다). 눈에 보이지 않는 글자(유니코드 범주 Cc, Cf, Zl, Zp, Cs. 줄 바꿈과 탭은 뺀다)가 있다. `require`가 하나가 아니거나 그 안의 다섯 정규식이 이 코드의 것과 글자까지 같지 않다. `require`와 `allow` 말고 다른 규칙이 있다. `allow`가 계약의 모양이 아니다. `allow`가 하나도 없다. 한 에이전트의 `allow`가 둘이다 | `CONTRACT_CHECK_GATEWAY_CONFIG`의 `config.invalid` |
+| 설정 파일을 읽지 못한다. `$`가 있다(정규식의 끝 `$"`는 뺀다). 눈에 보이지 않는 글자(유니코드 범주 Cc, Cf, Zl, Zp, Cs. 줄 바꿈과 탭은 뺀다)가 있다. CRLF로 저장한 파일이다(`\r`도 그 글자다). `require`가 하나가 아니거나 그 식이 공백의 수만 빼고 기준 설정의 것과 글자까지 같지 않다. `mcp.targets[]`에 `policies`가 있다. `require`와 `allow` 말고 다른 규칙이 있다. `allow`가 계약의 모양이 아니다. `allow`가 하나도 없다. 한 에이전트의 `allow`가 둘이다 | `CONTRACT_CHECK_GATEWAY_CONFIG`의 `config.invalid` |
 | 판정 기록 파일을 이어 쓰게 열 수 없다 | `CONTRACT_DECISION_LOG_PATH`의 `config.invalid` |
 | 그 밖(포트를 이미 쓰고 있다 등) | `startup.failed` |
 
@@ -61,7 +61,7 @@ python -m aiagenthub_contract_check [--host 127.0.0.1] [--port 9103]
 
 ## 계약에 없는데 이 코드가 정한 것
 
-- **같은 키가 두 번 든 JSON 입력은 어느 값으로도 읽지 않는다.** `params`의 어느 깊이에 있든, 계약이 없는 도구의 호출이어도 gRPC 오류로 답한다. 게이트웨이가 `guardrail check failed`로 막는다. 판정 기록은 없다. 원장 MCP 서버는 같은 입력을 뒤의 값으로 읽는다(T-042). 검사 서비스가 거부하므로 그런 입력은 원장에 닿지 않는다.
+- **같은 키가 두 번 든 JSON 입력은 어느 값으로도 읽지 않는다.** `params`의 어느 깊이에 있든, 계약이 없는 도구의 호출이어도 gRPC 오류로 답한다. 게이트웨이가 `guardrail check failed`로 막는다. 판정 기록은 없다. 원장 MCP 서버는 같은 입력을 뒤의 값으로 읽는다(T-042). 게이트웨이를 거친 호출에서는 이 거부가 일어나지 않는다. agentgateway 1.8.1이 `params`를 읽어 다시 써서 넘기므로 검사 서비스와 원장에 뒤의 값 하나만 간다(T-045가 확인했다). 게이트웨이가 `params`를 그대로 넘기게 바뀌면 검사 서비스가 거부해 그런 입력은 원장에 닿지 않는다.
 - **도구의 이름을 읽을 수 없는 `tools/call`도 gRPC 오류다.** `params`가 없다, 읽을 수 없다(JSON이 아니다, UTF-8이 아니다, `NaN`, `Infinity`, 4,300자리를 넘는 정수), 객체가 아니다, `name`이 없거나 글자열이 아니다. "계약이 없는 도구"로 읽지 않는다. 게이트웨이가 보내는 꼴이 달라졌을 때 검사가 조용히 사라지지 않게 하려는 것이다.
 - 금액은 적힌 그대로 읽는다. `1000000.0`, `1e6`처럼 값이 정수인 수는 받는다(도구의 입력 스키마 `type: integer`도 받는다). `0.9999999999999999999`는 실수로 읽으면 1이 되지만 받지 않는다.
 - 조회 결과는 `structuredContent`만 읽는다. 없으면 `lookup_failed`다. `value`는 JSON의 정수만 받는다. `100.0`과 `true`는 `lookup_failed`다. `scope`는 키 넷(`departments`, `expense_items`, `quarters`, `missing`)이 모두 목록이어야 한다. `missing`이 없는 결과를 빈 것으로 보지 않는다.
@@ -74,8 +74,8 @@ python -m aiagenthub_contract_check [--host 127.0.0.1] [--port 9103]
 - 거부의 답에 싣는 `code`는 언제나 `PERMISSION_DENIED`다. 위반과 검사하지 못함은 `reason`의 글로 가린다.
 - `tools/call`이 아닌 물음에는 통과로 답한다. 게이트웨이의 기준 설정은 `tools/call`만 묻는다.
 - 포트를 다른 프로세스와 나눠 쓰지 않는다(`grpc.so_reuseport`를 끈다). gRPC의 기본값이면 같은 포트에 둘이 떠서, 옛 규칙을 든 프로세스가 함께 답한다.
-- 식별자의 정규식이 `require`와 같은지는 두 곳이 본다. 시작할 때 붙여 준 설정 파일의 `require`에서 값마다 `matches`의 인자를 뽑아 견주고, 다르면 뜨지 않는다. 시험(`tests/test_rules.py`)은 제자리의 기준 설정, `contracts/pending/`의 것(있을 때), `services/gateway/`의 두 설정을 같은 방법으로 견준다.
-- `mcp.policies.mcpAuthorization.rules`만 읽는다. `mcp.targets[].policies`는 보지 않는다. 지금은 설정 검사(`make check`)가 대상에 `policies`가 없음을 본다.
+- `require`가 기준 설정과 같은지는 두 곳이 본다. 시작할 때 붙여 준 설정 파일의 `require`를 공백을 접어 이 코드가 든 식(`rules.py`의 `REQUIRE_EXPRESSION`)과 견주고, 다르면 뜨지 않는다. 정규식만이 아니라 식 전체다. 시험(`tests/test_rules.py`)은 기준 설정과 `services/gateway/`의 두 설정을 같은 식과 견주고, 값마다 걸린 정규식도 따로 뽑아 견준다.
+- 규칙은 `mcp.policies.mcpAuthorization.rules`에서만 읽는다. `mcp.targets[]`에 `policies`가 있으면 뜨지 않는다. 대상마다 다른 규칙이 걸리면 여기서 읽은 규칙으로 게이트웨이의 판정을 따라 할 수 없다. 설정 검사(`make check`)도 같은 것을 본다.
 
 ## 시험
 

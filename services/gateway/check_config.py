@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """도구 경계의 설정 검사.
 
-contracts/gateway/README.md의 "허용"과 "설정에서 바뀌는 것"에 적힌 항목을
+contracts/gateway/README.md의 "허용"과 "설정 검사가 검사에 관해 보는 것"의 항목을
 운영 설정과 시험 설정에서 확인한다.
 make check에서는 tests/test_check_config.py가 부른다.
 인자로 다른 뿌리 디렉터리를 줄 수 있다(시험에서 쓴다).

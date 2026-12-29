@@ -78,6 +78,16 @@ services:
         read_only: true
         bind: { create_host_path: false }
 
+  contract-check:
+    healthcheck: *fast-start
+    volumes:
+      # 게이트웨이와 같은 파일을 읽어야 한다. 위의 것과 함께 바꾼다.
+      - type: bind
+        source: services/gateway/config.test.yaml
+        target: /etc/agentgateway/config.yaml
+        read_only: true
+        bind: { create_host_path: false }
+
   expense-ledger:
     healthcheck: *fast-start
     environment:

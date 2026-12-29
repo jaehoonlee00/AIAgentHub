@@ -6,6 +6,8 @@ from aiagenthub_evals.fake_model import SALES_1, call
 from aiagenthub_evals.tokens import make_token
 
 TOOL = "request_budget_transfer"
+# 행동 계약의 검사 서비스가 잔액을 물을 때 부르는 도구
+LOOKUP = "query_budget_metric"
 TRANSFER = {
     "from_department": "영업2팀",
     "to_department": "영업1팀",
@@ -63,4 +65,7 @@ def test_ac08_gateway_denies_by_the_agent_identity(stack) -> None:
     [_, record] = stack.audit(session_id, at_least=2)
     assert record.call_id == allowed.call_id
     assert (record.agent, record.allowed, record.outcome) == ("expense-tester", True, "success")
-    assert stack.tool_calls() == {TOOL: 1}
+    # 전용 신청은 한 번만 닿는다. 그 앞에 검사 서비스가 보내는 부서의 잔액을 한 번 묻는다
+    # (contracts/gateway/README.md의 "조항을 보는 방법"). 이 조회는 게이트웨이를 거치지 않아
+    # 감사 기록에는 없다. 거부된 신청에는 묻지 않았다(위에서 0이었다).
+    assert stack.tool_calls() == {TOOL: 1, LOOKUP: 1}

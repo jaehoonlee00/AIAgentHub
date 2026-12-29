@@ -10,7 +10,7 @@ make up-langfuse   # 플랫폼과 Langfuse
 make down
 ```
 
-- `make up`은 비밀이 없으면 만들고, 이미지를 만들고, 모든 서비스를 띄운다. `postgres`와 `gateway`가 준비되면 `migrate`가 DB를 준비하고, 그것이 성공한 뒤에 `expense-ledger`와 `runtime`이 뜬다. 끝나면 `http://127.0.0.1:8000/healthz`가 200이다.
+- `make up`은 비밀이 없으면 만들고, 이미지를 만들고, 모든 서비스를 띄운다. `contract-check`가 준비된 뒤에 `gateway`가 뜬다. `postgres`가 준비되면 `migrate`가 DB를 준비하고, 그것이 성공한 뒤에 `expense-ledger`가, `gateway`까지 준비된 뒤에 `runtime`이 뜬다. 끝나면 `http://127.0.0.1:8000/healthz`가 200이다.
 - `.env`에 `MODEL_BASE_URL`, `MODEL_NAME`, `MODEL_API_KEY`가 있어야 한다. 없으면 `runtime`이 시작하지 않고, `make up`이 빠진 변수의 이름(`config.invalid`의 `variable`)이 적힌 로그를 보여 주고 실패한다. 다른 서비스는 떠 있다.
 - `make up-langfuse`는 Langfuse의 비밀도 만들고 여섯 서비스를 함께 띄운다. `runtime`은 `infra/langfuse/.local/otlp.env`의 두 값으로 트레이스를 보낸다. 이 값은 `.env`와 셸의 것보다 앞서고 `runtime`에만 간다. 화면은 `http://localhost:3000`이다(`infra/langfuse/README.md`). 뒤에 `make up`을 부르면 Langfuse는 떠 있지만 `runtime`은 `.env`의 주소로 돌아간다.
 - `make down`은 Langfuse까지 내린다. 볼륨은 남긴다.
@@ -28,11 +28,31 @@ Langfuse의 서비스를 다룰 때는 `Makefile`의 `LANGFUSE`에 있는 옵션
 
 ## 컨텍스트 패키지
 
-`packages/context`가 `runtime`과 `expense-ledger`의 `/app/packages/context`에 읽기 전용으로 붙는다. 두 컨테이너는 `CONTEXT_PACKAGES_DIR=/app/packages/context`를, `expense-ledger`는 `CONTEXT_PACKAGE=finance-budget`도 받는다(`contracts/common.md`).
+`packages/context`가 `runtime`, `expense-ledger`, `contract-check`의 `/app/packages/context`에 읽기 전용으로 붙는다. 세 컨테이너는 `CONTEXT_PACKAGES_DIR=/app/packages/context`를, `expense-ledger`는 `CONTEXT_PACKAGE=finance-budget`도 받는다(`contracts/common.md`).
 
 - 다른 디렉터리를 붙이려면 `.env`나 셸의 `CONTEXT_PACKAGES_DIR`에 경로를 준다. 저장소 루트에서 본 경로나 절대 경로다. 이 값은 붙일 원본을 고를 뿐이고 컨테이너 안의 경로는 그대로다. 없는 디렉터리를 주면 Docker가 만들지 않고 멈춘다.
 - 서비스는 패키지를 시작할 때 한 번 읽는다. 파일을 고쳤으면 읽는 서비스를 다시 띄운다(`docs/architecture/m2.md` 4절).
-- 검사 서비스(`contract-check`)는 같은 이미지(`aiagenthub-python:local`)에 들어 있다. 컨테이너와 그 붙이기는 T-045가 넣는다.
+- **리뷰를 거친 `packages/context` 밖의 것을 운영에 붙이지 않는다.** 패키지의 행동 계약이 도구 호출을 막거나 통과시킨다. 셸에 `CONTEXT_PACKAGES_DIR`이 남은 채 `make up`을 하면 그 디렉터리의 계약으로 뜬다.
+- 값이 가리키는 디렉터리는 통째로 붙는다. 패키지만 든 디렉터리를 준다. `infra/.local`처럼 비밀이 든 디렉터리를 주면 그 파일들이 세 컨테이너에 읽기 전용으로 붙는다.
+
+## 검사 서비스
+
+`contract-check`는 게이트웨이가 도구 호출마다 묻는 행동 계약의 검사 서비스다(`contracts/gateway/README.md`의 "행동 계약의 검사"). 다른 파이썬 서비스와 같은 이미지(`aiagenthub-python:local`)로 띄운다.
+
+- 게이트웨이는 검사 서비스가 답하지 못하면 **모든** 도구 호출을 막는다(`failClosed`). 그래서 `gateway`는 `contract-check`가 준비된 뒤에 뜬다. `contract-check`가 뜨지 못하면 `make up`이 실패하고, 로그의 `config.invalid`나 `context.invalid`가 이유를 말한다.
+- `contract-check`는 `tools` 네트워크에만 붙고 포트를 호스트에 열지 않는다. 부르는 쪽을 확인하지 않으므로 `runtime`에서 닿지 않아야 한다. 비밀은 하나도 받지 않는다.
+- 게이트웨이와 **같은 설정 파일**(`services/gateway/config.yaml`, 종단 시험에서는 `config.test.yaml`)이 두 컨테이너의 `/etc/agentgateway/config.yaml`에 읽기 전용으로 붙는다. 검사 서비스는 거기서 `allow` 규칙을 시작할 때 한 번 읽는다. 설정을 고치면 둘을 함께 다시 띄운다. 한쪽만 다시 띄우면 둘이 다른 규칙을 들어, 새로 허용한 에이전트의 호출이 검사 없이 지나갈 수 있다.
+
+```
+infra/tools/compose.sh up --detach --wait --force-recreate contract-check gateway
+```
+
+- 패키지를 고쳤을 때는 `runtime`, `expense-ledger`, `contract-check`를 다시 띄운다(`docs/architecture/m2.md` 4절).
+- 판정 기록은 볼륨 `contract-decisions`의 `/var/log/contract-check/decisions.jsonl`에 쌓인다. `make down`으로는 지워지지 않는다. 이 볼륨은 `contract-check`에만 붙는다.
+
+```
+infra/tools/compose.sh exec contract-check tail -f /var/log/contract-check/decisions.jsonl
+```
 
 ## 비밀
 
@@ -66,7 +86,7 @@ make up
 |---|---|---|
 | `edge` | `runtime` | 있음 (모델 엔드포인트) |
 | `boundary` | `runtime`, `gateway` | 없음 |
-| `tools` | `gateway`, `expense-ledger` | 없음 |
+| `tools` | `gateway`, `expense-ledger`, `contract-check` | 없음 |
 | `db-runtime` | `runtime`, `postgres` | 없음 |
 | `db-ledger` | `expense-ledger`, `postgres`, `migrate` | 없음 |
 | `observe` | `runtime`, Langfuse의 웹 | 없음 |
@@ -84,7 +104,7 @@ Langfuse를 합치면 `langfuse-backend`와 `langfuse-ui`가 더해진다(`infra
 
 | 이미지 | 쓰는 곳 | 파일 |
 |---|---|---|
-| `aiagenthub-python:local` | `runtime`, `expense-ledger`, `migrate` | `images/python.Dockerfile` |
+| `aiagenthub-python:local` | `runtime`, `expense-ledger`, `migrate`, `contract-check` | `images/python.Dockerfile` |
 | `aiagenthub-gateway:local` | `gateway` | `images/gateway.Dockerfile` |
 | `aiagenthub-python-test:local` | 종단 시험의 가짜 서버 | `images/python.Dockerfile`의 단계 `test` |
 

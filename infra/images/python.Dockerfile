@@ -48,5 +48,8 @@ USER 10001:10001
 FROM $PYTHON_IMAGE
 COPY --from=build /app/.venv /app/.venv
 ENV PATH=/app/.venv/bin:$PATH PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+# 검사 서비스의 판정 기록이 놓이는 자리. 빈 볼륨을 붙이면 Docker가 이 디렉터리의 소유자를 볼륨에 옮긴다.
+# 그래서 root가 아닌 검사 서비스가 기록을 쓸 수 있다. 다른 컨테이너에는 볼륨을 붙이지 않는다.
+RUN install -d -m 700 -o 10001 -g 10001 /var/log/contract-check
 WORKDIR /app
 USER 10001:10001
