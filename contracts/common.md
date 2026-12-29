@@ -79,7 +79,7 @@ M2에서 아래가 더해진다. 각 서비스의 구현 PR이 병합되면서 �
 
 시작하지 못하면 진입 API와 같은 로그를 남기고 0이 아닌 코드로 끝난다. `LEDGER_DATABASE_URL`이 없거나 접속 주소의 형식이 아니면, 또 `TEST_DELAY_TOOL`이 있는데 도구 이름이 아니거나 `TEST_DELAY_SECONDS`가 없거나 유한한 양수가 아니면 `config.invalid`다. 포트가 이미 쓰이는 것 같은 그 밖의 이유는 `startup.failed`다.
 
-M2부터 `CONTEXT_PACKAGE`가 없거나 그 id의 패키지가 디렉터리에 없으면 `config.invalid`이고, 컨텍스트 패키지를 읽지 못하거나 패키지가 검사에 실패하면 `context.invalid`를 남기고 끝난다(`contracts/context/README.md`의 "읽는 때"). 패키지 없이 뜨는 길은 없다.
+M2부터 `CONTEXT_PACKAGE`가 없거나 그 id의 패키지가 디렉터리에 없으면 `config.invalid`이고, 컨텍스트 패키지를 읽지 못하거나 패키지가 검사에 실패하면 `context.invalid`를 남기고 끝난다(`contracts/context/README.md`의 "읽는 때"). 패키지 없이 뜨는 길은 없다. `CONTEXT_PACKAGES_DIR`을 빈 글로 주면 없는 것과 같아 기본값을 쓴다(세 서비스 모두). `CONTEXT_PACKAGE`가 없으면 디렉터리를 읽기 전에 `config.invalid`로 끝난다. 그래서 디렉터리에 틀린 패키지가 있어도 그때는 `context.invalid`가 함께 남지 않고, 변수를 채운 뒤에 드러난다. 서버가 자기 패키지를 더 보는 것은 `contracts/tools/README.md`의 "컨텍스트 패키지를 쓰는 도구"에 있다.
 
 DB에 닿지 못하는 것은 틀린 비밀번호를 포함해 시작 실패가 아니다. 서버는 뜨고, 그동안의 조회는 `isError`로 끝나며 호출마다 `tool.failed`(`error`) 한 줄에 도구 이름과 예외의 종류, 위치가 남는다. 그래서 컨테이너가 떠 있는 것만으로는 원장에 닿는지 알 수 없다.
 

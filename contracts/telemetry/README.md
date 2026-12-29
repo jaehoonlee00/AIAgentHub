@@ -30,6 +30,20 @@ M2에서 더한다(지점 E). 에이전트 정의에 `context`가 있을 때 하
 - 모델에 보낸 글(`gen_ai.input.messages`)에는 붙인 정의가 그대로 들어 있다. 정의를 붙이는 일은 이 스팬을 만드는 미들웨어보다 바깥에서 하거나 같은 미들웨어 안에서 한다. 안쪽에서 하면 모델에는 가는데 스팬에는 남지 않는다.
 - 도구가 하네스와 다른 판으로 계산했으면(`context_mismatch`) 도구 호출의 스팬은 `ERROR`이고 `error.type`이 `context_mismatch`다. `aiagenthub.context.version`에는 하네스의 판을 넣는다. 도구가 돌려준 판과 정의는 넣지 않는다.
 
+**값이 비는 때.** 속성이 없는 것과 빈 목록은 뜻이 다르다. 스팬을 읽는 시험과 검증은 아래대로 읽는다.
+
+| 스팬 | 때 | `aiagenthub.context.definitions` | `aiagenthub.context.resolved` |
+|---|---|---|---|
+| 모델 호출 | 고른 정의가 하나도 없다(글을 붙이지 않았다) | `[]` | 없다(이 스팬에는 늘 없다) |
+| 도구 호출 | 결과에 `context`가 없다(`context`를 쓰지 않는 도구, `get_budget_status`의 `found: false`), 또는 호출이 실패했다(`isError`, 거부, 시간 초과, `context_mismatch`) | 없다 | 없다 |
+| 도구 호출 | 결과에 `context`는 있고 `definitions`가 없다(`query_budget_metric`의 `undefined`) | 없다 | 없다 |
+| 도구 호출 | 결과에 `definitions`는 있고 `metric`도 `scope`도 없다(`get_budget_status`의 `found: true`) | 그 목록 | 없다 |
+| 도구 호출 | 결과에 `metric`이나 `scope`가 있다(`query_budget_metric`의 `ok`, `not_found`, `not_computable`) | 결과에 `definitions`가 있으면 그 목록 | 둘 가운데 있는 것만 담은 객체 |
+
+- 패키지의 id와 판은 위의 어느 때에도 세 스팬 모두에 있다.
+- 모델 호출의 `[]`는 "정의를 고르는 일을 했고 고른 것이 없다"는 뜻이다. `context`가 없는 에이전트의 스팬에는 이 속성이 없다. `langfuse.observation.metadata.context_definitions`는 이때 빈 글이고 정의마다의 키는 없다.
+- `resolved`의 `metric`과 `scope`는 도구가 준 것을 꼴을 보지 않고 옮긴다. `definitions`와 달리 하네스가 스스로 계산해 견줄 것이 없다. 계약의 도구는 `outputSchema`에 맞는 값만 낸다(`contracts/tools/README.md`의 "값을 내지 못하는 때"). 다른 서버가 JSON에 없는 수(`NaN`)를 주면 이 속성은 엄격한 JSON이 아닐 수 있다. 읽는 쪽은 읽히지 않으면 없는 것으로 다룬다.
+
 ### Langfuse에서 찾기
 
 같은 값을 두 이름으로 넣는다. `aiagenthub.context.*`가 약속의 이름이고, `langfuse.observation.metadata.*`는 Langfuse의 화면과 API에서 찾으려고 한 번 더 넣는 것이다(`docs/decisions/ADR-T034-04-compiler-and-trace.md`). Langfuse는 접두사가 없는 속성을 `metadata.attributes.<이름>` 아래에 두는데, 그 자리는 화면의 검색으로 찾아지지 않았다(`docs/spikes/context-check.md`의 E).
