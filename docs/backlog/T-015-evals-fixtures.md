@@ -2,7 +2,7 @@
 id: T-015
 title: 종단 시험의 가짜 서버와 도구
 role: qa-engineer
-status: todo
+status: done
 phase: 4
 milestone: M1
 depends_on: [T-006]
@@ -37,4 +37,14 @@ owns: [evals/]
 
 ## 결과
 
-(끝낼 때 채운다)
+- `evals/`에 가짜 모델, 가짜 OTLP 서버, 도우미, `expense-tester`의 정의(`evals/agent-defs/`), 수용 기준 16개의 대응표(`evals/README.md`)를 만들었다. 도구마다 `make check`에서 도는 시험이 있다.
+- 정한 것
+  - 두 가짜 서버는 `/_test/` 경로로 각본을 바꾸고 받은 것을 읽는다. 인증이 없으므로 시험 구성에서만 띄우고 루프백으로만 연다. 포트는 9201(모델), 9202(OTLP)다.
+  - 가짜 모델은 도구 결과가 빠진 대화를 400으로 거부하고, 다른 경로로 온 요청도 적어 둔다. 재개가 결과를 잃거나 하네스가 엉뚱한 주소를 부르면 드러난다.
+  - 스키마 검사는 서버가 아니라 시험 쪽의 `span_problems`가 한다. 그래서 컨테이너에는 계약 파일이 필요 없다.
+  - `read_audit`는 스키마에 맞지 않는 감사 기록을 건너뛰지 않고 오류를 낸다. `count_tool_received`도 읽지 못한 줄을 0건으로 세지 않고 오류를 낸다.
+  - `find_secrets`는 비어 있는 출처를 오류로 보고, 16진수로 적힌 것도 찾는다. `pg_dump`가 체크포인트의 `bytea`를 16진수로 적기 때문이다.
+- 검증: 임시 스크립트로 진짜 PostgreSQL, agentgateway 1.8.1, 진입 API, 하네스에 이 도구를 한 번 붙여 봤다. 첫 질문(도구 셋), 후속 질문, 둘째 도구 도중의 SIGKILL과 재개, `expense-tester`의 호출, 클레임을 하나씩 뺀 토큰의 거부, 401 뒤 모델 키와 서명 키 찾기가 맞게 나왔다. MCP 서버는 도구 이름만 같은 가짜였다. 이 스크립트는 남기지 않았다. 종단 시험은 T-017부터다.
+- 확인하지 못한 것: 하네스가 보낸 스팬(전송은 T-016), 컨테이너 안에서 띄우기(T-017), 진짜 지출 원장의 `tool.received` 로그(T-012).
+- 새로 생긴 일: `docs/backlog/inbox/T-015-tool-result-attribute.md`. T-016이 볼 것이다. `contracts/telemetry/`는 `gen_ai.tool.call.result`를 JSON이라고도, 모델에게 돌려준 글이라고도 적었다. `span_problems`는 이 속성만 JSON인지 보지 않는다.
+- T-017이 볼 것: 파이썬 이미지에 `evals` 패키지가 있어야 한다. `AGENT_DEFS_DIR`은 디렉터리 하나라서 시험 구성에서 `packages/agent-defs/`와 `evals/agent-defs/`를 한자리에 모아 붙여야 한다.
