@@ -6,7 +6,7 @@ status: todo
 phase: 5
 milestone: M1
 depends_on: [T-021]
-owns: [docs/prd/m1-verification.md, evals/real_model/]
+owns: [docs/prd/m1-verification.md, docs/prd/m1-demo.md, evals/real_model/]
 ---
 
 ## 목표
@@ -21,6 +21,7 @@ owns: [docs/prd/m1-verification.md, evals/real_model/]
 ## 완료 기준
 
 - AC-05 세 번, AC-11 한 번 이상, AC-14 한 번 이상을 돌렸고 실행 횟수와 통과 수를 적었다. 실패한 실행도 빼지 않는다.
+- 실제 모델로 `docs/prd/m1-demo.md`의 시연 절차를 따라 했고, 남은 표시를 지우거나 고쳤다.
 - 통과하지 못하면 원인을 지침, 도구, 모델로 나눠 적고 `docs/backlog/inbox/`에 제안한다. M1을 완료로 쓰지 않는다.
 - 결과 파일과 보고에 키와 엔드포인트 주소가 없다. `make check`가 통과한다.
 

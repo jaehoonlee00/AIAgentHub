@@ -26,6 +26,7 @@ owns: [services/mcp-servers/expense-ledger/]
 - `integration` 시험에서 `contracts/db/ledger.sql`에 PRD 4.4절의 자료를 넣고 확인한다. 영업1팀의 네 금액, TR-103의 2,700,000원, TR-102의 초과액 150,000원, 영업2팀의 잔액 3,900,000원이 나온다. 다른 분기나 비목의 자료가 섞이지 않는다.
 - 없는 부서는 `found: false`이고 금액이 없다. 예산만 있고 지출이 없으면 `found: true`에 합계 0이다.
 - 정의에 없는 입력 항목은 `isError`로 거부되고, 그때도 `tool.received`가 한 줄 남는다.
+- `TEST_DELAY_TOOL`의 도구만 `tool.received`를 남긴 뒤에 미루고, 변수가 없으면 미루지 않는다.
 - DB에 닿지 못할 때의 오류 글에 접속 정보와 SQL이 없다.
 - `security-reviewer` 검토를 받았다. `make check`와 `make check-integration`이 통과한다.
 

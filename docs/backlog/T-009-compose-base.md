@@ -20,10 +20,7 @@ owns: [infra/compose.yaml, infra/images/, infra/tools/, infra/tests/, infra/READ
 - 서명 키, DB 비밀번호, `SESSION_KEY`를 만드는 명령. 출력 디렉터리를 받는다(기본 `infra/.local/`, 시험 키는 `infra/.local/test-keys/`). 이미 있으면 덮어쓰지 않는다. `infra/.local/`은 `.gitignore`에 넣는다.
 - PostgreSQL 관리 역할의 기본 비밀번호(`local-only`)를 없앤다. 관리 접속 정보는 `postgres`와 `migrate`에만 준다.
 - `runtime`에 `packages/agent-defs/`와 `contracts/`를 읽기 전용으로 붙인다. 정의를 고치면 이미지를 다시 만들지 않아도 반영된다(AC-02).
-- 게이트웨이. 파일은 T-011이 만들고, 두 작업의 약속은 아래와 같다. 감사 기록 파일은 볼륨에 남긴다.
-  - 시작 명령은 `services/gateway/entrypoint.sh`이고 표준 출력과 `AUDIT_LOG_PATH`에 함께 쓴다. 이미지에 셸이 있어야 한다.
-  - `entrypoint.sh`와 `config.yaml`은 이미지에 넣지 않고 하나씩 읽기 전용으로 붙인다.
-  - 컨테이너의 작업 디렉터리는 `/etc/agentgateway`다. `config.yaml`, `jwks.json`, `entrypoint.sh`가 모두 그 자리에 놓인다. 시험 설정도 `config.yaml`이라는 이름으로 붙인다.
+- 게이트웨이. 파일은 T-011이 만들고, 붙이는 방법은 `contracts/gateway/README.md`의 게이트웨이 컨테이너 약속(T-006이 더한다)을 따른다. 감사 기록 파일은 볼륨에 남긴다.
 - `.env.example`에 `contracts/common.md`의 변수를 넣는다. 비밀은 빈 값으로 둔다.
 - `make up`은 비밀을 만드는 명령을 먼저 부른다. 지금 뜰 수 있는 것까지 띄우고, 아직 구현되지 않은 서비스는 Compose 프로필로 나눠 둔다. 전체를 띄우는 일은 T-017이다.
 

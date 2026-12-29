@@ -18,11 +18,8 @@ agentgateway의 설정으로 토큰 확인, 에이전트별 허용 도구, 감�
 - `services/gateway/config.yaml`: 운영 설정. `contracts/gateway/reference-config.yaml`에서 출발한다.
 - `services/gateway/config.test.yaml`: 운영 설정에 `expense-tester`의 `allow` 한 줄을 더한 것.
 - 설정 검사(`make check`에 포함). `contracts/gateway/README.md`의 "허용"에 적힌 항목을 모두 본다. 시험 설정이 운영 설정과 그 한 줄만 다른지도 본다.
-- `services/gateway/entrypoint.sh`. T-009와의 약속은 아래와 같다.
-  - 시작 명령은 `services/gateway/entrypoint.sh`이고 표준 출력과 `AUDIT_LOG_PATH`에 함께 쓴다. 이미지에 셸이 있어야 한다.
-  - `entrypoint.sh`와 `config.yaml`은 이미지에 넣지 않고 하나씩 읽기 전용으로 붙인다.
-  - 컨테이너의 작업 디렉터리는 `/etc/agentgateway`다. `config.yaml`, `jwks.json`, `entrypoint.sh`가 모두 그 자리에 놓인다. 시험 설정도 `config.yaml`이라는 이름으로 붙인다.
-- `integration` 시험. 실제 agentgateway를 띄우고, 도구 이름만 같은 MCP 서버와 시험 키로 만든 토큰을 쓴다.
+- `services/gateway/entrypoint.sh`. `contracts/gateway/README.md`의 게이트웨이 컨테이너 약속(T-006이 더한다)을 따른다.
+- `integration` 시험. 실제 agentgateway를 띄우고, 도구 이름만 같은 MCP 서버와 시험 키로 만든 토큰을 쓴다. 설정은 대상 주소와 파일 경로만 바꾼 사본을 쓰고 정책은 그대로 둔다.
 
 ## 완료 기준
 

@@ -32,6 +32,7 @@ owns: [services/harness/]
   - 게이트웨이에 닿지 못해도 도구 오류로 돌려주고 답까지 간다. 목록에 없는 도구는 `not_available`이고 게이트웨이로 나가지 않는다.
   - 오류 코드 표의 상황마다 맞는 `HarnessError`가 난다.
   - 모델이 401과 함께 키를 되돌려줘도 체크포인트, 이벤트, 로그, 예외의 연결에 키가 없다. 도구 토큰도 없다.
+  - LangSmith 전송이 켜져 있으면(`LANGCHAIN_TRACING_V2` 포함) 시작하지 않는다. 취소하면 `CancelledError`가 그대로 올라온다.
 - `security-reviewer` 검토를 받았다. `make check`와 `make check-integration`이 통과한다.
 
 ## 참고
