@@ -86,7 +86,7 @@
 | 전용 신청 보내기 | `request_transfer()`가 AC-M2-10의 (가)다. `request_transfer(amount=3_900_001)`처럼 바꾼다. `agent="expense-agent"`면 시연 에이전트의 신원이다 |
 | 판정 기록 읽기 | `decisions()`, 파일 전부는 `decision_text()` |
 | 서비스 하나를 멈추고 띄우기 | `stop_service(이름)`, `start_service(이름)`. `postgres`, `contract-check`도 된다. `postgres`를 띄우면 새로 이어지게 `expense-ledger`와 `runtime`도 다시 띄운다 |
-| 두 서비스의 주소를 맞바꾸기 | `swap_addresses()`. 원장 MCP 서버와 검사 서비스를 멈추고 반대 순서로 띄워 `tools` 네트워크의 주소를 서로 바꾼다. 주소는 `address(서비스)`로 본다. 게이트웨이가 새 주소로 따라가는지는 `evals/e2e/failure_boundary/test_gateway_follows_addresses.py`가 본다(T-066) |
+| 두 서비스의 주소를 맞바꾸기 | `swap_addresses()`. 원장 MCP 서버와 검사 서비스를 멈추고 반대 순서로 띄워 `tools` 네트워크의 주소를 서로 바꾼다. 주소는 `address(서비스)`로 본다. 게이트웨이가 새 주소로 따라가는지는 `evals/e2e/failure_boundary/test_gateway_follows_addresses.py`가 본다(T-069) |
 | 입력을 글 그대로 보내기 | `send_arguments(토큰, 도구, 글)`. 같은 키가 두 번 든 JSON에 쓴다 |
 | 걸린 시간 | `call_tool`과 `request_transfer`의 `seconds`. 부른 쪽에서 잰 값이다 |
 | 비밀을 찾을 곳 | `environment(서비스)`, `decision_text()`, `recall_package(판)` |

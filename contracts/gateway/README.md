@@ -23,7 +23,7 @@
   - `packages/agent-defs/`의 모든 에이전트에 규칙이 있고, 정의의 `tools`가 허용 목록 안에 있다.
   - 운영 설정의 어떤 규칙에도 `request_budget_transfer`가 없다.
   - `mcp.policies.timeout`의 `backendRequestTimeout`과 `responseIdleTimeout`이 `25s`다(아래 "시간 제한"). `mcp.policies.timeout`에 다른 키가 없고 `mcp.targets[]`에 `policies`가 없다. 이 둘은 기준 설정까지 함께 바꿔도 막는다. 검사가 보는 자리는 이 둘뿐이다. `mcp.policies.http`나 최상위 `policies` 같은 다른 자리의 값은 기준 설정을 바꾸는 diff의 검토에서 본다.
-  - `config.dns.maxTtl`이 `0s`다. 게이트웨이가 MCP 서버와 검사 서비스의 이름을 연결할 때마다 다시 푼다. 기준 설정까지 함께 바꿔도 막는다. 값이 없으면 agentgateway는 이름을 푼 주소를 DNS가 준 시간(Docker는 600초) 동안 쓰고, 그동안 주소가 바뀌면 그 주소를 새로 받은 다른 컨테이너로 요청을 보낸다(ADR-T066-01, 아래 "게이트웨이를 붙여 확인한 것").
+  - `config.dns.maxTtl`이 `0s`다. 게이트웨이가 MCP 서버와 검사 서비스의 이름을 연결할 때마다 다시 푼다. 기준 설정까지 함께 바꿔도 막는다. 값이 없으면 agentgateway는 이름을 푼 주소를 DNS가 준 시간(Docker는 600초) 동안 쓰고, 그동안 주소가 바뀌면 그 주소를 새로 받은 다른 컨테이너로 요청을 보낸다(ADR-T069-01, 아래 "게이트웨이를 붙여 확인한 것").
   - 설정 파일에 `$` 글자가 없다. 기준 설정에 있는 정규식의 끝(`$"`)만 예외다. agentgateway는 YAML을 읽기 전에 주석까지 포함해 `$이름`과 `${이름}`을 환경 변수로 바꾸므로, `"request_${X:-budget}_transfer"`처럼 다른 검사를 지나칠 수 있다.
   - `allow` 규칙 말고는 기준 설정과 값이 같다. 주석은 달라도 된다. 대상 주소와 공개 키의 경로도 바꾸지 않는다. `integration` 시험이 만드는 임시 사본만 예외이고, `config.test.yaml`은 예외가 아니다.
 - 시험용 에이전트 `expense-tester`와 `expense-baseline`의 규칙은 시험 설정에만 둔다. 시험 설정은 운영 설정에 아래 `allow` 두 줄을 더한 것이고, 그 밖에는 글자까지 같다. `expense-tester`의 정의도 이 네 도구를 쓴다. `expense-baseline`은 M2 기준선 구성의 시험용 에이전트이고 정의는 `evals/agent-defs/`에만 둔다.
@@ -245,7 +245,7 @@ agentgateway 1.8.1에 저장소의 설정을 걸고 확인했다. `services/gate
 | 토큰에 없는 값 | `metadata_context`에서 그 키가 빠진 채로 온다 |
 | 검사 서비스가 내려갔다 돌아옴 | 내려간 동안 모든 `tools/call`이 막히고, 돌아오면 게이트웨이를 다시 띄우지 않아도 통과한다 |
 | 도는 동안 설정 파일의 `allow`를 그 자리에서 고침 | 게이트웨이는 다시 띄우지 않아도 1초 안에 새 규칙을 쓴다(손으로 확인. 아래 시험은 검사 서비스의 수정을 빼면 이체가 닿아 실패하는 것으로만 이것을 본다). 진짜 검사 서비스는 그때부터 모든 `tools/call`에 gRPC 오류로 답해, 새로 허용된 에이전트의 전용 신청도 계약이 없는 조회도 실행되지 않는다(`test_rules_changed_while_running_stop_every_tool_call`) |
-| MCP 서버와 검사 서비스의 주소가 서로 바뀜 | 둘을 멈추고 반대 순서로 띄우면 Docker가 주소를 맞바꿔 준다. `config.dns.maxTtl: 0s`가 있으면 바로 다음 호출이 검사를 거쳐 원장에 닿는다(종단 시험 `test_gateway_follows_services_to_new_addresses`). 없으면 게이트웨이가 처음 이름을 푼 때부터 600초가 될 때까지 모든 호출이 `Connect: Connection refused`로 끝나고, 그 뒤 저절로 돌아온다(손으로 확인, T-066). 그동안 원장으로 갈 요청은 검사 서비스가 새로 받은 주소로 간다. 두 서비스의 포트가 달라(9101, 9103) 연결이 거절될 뿐이다 |
+| MCP 서버와 검사 서비스의 주소가 서로 바뀜 | 둘을 멈추고 반대 순서로 띄우면 Docker가 주소를 맞바꿔 준다. `config.dns.maxTtl: 0s`가 있으면 바로 다음 호출이 검사를 거쳐 원장에 닿는다(종단 시험 `test_gateway_follows_services_to_new_addresses`). 없으면 게이트웨이가 처음 이름을 푼 때부터 600초가 될 때까지 모든 호출이 `Connect: Connection refused`로 끝나고, 그 뒤 저절로 돌아온다(손으로 확인, T-069). 그동안 원장으로 갈 요청은 검사 서비스가 새로 받은 주소로 간다. 두 서비스의 포트가 달라(9101, 9103) 연결이 거절될 뿐이다 |
 | 도구 이름의 다른 꼴 | 대상이 하나인 지금의 설정에서 게이트웨이는 도구 이름에 접두사를 붙이지 않고, 검사 서비스와 `allow`와 MCP 서버가 같은 글자열을 본다. 대상을 늘리거나 agentgateway를 올리면 이름에 대상의 접두사가 붙는지 다시 확인한다. 붙으면 검사 서비스가 계약이 없는 도구로 보고 넘긴다 |
 | 검사 서비스가 내려간 동안 하네스를 거친 호출 | 하네스는 `call_failed`로 다룬다. 모델에게 고정 문구("도구를 부르지 못했다…")가 가고 실행은 끝까지 간다. 감사 기록은 `guardrail check failed`다. 전체를 띄워 한 번 확인했고 자동 시험은 아직 없다(T-049) |
 | 진짜 검사 서비스가 거부한 전용 신청 | 부른 쪽이 "거부의 글"을 도구의 오류 결과로 받는다. 판정 기록에 `violation` 한 줄이 남고 원장 MCP 서버에는 잔액의 조회만 닿는다. 허용되지 않은 에이전트의 같은 신청은 `contract.deferred` 로그만 남기고 `reason: Authorization`으로 거부된다 |
