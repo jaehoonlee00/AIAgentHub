@@ -23,6 +23,8 @@ from .rules import IDENTITY_PATTERNS, valid_identity
 logger = logging.getLogger("aiagenthub_contract_check.service")
 
 TOOL_CALL = "tools/call"
+# gRPC 오류의 글. 예외의 글이나 부른 쪽이 정한 글을 옮기지 않는다.
+REFUSAL = "contract check failed"
 
 
 class DuplicateKeyError(ValueError):
@@ -84,6 +86,19 @@ def parse_params(raw: bytes) -> Any:
     )
 
 
+def _call_id(request: ext_mcp_pb2.McpRequest) -> dict[str, str]:
+    """로그에 적을 call_id. contract.deferred처럼 형식에 맞을 때만 적는다."""
+    try:
+        fields = request.metadata_context.fields
+        if "call_id" in fields and fields["call_id"].HasField("string_value"):
+            value = fields["call_id"].string_value
+            if valid_identity("call_id", value):
+                return {"call_id": value}
+    except Exception:  # noqa: BLE001, S110
+        pass
+    return {}
+
+
 def _result(reason: str | None) -> ext_mcp_pb2.McpRequestResult:
     if reason is None:
         return ext_mcp_pb2.McpRequestResult(**{"pass": ext_mcp_pb2.Pass()})
@@ -118,12 +133,18 @@ class ContractChecker(ext_mcp_pb2_grpc.ExtMcpServicer):
             call = self._admit(request)
         except Exception:
             # 1~3번의 오류. 통과로도 판정으로도 답하지 않는다. 게이트웨이가 failClosed로 막는다.
-            # 다섯 값을 아직 보지 못해 판정 기록을 쓸 수 없다.
-            logger.exception("check.failed")
-            await context.abort(grpc.StatusCode.INTERNAL, "contract check failed")
+            # 4번에 닿기 전이라 판정 기록을 쓰지 않는다.
+            logger.exception("check.failed", extra=_call_id(request))
+            await context.abort(grpc.StatusCode.INTERNAL, REFUSAL)
         if call is None:
             return _result(None)
-        return _result(await self._decide(call))
+        try:
+            return _result(await self._decide(call))
+        except Exception:
+            # 판정 기록을 쓴 뒤에 난 오류. 기록을 한 줄 더 쓰지 않고 gRPC 오류로 답한다.
+            # 통과 줄이 이미 남았을 수 있다. 실행됐는지는 감사 기록(guardrail check failed)이 말한다.
+            logger.exception("check.failed", extra={"call_id": call.identity["call_id"]})
+            await context.abort(grpc.StatusCode.INTERNAL, REFUSAL)
 
     def _admit(self, request: ext_mcp_pb2.McpRequest) -> Call | None:
         """판정의 순서 1~3번. 넘길 호출이면 None, 조항을 볼 호출이면 Call이다."""

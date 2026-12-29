@@ -208,7 +208,8 @@ async def test_missing_arguments_are_invalid(service: Service) -> None:
 @pytest.mark.parametrize(
     "amount",
     ["true", "false", "1.5", "1e400", "-1e400", "9007199254740992", "1e16", "0", "-1", "-1000000"]
-    + ['"1000000"', "null", "[1000000]", '{"value":1000000}', "0.9999999999999999999"],
+    + ['"1000000"', "null", "[1000000]", '{"value":1000000}', "0.9999999999999999999"]
+    + ["1e999999999", "1000000.0000000000000000001", "9007199254740991.5"],
 )
 async def test_amounts_that_are_not_whole_won_do_not_run(service: Service, amount: str) -> None:
     raw = json.dumps({"name": TRANSFER, "arguments": transfer(amount=0)}, ensure_ascii=False)
@@ -521,7 +522,7 @@ async def test_changing_the_contracts_metric_changes_the_decision(
 
 
 def deferred(caplog: pytest.LogCaptureFixture) -> list[dict[str, Any]]:
-    standard = set(vars(logging.makeLogRecord({})))
+    standard = {*vars(logging.makeLogRecord({})), "message", "asctime"}
     return [
         {key: value for key, value in vars(record).items() if key not in standard}
         for record in caplog.records
@@ -749,3 +750,36 @@ async def test_an_error_before_the_clauses_gets_no_answer_and_no_record(
     assert "영업" not in (caught.value.details() or "")
     assert service.records() == [] and service.ledger.received == []
     assert [record.msg for record in caplog.records] == ["check.failed"]
+
+
+async def test_an_error_before_the_clauses_logs_only_a_wellformed_call_id(
+    service: Service, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    good = new_identity()
+    bad = new_identity() | {"call_id": "x\ny"}
+    for identity in (good, bad):
+        with pytest.raises(grpc.aio.AioRpcError):
+            await service.ask(raw=b"{", identity=identity)
+    first, second = caplog.records
+    assert first.msg == second.msg == "check.failed"
+    assert first.call_id == good["call_id"]  # type: ignore[attr-defined]
+    assert not hasattr(second, "call_id")
+
+
+async def test_an_error_after_the_record_gets_no_answer_and_no_second_line(
+    service: Service, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def broken(*_: Any) -> None:
+        raise RuntimeError("영업2팀")
+
+    # 기록을 쓴 뒤 답을 만들다 난 오류. 통과 줄은 남고, 답은 gRPC 오류라 실행되지 않는다.
+    monkeypatch.setattr(service.checker, "_log_fields", broken)
+    identity = new_identity()
+    with pytest.raises(grpc.aio.AioRpcError) as caught:
+        await service.ask(transfer(), identity=identity)
+    assert caught.value.code() == grpc.StatusCode.INTERNAL
+    assert caught.value.details() == "contract check failed"
+    (record,) = service.records()
+    assert record["outcome"] == "pass" and "reason" not in record
+    assert caplog.records[-1].msg == "check.failed"
+    assert caplog.records[-1].call_id == identity["call_id"]  # type: ignore[attr-defined]

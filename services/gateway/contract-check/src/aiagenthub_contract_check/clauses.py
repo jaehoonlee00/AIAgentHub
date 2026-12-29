@@ -72,7 +72,11 @@ def _amount(arguments: Mapping[str, Any], key: str) -> int | None:
     if isinstance(value, Decimal):
         # 1000000.0과 1e6도 정수 값이다. 도구의 입력 스키마(type: integer)도 받는다.
         # 범위를 먼저 본다. 1e999999999 같은 수를 정수로 바꾸지 않는다.
-        if not value.is_finite() or not 1 <= value <= MAX_AMOUNT or value != value.to_integral_value():
+        if (
+            not value.is_finite()
+            or not 1 <= value <= MAX_AMOUNT
+            or value != value.to_integral_value()
+        ):
             return None
         value = int(value)
     if isinstance(value, int) and 1 <= value <= MAX_AMOUNT:
