@@ -44,12 +44,19 @@ TRANSFER = "request_budget_transfer"
 
 # 시험 설정(services/gateway/config.test.yaml)과 같은 모양이다.
 # 전용 신청은 시험용 에이전트에게만 열려 있다.
+# 기준 설정의 require를 그대로 옮긴 것이다. 줄이 길다.
+# ruff: noqa: E501
 GATEWAY_CONFIG = """\
 mcp:
   policies:
     mcpAuthorization:
       rules:
-      - require: 'true'
+      - require: >-
+          type(jwt.sub) == string && jwt.sub.matches("^[a-z0-9][a-z0-9._-]{0,63}$") &&
+          type(jwt.act.sub) == string && jwt.act.sub.matches("^[a-z0-9][a-z0-9._-]{0,63}$") &&
+          type(jwt.sid) == string && jwt.sid.matches("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$") &&
+          type(jwt.run_id) == string && jwt.run_id.matches("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$") &&
+          request.headers["x-tool-call-id"].matches("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
       - allow: 'jwt.act.sub == "expense-agent" && mcp.tool.name in ["query_budget_metric"]'
       - allow: 'jwt.act.sub == "expense-tester" && mcp.tool.name in ["request_budget_transfer"]'
 """

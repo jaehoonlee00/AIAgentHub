@@ -155,9 +155,13 @@ class ContractChecker(ext_mcp_pb2_grpc.ExtMcpServicer):
             raise ValueError("도구 호출에 params가 없다")
         params = parse_params(request.mcp_request)
         tool = params.get("name") if isinstance(params, dict) else None
+        if not isinstance(tool, str):
+            # params가 객체가 아니거나 name이 글자열이 아니다. 게이트웨이가 보내는 꼴이 아니다.
+            # 모르는 모양을 "계약이 없는 도구"로 읽으면 검사가 조용히 사라진다.
+            raise ValueError("도구의 이름을 읽을 수 없다")
         # 1. 계약이 없는 도구
-        contract = self._contracts.get(tool) if isinstance(tool, str) else None
-        if contract is None or not isinstance(tool, str):
+        contract = self._contracts.get(tool)
+        if contract is None:
             return None
         # 2. 다섯 값이 다 있고 형식이 맞는가. 게이트웨이의 require와 같은 정규식으로 본다.
         fields = request.metadata_context.fields
@@ -206,6 +210,10 @@ class ContractChecker(ext_mcp_pb2_grpc.ExtMcpServicer):
             return self._finish(
                 call, progress, "unchecked", "contract_unchecked internal_error", True
             )
+        if progress.lookup_error is not None:
+            # 왜 묻지 못했는지. 예외의 종류만 적는다.
+            fields = self._log_fields(call) | {"error_type": progress.lookup_error}
+            logger.warning("contract.lookup_failed", extra=fields)
         last = progress.clauses[-1]
         if last.result == "pass":
             return self._finish(call, progress, "pass", None)

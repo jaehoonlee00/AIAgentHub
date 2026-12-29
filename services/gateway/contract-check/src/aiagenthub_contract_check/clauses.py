@@ -50,6 +50,7 @@ class Progress:
 
     clauses: list[ClauseResult] = field(default_factory=list)
     lookups: int = 0
+    lookup_error: str | None = None  # 묻지 못했을 때 예외의 종류. 로그에만 쓴다
 
 
 def _name(arguments: Mapping[str, Any], key: str) -> str | None:
@@ -198,6 +199,7 @@ async def _metric_at_least(
     if reply.kind == "timeout":
         return "lookup_timeout"
     if reply.kind == "failed":
+        progress.lookup_error = reply.error_type
         return "lookup_failed"
     return read_reply(reply.content, asked, package.version, amount)
 

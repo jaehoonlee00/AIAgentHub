@@ -3,6 +3,7 @@
 기대값은 contracts/gateway/README.md의 "행동 계약의 검사"와 docs/prd/prd-m2.md의 AC-M2-10이다.
 """
 
+import asyncio
 import json
 import logging
 import shutil
@@ -14,10 +15,10 @@ from typing import Any
 import grpc
 import pytest
 from aiagenthub_contract_check import clauses
+from aiagenthub_contract_check.lookup import Cell, LedgerLookup
 from jsonschema import Draft202012Validator
 
 from .conftest import (
-    CELLS,
     ROOT,
     TRANSFER,
     FakeLedger,
@@ -279,6 +280,20 @@ async def test_duplicate_keys_are_refused_not_read(service: Service, raw: str) -
         '{"name":"request_budget_transfer"}'.encode("utf-16"),
         b'{"name":"request_budget_transfer","arguments":"\xff"}',
         b"[" * 100_000,
+        # 도구의 이름을 읽을 수 없는 꼴. "계약이 없는 도구"로 읽지 않는다.
+        b"[]",
+        b"null",
+        b"1",
+        b'"request_budget_transfer"',
+        b"{}",
+        b'{"arguments":{}}',
+        b'{"name":null,"arguments":{}}',
+        b'{"name":1}',
+        b'{"name":["request_budget_transfer"]}',
+        b'{"name":{"name":"request_budget_transfer"}}',
+        # JSON-RPC의 봉투째로 온 호출. params만 오는 것이 약속이다.
+        b'{"jsonrpc":"2.0","id":1,"method":"tools/call",'
+        b'"params":{"name":"request_budget_transfer","arguments":{}}}',
     ],
 )
 async def test_params_that_cannot_be_read_get_no_answer(service: Service, raw: bytes) -> None:
@@ -299,10 +314,16 @@ async def test_a_tool_call_without_params_gets_no_answer(service: Service) -> No
 # 조회가 돌려주는 것
 
 
-async def test_a_ledger_error_is_unchecked(service: Service) -> None:
+async def test_a_ledger_error_is_unchecked(
+    service: Service, caplog: pytest.LogCaptureFixture
+) -> None:
     service.ledger.fail = True
     answer = await service.ask(transfer())
     assert answer.reason == unchecked(service, "lookup_failed")
+    # 왜 묻지 못했는지는 종류만 로그에 남는다.
+    (warning,) = [record for record in caplog.records if record.msg == "contract.lookup_failed"]
+    assert vars(warning)["error_type"] == "ToolError"
+    assert vars(warning)["call_id"] == answer.identity["call_id"]
     assert_record(service, answer, "unchecked", ("sufficient_balance", "lookup_failed"), 1)
 
 
@@ -329,6 +350,87 @@ async def test_a_late_answer_is_a_timeout_before_five_seconds(service: Service) 
     # 그만둔 뒤에도 다음 호출은 제대로 묻는다.
     service.ledger.delay = 0.0
     assert (await service.ask(transfer())).passed
+
+
+async def test_a_stalled_event_loop_at_the_limit_is_still_a_timeout(ledger: FakeLedger) -> None:
+    """제한 시각 무렵에 이벤트 루프가 밀려도 lookup_timeout이다.
+
+    안쪽의 타이머가 함께 끝나면 TimeoutError가 아닌 예외가 올라온다. 느린 CI에서 그랬다.
+    """
+    ledger.delay = 3.0
+    look = LedgerLookup(ledger.url, "query_budget_metric")
+    cell = Cell("available_balance", "영업2팀", "국내출장비", "2026-Q4")
+
+    async def stall() -> None:
+        await asyncio.sleep(0.9)
+        time.sleep(0.4)  # 이벤트 루프를 멈춘다
+
+    try:
+        for _ in range(3):
+            reply, _ = await asyncio.gather(look(cell, 1.0), stall())
+            assert reply.kind == "timeout"
+    finally:
+        ledger.delay = 0.0
+
+
+async def test_any_error_after_the_limit_is_a_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    look = LedgerLookup("http://127.0.0.1:9/mcp", "query_budget_metric")
+    cell = Cell("available_balance", "영업2팀", "국내출장비", "2026-Q4")
+
+    async def late(*_: Any) -> None:
+        time.sleep(0.2)
+        await asyncio.sleep(0)
+        raise ExceptionGroup("늦게 올라온 오류", [RuntimeError("x")])
+
+    monkeypatch.setattr(look, "_call", late)
+    assert (await look(cell, 0.1)).kind == "timeout"
+
+    async def early(*_: Any) -> None:
+        raise ExceptionGroup("제때 올라온 오류", [RuntimeError("x")])
+
+    monkeypatch.setattr(look, "_call", early)
+    reply = await look(cell, 5.0)
+    assert (reply.kind, reply.error_type) == ("failed", "ExceptionGroup")
+
+
+async def test_the_balance_clause_checks_the_cell_itself(service: Service) -> None:
+    """잔액을 보는 조항은 앞선 defined 조항에 기대지 않고 부서와 비목을 스스로 본다.
+
+    패키지의 검사(규칙 7의 다)가 앞선 defined를 요구하므로 gRPC로는 이 분기에 닿지 않는다.
+    조항 하나만 든 계약으로 직접 부른다. 묶음의 이름으로 여러 칸의 합을 견주게 하는 길이다.
+    """
+    contract = service.package.doc["contracts"]["budget_transfer"]
+    alone = {
+        "clauses": [clause for clause in contract["clauses"] if clause["check"] != "defined"][1:]
+    }
+    assert [clause["check"] for clause in alone["clauses"]] == ["metric_at_least"]
+    asked: list[Any] = []
+
+    async def lookup(cell: Any, seconds: float) -> Any:
+        asked.append(cell)
+        raise AssertionError("묻지 않아야 한다")
+
+    for changes in (
+        {"expense_item": "출장비"},
+        {"from_department": "영업본부"},
+        {"from_department": "영업2팀 "},
+        {"expense_item": unicodedata.normalize("NFD", "국내출장비")},
+        {"from_department": "총무팀"},
+    ):
+        progress = clauses.Progress()
+        await clauses.evaluate(
+            service.package, "budget_transfer", alone, transfer(**changes), lookup, progress
+        )
+        (result,) = progress.clauses
+        assert (result.result, result.reason) == ("violated", "not_defined")
+        assert progress.lookups == 0 and asked == []
+    # 축의 값이면 묻는다.
+    progress = clauses.Progress()
+    with pytest.raises(AssertionError):
+        await clauses.evaluate(
+            service.package, "budget_transfer", alone, transfer(), lookup, progress
+        )
+    assert len(asked) == 1 and progress.lookups == 1
 
 
 async def test_no_lookup_starts_after_the_decision_deadline(
@@ -474,7 +576,6 @@ def test_the_fake_ledgers_honest_answers_follow_the_tool_contract(
         output.validate(content)
         assert content["status"] == status
     assert ledger.answer(cases["ok"])["value"] == 3_900_000
-    assert sum(CELLS["영업2팀", "국내출장비", "2026-Q4"][:1]) == 6_000_000
 
 
 # 패키지를 바꾸면
@@ -535,13 +636,11 @@ async def test_tools_without_a_contract_pass_silently(
     service: Service, caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.INFO, logger="aiagenthub_contract_check")
-    for tool in ("get_budget_status", "query_budget_metric", "unknown", "", 1, None, ["x"]):
+    for tool in ("get_budget_status", "query_budget_metric", "unknown", ""):
         assert (await service.ask({}, tool=tool)).passed
     # 도구 이름은 글자까지 같아야 계약이 걸린다.
     assert (await service.ask(tool=TRANSFER + " ")).passed
     assert (await service.ask(tool=TRANSFER.upper())).passed
-    assert (await service.ask(raw=b"[]")).passed
-    assert (await service.ask(raw=b'"request_budget_transfer"')).passed
     assert (await service.ask(method="tools/list")).passed
     assert service.records() == [] and service.ledger.received == []
     assert [record.msg for record in caplog.records] == []

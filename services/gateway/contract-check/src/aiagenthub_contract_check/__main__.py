@@ -22,6 +22,7 @@ from .service import ContractChecker
 logger = logging.getLogger("aiagenthub_contract_check")
 
 SHUTDOWN_SECONDS = 3
+MAX_REQUEST_BYTES = 256 * 1024
 
 
 class StartupRefused(Exception):
@@ -66,7 +67,12 @@ def build(settings: config.Settings) -> ContractChecker:
 async def serve(checker: ContractChecker, host: str, port: int) -> None:
     # 포트를 나눠 쓰지 않는다. 기본값이면 이미 쓰는 포트에도 붙어,
     # 옛 규칙을 든 프로세스와 함께 답한다.
-    server = grpc.aio.server(options=[("grpc.so_reuseport", 0)])
+    options = [
+        ("grpc.so_reuseport", 0),
+        # 도구의 입력은 작다. 큰 물음 하나를 읽느라 다른 판정이 기다리지 않게 한다.
+        ("grpc.max_receive_message_length", MAX_REQUEST_BYTES),
+    ]
+    server = grpc.aio.server(options=options)
     ext_mcp_pb2_grpc.add_ExtMcpServicer_to_server(checker, server)
     address = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
     # 평문이다. 부르는 쪽을 확인하지 않으므로 네트워크로 막는다(contracts/gateway/README.md).

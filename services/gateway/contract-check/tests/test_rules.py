@@ -127,9 +127,21 @@ def test_reads_one_rule_per_agent() -> None:
     }
 
 
+HEAD = "mcp:\n  policies:\n    mcpAuthorization:\n      rules:\n"
+# 시험용 설정의 require. 기준 설정의 것을 그대로 옮긴 것이다.
+REQUIRE = GATEWAY_CONFIG[
+    GATEWAY_CONFIG.index("      - require:") : GATEWAY_CONFIG.index("      - allow:")
+]
+assert REQUIRE.count(".matches(") == 5
+
+
+def bare(*lines: str) -> str:
+    """require 없이 적은 규칙."""
+    return HEAD + "".join(f"      - {line}\n" for line in lines)
+
+
 def rules(*lines: str) -> str:
-    body = "".join(f"      - {line}\n" for line in lines)
-    return f"mcp:\n  policies:\n    mcpAuthorization:\n      rules:\n{body}"
+    return HEAD + REQUIRE + "".join(f"      - {line}\n" for line in lines)
 
 
 GOOD = """allow: 'jwt.act.sub == "a" && mcp.tool.name in ["t"]'"""
@@ -141,7 +153,31 @@ GOOD = """allow: 'jwt.act.sub == "a" && mcp.tool.name in ["t"]'"""
         "",
         "mcp: {}",
         "mcp:\n  policies:\n    mcpAuthorization:\n      rules: {}\n",
-        rules("require: 'true'"),  # allow가 없으면 게이트웨이는 모든 도구를 연다
+        rules(),  # allow가 없으면 게이트웨이는 모든 도구를 연다
+        # require가 없거나, 둘이거나, 여기의 정규식과 다르다. 2번으로 넘긴 호출을 게이트웨이가
+        # 거부한다는 보장이 없다.
+        bare(GOOD),
+        bare("require: 'true'", GOOD),
+        rules(GOOD) + REQUIRE,
+        rules(GOOD).replace("{0,63}", "{0,64}", 1),
+        rules(GOOD).replace("[0-9a-f]{8}", "[0-9a-fA-F]{8}", 1),
+        rules(GOOD).replace(
+            'jwt.sid.matches("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")', "true"
+        ),
+        # 값과 정규식의 짝이 바뀌었다
+        rules(GOOD)
+        .replace("jwt.act.sub.matches", "X.matches")
+        .replace("jwt.sid.matches", "jwt.act.sub.matches")
+        .replace("X.matches", "jwt.sid.matches"),
+        rules(GOOD).replace("jwt.run_id.matches", "jwt.sid.matches"),
+        # 눈에 보이지 않는 글자. PyYAML은 U+2028을 줄 바꿈으로 읽어 주석에 숨긴 규칙을 읽는다.
+        rules(GOOD)
+        + """      # x\u2028      - allow: 'jwt.act.sub == "b1" && mcp.tool.name in ["t"]'\n""",
+        rules(GOOD) + "# \u0085\n",
+        rules(GOOD) + "# \u200b\n",
+        rules(GOOD) + "# \u202e\n",
+        rules(GOOD) + "# \x00\n",
+        rules(GOOD) + "# \r\n",
         rules(GOOD, "deny: 'true'"),
         rules(GOOD, "allow: 'true'"),
         rules(GOOD, """allow: 'jwt.act.sub == "b" || mcp.tool.name in ["t"]'"""),
@@ -151,9 +187,10 @@ GOOD = """allow: 'jwt.act.sub == "a" && mcp.tool.name in ["t"]'"""
         rules(GOOD, "allow: 1"),
         rules(GOOD, "allow: ['x']"),
         rules(GOOD, "'x'"),
+        rules(GOOD, "require: 1"),
         rules(GOOD, f"{GOOD}\n        deny: 'true'"),
         rules(GOOD) + rules(GOOD),  # 같은 키(mcp)가 두 번
-        rules(GOOD, "require: 'x'\n        require: 'y'"),
+        rules(GOOD, "allow: 'x'\n        allow: 'y'"),
         rules(GOOD) + "# ${X}\n",  # agentgateway는 주석의 것도 환경 변수로 바꾼다
         rules("""allow: 'jwt.act.sub == "a" && mcp.tool.name in ["t$X"]'"""),
         rules(GOOD, """allow: 'jwt.act.sub == "${A:-b}" && mcp.tool.name in ["t"]'"""),
@@ -167,8 +204,8 @@ def test_refuses_configs_it_cannot_follow(text: str) -> None:
 
 
 def test_accepts_the_dollar_that_ends_a_regex() -> None:
-    text = rules("""require: 'jwt.sub.matches("^[a-z]$")'""", GOOD)
-    assert parse_allow_rules(text) == {"a": frozenset({"t"})}
+    assert "$" in REQUIRE
+    assert parse_allow_rules(rules(GOOD)) == {"a": frozenset({"t"})}
 
 
 def test_refuses_files_it_cannot_read(tmp_path: Path) -> None:
