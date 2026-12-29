@@ -52,6 +52,10 @@ HTTP 오류는 RFC 9457(`application/problem+json`)에 `code`를 더한 형식�
 
 컨테이너에는 표의 "쓰는 곳"에 맞는 변수만 하나씩 넘긴다. `.env`를 `env_file`로 통째로 넘기지 않는다. 특히 `runtime`에는 `ledger_reader`와 관리 역할의 비밀번호나 접속 주소를 주지 않는다. 같은 DB에 닿으므로 그 값이 있으면 도구 경계를 거치지 않고 원장을 읽을 수 있다.
 
+### 진입 API의 실행
+
+`python -m aiagenthub_api`는 `127.0.0.1:8000`에서 요청을 받는다. 컨테이너 안에서는 `--host 0.0.0.0`을 붙이고, 포트를 호스트의 루프백에만 연다. 포트는 `--port`로 바꾼다.
+
 ### DB 준비
 
 `db/`는 마이그레이션, 역할 만들기, 합성 데이터 넣기를 명령 하나 `python -m aiagenthub_db`로 제공한다. 이미지는 `runtime`과 같은 파이썬 이미지를 쓴다. 여러 번 돌려도 결과가 같다. `infra/`는 이 명령을 일회성 컨테이너 `migrate`로 돌리고, 끝난 뒤에 `runtime`과 `expense-ledger`를 띄운다. 역할의 비밀번호는 `migrate`가 위 변수로 받아 정하고, `infra/`가 같은 값으로 `DATABASE_URL`과 `LEDGER_DATABASE_URL`을 만든다.
@@ -80,6 +84,7 @@ HTTP 오류는 RFC 9457(`application/problem+json`)에 `code`를 더한 형식�
 - 필수: `time`(UTC), `level`(`debug`, `info`, `warning`, `error`), `service`, `event`. 실행에 걸린 줄에는 `session_id`, `run_id`를 넣는다. `service`는 `runtime`(진입 API와 하네스) 또는 MCP 서버의 이름이다.
 - 메시지 본문, 도구 입력과 결과, 헤더, 토큰, 키, 예외의 글을 넣지 않는다. 예외는 종류의 이름과 위치만 남긴다. 내용은 이벤트, 트레이스, 감사 기록에서 본다.
 - 라이브러리의 로그도 같은 형식으로 모으고 `WARNING` 이상만 남긴다. HTTP 클라이언트의 디버그 로그는 헤더를 찍을 수 있어 켜지 않는다.
+- `runtime`의 표준 출력은 진입 API가 맡는다. 시작할 때 파이썬 표준 `logging`의 뿌리에 JSON 처리기를 단다. 하네스는 처리기를 달거나 표준 출력에 직접 쓰지 않고, `aiagenthub_harness`로 시작하는 로거에 `logger.info("model.failed", extra={"session_id": …, "run_id": …, "status_code": 401})`처럼 남긴다. 메시지가 `event`가 되고 `extra`가 그 줄의 필드가 된다. 메시지에 값을 끼워 넣지 않는다. 이 두 패키지 밖의 로거는 글을 버리고 로거 이름, 위치, 예외 종류만 남긴다.
 - MCP 서버는 도구가 불릴 때마다 아래 줄을 남긴다. 시험이 이 줄의 수를 센다.
 
 ```json
