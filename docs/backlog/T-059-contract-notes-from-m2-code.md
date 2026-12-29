@@ -6,7 +6,7 @@ status: done
 phase: 4
 milestone: M2
 depends_on: []
-owns: [contracts/tools/README.md, contracts/harness/README.md, contracts/telemetry/README.md, contracts/common.md, docs/architecture/m2.md, docs/backlog/inbox/T-042-semantic-query-contract-notes.md]
+owns: [contracts/tools/README.md, contracts/harness/README.md, contracts/telemetry/README.md, contracts/common.md, contracts/context/README.md, docs/architecture/m2.md, docs/decisions/ADR-T057-02-context-check-decided-by-code.md, docs/backlog/inbox/]
 ---
 
 ## 목표
@@ -16,6 +16,7 @@ M2 구현 중에 계약의 글로 정해지지 않아 코드가 먼저 정한 �
 - `docs/backlog/inbox/T-042-semantic-query-contract-notes.md`: 원장 MCP 서버의 시맨틱 조회가 정한 것.
 - PR 57(T-043)의 검토 댓글: 스팬의 경계값, 판을 견주는 범위, 파이썬이 읽지 못하는 JSON에 든 `context`를 견주지 않고 지나가는 것을 닫을지.
 - `docs/architecture/m2.md`에 남은 옛 경로 `contracts/pending/tools/`.
+- T-058(PR 56)이 병합되며 남긴 제안 둘(`docs/backlog/inbox/T-058-adr-t057-02-closing-note.md`, `T-058-context-internal-error-kind-in-service-logs.md`). 조정자가 도중에 더했다.
 
 ## 산출물
 
@@ -26,7 +27,7 @@ M2 구현 중에 계약의 글로 정해지지 않아 코드가 먼저 정한 �
 ## 완료 기준
 
 - 수용 기준의 뜻과 범위를 바꾸지 않는다. 바꿔야 하면 멈추고 사람에게 묻는다.
-- 다른 스레드가 쓰는 경로를 건드리지 않는다. T-045(`services/gateway/`, `contracts/gateway/`, `contracts/pending/`, `infra/`, `.env.example`), T-058(`libs/context/`, `contracts/context/README.md`, T-053의 `depends_on`).
+- 다른 스레드가 쓰는 경로를 건드리지 않는다. T-045(`services/gateway/`, `contracts/gateway/`, `contracts/pending/`, `infra/`, `.env.example`). T-058은 이 작업 도중에 병합돼 `contracts/context/README.md`가 풀렸다.
 - `make check`가 통과한다. `code-reviewer`, `architect`(작성자와 다른 서브에이전트), `security-reviewer` 검토를 받았다.
 
 ## 결과
@@ -36,7 +37,9 @@ M2 구현 중에 계약의 글로 정해지지 않아 코드가 먼저 정한 �
 
 **정한 것** (`docs/decisions/ADR-T059-01-semantic-query-and-harness-decided-by-code.md`)
 
-- 코드가 정한 것은 모두 코드대로 계약에 옮겼다. **코드를 고쳐야 하는 결정은 나오지 않았다.**
+- T-042와 T-043의 코드가 정한 것은 모두 코드대로 계약에 옮겼다. 그 가운데 코드를 고쳐야 하는 결정은 나오지 않았다.
+- T-058의 제안에서 코드를 고칠 결정이 하나 나왔다. 패키지를 읽다 난 예상 밖의 예외의 종류를 `context.invalid`의 `error_types`로 남긴다. 계약에 먼저 적고 코드는 T-061로 만들었다.
+- 검사 명령이 출력의 글자를 바꿔 찍는 기준(`str.isprintable()`)은 그대로 둔다. 터미널을 지키는 것이 목적이라 규칙 1의 표와 맞출 까닭이 없다.
 - `isError`를 쓰는 때를 둘에서 셋으로 넓혔다. 셋째는 "서버가 `outputSchema`에 맞는 결과를 만들지 못했다"이고, 제안의 "오류로 끝나는 경우 둘"(`OutputMismatch`, `get_budget_status`의 `NotComputable`)이 여기에 든다.
 - 값의 크기에 한계를 두지 않는다. 알려진 한계로 적었다. 넘으려면 식을 고친 패키지가 병합돼야 하고, 한계를 넣으려면 도구 파일과 사본 둘을 고쳐야 하는데 M2의 수용 기준이 기대지 않는다.
 - 읽히지 않는 JSON에 든 `context`를 견주지 않고 지나가는 길은 닫지 않는다. 견주기는 판이 어긋난 것을 알아채는 장치이고, 거짓말하는 도구는 닫아도 막지 못한다.
@@ -50,9 +53,11 @@ M2 구현 중에 계약의 글로 정해지지 않아 코드가 먼저 정한 �
 - `contracts/telemetry/README.md`: "값이 비는 때"의 표를 넣었다. 속성이 없는 것과 `[]`의 뜻을 갈랐다.
 - `contracts/common.md`: `CONTEXT_PACKAGES_DIR`의 빈 글과 `CONTEXT_PACKAGE`가 없을 때의 순서를 적었다.
 - `docs/architecture/m2.md`: 9절의 "옮긴다" 셋을 옮긴 뒤의 글로, 10절의 옛 경로와 같은 키가 두 번 든 입력의 줄을 고쳤다. `contracts/pending/gateway/`를 가리키는 글은 T-045가 옮기기 전이라 그대로다.
-- 제안 파일 `docs/backlog/inbox/T-042-semantic-query-contract-notes.md`를 지웠다.
+- `contracts/context/README.md`: "읽는 때"에 `error_types`를 적었다. 코드가 따라올 때까지 없다고 함께 적었다.
+- `docs/decisions/ADR-T057-02-context-check-decided-by-code.md`: "따를 것"에 T-058로 코드가 계약과 같아졌다는 줄을 더했다.
+- 제안 파일 셋을 지웠다(T-042의 하나, T-058의 둘).
 
-**`contracts/context/README.md`에 적지 않은 것.** 제안은 이 파일도 고칠 경로로 들었다. T-058이 쓰고 있어 건드리지 않았다. 서버가 자기 패키지를 더 보는 것은 `contracts/tools/README.md`에 적었고, 그 파일의 규칙 8에는 이미 "원장 MCP 서버는 여기에 더해"가 있어 어긋나지 않는다. 규칙 8에서 이쪽을 가리키는 한 줄은 없어도 된다.
+**규칙 8에는 더하지 않았다.** 서버가 자기 패키지를 더 보는 것은 `contracts/tools/README.md`에 적었다. `contracts/context/README.md`의 규칙 8에는 이미 "원장 MCP 서버는 여기에 더해"가 있어 어긋나지 않는다.
 
 **PR 57의 제안 가운데 여기서 하지 않은 것**
 
@@ -62,7 +67,7 @@ M2 구현 중에 계약의 글로 정해지지 않아 코드가 먼저 정한 �
 
 **검증**
 
-- `make check` 통과. 요약 줄은 아래 "검토"의 앞에 적는다.
+- `make check` 통과. 요약 줄은 `1047 passed, 1 skipped, 236 deselected`. 키트 구조 검사는 작업 61, ADR 33.
 - 계약에 적은 동작은 코드를 읽어 맞췄다(`services/mcp-servers/expense-ledger/src/expense_ledger/`의 `server.py`, `context.py`, `config.py`, `metrics.py`, `services/harness/src/aiagenthub_harness/`의 `context.py`, `middleware.py`, `settings.py`). 서버나 하네스를 띄워 다시 돌려 보지는 않았다. 문서만 고쳤다.
 
 **확인하지 못한 것**
@@ -73,6 +78,7 @@ M2 구현 중에 계약의 글로 정해지지 않아 코드가 먼저 정한 �
 **새로 생긴 일**
 
 - `docs/backlog/T-060-harness-test-cleanup.md`(`backend-dev`). T-053이 기다리지 않는다.
+- `docs/backlog/T-061-context-error-types-in-service-logs.md`(`backend-dev`). `services/gateway/`가 T-045와, `services/harness/`가 T-060과 겹쳐 둘 뒤에 돈다. T-053이 기다리지 않는다. 수용 기준이 이 항목에 기대지 않는다.
 - `contracts/gateway/`에 제안할 것은 새로 나오지 않았다. 같은 키가 두 번 든 입력을 검사 서비스가 거부하는 것을 계약에 적는 일은 이미 `docs/backlog/inbox/T-044-contract-check-followups.md`에 있다.
 - T-053의 `depends_on`은 고칠 것이 없다.
 
