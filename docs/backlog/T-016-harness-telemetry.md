@@ -2,7 +2,7 @@
 id: T-016
 title: 하네스의 트레이스 전송
 role: backend-dev
-status: todo
+status: doing
 phase: 4
 milestone: M1
 depends_on: [T-013]
