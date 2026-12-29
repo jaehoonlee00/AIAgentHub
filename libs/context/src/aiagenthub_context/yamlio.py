@@ -84,12 +84,8 @@ class _Builder:
                 return node.value
             if node.tag == _INT:
                 if not _DECIMAL.fullmatch(node.value):
-                    self.problems.append(
-                        (
-                            at,
-                            f"정수는 십진수로만 적는다(0x, 017, 1_000, 1:30은 안 된다. {_line(node)})",
-                        )
-                    )
+                    reason = "정수는 십진수로만 적는다. 0x, 017, 1_000, 1:30은 안 된다"
+                    self.problems.append((at, f"{reason} ({_line(node)})"))
                     return None
                 if len(node.value.lstrip("-")) > MAX_INT_DIGITS:
                     self.problems.append((at, f"정수는 {MAX_INT_DIGITS}자리까지다 ({_line(node)})"))
