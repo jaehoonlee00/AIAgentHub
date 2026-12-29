@@ -2,7 +2,7 @@
 id: T-013
 title: 하네스의 루프, 도구 호출, 재개
 role: backend-dev
-status: todo
+status: doing
 phase: 4
 milestone: M1
 depends_on: [T-006]
