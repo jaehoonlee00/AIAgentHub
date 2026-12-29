@@ -123,7 +123,7 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
     # 보낸 호출이 뜻한 길로 갔다. 엉뚱한 데서 막혔으면 뒤지는 기록에 그 길이 없다.
     made = [*sent.values(), denied, reached, unchecked, unanswered]
     records: dict[str | None, AuditRecord] = {}
-    # 기록은 응답 뒤에 쓰인다. 앞의 세 세션이 남긴 다섯(1, 3, 1)과 직접 보낸 것이 모두 나타나야 한다.
+    # 기록은 응답 뒤에 쓰인다. 앞의 세 세션이 남긴 다섯(1, 3, 1)과 직접 보낸 것을 기다린다.
     for record in stack.audit(at_least=5 + len(made)):
         records[record.call_id] = record
     kinds = {name: records[direct.call_id].refusal for name, direct in sent.items()}
