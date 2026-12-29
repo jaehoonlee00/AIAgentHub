@@ -15,7 +15,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-import psycopg  # ty: ignore[unresolved-import]
+import psycopg  # ty: ignore[import-not-found]
 
 ADMIN_URL = os.environ.get(
     "ADMIN_DATABASE_URL", "postgresql://aiagenthub:local-only@127.0.0.1:5432/aiagenthub"

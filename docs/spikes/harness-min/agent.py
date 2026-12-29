@@ -11,10 +11,10 @@ import json
 import os
 import sys
 
-from deepagents import create_deep_agent  # ty: ignore[unresolved-import]
-from langchain_openai import ChatOpenAI  # ty: ignore[unresolved-import]
-from langgraph.checkpoint.postgres import PostgresSaver  # ty: ignore[unresolved-import]
-from langgraph.types import Command  # ty: ignore[unresolved-import]
+from deepagents import create_deep_agent  # ty: ignore[import-not-found]
+from langchain_openai import ChatOpenAI  # ty: ignore[import-not-found]
+from langgraph.checkpoint.postgres import PostgresSaver  # ty: ignore[import-not-found]
+from langgraph.types import Command  # ty: ignore[import-not-found]
 
 
 def lookup_budget(department: str) -> str:
@@ -52,7 +52,7 @@ def main() -> None:
             payload = None
         else:
             payload = Command(resume={"decisions": [{"type": "approve"}]})
-        # sync: 다음 단계로 가기 전에 체크포인트를 쓴다. 기본값(async)은 비정상 종료 때 잃을 수 있다.
+        # sync: 체크포인트를 쓴 뒤 다음 단계로 간다. 기본값(async)은 강제 종료 때 잃을 수 있다.
         agent.invoke(payload, config, durability=os.environ.get("DURABILITY", "sync"))
         state = agent.get_state(config)
         print(
