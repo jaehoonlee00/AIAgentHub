@@ -6,7 +6,7 @@ status: todo
 phase: 4
 milestone: M1
 depends_on: [T-005]
-owns: [pyproject.toml, uv.lock, scripts/, Makefile, .github/, .gitignore, services/, db/, evals/, .claude/agents/platform-dev.md]
+owns: [pyproject.toml, uv.lock, scripts/, Makefile, .github/, .gitignore, services/, db/, evals/, .claude/agents/platform-dev.md, docs/architecture/m1.md]
 ---
 
 ## 목표
@@ -29,7 +29,7 @@ owns: [pyproject.toml, uv.lock, scripts/, Makefile, .github/, .gitignore, servic
 - `aiagenthub_harness`에 `contracts/harness/README.md`의 파이썬 정의를 그대로 넣는다. `open_harness`는 `NotImplementedError`를 낸다.
 - 다른 실행 명령은 아직 구현되지 않았다고 밝히고 0이 아닌 코드로 끝난다.
 - 계약 검사(`make check`에 포함). `contracts/`의 JSON Schema와 OpenAPI의 문법, 스키마 안의 예시, 도구 파일이 유효한지 본다. `packages/agent-defs/*/agent.yaml`이 있으면 스키마, `id`와 디렉터리 이름, 도구 이름이 `contracts/tools/`에 있는지도 본다.
-- pytest 표시 `integration`. DB나 게이트웨이 실행 파일이 필요한 시험에 붙인다.
+- pytest 표시 둘. `integration`은 DB, 게이트웨이 실행 파일, Docker가 필요한 시험에 붙인다. `e2e`는 전체를 띄우는 시험에 붙인다(T-017부터 쓴다). `make check`는 둘 다 빼고 돈다.
 - `make check-integration`: `integration` 시험만 돌린다. 시험용 PostgreSQL 컨테이너를 빈 상태로 띄우고 끝나면 지운다. 비밀번호와 포트는 매번 새로 정한다. agentgateway 1.8.1 실행 파일은 공식 배포에서 받아 SHA-256을 맞추고 커밋하지 않는 캐시에 둔다. 시험에는 아래 변수로 알려 준다.
 
 | 변수 | 내용 |
@@ -39,6 +39,7 @@ owns: [pyproject.toml, uv.lock, scripts/, Makefile, .github/, .gitignore, servic
 
 - agentgateway의 버전과 SHA-256은 `scripts/` 아래 파일 하나에 적는다. T-009의 이미지도 그 파일을 읽는다.
 - CI에 `make check-integration`을 도는 job을 더한다. `Makefile`의 주석과 `.claude/agents/platform-dev.md`의 "CI는 `make check`만 부른다"를 실제에 맞게 고친다.
+- `docs/architecture/m1.md`의 3절(시험을 어디서 돌릴지)과 8절(준비 작업의 순서)을 아래 참고의 결정에 맞게 고친다.
 
 ## 완료 기준
 
@@ -47,12 +48,13 @@ owns: [pyproject.toml, uv.lock, scripts/, Makefile, .github/, .gitignore, servic
 - CI의 두 job이 초록이다.
 - 계약 파일의 예시를 일부러 틀리게 고치면 `make check`가 실패한다(확인한 뒤 되돌린다).
 - 네 패키지와 `evals/`를 불러올 수 있다. 새 의존성의 라이선스를 PR 설명에 표로 적었다.
-- `.claude/agents/`를 고쳤으므로 `architect` 검토를 받았다.
+- `.claude/agents/`와 `docs/architecture/`를 고쳤으므로 `architect` 검토를 받았다.
 
 ## 참고
 
 - 어디서 무엇을 도는지는 이렇게 정했다. `make check`는 외부 구성요소 없이, `make check-integration`은 모듈 하나와 진짜 DB나 게이트웨이로, `make e2e`(T-017)는 Compose로 전체를 띄워 돈다. 셋 다 CI에서 돈다.
-- 뒤의 작업에 의존성이 더 필요해지면 그 작업이 직접 더하되, 같은 때 의존성을 바꾸는 다른 PR이 있으면 `main`을 다시 받아 `uv lock`을 새로 돌린다. `uv.lock`의 충돌은 손으로 풀지 않는다.
+- `m1.md` 8절의 준비 작업 가운데 여기의 것만 다른 모듈보다 먼저 끝낸다. Compose의 틀(T-009)은 모듈들과 함께 진행한다. 모듈의 시험은 Compose를 쓰지 않는다.
+- 의존성을 바꾸는 작업은 한 번에 하나만 돌린다(`docs/04-module-map.md`). 그래서 뒤의 작업에 필요한 것을 여기서 빠짐없이 넣는다.
 - 클라우드 세션은 Docker 데몬이 꺼진 채 시작한다. root로 `dockerd`를 백그라운드에서 띄운다. IPv6가 없으면 agentgateway는 `IPV6_ENABLED=false`로 띄운다.
 
 ## 결과

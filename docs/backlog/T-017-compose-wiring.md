@@ -17,8 +17,8 @@ owns: [infra/, Makefile, .env.example, .github/, scripts/, evals/e2e/conftest.py
 
 - `make up`으로 모든 서비스를 띄운다. `migrate`가 끝난 뒤에 `runtime`과 `expense-ledger`가 뜬다. Langfuse를 함께 띄우는 명령을 따로 둔다.
 - 시험 구성. 운영 구성 위에 가짜 모델 둘, 가짜 OTLP 서버, 게이트웨이의 시험 설정, 시험 키, `expense-tester`의 정의, 도구 지연을 덧붙인다. 배포용 키를 쓰지 않는다. 게이트웨이나 MCP 서버의 포트를 밖에 열지 않고, 경계로 직접 보내는 시험은 `boundary`에 붙인 시험용 컨테이너에서 한다.
-- `evals/e2e/conftest.py`: 구성을 띄우고 내리기, `runtime` 강제 종료와 다시 띄우기, 게이트웨이 멈추기, 모델 설정 바꾸기.
-- `make e2e`: 시험 구성을 새 볼륨으로 띄워 `evals/e2e/`를 돌리고 내린다. pytest 표시 `e2e`를 써서 다른 두 명령에서는 돌지 않는다.
+- `evals/e2e/conftest.py`: 구성을 띄우고 내리기, `runtime` 강제 종료와 다시 띄우기, 게이트웨이 멈추기, 모델 설정 바꾸기, 에이전트 정의 바꾸기, 도구 지연 켜고 끄기. T-018과 T-019가 이 파일을 함께 고치지 않게 여기서 다 갖춘다. 컨테이너를 다시 만들면 앞선 로그가 사라지므로 `tool.received`를 셀 로그는 따로 모은다.
+- `make e2e`: 시험 구성을 새 볼륨으로 띄워 `evals/e2e/`를 돌리고 내린다. pytest 표시 `e2e`를 붙인다.
 - CI에 `make e2e`를 도는 job. `services/`, `packages/`, `contracts/`, `db/`, `infra/`, `evals/`, 의존성이 바뀐 PR에서만 돈다. 실패하면 서비스 로그를 볼 수 있다.
 - 연결 시험 하나(`evals/e2e/smoke/`).
 

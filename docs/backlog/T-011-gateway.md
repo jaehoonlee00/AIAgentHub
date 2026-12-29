@@ -18,7 +18,10 @@ agentgateway의 설정으로 토큰 확인, 에이전트별 허용 도구, 감�
 - `services/gateway/config.yaml`: 운영 설정. `contracts/gateway/reference-config.yaml`에서 출발한다.
 - `services/gateway/config.test.yaml`: 운영 설정에 `expense-tester`의 `allow` 한 줄을 더한 것.
 - 설정 검사(`make check`에 포함). `contracts/gateway/README.md`의 "허용"에 적힌 항목을 모두 본다. 시험 설정이 운영 설정과 그 한 줄만 다른지도 본다.
-- 감사 기록을 표준 출력과 `AUDIT_LOG_PATH`에 함께 쓰는 방법. 이미지에서 부를 시작 명령은 `services/gateway/`에 둔다.
+- `services/gateway/entrypoint.sh`. T-009와의 약속은 아래와 같다.
+  - 시작 명령은 `services/gateway/entrypoint.sh`이고 표준 출력과 `AUDIT_LOG_PATH`에 함께 쓴다. 이미지에 셸이 있어야 한다.
+  - `entrypoint.sh`와 `config.yaml`은 이미지에 넣지 않고 하나씩 읽기 전용으로 붙인다.
+  - 컨테이너의 작업 디렉터리는 `/etc/agentgateway`다. `config.yaml`, `jwks.json`, `entrypoint.sh`가 모두 그 자리에 놓인다. 시험 설정도 `config.yaml`이라는 이름으로 붙인다.
 - `integration` 시험. 실제 agentgateway를 띄우고, 도구 이름만 같은 MCP 서버와 시험 키로 만든 토큰을 쓴다.
 
 ## 완료 기준
@@ -35,7 +38,7 @@ agentgateway의 설정으로 토큰 확인, 에이전트별 허용 도구, 감�
 
 - 채우는 수용 기준: AC-06, AC-08, AC-13, AC-15.
 - `packages/agent-defs/`가 비어 있어도 검사가 돌아야 한다. T-007이 먼저 병합된다는 보장이 없다.
-- 이미지는 T-009가 `infra/images/`에 만든다. 시작 명령과 파일 이름은 위에 적은 대로 맞춘다.
+- 이미지는 T-009가 `infra/images/`에 만든다. 이 작업의 시험은 이미지 없이 실행 파일(`AGENTGATEWAY_BIN`)로 `entrypoint.sh`를 돌린다.
 - 클라우드 세션에는 IPv6가 없어 `IPV6_ENABLED=false`로 띄운다.
 
 ## 결과

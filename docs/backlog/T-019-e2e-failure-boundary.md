@@ -1,6 +1,6 @@
 ---
 id: T-019
-title: 종단 시험: 중단, 경계, 트레이스, 비밀
+title: 중단, 경계, 트레이스, 비밀의 종단 시험
 role: qa-engineer
 status: todo
 phase: 5
@@ -23,7 +23,7 @@ owns: [evals/e2e/failure_boundary/]
 - `docs/prd/prd-v0.md` 5절에 적힌 관찰을 빠짐없이 확인한다. AC-08은 `expense-tester`의 대조군까지, AC-15는 같은 때 보낸 정상 호출의 성공까지 본다.
 - AC-09는 `runtime` 컨테이너를 SIGKILL로 죽인다. 첫 도구의 `tool.received`는 전체에서 한 줄이다.
 - AC-16은 모델 키와 함께 도구 토큰과 서명 키도 찾는다. 트레이스, 감사 기록, DB 전체, 모델 요청 본문, 모든 서비스의 로그를 뒤진다. 찾는 함수가 일부러 심은 문자열을 찾아내는지도 확인한다.
-- 통과하지 못한 기준은 시험을 느슨하게 고치지 않고 `docs/backlog/inbox/`에 고칠 모듈을 제안한다. 그 시험은 `xfail`로 두고 결과에 적는다.
+- 통과하지 못한 기준은 시험을 느슨하게 고치지 않고 `docs/backlog/inbox/`에 고칠 모듈을 제안한다. 그 시험은 `xfail`로 두고 결과에 적는다. 고치는 작업이 `xfail`을 지운다.
 - `security-reviewer` 검토를 받았다. `make check`가 통과한다.
 
 ## 참고
