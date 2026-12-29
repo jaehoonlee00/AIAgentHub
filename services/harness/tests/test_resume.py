@@ -82,7 +82,9 @@ def assert_complete(body: dict[str, Any]) -> None:
     assert waiting == []
 
 
-async def test_killed_during_the_second_tool(env: dict, model: Any, gateway: Any, ask: Ask) -> None:
+async def test_killed_during_the_second_tool(
+    env: dict, model: Any, gateway: Any, collector: Any, ask: Ask
+) -> None:
     gateway.behavior["list_expenses"] = lambda: asyncio.sleep(60)
     request = ask()
     process = await start(request)
@@ -96,11 +98,24 @@ async def test_killed_during_the_second_tool(env: dict, model: Any, gateway: Any
         "tool.completed",
         "tool.started",
     ]
+    # 끊긴 도구 호출과 뿌리 스팬만 빠지고, 앞서 끝난 호출은 도착해 있다.
+    sent = collector.spans()
+    names = ["chat fake-model", *[f"execute_tool {name}" for name in TOOLS]]
+    chat, first, second, third = names
+    assert [span.name for span in sent] == [chat, first, chat]
+    assert {span.trace_id for span in sent} == {before[0]["data"]["trace_id"]}
+    assert "gen_ai.tool.call.result" in sent[1].attributes
 
     gateway.behavior.clear()
     process = await start(ask(after=request))
     after = await finish(process)
     assert process.returncode == 0
+    resumed = collector.spans()[len(sent) :]
+    root = "invoke_agent expense-agent"
+    assert [span.name for span in resumed] == [second, chat, third, chat, root]
+    assert {span.trace_id for span in resumed} == {after[0]["data"]["trace_id"]}
+    assert resumed[-1].attributes["aiagenthub.resumed"] is True
+    assert {span.attributes["session.id"] for span in sent + resumed} == {request.session_id}
     assert [event["type"] for event in after] == [
         "run.started",
         *["tool.started", "tool.completed"] * 2,

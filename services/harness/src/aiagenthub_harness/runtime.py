@@ -19,16 +19,27 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from mcp.types import Tool
 from opentelemetry import trace
 from opentelemetry.context import Context
-from opentelemetry.sdk.trace import TracerProvider
 from psycopg import AsyncConnection
 from psycopg.rows import DictRow, dict_row
 from psycopg_pool import AsyncConnectionPool
 
 from aiagenthub_harness.contract import Harness, HarnessError, HarnessEvent, RunRequest
-from aiagenthub_harness.definition import has_definition, load_definition
+from aiagenthub_harness.definition import (
+    DefinitionSource,
+    has_definition,
+    load_definition,
+    read_source,
+)
 from aiagenthub_harness.middleware import BoundaryMiddleware
 from aiagenthub_harness.model import PROVIDER, build_model
 from aiagenthub_harness.settings import Settings, load_settings
+from aiagenthub_harness.telemetry import (
+    SCOPE,
+    common_attributes,
+    input_messages,
+    open_tracing,
+    output_message,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -63,12 +74,12 @@ async def open_runtime() -> AsyncGenerator[Harness]:
         check=cast(Any, AsyncConnectionPool.check_connection),
         open=False,
     )
-    tracing = TracerProvider()
+    tracing = open_tracing(settings.otlp_endpoint)
     try:
         await pool.open(wait=True, timeout=30)
         checkpointer = AsyncPostgresSaver(pool)
         await checkpointer.setup()
-        yield DeepAgentsHarness(settings, checkpointer, tracing.get_tracer("aiagenthub_harness"))
+        yield DeepAgentsHarness(settings, checkpointer, tracing.get_tracer(SCOPE))
     finally:
         await pool.close()
         tracing.shutdown()
@@ -86,13 +97,21 @@ class DeepAgentsHarness:
         return has_definition(self._settings.agent_defs_dir, agent_id)
 
     async def run(self, request: RunRequest) -> AsyncGenerator[HarnessEvent]:
+        source = read_source(self._settings.agent_defs_dir, request.agent_id)
+        attributes = common_attributes(request, "invoke_agent") | {
+            "aiagenthub.resumed": request.run_id != request.message_id,
+            "aiagenthub.agent_definition_sha256": source.sha256,
+            "gen_ai.input.messages": input_messages([HumanMessage(request.message)]),
+        }
         # 실행 하나가 트레이스 하나다. 부르는 쪽의 스팬에 붙지 않게 빈 문맥에서 시작한다.
-        span = self._tracer.start_span(f"invoke_agent {request.agent_id}", context=Context())
+        span = self._tracer.start_span(
+            f"invoke_agent {request.agent_id}", context=Context(), attributes=attributes
+        )
         failure = None
         try:
             trace_id = trace.format_trace_id(span.get_span_context().trace_id)
             yield HarnessEvent("run.started", {"trace_id": trace_id})
-            async with aclosing(self._events(request, span)) as events:
+            async with aclosing(self._events(request, source, span)) as events:
                 async for event in events:
                     yield event
         except HarnessError as error:
@@ -109,14 +128,19 @@ class DeepAgentsHarness:
         finally:
             if failure is not None:
                 span.set_status(trace.StatusCode.ERROR)
+                span.set_attribute("error.type", failure)
             span.end()
         # 원래 예외가 따라가지 않게 except 블록 밖에서 새로 낸다.
         if failure is not None:
             raise HarnessError(failure)
 
-    async def _events(self, request: RunRequest, span: trace.Span) -> AsyncGenerator[HarnessEvent]:
+    async def _events(
+        self, request: RunRequest, source: DefinitionSource, span: trace.Span
+    ) -> AsyncGenerator[HarnessEvent]:
         settings = self._settings
-        definition = load_definition(settings.agent_defs_dir, settings.tool_contracts_dir, request)
+        definition = load_definition(
+            source, settings.agent_defs_dir, settings.tool_contracts_dir, request
+        )
         boundary = BoundaryMiddleware(
             request, settings, definition.tools, self._tracer, trace.set_span_in_context(span)
         )
@@ -158,7 +182,9 @@ class DeepAgentsHarness:
                     if isinstance(event, HarnessEvent):
                         yield event
             state = await agent.aget_state(config)
-        yield HarnessEvent("message.assistant", {"text": _answer(state.values["messages"])})
+        text = _answer(state.values["messages"])
+        span.set_attribute("gen_ai.output.messages", output_message(AIMessage(text)))
+        yield HarnessEvent("message.assistant", {"text": text})
 
 
 def _declare(tool: Tool) -> BaseTool:

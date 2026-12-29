@@ -172,7 +172,7 @@ def span_problems(span: dict[str, Any]) -> list[str]:
         expected = f"{operation} {attributes.get(NAMED_BY[operation])}"
         if span["name"] != expected:
             problems.append(f"이름이 '{expected}'이 아니다: {span['name']}")
-    # *.result도 계약에는 JSON이라고 적혀 있지만 '모델에게 돌려준 글'이라 형식을 보지 않는다.
+    # *.result는 모델에게 돌려준 글 그대로라 JSON이 아닐 수 있다.
     for key, value in attributes.items():
         if key.startswith("gen_ai.") and key.endswith((".messages", ".arguments")):
             try:

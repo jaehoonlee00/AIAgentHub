@@ -224,8 +224,8 @@ async def test_failed_call_becomes_a_fixed_message(
     assert events[-1].type == "message.assistant"
 
 
-async def test_proxy_settings_do_not_apply_to_the_gateway(
-    env: dict, gateway: Any, ask: Ask, monkeypatch: pytest.MonkeyPatch
+async def test_proxy_settings_do_not_apply_to_the_gateway_and_traces(
+    env: dict, gateway: Any, collector: Any, ask: Ask, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # 모델은 프록시를 거쳐야 할 수 있어 환경 변수를 따른다. 여기서는 모델만 예외로 둔다.
     monkeypatch.setenv("NO_PROXY", env["MODEL_BASE_URL"].split("/")[2])
@@ -236,6 +236,7 @@ async def test_proxy_settings_do_not_apply_to_the_gateway(
         events = await collect(harness, ask())
     assert [result["status"] for result in results(events)] == ["ok"] * 3
     assert len(gateway.received) == 3
+    assert len(collector.spans()) == 8
 
 
 async def test_cancel_is_not_swallowed(env: dict, model: Any, gateway: Any, ask: Ask) -> None:
