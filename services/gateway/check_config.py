@@ -153,7 +153,12 @@ class Checker:
                 )
         # 대상의 http.requestTimeout은 헤더까지의 제한을 덮고, requestTimeout은 더 일찍 끊는다.
         timeout = dig(config, "mcp", "policies", "timeout")
-        if isinstance(timeout, dict) and (extra := sorted(set(timeout) - set(UPSTREAM_TIMEOUTS))):
+        extra = (
+            sorted({str(key) for key in timeout} - set(UPSTREAM_TIMEOUTS))
+            if isinstance(timeout, dict)
+            else []
+        )
+        if extra:
             self.err(name, f"mcp.policies.timeout에 다른 제한이 있다: {', '.join(extra)}")
         targets = dig(config, "mcp", "targets")
         for index, target in enumerate(targets if isinstance(targets, list) else []):

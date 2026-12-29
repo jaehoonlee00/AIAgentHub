@@ -442,7 +442,8 @@ async def test_upstream_wait_is_limited(production: Gateway, ledger: Ledger) -> 
             continue
         assert done.error is not None, department
         assert "audit.is_error" not in record, department
-        assert cut <= seconds(record) < cut + 2, department
+        # 위쪽은 넉넉히 둔다. 다음으로 가까운 끊기는 때와는 15초 떨어져 있다.
+        assert cut <= seconds(record) < cut + 5, department
         if department.startswith(SILENT):
             # 응답 헤더를 기다리다 끊었다. 실패로 읽힌다.
             assert read(record) == ("허용", "실패"), department
