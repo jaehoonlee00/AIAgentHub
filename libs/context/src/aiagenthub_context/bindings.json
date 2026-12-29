@@ -1,0 +1,32 @@
+{
+  "$comment": "컨텍스트 패키지와 코드가 만나는 이름. 형식은 bindings.schema.json, 설명은 README.md의 '코드와 만나는 이름'에 있다.",
+  "sources": {
+    "budget_allocated": {
+      "server": "expense-ledger",
+      "description": "칸의 편성. ledger.budgets.allocated"
+    },
+    "expense_amount": {
+      "server": "expense-ledger",
+      "description": "칸에 딸린 지출 건의 금액 합계. ledger.expenses.amount"
+    },
+    "trip_committed": {
+      "server": "expense-ledger",
+      "description": "칸에 딸린 출장의 약정 합계. ledger.trips.committed"
+    }
+  },
+  "tool_outputs": {
+    "get_budget_status": {
+      "allocated": "allocated",
+      "spent": "spent",
+      "committed": "committed",
+      "available": "available_balance",
+      "overspent": "overspent"
+    }
+  },
+  "contract_lookup": {
+    "metric_at_least": {
+      "server": "expense-ledger",
+      "tool": "query_budget_metric"
+    }
+  }
+}
