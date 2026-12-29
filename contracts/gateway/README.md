@@ -174,7 +174,7 @@ M2에서 더한다. 이 절은 `contracts/pending/gateway/reference-config.yaml`
 |---|---|
 | 계약 위반 | `contract_violation <조항의 id>@<해시> <패키지 id>@<판>` |
 | 검사하지 못함 | `contract_unchecked <reason> <조항의 id>@<해시> <패키지 id>@<판>` |
-| 검사하지 못함(조항을 보기 전의 오류) | `contract_unchecked internal_error` 또는 `contract_unchecked record_failed` |
+| 검사하지 못함(조항을 가리키지 않는 오류. 아래 "판정 기록") | `contract_unchecked internal_error` 또는 `contract_unchecked record_failed` |
 
 감사 기록의 `error`는 이렇게 읽는다.
 
@@ -190,6 +190,7 @@ M2에서 더한다. 이 절은 `contracts/pending/gateway/reference-config.yaml`
 
 - 감사 기록과는 `call_id` = `audit.call_id`로 잇는다. 트레이스의 도구 호출과도 같은 값으로 이어진다. `call_id`는 부른 쪽이 정한다. 하네스는 호출마다 새 값을 쓰지만, 직접 부르는 쪽이 같은 값을 다시 쓰면 한 `call_id`에 판정 기록이 여러 줄 생긴다. 잇는 쪽은 여러 줄을 견딘다.
 - 답하기 **전에** 쓴다. 쓰지 못하면 통과시키지 않고 `contract_unchecked record_failed`로 답한다.
+- 4번에서 예상하지 못한 오류가 나면 `contract_unchecked internal_error`로 답하고, 이때도 답하기 전에 판정 기록을 쓴다. `outcome`은 `unchecked`, `reason`은 `internal_error`, `package`와 `version`은 읽어 둔 패키지의 것, `clauses`는 빈 목록(오류가 나기 전에 본 조항도 적지 않는다), `lookups`는 그때까지 원장 MCP 서버를 실제로 부른 횟수다. 이 기록도 쓰지 못하면 `record_failed`다. 1~3번에서 난 오류는 `internal_error`가 아니다. gRPC 오류로 답해 게이트웨이가 `guardrail check failed`로 막게 하고 판정 기록을 쓰지 않는다. 4번에 닿기 전이라 계약의 판정을 답하지 않는 것이다(2번까지는 다섯 값을, 3번에서는 허용된 에이전트인지를 아직 모른다). `reason`이 있는 기록의 `outcome`과 빈 `clauses`는 스키마가 강제한다.
 - 본 조항마다 id, 해시, 결과가 있고 패키지의 id와 판이 있다. 도구의 입력과 원장의 값은 넣지 않는다. 입력은 감사 기록에 있다.
 - 줄은 `\n`으로만 나눈다. 파일은 검사 서비스를 다시 띄워도 남는다.
 

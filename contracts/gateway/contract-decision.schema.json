@@ -6,6 +6,8 @@
   "type": "object",
   "required": ["time", "call_id", "tool", "agent", "user", "session_id", "run_id", "outcome", "package", "version", "clauses", "lookups"],
   "additionalProperties": false,
+  "if": { "required": ["reason"] },
+  "then": { "properties": { "outcome": { "const": "unchecked" }, "clauses": { "maxItems": 0 } } },
   "properties": {
     "time": { "type": "string", "format": "date-time", "description": "UTC" },
     "call_id": { "type": "string", "format": "uuid", "description": "감사 기록의 audit.call_id, 스팬의 aiagenthub.call_id와 같다. 부른 쪽이 정하는 값이라 같은 값이 여러 줄에 나올 수 있다" },
@@ -20,13 +22,13 @@
     },
     "reason": {
       "enum": ["internal_error"],
-      "description": "조항을 보기 전에 검사하지 못했을 때만 있다. 판정 기록을 쓰지 못한 호출(record_failed)은 기록이 없다"
+      "description": "판정의 순서 4번에서 예상하지 못한 오류가 났을 때만 있다. 이때 clauses는 빈 목록이다(contracts/gateway/README.md의 '판정 기록'). 판정 기록을 쓰지 못한 호출(record_failed)은 기록이 없다"
     },
     "package": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,39}$", "description": "계약이 든 패키지의 id" },
     "version": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "검사 서비스가 읽은 패키지의 판" },
     "clauses": {
       "type": "array",
-      "description": "본 조항. 패키지의 목록 순서이고, pass가 아닌 것이 나오면 거기서 끝난다",
+      "description": "본 조항. 패키지의 목록 순서이고, pass가 아닌 것이 나오면 거기서 끝난다. reason이 internal_error인 기록에서는 빈 목록이다",
       "items": {
         "type": "object",
         "required": ["ref", "result"],
@@ -96,6 +98,21 @@
         { "ref": "contract.budget_transfer.sufficient_balance@ba237d62687d", "result": "unchecked", "reason": "lookup_failed" }
       ],
       "lookups": 1
+    },
+    {
+      "time": "2026-12-29T09:32:00Z",
+      "call_id": "3f0e7a52-5c0e-4a39-9d5e-6a3f0f6f1a05",
+      "tool": "request_budget_transfer",
+      "agent": "expense-tester",
+      "user": "finance-01",
+      "session_id": "3f0e7a52-5c0e-4a39-9d5e-6a3f0f6f1a01",
+      "run_id": "3f0e7a52-5c0e-4a39-9d5e-6a3f0f6f1a02",
+      "outcome": "unchecked",
+      "reason": "internal_error",
+      "package": "finance-budget",
+      "version": "c0cc995e3f047006f88c2d0fdfc7078c6c1f78507d78fa6955e08779a2c23815",
+      "clauses": [],
+      "lookups": 0
     }
   ]
 }
