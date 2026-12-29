@@ -19,7 +19,7 @@ docker compose --project-directory . -f infra/langfuse/compose.yaml up --detach 
 python3 infra/langfuse/verify.py
 ```
 
-플랫폼과 함께 띄우려면 `-f infra/compose.yaml`을 앞에 더한다. 두 파일은 Compose 프로젝트 이름이 `aiagenthub`로 같아서 어느 쪽으로 띄워도 같은 볼륨을 쓴다.
+플랫폼과 합쳐 부르려면 `docker compose --project-directory .` 대신 `infra/tools/compose.sh`를 쓴다. `infra/compose.yaml`과 거기에 필요한 값을 붙여 준다. 두 파일은 Compose 프로젝트 이름이 `aiagenthub`로 같아서 어느 쪽으로 띄워도 같은 볼륨을 쓴다.
 
 내릴 때는 `up --detach --wait` 대신 `down`을 쓴다. 데이터 볼륨은 남는다.
 
