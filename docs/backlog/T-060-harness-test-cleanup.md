@@ -42,7 +42,7 @@ PR 57(T-043)의 검토가 막지 않는 제안으로 남긴 것 가운데 하네
 **검증**
 
 - `make check` 통과(1048 passed, 1 skipped).
-- `make check-integration`에서 하네스의 시험을 포함해 197개가 통과했다. `infra/tests/test_compose.py`의 13개는 이미지 빌드가 인증서 오류로 실패해 오류가 났다. 클라우드 세션에서 `BUILD_CA_FILE` 없이 돌린 탓이고 이 변경이 닿지 않는 시험이다.
+- `make check-integration`에서 하네스의 시험을 포함해 197개가 통과했다. `infra/tests/test_compose.py`의 13개는 클라우드 세션에서 `BUILD_CA_FILE` 없이 돌려 이미지 빌드가 인증서 오류로 실패했고, `BUILD_CA_FILE=/root/.ccr/ca-bundle.crt`를 주고 그 파일만 다시 돌려 33개가 모두 통과했다.
 
 **가정한 것**
 
