@@ -6,6 +6,8 @@
   "type": "object",
   "required": ["time", "call_id", "tool", "agent", "user", "session_id", "run_id", "outcome", "package", "version", "clauses", "lookups"],
   "additionalProperties": false,
+  "if": { "required": ["reason"] },
+  "then": { "properties": { "outcome": { "const": "unchecked" }, "clauses": { "maxItems": 0 } } },
   "properties": {
     "time": { "type": "string", "format": "date-time", "description": "UTC" },
     "call_id": { "type": "string", "format": "uuid", "description": "감사 기록의 audit.call_id, 스팬의 aiagenthub.call_id와 같다. 부른 쪽이 정하는 값이라 같은 값이 여러 줄에 나올 수 있다" },
@@ -26,7 +28,7 @@
     "version": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "검사 서비스가 읽은 패키지의 판" },
     "clauses": {
       "type": "array",
-      "description": "본 조항. 패키지의 목록 순서이고, pass가 아닌 것이 나오면 거기서 끝난다",
+      "description": "본 조항. 패키지의 목록 순서이고, pass가 아닌 것이 나오면 거기서 끝난다. reason이 internal_error인 기록에서는 빈 목록이다",
       "items": {
         "type": "object",
         "required": ["ref", "result"],
