@@ -1,5 +1,7 @@
 """AC-09: 실행 중에 SIGKILL로 죽어도, 저장된 결과를 다시 조회하지 않고 이어서 끝낸다."""
 
+from aiagenthub_evals.audit import expected_received
+
 
 def test_ac09_resume_after_sigkill(stack, interrupted) -> None:
     session = interrupted.session
@@ -36,6 +38,8 @@ def test_ac09_resume_after_sigkill(stack, interrupted) -> None:
     # 도구 경계에서는 재개 뒤에도 질문한 사람이다.
     records = stack.audit(interrupted.session_id, at_least=4)
     assert len(records) == 4
+    assert stack.decisions() == []
+    assert stack.tool_calls() == expected_received(records, [])
     assert {record.user for record in records} == {"finance-01"}
     assert [
         (record.tool, record.outcome)

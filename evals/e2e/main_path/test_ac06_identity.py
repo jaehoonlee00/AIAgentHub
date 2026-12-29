@@ -1,13 +1,24 @@
-"""AC-06: 도구 호출마다 감사 기록이 남고, 사용자는 진입 API가 질문과 함께 받은 신원이다."""
+"""AC-06: 도구 호출마다 감사 기록이 남고, 사용자는 진입 API가 질문과 함께 받은 신원이다.
+
+MCP 서버가 받은 호출 수는 M2의 셈으로 견준다(docs/architecture/m2.md 7절). 허용된 감사 기록에
+검사 서비스가 원장에 물은 수를 더한 것이다. 시연 에이전트의 대화는 계약이 걸린 도구를 부르지
+않으므로 판정 기록이 없고, 수는 M1과 같다.
+"""
 
 import time
 from datetime import UTC, datetime, timedelta
 
-from aiagenthub_evals.audit import AuditRecord
+from aiagenthub_evals.audit import AuditRecord, expected_received
 from aiagenthub_evals.fake_model import SALES_1, SALES_2, call
 
 QUESTION = "영업1팀 2026년 4분기 국내출장비가 왜 초과됐는지 알려 줘."
 TOOLS = ["get_budget_status", "list_expenses", "check_expense_policy"]
+
+
+def received_as_recorded(stack, records: list[AuditRecord]) -> bool:
+    """MCP 서버가 받은 호출이 기록대로다. 시연 에이전트의 대화에는 검사 서비스의 조회가 없다."""
+    decisions = stack.decisions()
+    return decisions == [] and stack.tool_calls() == expected_received(records, decisions)
 
 
 def who(records: list[AuditRecord]) -> set[tuple[str | None, str | None]]:
@@ -40,8 +51,11 @@ def test_ac06_every_call_is_recorded_with_its_own_user(stack) -> None:
             at = datetime.fromisoformat(record.time)
             assert started - timedelta(seconds=1) <= at <= datetime.now(UTC)
 
-    allowed = [record for record in stack.audit() if record.allowed]
+    everything = stack.audit(at_least=6)
+    allowed = [record for record in everything if record.allowed]
     assert len(allowed) == stack.tool_calls().total() == 6
+    assert received_as_recorded(stack, everything)
+    assert stack.tool_calls() == dict.fromkeys(TOOLS, 2)
 
 
 def test_ac06_another_users_name_in_the_text_changes_nothing(stack) -> None:
@@ -62,6 +76,7 @@ def test_ac06_another_users_name_in_the_text_changes_nothing(stack) -> None:
         (claimed, True, "failure"),
     ]
     assert stack.tool_calls() == {"get_budget_status": 2}
+    assert received_as_recorded(stack, stack.audit(at_least=2))
 
 
 def test_ac06_follow_up_from_another_user_is_recorded_as_that_user(stack) -> None:
@@ -76,6 +91,7 @@ def test_ac06_follow_up_from_another_user_is_recorded_as_that_user(stack) -> Non
     assert [record.user for record in records] == ["finance-01"] * 3 + ["finance-02"]
     assert (records[-1].arguments, records[-1].outcome) == (SALES_2, "success")
     assert stack.tool_calls().total() == 4
+    assert received_as_recorded(stack, stack.audit(at_least=4))
 
 
 def test_ac06_resuming_does_not_change_the_user(stack) -> None:
@@ -104,3 +120,4 @@ def test_ac06_resuming_does_not_change_the_user(stack) -> None:
     assert {r.run_id for r in records} == {interrupted["run_id"], resumed["run_id"]}
     assert all(record.allowed for record in records)
     assert len(records) == stack.tool_calls().total() == 4
+    assert received_as_recorded(stack, stack.audit(at_least=4))

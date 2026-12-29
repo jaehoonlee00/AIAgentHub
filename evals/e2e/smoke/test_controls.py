@@ -5,6 +5,8 @@ test_smoke.py보다 먼저 돈다. 거기서 처음 상태로 되돌아간 것�
 
 import time
 
+from aiagenthub_evals.audit import LOOKUP_TOOL, expected_received
+from aiagenthub_evals.decisions import decisions_of
 from aiagenthub_evals.fake_model import SALES_1, call
 from aiagenthub_evals.tokens import make_token
 
@@ -38,6 +40,9 @@ def test_kill_and_resume_with_a_delayed_tool(stack) -> None:
         "list_expenses": 2,
         "check_expense_policy": 1,
     }
+    # 끊긴 호출까지 넷이 감사 기록에 있다. 세는 도구가 그 수를 같게 본다.
+    records = stack.audit(session_id, at_least=4)
+    assert stack.tool_calls() == expected_received(records, stack.decisions())
 
 
 def test_stopped_gateway(stack) -> None:
@@ -51,8 +56,11 @@ def test_stopped_gateway(stack) -> None:
     assert stack.audit(session_id) == []
 
     stack.start_gateway()
-    api.wait(api.start(QUESTION))
+    again = api.start(QUESTION)
+    api.wait(again)
     assert stack.tool_calls().total() == 3
+    records = stack.audit(again, at_least=3)
+    assert stack.tool_calls() == expected_received(records, stack.decisions())
 
 
 def test_second_model_and_changed_definition(stack) -> None:
@@ -77,15 +85,21 @@ def test_direct_calls_at_the_boundary(stack) -> None:
     )
     assert not tester.is_error
 
-    records = {record.call_id: record for record in stack.audit(at_least=3)}
+    written = stack.audit(at_least=3)
+    records = {record.call_id: record for record in written}
     assert records[allowed.call_id].allowed and records[tester.call_id].allowed
     assert records[denied.call_id].reason == "Authorization"
     # 전용 신청은 한 번만 닿는다. 그 앞에 검사 서비스가 보내는 부서의 잔액을 한 번 묻는다
     # (contracts/gateway/README.md의 "조항을 보는 방법"). 거부된 신청에는 묻지 않는다.
+    # 그 조회는 감사 기록에 없고 판정 기록의 lookups에 있다.
+    decisions = stack.decisions()
+    assert [decision.lookups for decision in decisions] == [1]
+    assert decisions_of(tester.call_id, decisions) == decisions
+    assert stack.tool_calls() == expected_received(written, decisions)
     assert stack.tool_calls() == {
         "get_budget_status": 1,
         "request_budget_transfer": 1,
-        "query_budget_metric": 1,
+        LOOKUP_TOOL: 1,
     }
 
     # 하네스의 자리에서는 원장에 닿지 않는다. 게이트웨이의 자리에서는 같은 주소에 닿는다.
