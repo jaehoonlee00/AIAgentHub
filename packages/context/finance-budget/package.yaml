@@ -75,7 +75,7 @@ metrics:
   overspent:
     label: 초과 집행액
     aliases: [초과]
-    description: 집행이 편성을 넘은 금액. 넘지 않았으면 0이다. 약정이 들어 있지 않으므로 가용 잔액의 부족액과 다를 수 있다. 둘을 섞어 쓰지 않는다.
+    description: 집행이 편성을 넘은 금액. 넘지 않았으면 0이다. 약정이 들어 있지 않으므로 가용 잔액의 부족액과 다를 수 있다. 둘은 다른 금액이다.
     kind: derived
     formula: spent - allocated
     floor: 0

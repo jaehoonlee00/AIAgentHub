@@ -67,7 +67,7 @@
       "run_id": "3f0e7a52-5c0e-4a39-9d5e-6a3f0f6f1a02",
       "outcome": "violation",
       "package": "finance-budget",
-      "version": "5ff17f1ce854eb31c2af39800b8e809fc6ff789cc8b46bc7e67c4b7ba6f54f7c",
+      "version": "c0cc995e3f047006f88c2d0fdfc7078c6c1f78507d78fa6955e08779a2c23815",
       "clauses": [
         { "ref": "contract.budget_transfer.sender_defined@125b8f6293b0", "result": "pass" },
         { "ref": "contract.budget_transfer.receiver_defined@9a9bcbb6d270", "result": "pass" },
@@ -87,7 +87,7 @@
       "run_id": "3f0e7a52-5c0e-4a39-9d5e-6a3f0f6f1a02",
       "outcome": "unchecked",
       "package": "finance-budget",
-      "version": "5ff17f1ce854eb31c2af39800b8e809fc6ff789cc8b46bc7e67c4b7ba6f54f7c",
+      "version": "c0cc995e3f047006f88c2d0fdfc7078c6c1f78507d78fa6955e08779a2c23815",
       "clauses": [
         { "ref": "contract.budget_transfer.sender_defined@125b8f6293b0", "result": "pass" },
         { "ref": "contract.budget_transfer.receiver_defined@9a9bcbb6d270", "result": "pass" },

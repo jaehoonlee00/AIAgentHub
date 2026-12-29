@@ -11,14 +11,14 @@ PR 44의 재검토가 계약의 글에서 구현이 제각기 정하게 될 곳�
 
 ## 결정
 
-- **뜻풀이에는 뜻만 적는다.** `term.balance`, `concept.policy_excess`, `concept.lodging_limit`에서 답의 규칙을 뺐다. 판은 `504e80c3…`에서 `5ff17f1c…`로 바뀌었다. 뺀 규칙은 `expense-agent`의 지침에 둔다(T-046).
+- **뜻풀이에는 뜻만 적는다.** `term.balance`, `concept.policy_excess`, `concept.lodging_limit`에서 답의 규칙을 뺐다. 뺀 규칙은 `expense-agent`의 지침에 둔다(T-046). `metric.overspent`의 "둘을 섞어 쓰지 않는다"는 "둘은 다른 금액이다"로 고쳤다. 지침으로 옮길 규칙이 아니라 뜻을 지시의 꼴로 적은 것이었다. 판은 `504e80c3…`에서 `c0cc995e…`로 바뀌었다.
 - **`distinct`의 두 항목에도 앞선 `defined` 조항을 요구한다**(검사 규칙 7의 라). 두 조항의 축이 같아야 한다.
-- **조회 결과는 판을 먼저 본다.** 판이 다르면 `status`가 무엇이든 `version_mismatch`다.
-- **조회 결과의 `metric.ref`도 물은 지표와 견준다.** 다르면 `lookup_failed`다.
-- **`contract.deferred`의 `call_id`는 UUID 형식일 때만 적는다.** 아니면 키를 빼고 줄은 남긴다.
+- **조회 결과를 읽는 순서를 표 하나로 정했다**(`contracts/gateway/README.md`의 "결과를 읽는 순서"). 읽을 수 없는 결과, 판, `status`, `metric.ref`와 `scope`, 빠진 칸, 값의 순이다. 판이 다르면 `status`가 무엇이든 `version_mismatch`다. `metric.ref`도 물은 지표와 견주고 다르면 `lookup_failed`다.
+- **검사 서비스는 다섯 값의 형식을 게이트웨이의 `require`와 글자까지 같은 정규식으로 본다.** 더 좁으면 검사 없이 실행되는 호출이, 더 넓으면 거부될 호출에 판정을 답하는 일이 생긴다(PR 46의 `security-reviewer` 검토).
+- **`contract.deferred`의 `call_id`는 그 정규식에 맞을 때만 적는다.** 아니면 키를 빼고 줄은 남긴다.
 - **글자열의 길이는 유니코드 코드 포인트로 센다.**
-- **패키지가 하나도 없는 디렉터리에서 검사 명령은 2로 끝난다.** 디렉터리가 없을 때와 같다.
-- `undefined_name`은 방어용 사유로 적었다. 종단 시험과 통합 시험의 기대값이 아니다.
+- **패키지가 하나도 없는 디렉터리에서 검사 명령은 2로 끝난다.** 디렉터리가 없을 때와 같다. 바로 아래의 디렉터리 하나가 패키지 하나이고, `package.yaml`이 없는 디렉터리는 틀린 패키지(1)다.
+- `undefined_name`과, `scope`나 `metric.ref`가 달라서 나는 `lookup_failed`는 방어용 사유로 적었다. 실제 원장 MCP 서버로는 만들 수 없어 종단 시험과 통합 시험의 기대값이 아니다. 흉내 내는 서버로 하는 단위 시험이 본다.
 
 ## 버린 대안
 
@@ -26,11 +26,13 @@ PR 44의 재검토가 계약의 글에서 구현이 제각기 정하게 될 곳�
 - `distinct`만으로 두기: `finance-budget`은 이미 앞선 `defined`가 있어 지금은 같다. 다음 계약을 쓰는 사람이 빠뜨리면 `"영업1팀"`과 `"영업1팀 "`이 서로 다른 값으로 지나간다. 검사 한 줄로 막는 쪽이 싸다.
 - 판이 다를 때도 `no_cell`로 답하기: 어느 쪽이든 실행은 막힌다. 다만 다른 판의 정의로 낸 답을 이 판의 계약 위반으로 기록하게 된다. 위반과 검사하지 못함은 다른 것이다(AC-M2-10).
 - 패키지가 없으면 0으로 끝내기: 경로를 잘못 준 `make check`가 통과한다. 서비스는 같은 디렉터리로 뜨지 않는다.
+- `package.yaml`이 없는 디렉터리를 건너뛰기: 다른 패키지가 하나라도 있으면, 이름을 잘못 적은 패키지와 거기 든 계약이 조용히 사라진다.
+- 식별자를 UUID 라이브러리의 형으로 가리기: 구현마다 받는 범위가 달라 게이트웨이와 어긋난다.
 - 길이를 UTF-8 바이트로 세기: 도구 파일의 `maxLength`(코드 포인트)와 달라져, 검사를 지난 입력을 MCP 서버가 거부하거나 그 반대가 된다.
 
 ## 따를 것
 
-- T-041: 검사 규칙 7(라)와 끝나는 코드의 표(`contracts/context/README.md`의 "검사"). 시험은 예시의 값을 정답으로 쓰지 않고 스스로 계산한다.
-- T-044: `contracts/gateway/README.md`의 "결과를 읽는 순서", `metric.ref` 견주기, `contract.deferred`의 `call_id`, 길이의 단위. `undefined_name`과 `scope`, `metric.ref`가 다른 `lookup_failed`는 흉내 내는 서버로 하는 단위 시험만 본다.
-- T-049: `undefined_name`을 기대값으로 삼지 않는다.
+- T-041: 검사 규칙 7(라), 끝나는 코드의 표, `package.yaml`이 없는 디렉터리(`contracts/context/README.md`의 "검사"). 판과 해시의 시험은 저장소의 패키지에서 스스로 계산하고, 그 값이 계약의 예시와 같은지도 본다. 예시의 값을 코드에 옮겨 적지 않는다.
+- T-044: `contracts/gateway/README.md`의 "다섯 값의 형식"(정규식이 기준 설정의 `require`에 글자 그대로 있는지 견주는 시험까지), "결과를 읽는 순서", `contract.deferred`의 `call_id`, 길이의 단위. `undefined_name`과 ⑥의 `lookup_failed`는 흉내 내는 서버로 하는 **단위 시험이 본다.** 작업 파일의 "시험의 기대값으로 삼지 않는다"는 종단·통합 시험을 두고 한 말이다.
+- T-049: `undefined_name`과 ⑥의 `lookup_failed`를 기대값으로 삼지 않는다. 작업 파일의 완료 기준 "조회 결과의 `scope`를 견주지 않게 일부러 망가뜨려 해당 시험이 실패하는지 확인"은 종단 시험으로는 채울 수 없다. 그 망가뜨림은 T-044의 단위 시험이 잡는다. 두 작업 파일을 고치자는 제안은 `docs/backlog/inbox/T-037-contract-check-task-files.md`에 있다.
 - T-046: 뺀 규칙 셋을 `expense-agent`의 지침에 넣는다. 답에 지표의 이름을 밝힌다. 규정 초과액은 규정 점검 도구의 결과로만 말한다. 숙박 한도와 초과 여부도 규정 점검 도구의 결과로만 말한다.
