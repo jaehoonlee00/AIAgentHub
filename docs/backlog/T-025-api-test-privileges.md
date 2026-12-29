@@ -2,7 +2,7 @@
 id: T-025
 title: 진입 API 시험의 DB 권한을 실제와 맞추기
 role: backend-dev
-status: todo
+status: done
 phase: 4
 milestone: M1
 depends_on: [T-010, T-014]
@@ -32,4 +32,8 @@ owns: [services/api/tests/]
 
 ## 결과
 
-(끝낼 때 채운다)
+- `services/api/tests/test_api.py`의 DB를 준비 명령(`python -m aiagenthub_db`)으로 만들고, 진입 API는 진짜 `runtime` 역할로 접속한다. 시험에 따로 적은 권한이 없으므로 `grants.sql`이 바뀌면 시험의 권한도 바뀐다.
+- `runtime`이 `app.events`, `app.runs`의 `subject`, `app.sessions`를 고치거나 이벤트를 지우려 하면 거부되는 것을 시험으로 확인한다.
+- 사본에서 두 가지를 일부러 망가뜨려 시험이 실패하는 것을 확인했다. `grants.sql`에서 `trace_id`의 UPDATE를 뺀 것과, 진입 API가 `app.runs`의 `message`도 고치게 한 것이다.
+- 진입 API의 코드는 고치지 않았다.
+- `runtime`과 `ledger_reader`는 서버 전체에 하나씩이다. `db/tests/`와 이 시험은 같은 서버에서 동시에 돌리지 못한다. 나눠 돌리려면 PostgreSQL을 따로 띄운다.

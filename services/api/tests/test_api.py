@@ -11,7 +11,7 @@ import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
+from typing import Any, LiteralString
 from uuid import uuid4
 
 import httpx
@@ -28,6 +28,7 @@ from cryptography.hazmat.primitives.serialization import (
 from jsonschema import Draft202012Validator
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
+from psycopg.errors import InsufficientPrivilege
 
 pytestmark = pytest.mark.integration
 
@@ -172,28 +173,34 @@ def types(events: list[dict[str, Any]]) -> list[str]:
 
 @pytest.fixture
 def database() -> Iterator[tuple[str, str]]:
-    """계약의 app.sql을 적용한 새 DB. (진입 API가 쓸 주소, 관리 주소)를 준다."""
-    admin_url = os.environ["TEST_DATABASE_ADMIN_URL"]
+    """준비 명령을 돌린 새 DB. (runtime 역할의 주소, 관리 주소)를 준다.
+
+    권한을 여기서 따로 주지 않는다. 진입 API가 실제로 갖는 권한으로 시험하려는 것이다.
+    """
+    server_url = os.environ["TEST_DATABASE_ADMIN_URL"]
     name = f"api_{secrets.token_hex(4)}"
     password = secrets.token_hex(16)
-    role, owner = sql.Identifier(name), psycopg.connect(admin_url, autocommit=True)
-    with owner:
-        owner.execute(sql.SQL("CREATE DATABASE {}").format(role))
-        owner.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(role, password))
-        test_admin = make_conninfo(admin_url, dbname=name)
+    admin_url = make_conninfo(server_url, dbname=name)
+    with psycopg.connect(server_url, autocommit=True) as owner:
+        owner.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
         try:
-            with psycopg.connect(test_admin) as conn:
-                conn.execute((ROOT / "contracts/db/app.sql").read_bytes())
-                conn.execute(sql.SQL("GRANT USAGE ON SCHEMA app TO {}").format(role))
-                conn.execute(
-                    sql.SQL(
-                        "GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA app TO {}"
-                    ).format(role)
-                )
-            yield make_conninfo(admin_url, dbname=name, user=name, password=password), test_admin
+            prepared = subprocess.run(
+                [sys.executable, "-m", "aiagenthub_db"],
+                env={
+                    "PATH": os.environ["PATH"],
+                    "DATABASE_ADMIN_URL": admin_url,
+                    "RUNTIME_DB_PASSWORD": password,
+                    "LEDGER_READER_DB_PASSWORD": secrets.token_hex(16),
+                },
+                capture_output=True,
+                text=True,
+            )
+            assert prepared.returncode == 0, prepared.stdout + prepared.stderr
+            yield make_conninfo(admin_url, user="runtime", password=password), admin_url
         finally:
-            owner.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(role))
-            owner.execute(sql.SQL("DROP ROLE {}").format(role))
+            owner.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(name)))
+            # 역할은 DB가 아니라 서버에 속한다. 다른 시험에 남기지 않는다.
+            owner.execute("DROP ROLE IF EXISTS runtime, ledger_reader")
 
 
 @pytest.fixture
@@ -203,6 +210,26 @@ def server(database: tuple[str, str], tmp_path: Path) -> Iterator[Server]:
     server.process.kill()
     server.process.wait()
     server.client.close()
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "UPDATE app.events SET data = '{}'",
+        "UPDATE app.runs SET subject = 'finance-02'",
+        "UPDATE app.sessions SET created_by = 'finance-02'",
+        "DELETE FROM app.events",
+    ],
+)
+def test_role_cannot_rewrite_the_record(
+    database: tuple[str, str], statement: LiteralString
+) -> None:
+    """이 파일의 시험이 실제보다 넓은 권한으로 돌지 않는지 확인한다."""
+    with psycopg.connect(database[0]) as conn:
+        # 스키마에 닿지 못해도 같은 오류가 난다. 읽기는 되는 것을 먼저 확인한다.
+        conn.execute("SELECT FROM app.events, app.runs, app.sessions")
+        with pytest.raises(InsufficientPrivilege):
+            conn.execute(statement)
 
 
 def test_question_follow_up_and_replay(server: Server) -> None:
