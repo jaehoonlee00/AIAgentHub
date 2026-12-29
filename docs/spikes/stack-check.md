@@ -29,7 +29,7 @@
 | 도구 경계 후보 | mcp-contextforge-gateway | 1.1.4 (2026-12-22) | Apache-2.0 | 돌려 봄 | https://github.com/IBM/mcp-context-forge |
 | MCP SDK | mcp | 2.4.1 (2026-12-23) | MIT | 돌려 봄 | https://py.sdk.modelcontextprotocol.io/ |
 | MCP 클라이언트 | langchain[mcp] → fastmcp | 1.7.1 → 4.2.12 | MIT → Apache-2.0 | 돌려 봄 | `langchain.mcp`의 docstring |
-| 관측 서버 | Langfuse | 4.106.0 (2026-12-27) | MIT. `ee/` 폴더는 별도 상용 라이선스 | 띄워 보지 않음 | https://langfuse.com/self-hosting |
+| 관측 서버 | Langfuse | 4.106.0 (2026-12-27) | MIT. `ee/` 폴더는 별도 상용 라이선스 | 돌려 봄 (T-008) | https://langfuse.com/self-hosting |
 | 관측 SDK | langfuse (Python) | 5.3.0 (2026-12-02) | MIT | 설치와 라이선스만 | https://langfuse.com/docs/observability/sdk/overview |
 | 관측 | opentelemetry-sdk, exporter-otlp | 1.46.2 (2026-12-17) | Apache-2.0 | 설치와 라이선스만 | https://opentelemetry.io/docs/ |
 
@@ -54,8 +54,9 @@ deepagents와 FastAPI는 아직 0.x다. 버전을 정확히 고정하고 올릴 
 ### 관측
 
 - Langfuse 서버에는 PostgreSQL, ClickHouse, Redis 또는 Valkey, S3 호환 저장소가 모두 필요하다. 공식 문서의 Compose 권장 사양은 4코어, 메모리 16GiB, 디스크 100GiB다.
-- 기본 Compose의 MinIO는 AGPL-3.0, Redis는 8부터 RSALv2·SSPLv1·AGPLv3이고 Compose가 쓰는 `redis:7`은 버전에 따라 다르다. Valkey(BSD-3-Clause)와 SeaweedFS(Apache-2.0)로 바꾼다. 둘 다 Langfuse 문서가 지원한다고 적은 대안이다. 이 조합은 띄워 보지 않았다.
-- Langfuse 서버는 기본으로 집계 정보를 외부(PostHog)로 보낸다. `TELEMETRY_ENABLED=false`로 끈다.
+- 기본 Compose의 MinIO는 AGPL-3.0, Redis는 8부터 RSALv2·SSPLv1·AGPLv3이고 Compose가 쓰는 `redis:7`은 버전에 따라 다르다. Valkey(BSD-3-Clause)와 SeaweedFS(Apache-2.0)로 바꾼다. 둘 다 Langfuse 문서가 지원한다고 적은 대안이다. T-008에서 이 조합을 띄워, 시험 스팬을 세션 ID로 화면과 API에서 보았다. 구성과 잰 자원은 `infra/langfuse/README.md`에 있다.
+- Langfuse 서버는 기본으로 집계 정보를 외부(PostHog)로 보낸다. `TELEMETRY_ENABLED=false`로 끈다. SeaweedFS도 기본으로 집계 정보를 외부로 보낸다. `-master.telemetry=false`로 끈다.
+- Langfuse 4.106.0을 빈 볼륨에서 띄우면 예전 조회 API(`/api/public/traces`, `/api/public/sessions`)가 404로 답한다. `/api/public/v2/observations`를 쓴다.
 - OpenTelemetry 수신은 OTLP/HTTP만 된다(`/api/public/otel`). gRPC는 안 된다. agentgateway의 예제는 OTLP/gRPC(4317)를 쓰므로 사이에 OpenTelemetry Collector를 두거나 HTTP로 보내야 한다. 이 연결은 시험하지 않았다.
 
 ## M2 이후의 구성요소 (버전과 라이선스만)

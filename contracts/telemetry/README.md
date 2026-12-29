@@ -9,6 +9,8 @@
 - 도구 호출이 실패하면 스팬 상태를 `ERROR`로 하고 `error.type`을 넣는다.
 - 예외를 스팬에 자동으로 기록하지 않는다(`record_exception=False`, `set_status_on_exception=False`). 예외의 글에 비밀이 섞일 수 있다.
 - 하네스가 만든 스팬만 보낸다. `fastmcp` 같은 라이브러리가 만드는 스팬은 계측 범위(instrumentation scope)로 걸러 뺀다. 게이트웨이의 스팬은 M1에서 모으지 않는다.
-- 외부로 나가는 원격 측정을 끈다: `LANGSMITH_TRACING=false`와 `LANGSMITH_TRACING_V2=false`(`LANGCHAIN_TRACING_V2`보다 먼저 읽힌다), Langfuse 서버의 `TELEMETRY_ENABLED=false`.
+- 외부로 나가는 원격 측정을 끈다: `LANGSMITH_TRACING=false`와 `LANGSMITH_TRACING_V2=false`(`LANGCHAIN_TRACING_V2`보다 먼저 읽힌다), Langfuse 서버의 `TELEMETRY_ENABLED=false`, 그 저장소인 SeaweedFS의 `-master.telemetry=false`. 뒤의 둘은 기본값이 켜짐이다.
 
-Langfuse 4.106.0의 수신 코드에서 `session.id`, `user.id`, `gen_ai.input.messages`, `gen_ai.output.messages`, `gen_ai.tool.call.arguments`, `gen_ai.tool.call.result`를 읽는 것을 확인했다. 서버를 띄워 화면으로 보지는 않았다.
+Langfuse 4.106.0의 수신 코드에서 `session.id`, `user.id`, `gen_ai.input.messages`, `gen_ai.output.messages`, `gen_ai.tool.call.arguments`, `gen_ai.tool.call.result`를 읽는 것을 확인했다. T-008에서 서버를 띄워 이 약속을 따르는 시험 스팬 셋(실행, 모델 호출, 도구 호출)을 보냈고, 세션 ID로 찾아 화면과 API에서 입력과 출력을 보았다. 하네스가 보낸 트레이스는 아직 Langfuse에서 보지 않았다. T-021이 확인한다.
+
+API로 읽을 때는 `/api/public/v2/observations?sessionId=...`를 쓴다. 4.106.0을 빈 볼륨에서 띄우면 예전 조회 API(`/api/public/traces`, `/api/public/sessions`)는 404로 답한다. 띄우고 확인하는 명령은 `infra/langfuse/README.md`에 있다.
