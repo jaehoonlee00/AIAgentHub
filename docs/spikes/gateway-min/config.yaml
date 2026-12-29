@@ -1,4 +1,10 @@
 # agentgateway 1.8.1. verify.py가 임시 폴더로 복사해 실행한다.
+frontendPolicies:
+  accessLog:
+    # 감사 기록에 필요한 항목을 기본 기록에 더한다.
+    add:
+      agent: jwt.act.sub
+      tool.args: mcp.tool.arguments
 mcp:
   port: 9102
   policies:

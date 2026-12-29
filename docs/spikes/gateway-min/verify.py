@@ -86,7 +86,13 @@ def main() -> None:
     tool_log.touch()
     tokens = {
         sub: jwt.encode(
-            {"sub": sub, "iss": "poc", "aud": "gateway", "exp": int(time.time()) + 300},
+            {
+                "sub": sub,
+                "act": {"sub": "agent-x"},
+                "iss": "poc",
+                "aud": "gateway",
+                "exp": int(time.time()) + 300,
+            },
             key,
             algorithm="ES256",
             headers={"kid": "k1"},
@@ -123,7 +129,8 @@ def main() -> None:
         line for line in gateway_log.read_text().splitlines() if "reason=Authorization" in line
     ]
     assert lines and all(TRACE_ID in line and "jwt.sub=" in line for line in lines)
-    print("[통과] 거부 기록에 신원, 도구, 이유, 트레이스 ID가 남는다:")
+    assert 'agent="agent-x"' in lines[0] and '"amount": 1' in lines[0]
+    print("[통과] 거부 기록에 신원, 에이전트, 도구, 입력, 이유, 트레이스 ID가 남는다:")
     print(lines[0])
 
 
