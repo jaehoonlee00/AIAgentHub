@@ -1,0 +1,24 @@
+# 모델 키 없이 시연할 때 쓰는 가짜 모델. 띄워 둔 infra/compose.yaml에 덧붙인다(docs/prd/m1-demo.md).
+# runtime에서 본 주소는 http://fake-model:9201/v1이다. 받은 요청을 인증 없이 보여 주므로 포트를 열지 않는다.
+services:
+  fake-model:
+    image: aiagenthub-python-test:local
+    build:
+      context: .
+      dockerfile: infra/images/python.Dockerfile
+      target: test
+      args:
+        PYTHON_IMAGE: ${PYTHON_IMAGE:-python:3.13.18-slim-trixie}
+        PACKAGE_INDEX_URL: ${PACKAGE_INDEX_URL:-https://pypi.org/simple}
+      secrets: [build_ca]
+    command: [python, -m, aiagenthub_evals.fake_model, --host, 0.0.0.0]
+    networks: [edge]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 9201), 2)"]
+      interval: 2s
+      timeout: 5s
+      retries: 30

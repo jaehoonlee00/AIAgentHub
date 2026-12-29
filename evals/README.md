@@ -25,6 +25,8 @@
 | AC-15 | 자동 | `evals/e2e/failure_boundary/test_ac15_boundary.py` | T-019 | `make_token`, `read_audit`, `count_tool_received` |
 | AC-16 | 자동 | `evals/e2e/failure_boundary/test_ac16_secrets.py` | T-019 | `FakeModel.script(error_status=401)`, `FakeOtlp.raw`와 `rejected`, `token_header`, `find_secrets` |
 
+시연에만 쓰는 것(가짜 모델을 띄우는 구성, 도구 지연, 이벤트와 감사 기록 보기)은 `evals/demo/`에 있다. 쓰는 법은 `docs/prd/m1-demo.md`에 있다.
+
 ## 도구
 
 패키지 `aiagenthub_evals`(`evals/src/`)에 있다. 이 도구의 시험은 `evals/tests/`에 있고 `make check`에서 돈다.
