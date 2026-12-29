@@ -30,7 +30,10 @@ class NotRecorded(Exception):
 
 
 class ContentChanged(Exception):
-    """줄은 있는데 내용의 해시가 판과 다르다. actual은 지금 내용의 SHA-256이다."""
+    """줄은 있는데 내용의 해시가 판과 다르다. actual은 지금 내용의 SHA-256이다.
+
+    처음부터 판과 다른 내용으로 넣었거나 관리 역할이 남긴 뒤에 바꾼 것이다.
+    """
 
     def __init__(self, actual: str) -> None:
         super().__init__(actual)
@@ -72,7 +75,7 @@ def main(arguments: list[str]) -> int:
         say(f"남아 있지 않은 판이다: {version}")
         return NOT_RECORDED
     except ContentChanged as error:
-        say(f"내용의 SHA-256이 판과 다르다. 바뀐 내용이라 내놓지 않는다: {error.actual}")
+        say(f"내용의 SHA-256이 판과 다르다. 판의 내용이 아니라서 내놓지 않는다: {error.actual}")
         return CHANGED
     except (psycopg.Error, UnicodeError) as error:
         # 예외의 글에는 접속 정보가 섞일 수 있어 종류만 남긴다.

@@ -460,7 +460,7 @@ def test_ledger_matches_the_m2_prd(ready: Database) -> None:
     ]
     assert [sum(column) for column in zip(*q1, strict=True)] == [61_500_000, 38_750_000, 3_600_000]
 
-    # 새 자료에는 숙박 한도를 넘는 건이 없다. 넘는 둘은 M1의 것이다. 날짜는 그 칸의 분기 안에 있다.
+    # 한도의 규정이 있는 국내출장비에서 새 자료는 한도를 넘지 않는다. 넘는 둘은 M1의 것이다.
     violations = ready.rows(
         "SELECT trip_id FROM ledger.expenses JOIN ledger.trips USING (trip_id)"
         " JOIN ledger.policies USING (expense_item, category) WHERE amount > unit_limit * nights"
@@ -528,6 +528,12 @@ def test_restore_returns_the_recorded_content(ready: Database) -> None:
     changed = ready.restore(other)
     assert (changed.returncode, changed.stdout) == (1, b"")
     assert version in changed.stderr.decode("utf-8")  # 지금 내용의 해시를 알린다
+
+    # 틀린 내용이 먼저 차지한 판에는 맞는 내용을 넣어도 줄이 그대로다. 오류도 나지 않는다.
+    # 막지 않는 것으로 계약에 적혀 있다(contracts/db/README.md).
+    with psycopg.connect(ready.url("runtime")) as conn:
+        conn.execute(RECORD, (other, "finance-budget", package("집행 잔액")[1]))
+    assert ready.restore(other).returncode == 1
 
     missing = ready.restore(package("남긴 적 없는 내용")[0])
     assert (missing.returncode, missing.stdout) == (3, b"")
