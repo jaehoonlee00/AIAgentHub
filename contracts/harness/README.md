@@ -41,7 +41,7 @@ class Harness(Protocol):
 def open_harness() -> AbstractAsyncContextManager[Harness]: ...
 ```
 
-`open_harness`는 환경 변수(`contracts/common.md`)를 읽고 DB 연결과 체크포인터를 준비한다. 진입 API가 시작할 때 한 번 연다. 필요한 설정이 없으면 이때 실패한다.
+`open_harness`는 환경 변수(`contracts/common.md`)를 읽고 DB 연결과 체크포인터를 준비한다. 진입 API가 시작할 때 한 번 연다. 필요한 설정이 없거나 틀리면 `contracts/common.md`의 "진입 API의 실행"대로 `config.invalid` 로그를 남기고 예외를 낸다. 다른 이유로 시작하지 못하면 예외만 낸다. 진입 API는 예외의 글을 찍지 않으므로, 글에만 적은 원인은 보이지 않는다.
 
 ## 하네스가 지킬 것
 
