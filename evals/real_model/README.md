@@ -17,11 +17,43 @@ uv run --all-packages python -m evals.real_model.run --runs 5
 - `runtime`을 Compose 밖에서 띄웠으면 `--api-url http://127.0.0.1:8000 --model <MODEL_NAME>`을 준다. 이때 모델 이름은 준 값을 그대로 적으므로 `runtime`에 준 것과 같은지 직접 확인한다.
 - 끝난 상태는 모두 통과하면 0, 통과하지 못한 실행이 있으면 1, 돌릴 수 없으면 2다.
 
+## 클라우드 세션에서
+
+Claude Code의 클라우드 세션에서는 `make up`만으로 `runtime`이 모델에 닿지 못한다. 바깥으로 나가는 길이 세션의 프록시(`$HTTPS_PROXY`, `127.0.0.1`) 하나이고, 키도 그 프록시가 요청에 붙이는데, 컨테이너에서 `127.0.0.1`은 컨테이너 자신이다. T-022는 아래처럼 돌렸다. 구성과 시험은 고치지 않았고, 아래의 파일과 프로그램은 저장소에 두지 않았다.
+
+1. `MODEL_API_KEY`에 가짜 값을 주고 `BUILD_CA_FILE=/root/.ccr/ca-bundle.crt`와 함께 `make up-langfuse`로 띄운다.
+2. `edge` 네트워크의 게이트웨이 주소(`docker network inspect aiagenthub_edge`)에서 받은 연결을 세션의 프록시로 그대로 넘기는 프로그램을 호스트에서 띄운다. 그 주소 하나에만 묶고 `0.0.0.0`에 묶지 않는다. 프록시의 포트는 세션 중에 바뀔 수 있어 연결마다 다시 읽게 했다.
+3. `runtime`에만 아래를 덧붙여 다시 만든다. Langfuse로 보내는 설정을 잃지 않게 `Makefile`의 `LANGFUSE` 옵션도 함께 준다.
+
+```yaml
+services:
+  runtime:
+    environment:
+      HTTPS_PROXY: http://<edge의 게이트웨이 주소>:<넘기는 프로그램의 포트>
+      NO_PROXY: gateway,postgres,langfuse-web,localhost,127.0.0.1
+      SSL_CERT_FILE: /run/ca/ca-bundle.crt
+    volumes:
+      - type: bind
+        source: /root/.ccr/ca-bundle.crt
+        target: /run/ca/ca-bundle.crt
+        read_only: true
+```
+
+- 넘기는 프로그램은 세션의 프록시를 통째로 내준다. 모델 API로 가는 요청에 진짜 키가 붙고, 세션이 허용한 바깥 통신이 모두 열린다. 키의 값은 프록시가 바깥에서 붙이므로 컨테이너로 들어오지 않는다.
+- 닿을 수 있는 것은 `edge`에 붙은 컨테이너만이 아닐 수 있다. 게이트웨이 주소는 호스트의 주소라서, `internal`이 아닌 네트워크에 붙은 컨테이너(`postgres`, `langfuse-web`, 기본 브리지에 띄운 것)도 닿을 가능성이 높다. T-022는 이를 확인하지 않았고 출발지를 좁히지도 않았다. 떠 있는 동안에는 `infra/compose.yaml`이 `postgres`의 바깥 연결을 막아 둔 것도 믿을 수 없다. 그래서 평가와 시연을 도는 동안만 띄우고, 끝나면 바로 내린다.
+- 세션의 프록시는 TLS를 풀어 모델에 보내는 요청과 응답을 본다. 합성 데이터일 때만 쓴다.
+- 지금 코드에서 게이트웨이와 Langfuse로 가는 연결은 환경 변수의 프록시를 읽지 않아, 모델 호출만 프록시를 거친다. 환경 변수를 읽는 클라이언트가 `runtime`에 새로 생기면 그것도 프록시를 탄다.
+- 이 절차를 명령 하나로 만드는 작업이 `docs/backlog/T-030-cloud-real-model-run.md`에 있다.
+
 ## 결과 파일
 
 `evals/real_model/results/<UTC 시각>.json`에 실행마다 다시 쓴다. 도중에 끊기면 `finished`가 `false`다. 모델 이름, 기준별 실행 횟수와 통과 수, 실행마다 답의 원문, 불린 도구와 그 결과, 통과하지 못한 이유가 있다. 오류로 끝난 실행도 통과하지 못한 실행으로 센다. 키와 엔드포인트 주소는 넣지 않는다.
 
 가짜 모델로 돌린 결과는 커밋하지 않는다.
+
+| 파일 | 모델 | 결과 | 돌린 작업 |
+|---|---|---|---|
+| `results/20261229T070938Z.json` | `gpt-5.4-mini` | AC-05 3/3, AC-11 3/3, AC-14 3/3 | T-022 |
 
 ## 판정
 
