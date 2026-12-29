@@ -64,21 +64,39 @@ def read_spans(request: ExportTraceServiceRequest) -> list[dict[str, Any]]:
 def create_app() -> Starlette:
     spans: list[dict[str, Any]] = []
     raw: list[bytes] = []
+    rejected: list[dict[str, Any]] = []
 
     async def receive(request: Request) -> Response:
-        if request.headers.get("content-type", "").split(";")[0].strip() != PROTOBUF:
-            return Response("protobuf만 받는다", 415)
+        """/_test/ 밖의 모든 요청. 거부한 것도 남겨야 다른 형식으로 샌 것이 드러난다."""
         body = await request.body()
-        message = ExportTraceServiceRequest()
+        packed = request.headers.get("content-encoding") == "gzip"
         try:
-            if request.headers.get("content-encoding") == "gzip":
-                body = gzip.decompress(body)
-            message.ParseFromString(body)
-        except (OSError, EOFError, zlib.error, DecodeError):
-            return Response("OTLP로 읽을 수 없다", 400)
+            body = gzip.decompress(body) if packed else body
+            broken = False
+        except (OSError, EOFError, zlib.error):
+            broken = True
         raw.append(body)
+        content_type = request.headers.get("content-type", "").split(";")[0].strip()
+        message = ExportTraceServiceRequest()
+        if (request.method, request.url.path) != ("POST", "/v1/traces"):
+            return reject(request, 404)
+        if content_type != PROTOBUF:
+            return reject(request, 415)
+        try:
+            message.ParseFromString(body)
+        except DecodeError:
+            broken = True
+        if broken:
+            return reject(request, 400)
         spans.extend(read_spans(message))
         return Response(ExportTraceServiceResponse().SerializeToString(), media_type=PROTOBUF)
+
+    def reject(request: Request, status: int) -> Response:
+        rejected.append({"method": request.method, "path": request.url.path, "status": status})
+        return Response(status_code=status)
+
+    async def read_rejected(_: Request) -> Response:
+        return JSONResponse(rejected)
 
     async def find(request: Request) -> Response:
         session_id = request.query_params.get("session_id")
@@ -96,14 +114,16 @@ def create_app() -> Starlette:
     async def reset(_: Request) -> Response:
         spans.clear()
         raw.clear()
+        rejected.clear()
         return Response(status_code=204)
 
     return Starlette(
         routes=[
-            Route("/v1/traces", receive, methods=["POST"]),
             Route("/_test/spans", find, methods=["GET"]),
             Route("/_test/raw", read_raw, methods=["GET"]),
+            Route("/_test/rejected", read_rejected, methods=["GET"]),
             Route("/_test/reset", reset, methods=["POST"]),
+            Route("/{path:path}", receive, methods=["GET", "POST", "PUT", "PATCH", "DELETE"]),
         ]
     )
 
@@ -121,8 +141,15 @@ class FakeOtlp:
         return self._http.get("/_test/spans", params=params).raise_for_status().json()
 
     def raw(self) -> bytes:
-        """받은 본문 전부(압축은 푼 것). spans()에 없는 자리까지 비밀을 찾을 때 쓴다."""
+        """받은 본문 전부(압축은 푼 것). 거부한 요청의 것도 들어 있다.
+
+        spans()에 없는 자리까지 비밀을 찾을 때 쓴다.
+        """
         return self._http.get("/_test/raw").raise_for_status().content
+
+    def rejected(self) -> list[dict[str, Any]]:
+        """받지 않은 요청. method, path, status. 하네스가 약속대로 보냈으면 비어 있다."""
+        return self._http.get("/_test/rejected").raise_for_status().json()
 
     def reset(self) -> None:
         self._http.post("/_test/reset").raise_for_status()

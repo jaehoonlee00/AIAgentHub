@@ -23,7 +23,7 @@
 | AC-13 | 자동 | `evals/e2e/failure_boundary/test_ac13_trace_to_audit.py` | T-019 | `FakeOtlp.spans`, `read_audit` |
 | AC-14 | 실모델 | `evals/real_model/` | T-020 | `ApiClient` |
 | AC-15 | 자동 | `evals/e2e/failure_boundary/test_ac15_boundary.py` | T-019 | `make_token`, `read_audit`, `count_tool_received` |
-| AC-16 | 자동 | `evals/e2e/failure_boundary/test_ac16_secrets.py` | T-019 | `FakeModel.script(error_status=401)`, `FakeOtlp.raw`, `find_secrets` |
+| AC-16 | 자동 | `evals/e2e/failure_boundary/test_ac16_secrets.py` | T-019 | `FakeModel.script(error_status=401)`, `FakeOtlp.raw`, `token_header`, `find_secrets` |
 
 ## 도구
 
@@ -35,7 +35,7 @@
 | `fake_otlp` | 가짜 OTLP/HTTP 서버, 이를 다루는 `FakeOtlp`, 스팬을 계약에 비추어 보는 `span_problems` |
 | `serving` | `running(app)`은 시험 안에서 가짜 서버를 빈 포트에 띄운다 |
 | `api_client` | 진입 API의 `ApiClient`. 사용자마다 하나씩 만든다 |
-| `tokens` | `make_token`. 시험 키로 도구 토큰을 만든다. `omit`으로 클레임을 뺀다 |
+| `tokens` | `make_token`. 시험 키로 도구 토큰을 만든다. `omit`으로 클레임을 뺀다. `token_header`는 실행 중에 쓰인 토큰을 찾을 때 쓴다 |
 | `audit` | `read_audit`. 감사 기록을 `contracts/gateway/README.md`의 표대로 읽는다 |
 | `logs` | `count_tool_received`는 MCP 서버가 받은 호출을 세고, `find_secrets`는 비밀 문자열을 찾는다 |
 
@@ -64,4 +64,8 @@ python -m aiagenthub_evals.fake_otlp --host 0.0.0.0    # 9202, OTEL_EXPORTER_OTL
 
 - 감사 기록은 응답이 끝난 뒤에 쓰인다. 호출 직후에는 나타날 때까지 다시 읽는다.
 - MCP 서버의 로그를 `docker compose logs`로 모을 때는 `--no-log-prefix`를 붙인다. 붙이지 않으면 `count_tool_received`가 오류를 낸다.
-- `find_secrets`에 DB를 넣을 때는 전체를 `pg_dump`한 글을 넣는다. 체크포인트의 `bytea`는 16진수로 적히고, 이 함수는 그것도 찾는다. 출처가 비어 있어도 "없음"으로 나오므로 내용이 있는지는 부르는 시험이 확인한다.
+- `find_secrets`에 DB를 넣을 때는 전체를 `pg_dump`한 글을 넣는다. 체크포인트의 `bytea`는 16진수로 적히고, 이 함수는 그것도 찾는다. 비어 있는 출처는 오류다. base64로 다시 바뀐 비밀은 찾지 못한다.
+- 실행 중에 쓰인 도구 토큰은 값을 모르므로 `token_header()`로 찾는다. `make_token()`으로 만든 토큰을 넣으면 다른 토큰은 찾지 못한다.
+- 하네스의 전송을 볼 때는 `FakeOtlp.rejected()`가 비어 있는지도 본다. 다른 형식이나 경로로 보낸 것이 여기 남는다.
+- 거부를 확인할 때는 `reason`까지 본다. 시험 키나 `kid`가 어긋나면 모든 호출이 `JwtAuth`로 거부되어 엉뚱한 이유로 통과한다. 신원이 빠졌거나 등록되지 않은 에이전트는 `Authorization`이다.
+- "호출 0건"과 "연결되지 않음"은 대조군과 함께 본다. 같은 로그에서 정상 호출이 세어지는지, 같은 주소가 `tools` 네트워크 안에서는 닿는지 확인한다.

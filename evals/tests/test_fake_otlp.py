@@ -90,6 +90,7 @@ def test_spans_are_found_by_session(otlp: FakeOtlp) -> None:
     # 속성 밖에 있는 글도 원본에서는 찾을 수 있다. 압축해 보낸 것도 풀려 있다.
     assert otlp.raw().count(b"event-only-text") == 3
 
+    assert otlp.rejected() == []
     otlp.reset()
     assert otlp.spans() == [] and otlp.raw() == b""
 
@@ -102,7 +103,12 @@ def test_unreadable_bodies_are_rejected(otlp: FakeOtlp) -> None:
     ):
         response = httpx.post(otlp.endpoint, content=b"{}", headers=headers, trust_env=False)
         assert response.status_code == status
+    # 다른 형식이나 경로로 새어 나온 것도 비밀을 찾을 때 보여야 한다.
+    logs = otlp.endpoint.replace("traces", "logs")
+    httpx.post(logs, content=b"leaked-text", headers=HEADERS, trust_env=False)
     assert otlp.spans() == []
+    assert [item["status"] for item in otlp.rejected()] == [415, 400, 400, 404]
+    assert otlp.raw().count(b"{}") == 3 and b"leaked-text" in otlp.raw()
 
 
 SPAN: dict[str, Any] = {
@@ -138,7 +144,7 @@ def test_broken_spans_are_reported(change: dict[str, Any], expected: str) -> Non
 
 @pytest.mark.parametrize("module", ["fake_model", "fake_otlp"])
 def test_servers_start_from_the_command_line(module: str) -> None:
-    """컨테이너가 쓰는 명령. 저장소가 없는 자리에서도 떠야 하므로 다른 디렉터리에서 돌린다."""
+    """컨테이너가 쓰는 명령. 작업 디렉터리가 저장소가 아니어도 뜬다."""
     with socket.create_server(("127.0.0.1", 0)) as probe:
         port = probe.getsockname()[1]
     command = [sys.executable, "-m", f"aiagenthub_evals.{module}", "--port", str(port)]

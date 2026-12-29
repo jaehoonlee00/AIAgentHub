@@ -64,6 +64,7 @@ class ApiClient:
             if response.is_error:
                 response.read()
             self._check(response)
+            # iter_lines()는 U+2028에서도 줄을 나눈다. 진입 API가 그 글자를 바꿔 보내므로 괜찮다.
             for line in response.iter_lines():
                 if line.startswith("data:"):
                     yield json.loads(line.removeprefix("data:"))

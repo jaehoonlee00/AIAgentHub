@@ -141,7 +141,7 @@ def check_tool_results(messages: list[dict[str, Any]]) -> None:
             continue
         if waiting:
             raise InvalidRequest("결과가 없는 도구 호출이 있다")
-        waiting = [made["id"] for made in item.get("tool_calls") or []]
+        waiting = [made.get("id") for made in item.get("tool_calls") or []]
     if waiting:
         raise InvalidRequest("결과가 없는 도구 호출이 있다")
 
@@ -163,6 +163,8 @@ def create_app() -> Starlette:
             {
                 "method": request.method,
                 "path": request.url.path,
+                "query": request.url.query,
+                "headers": dict(request.headers),
                 "authorization": authorization,
                 "body": body,
                 "status": status,
@@ -239,7 +241,7 @@ class FakeModel:
         self._http = httpx.Client(base_url=url, trust_env=False, timeout=10)
 
     def requests(self) -> list[dict[str, Any]]:
-        """받은 요청. method, path, authorization, body, status(돌려준 상태)."""
+        """받은 요청. method, path, query, headers, authorization, body, status(돌려준 상태)."""
         return self._http.get("/_test/requests").raise_for_status().json()
 
     def script(

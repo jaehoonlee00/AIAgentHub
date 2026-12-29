@@ -104,8 +104,17 @@ def test_401_echoes_the_key(client: openai.OpenAI, model: FakeModel) -> None:
 def test_other_paths_are_recorded(model: FakeModel) -> None:
     response = httpx.post(f"{model.base_url}/responses", json={"input": "x"}, trust_env=False)
     assert response.status_code == 404
-    [received] = model.requests()
-    assert (received["path"], received["body"]) == ("/v1/responses", {"input": "x"})
+    broken = {"model": "fake", "messages": [QUESTION, {"role": "assistant", "tool_calls": [{}]}]}
+    response = httpx.post(
+        f"{model.base_url}/chat/completions?key=q",
+        json=broken,
+        headers={"X-Other": "h"},
+        trust_env=False,
+    )
+    assert response.status_code == 400
+    first, second = model.requests()
+    assert (first["path"], first["body"]) == ("/v1/responses", {"input": "x"})
+    assert (second["query"], second["headers"]["x-other"]) == ("key=q", "h")
 
 
 def test_bad_script_is_rejected(model: FakeModel) -> None:

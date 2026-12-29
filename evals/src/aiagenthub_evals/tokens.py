@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import jwt
+from cryptography.hazmat.primitives.asymmetric import ec
 
 KEY_FILE_VARIABLE = "TEST_TOOL_TOKEN_PRIVATE_KEY_FILE"
 LIFETIME_SECONDS = 300
@@ -45,3 +46,12 @@ def make_token(
     if key is None:
         key = Path(os.environ[KEY_FILE_VARIABLE]).read_text(encoding="ascii")
     return jwt.encode(claims, key, algorithm="ES256", headers={"kid": key_id})
+
+
+def token_header(key_id: str = "k1") -> str:
+    """같은 kid로 만든 모든 도구 토큰의 첫 부분. 실행 중에 쓰인 토큰을 찾을 때 쓴다.
+
+    진입 API는 호출마다 토큰을 새로 만들어 시험이 그 값을 모른다. 헤더 부분은 늘 같다.
+    """
+    throwaway = ec.generate_private_key(ec.SECP256R1())
+    return jwt.encode({}, throwaway, algorithm="ES256", headers={"kid": key_id}).split(".")[0]

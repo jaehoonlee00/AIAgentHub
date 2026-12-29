@@ -4,10 +4,11 @@ from typing import Any
 
 import jwt
 import pytest
+from aiagenthub_api.tokens import TokenSigner
 from aiagenthub_evals.audit import read_audit
 from aiagenthub_evals.contracts import validator
 from aiagenthub_evals.logs import count_tool_received, find_secrets
-from aiagenthub_evals.tokens import KEY_FILE_VARIABLE, make_token
+from aiagenthub_evals.tokens import KEY_FILE_VARIABLE, make_token, token_header
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
@@ -172,3 +173,26 @@ def test_planted_secrets_are_found(key: ec.EllipticCurvePrivateKey) -> None:
     ]
     with pytest.raises(ValueError, match="짧은 키"):
         find_secrets({"짧은 키": "k1"}, sources)
+
+
+def test_tokens_made_by_the_api_are_found(key: ec.EllipticCurvePrivateKey) -> None:
+    """실행 중의 토큰은 값을 모른다. 진입 API가 만든 것도 헤더로 찾아야 한다."""
+    pem = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+    token = TokenSigner(pem, "k1").sign(
+        subject="finance-01", agent_id="expense-agent", session_id="s", run_id="r"
+    )
+    found = find_secrets({"도구 토큰": token_header()}, {"로그": log({"header": token})})
+    assert found == ["도구 토큰: 로그"]
+
+
+@pytest.mark.parametrize(
+    ("secrets", "sources"),
+    [({}, {"로그": "x"}), ({"키": "k" * 20}, {}), ({"키": "k" * 20}, {"로그": ""})],
+)
+def test_nothing_to_search_is_an_error(secrets: dict[str, str], sources: dict[str, str]) -> None:
+    with pytest.raises(ValueError):
+        find_secrets(secrets, sources)
