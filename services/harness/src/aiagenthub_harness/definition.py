@@ -11,7 +11,7 @@ from jsonschema import Draft202012Validator
 from mcp.types import Tool
 from pydantic import ValidationError
 
-from aiagenthub_harness.contract import HarnessError
+from aiagenthub_harness.contract import HarnessError, RunRequest
 
 logger = logging.getLogger(__name__)
 
@@ -31,10 +31,16 @@ def has_definition(defs_dir: Path, agent_id: str) -> bool:
     return bool(AGENT_ID.fullmatch(agent_id)) and (defs_dir / agent_id / "agent.yaml").is_file()
 
 
-def load_definition(defs_dir: Path, tools_dir: Path, agent_id: str) -> AgentDefinition:
-    result = _read(defs_dir, tools_dir, agent_id)
+def load_definition(defs_dir: Path, tools_dir: Path, run: RunRequest) -> AgentDefinition:
+    result = _read(defs_dir, tools_dir, run.agent_id)
     if isinstance(result, str):
-        logger.error("agent.definition_invalid", extra={"agent_id": agent_id, "reason": result})
+        fields = {
+            "session_id": run.session_id,
+            "run_id": run.run_id,
+            "agent_id": run.agent_id,
+            "reason": result,
+        }
+        logger.error("agent.definition_invalid", extra=fields)
         raise HarnessError("agent_definition_invalid")
     return result
 

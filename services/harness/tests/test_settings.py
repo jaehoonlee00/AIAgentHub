@@ -45,6 +45,8 @@ def test_defaults() -> None:
         ("MODEL_TIMEOUT_SECONDS", "wrong-secret"),
         ("TOOL_TIMEOUT_SECONDS", "nan"),
         ("AGENT_MAX_MODEL_CALLS", "0"),
+        ("OTEL_SDK_DISABLED", "true"),
+        ("AGENT_DEFS_DIR", "/wrong-secret "),
         ("AGENT_DEFS_DIR", "/wrong-secret"),
     ],
 )

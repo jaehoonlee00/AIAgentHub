@@ -85,6 +85,7 @@ class FakeModel:
                     return
                 if isinstance(reply, dict):
                     finish = "tool_calls" if reply.get("tool_calls") else "stop"
+                    finish = reply.get("finish_reason", finish)
                     choice = {"index": 0, "message": reply, "finish_reason": finish}
                     reply = (
                         200,

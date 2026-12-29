@@ -54,6 +54,9 @@ def is_usable(response: ModelResponse[Any]) -> bool:
     message = response.result[-1] if response.result else None
     if not isinstance(message, AIMessage) or message.invalid_tool_calls:
         return False
+    # 길이 제한에 잘린 글을 완성된 답으로 내보내지 않는다.
+    if message.response_metadata.get("finish_reason") == "length":
+        return False
     if message.tool_calls:
         return all(call["id"] for call in message.tool_calls)
     return bool(message.text.strip())

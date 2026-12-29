@@ -80,7 +80,11 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
     # LANGCHAIN_TRACING_V2처럼 다른 이름으로도 켜지므로 변수가 아니라 결과를 본다.
     if tracing_is_enabled():
         invalid.append("LANGSMITH_TRACING")
+    # 추적을 끄면 trace_id가 0이 되고 traceparent가 나가지 않아 감사 기록과 이을 수 없다.
+    if env.get("OTEL_SDK_DISABLED", "").strip().lower() == "true":
+        invalid.append("OTEL_SDK_DISABLED")
     if invalid:
+        invalid = list(dict.fromkeys(invalid))
         for name in invalid:
             logger.error("config.invalid", extra={"variable": name})
         raise ValueError(f"설정이 없거나 틀렸다: {', '.join(invalid)}")

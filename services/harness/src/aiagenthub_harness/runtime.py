@@ -116,9 +116,7 @@ class DeepAgentsHarness:
 
     async def _events(self, request: RunRequest, span: trace.Span) -> AsyncGenerator[HarnessEvent]:
         settings = self._settings
-        definition = load_definition(
-            settings.agent_defs_dir, settings.tool_contracts_dir, request.agent_id
-        )
+        definition = load_definition(settings.agent_defs_dir, settings.tool_contracts_dir, request)
         boundary = BoundaryMiddleware(
             request, settings, definition.tools, self._tracer, trace.set_span_in_context(span)
         )

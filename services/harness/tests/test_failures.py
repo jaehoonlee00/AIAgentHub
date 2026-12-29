@@ -42,6 +42,7 @@ def function(name: str, arguments: str) -> dict[str, Any]:
     [
         ((401, {"error": {"message": "x"}}), "model_auth_failed"),
         ((403, {}), "model_auth_failed"),
+        ((408, {}), "model_unavailable"),
         ((429, {}), "model_unavailable"),
         ((500, "oops"), "model_unavailable"),
         ((503, {}), "model_unavailable"),
@@ -51,6 +52,7 @@ def function(name: str, arguments: str) -> dict[str, Any]:
         ((200, "<html>"), "model_error"),
         ((200, {"unexpected": True}), "model_error"),
         ({"role": "assistant", "content": ""}, "model_error"),
+        ({"role": "assistant", "content": "잔액은 1,2", "finish_reason": "length"}, "model_error"),
         (broken([function("list_expenses", '{"department": ')]), "model_error"),
         (broken([function("list_expenses", "[1]")]), "model_error"),
     ],
@@ -89,15 +91,25 @@ async def test_step_limit(
     ],
 )
 async def test_invalid_definition(
-    env: dict, model: Any, ask: Ask, agent_dir: Path, name: str, text: str | None
+    env: dict,
+    model: Any,
+    ask: Ask,
+    agent_dir: Path,
+    caplog: pytest.LogCaptureFixture,
+    name: str,
+    text: str | None,
 ) -> None:
     path = agent_dir / "expense-agent" / name
     if text is None:
         path.unlink()
     else:
         path.write_text(text, encoding="utf-8")
-    error, _ = await fail(ask())
+    request = ask()
+    error, _ = await fail(request)
     assert error.code == "agent_definition_invalid"
+    [record] = [r for r in caplog.records if r.getMessage() == "agent.definition_invalid"]
+    assert vars(record)["session_id"] == request.session_id
+    assert vars(record)["run_id"] == request.run_id
     assert model.requests == []
 
 

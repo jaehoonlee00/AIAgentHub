@@ -147,12 +147,14 @@ async def test_follow_up_sees_the_earlier_turn(env: dict, model: Any, ask: Ask) 
 async def test_large_result_reaches_the_model_unchanged(
     env: dict, model: Any, gateway: Any, ask: Ask
 ) -> None:
-    text = "가" * 200_000
+    # 넣어 둔 요약 기능이 있다면 시작될 크기다(모델 정보가 없을 때의 기준은 17만 토큰).
+    text = "가" * 1_000_000
     gateway.behavior["get_budget_status"] = lambda: text
     model.reply = once(calls_budget())
     async with open_harness() as harness:
         events = await collect(harness, ask())
     assert results(events)[0]["result"] == text
+    assert len(model.requests) == 2
     assert model.requests[-1]["messages"][-1]["content"] == text
 
 
@@ -217,6 +219,20 @@ async def test_failed_call_becomes_a_fixed_message(
     assert (result["status"], result["error_kind"]) == ("error", "call_failed")
     assert result["result"].startswith("도구를 부르지 못했다.")
     assert events[-1].type == "message.assistant"
+
+
+async def test_proxy_settings_do_not_apply_to_the_gateway(
+    env: dict, gateway: Any, ask: Ask, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 모델은 프록시를 거쳐야 할 수 있어 환경 변수를 따른다. 여기서는 모델만 예외로 둔다.
+    monkeypatch.setenv("NO_PROXY", env["MODEL_BASE_URL"].split("/")[2])
+    monkeypatch.delenv("no_proxy", raising=False)
+    for name in ("HTTP_PROXY", "http_proxy", "ALL_PROXY"):
+        monkeypatch.setenv(name, "http://127.0.0.1:1")
+    async with open_harness() as harness:
+        events = await collect(harness, ask())
+    assert [result["status"] for result in results(events)] == ["ok"] * 3
+    assert len(gateway.received) == 3
 
 
 async def test_cancel_is_not_swallowed(env: dict, model: Any, gateway: Any, ask: Ask) -> None:
