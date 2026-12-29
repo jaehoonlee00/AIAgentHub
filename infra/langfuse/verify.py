@@ -22,8 +22,19 @@ TIMEOUT_SECONDS = 60
 type Attributes = dict[str, str | bool | int]
 
 
-def message(role: str, content: str) -> str:
-    return json.dumps([{"role": role, "content": content}], ensure_ascii=False)
+def input_message(text: str) -> str:
+    """OpenTelemetry GenAI의 메시지 배열. 하네스가 보내는 것과 같은 형식이다."""
+    message = {"role": "user", "parts": [{"type": "text", "content": text}]}
+    return json.dumps([message], ensure_ascii=False)
+
+
+def output_message(text: str) -> str:
+    message = {
+        "role": "assistant",
+        "parts": [{"type": "text", "content": text}],
+        "finish_reason": "stop",
+    }
+    return json.dumps([message], ensure_ascii=False)
 
 
 def build_spans(session_id: str) -> list[tuple[str, Attributes]]:
@@ -45,8 +56,8 @@ def build_spans(session_id: str) -> list[tuple[str, Attributes]]:
                 "gen_ai.operation.name": "invoke_agent",
                 "aiagenthub.resumed": False,
                 "aiagenthub.agent_definition_sha256": "0" * 64,
-                "gen_ai.input.messages": message("user", "실행의 시험 질문"),
-                "gen_ai.output.messages": message("assistant", "실행의 시험 답"),
+                "gen_ai.input.messages": input_message("실행의 시험 질문"),
+                "gen_ai.output.messages": output_message("실행의 시험 답"),
             },
         ),
         (
@@ -55,8 +66,8 @@ def build_spans(session_id: str) -> list[tuple[str, Attributes]]:
             | {
                 "gen_ai.operation.name": "chat",
                 "gen_ai.request.model": "verify-model",
-                "gen_ai.input.messages": message("user", "모델 호출의 시험 질문"),
-                "gen_ai.output.messages": message("assistant", "모델 호출의 시험 답"),
+                "gen_ai.input.messages": input_message("모델 호출의 시험 질문"),
+                "gen_ai.output.messages": output_message("모델 호출의 시험 답"),
                 "gen_ai.usage.input_tokens": 11,
                 "gen_ai.usage.output_tokens": 7,
             },

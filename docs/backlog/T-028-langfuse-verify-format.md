@@ -2,7 +2,7 @@
 id: T-028
 title: Langfuse 확인 명령과 문서를 계약의 메시지 형식에 맞추기
 role: platform-dev
-status: todo
+status: doing
 phase: 6
 milestone: M1
 depends_on: [T-021]

@@ -73,6 +73,28 @@ def test_verify_spans_follow_the_telemetry_contract():
         assert set(attributes) <= set(schema["properties"]) | set(variant["properties"])
 
 
+def test_verify_messages_use_the_parts_format_of_the_contract():
+    # 스키마는 메시지가 글인지만 본다. 글 안의 형식은 스키마의 설명에 있어 여기서 본다.
+    spans = verify.build_spans("5f0c7a52-6b0e-4a55-9a0a-6d0f7f1c2b11")
+    found = [
+        (key, json.loads(value))
+        for _, attributes in spans
+        for key, value in attributes.items()
+        if key.endswith(".messages")
+    ]
+
+    assert [key for key, _ in found] == ["gen_ai.input.messages", "gen_ai.output.messages"] * 2
+    for key, (message,) in found:
+        is_output = key == "gen_ai.output.messages"
+        assert set(message) == {"role", "parts"} | ({"finish_reason"} if is_output else set())
+        assert message["role"] == ("assistant" if is_output else "user")
+        assert message.get("finish_reason") == ("stop" if is_output else None)
+        (part,) = message["parts"]
+        assert set(part) == {"type", "content"}
+        assert part["type"] == "text"
+        assert isinstance(part["content"], str) and part["content"]
+
+
 @pytest.mark.parametrize("lost", [0, 1, 2])
 @pytest.mark.parametrize("field", ["input", "output"])
 def test_find_problems_reports_any_span_that_lost_its_text(lost: int, field: str):
