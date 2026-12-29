@@ -1,0 +1,172 @@
+# 트레이스를 받고 보여 주는 Langfuse. 띄우는 법은 infra/langfuse/README.md에 있다.
+# 상대 경로는 저장소 루트를 기준으로 쓴다(--project-directory .).
+# 비밀은 infra/langfuse/make_secrets.py가 서비스마다 필요한 값만 담은 파일로 만든다.
+name: aiagenthub
+
+x-langfuse-server-env: &langfuse-server-env
+  # 집계 정보를 만든 곳으로 보내지 않는다. 상용 키(LANGFUSE_EE_LICENSE_KEY)를 넣으면 이 값은 무시된다.
+  TELEMETRY_ENABLED: "false"
+  NEXTAUTH_URL: http://localhost:${LANGFUSE_PORT:-3000}
+  # 컨테이너의 HOSTNAME은 네트워크 하나의 주소만 가리킨다. 모든 네트워크에서 받게 한다.
+  HOSTNAME: 0.0.0.0
+  CLICKHOUSE_URL: http://langfuse-clickhouse:8123
+  CLICKHOUSE_MIGRATION_URL: clickhouse://langfuse-clickhouse:9000
+  CLICKHOUSE_CLUSTER_ENABLED: "false"
+  REDIS_HOST: langfuse-valkey
+  REDIS_PORT: "6379"
+  LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+  LANGFUSE_S3_EVENT_UPLOAD_PREFIX: events/
+  LANGFUSE_S3_EVENT_UPLOAD_REGION: us-east-1
+  LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://langfuse-seaweedfs:8333
+  LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+  LANGFUSE_S3_MEDIA_UPLOAD_BUCKET: langfuse
+  LANGFUSE_S3_MEDIA_UPLOAD_PREFIX: media/
+  LANGFUSE_S3_MEDIA_UPLOAD_REGION: us-east-1
+  LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT: http://langfuse-seaweedfs:8333
+  LANGFUSE_S3_MEDIA_UPLOAD_FORCE_PATH_STYLE: "true"
+
+x-langfuse-depends-on: &langfuse-depends-on
+  langfuse-postgres:
+    condition: service_healthy
+  langfuse-clickhouse:
+    condition: service_healthy
+  langfuse-valkey:
+    condition: service_healthy
+  langfuse-seaweedfs:
+    condition: service_healthy
+
+services:
+  # 화면, API, 트레이스 수신. 시작할 때 두 DB의 스키마를 만들고 첫 사용자와 프로젝트를 넣는다.
+  langfuse-web:
+    image: ${LANGFUSE_WEB_IMAGE:-langfuse/langfuse:4.106.0}
+    depends_on: *langfuse-depends-on
+    environment:
+      <<: *langfuse-server-env
+      # 사용자는 비밀을 만들 때 정한 한 명뿐이다.
+      AUTH_DISABLE_SIGNUP: "true"
+    env_file:
+      - infra/langfuse/.local/server.env
+      - infra/langfuse/.local/web.env
+    networks: [observe, langfuse-backend, langfuse-ui]
+    ports:
+      # 이 컴퓨터에서만 접속할 수 있게 루프백에만 연다.
+      - "127.0.0.1:${LANGFUSE_PORT:-3000}:3000"
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:3000/api/public/ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+
+  # 받은 트레이스를 큐에서 꺼내 ClickHouse에 쓴다.
+  langfuse-worker:
+    image: ${LANGFUSE_WORKER_IMAGE:-langfuse/langfuse-worker:4.106.0}
+    depends_on:
+      <<: *langfuse-depends-on
+      # 스키마는 langfuse-web이 만든다.
+      langfuse-web:
+        condition: service_healthy
+    environment: *langfuse-server-env
+    env_file: [infra/langfuse/.local/server.env]
+    networks: [langfuse-backend]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:3030/api/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+
+  # 사용자, 프로젝트, 키. 플랫폼의 postgres와 나눈다.
+  langfuse-postgres:
+    image: ${LANGFUSE_POSTGRES_IMAGE:-postgres:18.7}
+    env_file: [infra/langfuse/.local/postgres.env]
+    networks: [langfuse-backend]
+    volumes:
+      - langfuse-postgres-data:/var/lib/postgresql
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      # 초기화 중의 임시 서버는 소켓만 연다. TCP로 확인해야 준비 완료를 잘못 알리지 않는다.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # 트레이스 본문
+  langfuse-clickhouse:
+    image: ${LANGFUSE_CLICKHOUSE_IMAGE:-clickhouse/clickhouse-server:26.12.10}
+    env_file: [infra/langfuse/.local/clickhouse.env]
+    networks: [langfuse-backend]
+    volumes:
+      - langfuse-clickhouse-data:/var/lib/clickhouse
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      # 이미지에 셸이 없다. 사용자와 비밀번호는 환경 변수에서 읽는다.
+      test: ["CMD", "clickhouse-client", "--host", "127.0.0.1", "--query", "SELECT 1"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+
+  # 큐와 캐시
+  langfuse-valkey:
+    image: ${LANGFUSE_VALKEY_IMAGE:-valkey/valkey:9.2.2}
+    env_file: [infra/langfuse/.local/valkey.env]
+    # 비밀번호가 프로세스 목록에 보이지 않게 표준 입력으로 설정을 준다.
+    command:
+      - sh
+      - -c
+      - |
+        printf 'requirepass %s\nmaxmemory-policy noeviction\nappendonly yes\ndir /data\n' "$$VALKEY_PASSWORD" | exec valkey-server -
+    networks: [langfuse-backend]
+    volumes:
+      - langfuse-valkey-data:/data
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$VALKEY_PASSWORD\" valkey-cli ping | grep -q PONG"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  # 받은 원본을 두는 S3 호환 저장소. 인증 없는 관리 포트(master, volume, filer)는
+  # 컨테이너 안에서만 열고, S3 포트만 langfuse-backend에서 받는다.
+  langfuse-seaweedfs:
+    image: ${LANGFUSE_SEAWEEDFS_IMAGE:-chrislusf/seaweedfs:4.59}
+    env_file: [infra/langfuse/.local/seaweedfs.env]
+    command:
+      - server
+      - -ip=127.0.0.1
+      - -ip.bind=127.0.0.1
+      - -filer
+      - -s3
+      - -s3.ip.bind=0.0.0.0
+      - -s3.port.iceberg=0
+      - -s3.port.lance=0
+      # 기본값이 true라 쓰지 않으면 집계 정보를 밖으로 보낸다.
+      - -master.telemetry=false
+    networks: [langfuse-backend]
+    volumes:
+      - langfuse-seaweedfs-data:/data
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8333/readyz"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+
+networks:
+  # runtime이 트레이스를 보내는 길
+  observe:
+    internal: true
+  # Langfuse의 구성요소끼리만 쓴다.
+  langfuse-backend:
+    internal: true
+  # 화면의 루프백 포트를 위한 것. internal이면 포트를 열 수 없다.
+  # 주소 변환을 꺼서 langfuse-web이 이 네트워크로 바깥에 나가지 못하게 한다.
+  langfuse-ui:
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+
+volumes:
+  langfuse-postgres-data:
+  langfuse-clickhouse-data:
+  langfuse-valkey-data:
+  langfuse-seaweedfs-data:
