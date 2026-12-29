@@ -1,0 +1,7 @@
+# 하네스의 시험만 쓰는 정의다. packages/agent-defs/의 정의가 바뀌어도 이 시험은 바뀌지 않는다.
+id: expense-agent
+description: 하네스의 시험용 에이전트. context가 없어 M1처럼 돈다
+tools:
+  - get_budget_status
+  - list_expenses
+  - check_expense_policy

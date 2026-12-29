@@ -1,0 +1,717 @@
+"""컨텍스트 패키지: 읽기, 판 남기기, 정의 붙이기, 도구 결과의 판 견주기, 스팬.
+
+약속은 contracts/harness/README.md의 "컨텍스트 패키지"다. 가짜 모델, 계약의 도구를 흉내 내는
+MCP 서버, 임시 디렉터리의 패키지, 진짜 PostgreSQL로 본다. 기대하는 판과 해시는 예시의 값을
+쓰지 않고 패키지에서 스스로 계산한다.
+"""
+
+import asyncio
+import hashlib
+import json
+import logging
+import re
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import psycopg
+import psycopg.conninfo
+import pytest
+import yaml
+from aiagenthub_context import Package, load_packages, select
+from aiagenthub_harness import HarnessError, HarnessEvent, RunRequest, open_harness
+from aiagenthub_harness.context import CONTEXT_MISMATCH, ContextStartupError
+from jsonschema import Draft202012Validator
+from psycopg import sql
+
+pytestmark = pytest.mark.integration
+
+ROOT = Path(__file__).resolve().parents[3]
+AGENT = "context-agent"
+PACKAGE = "finance-budget"
+QUERY = "query_budget_metric"
+ALWAYS = ["allocated", "spent", "committed", "available_balance", "overspent"]
+HEADING = "\n\n## 용어 정의\n"
+Q1 = "영업본부 2026년 하반기 출장비 얼마나 남았어?"
+M1_QUESTION = (
+    "영업1팀 2026년 4분기 국내출장비가 왜 초과됐는지 알려 줘. "
+    "규정에 어긋난 지출이 있으면 같이 짚어 줘."
+)
+Q1_ARGUMENTS = {
+    "metric": "잔액",
+    "organization": "영업본부",
+    "expense_scope": "출장비",
+    "year": 2026,
+    "period": "하반기",
+}
+# 모델이 지어낸 id와 판. 스팬에 이것이 남으면 모델의 출력에서 뽑은 것이다.
+BOGUS_STAMP = "metric.made_up_by_model@0123456789ab"
+BOGUS_VERSION = "f" * 64
+Ask = Callable[..., RunRequest]
+
+
+@pytest.fixture(autouse=True)
+def tool_contracts(env: dict, tools_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """context가 있는 에이전트는 query_budget_metric을 쓴다. 그 도구가 든 파일을 읽게 한다."""
+    monkeypatch.setenv("TOOL_CONTRACTS_DIR", str(tools_dir))
+
+
+def loaded(context_dir: Path) -> Package:
+    """시험이 기대값을 계산하려고 하네스와 따로 읽은 패키지."""
+    return load_packages(context_dir)[PACKAGE]
+
+
+def edit_package(context_dir: Path, change: Callable[[dict[str, Any]], None]) -> None:
+    path = context_dir / PACKAGE / "package.yaml"
+    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+    change(doc)
+    path.write_text(yaml.safe_dump(doc, allow_unicode=True, sort_keys=False), encoding="utf-8")
+
+
+def set_agent_context(agent_dir: Path, context: dict[str, Any] | None) -> None:
+    path = agent_dir / AGENT / "agent.yaml"
+    spec = json.loads(path.read_text(encoding="utf-8"))
+    spec.pop("context", None)
+    if context is not None:
+        spec["context"] = context
+    path.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
+
+
+def calls(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    function = {"name": name, "arguments": json.dumps(arguments, ensure_ascii=False)}
+    return {
+        "role": "assistant",
+        "content": None,
+        "tool_calls": [{"id": "call_0", "type": "function", "function": function}],
+    }
+
+
+def queries(*steps: dict[str, Any], answer: str = "확인했습니다.") -> Callable[[dict], dict]:
+    """질문마다 steps의 입력으로 query_budget_metric을 차례로 부르고 답한다."""
+
+    def reply(body: dict[str, Any]) -> dict[str, Any]:
+        messages = body["messages"]
+        last = max(i for i, message in enumerate(messages) if message["role"] == "user")
+        done = sum(message["role"] == "tool" for message in messages[last + 1 :])
+        if done < len(steps):
+            return calls(QUERY, steps[done])
+        return {"role": "assistant", "content": answer}
+
+    return reply
+
+
+def serve(gateway: Any, context_dir: Path) -> None:
+    """흉내 내는 서버가 그 디렉터리의 패키지로 답하게 한다. 원장 MCP 서버를 띄운 것과 같다."""
+    gateway.serve_package(loaded(context_dir))
+
+
+def attached(body: dict[str, Any]) -> tuple[str, list[str]]:
+    """모델이 받은 요청에서 (붙은 글, 줄마다의 <id>@<해시>)를 꺼낸다. 붙지 않았으면 빈 것이다."""
+    systems = [m["content"] for m in body["messages"] if m["role"] == "system"]
+    assert len(systems) == 1
+    rest = [m for m in body["messages"] if m["role"] != "system"]
+    assert "용어 정의" not in json.dumps(rest, ensure_ascii=False)  # 대화에는 넣지 않는다
+    _, found, text = systems[0].partition(HEADING)
+    if not found:
+        return "", []
+    lines = [line for line in text.split("\n") if line.startswith("- ")]
+    stamps = [re.match(r"- \[([^\]]+)\] \S", line) for line in lines]
+    assert all(stamps)  # 넣은 정의마다 id가 붙어 있다
+    return text, [stamp.group(1) for stamp in stamps if stamp]
+
+
+def refs(stamps: list[str]) -> set[str]:
+    return {stamp.partition("@")[0] for stamp in stamps}
+
+
+async def collect(harness: Any, request: RunRequest) -> list[HarnessEvent]:
+    return [event async for event in harness.run(request)]
+
+
+def results(events: list[HarnessEvent]) -> list[dict[str, Any]]:
+    return [event.data for event in events if event.type == "tool.completed"]
+
+
+def rows(admin: psycopg.Connection) -> list[tuple[Any, ...]]:
+    query = "SELECT version, package_id, content, recorded_at FROM app.context_packages"
+    return admin.execute(f"{query} ORDER BY recorded_at, version").fetchall()
+
+
+# 정의 붙이기
+
+
+async def test_text_in_the_package_reaches_the_model(
+    env: dict, model: Any, gateway: Any, ask: Ask, agent_dir: Path, context_dir: Path
+) -> None:
+    """AC-M2-02. 패키지의 뜻풀이에 넣은 문구가 코드와 지침을 고치지 않고 모델에게 간다."""
+    marker = "표식-7f3a91"
+
+    def mark(doc: dict[str, Any]) -> None:
+        doc["metrics"]["available_balance"]["description"] += f" {marker}"
+
+    edit_package(context_dir, mark)
+    instructions = (agent_dir / AGENT / "AGENTS.md").read_text(encoding="utf-8")
+    package = loaded(context_dir)
+    serve(gateway, context_dir)
+    model.reply = queries(Q1_ARGUMENTS)
+    async with open_harness() as harness:
+        await collect(harness, ask(Q1, agent=AGENT))
+
+    assert len(model.requests) == 2
+    for body in model.requests:
+        system = body["messages"][0]["content"]
+        # 지침은 그대로이고 그 뒤에 빈 줄을 두고 붙는다.
+        header = f"컨텍스트 패키지: {PACKAGE}@{package.version}"
+        assert system.startswith(f"{instructions}{HEADING}\n{header}\n\n- [")
+        text, _ = attached(body)
+        assert marker in text
+    assert marker not in instructions
+    assert (agent_dir / AGENT / "AGENTS.md").read_text(encoding="utf-8") == instructions
+
+
+@pytest.mark.parametrize(
+    ("question", "wanted", "unwanted"),
+    [
+        (
+            Q1,
+            {
+                "metric.available_balance",
+                "metric.allocated",
+                "metric.spent",
+                "metric.committed",
+                "group.travel",
+                "period.second_half",
+                "group.sales_division",
+                "term.balance",
+            },
+            {"concept.policy_excess", "concept.lodging_limit", "metric.execution_rate"},
+        ),
+        (M1_QUESTION, {"concept.policy_excess", "metric.overspent"}, {"metric.execution_rate"}),
+    ],
+)
+async def test_definitions_follow_the_question(
+    env: dict,
+    model: Any,
+    gateway: Any,
+    ask: Ask,
+    agent_dir: Path,
+    context_dir: Path,
+    question: str,
+    wanted: set[str],
+    unwanted: set[str],
+) -> None:
+    """AC-M2-03. 질문에 나온 말의 정의와 그것이 기대는 정의만 id와 함께 붙는다."""
+    # always를 비워 질문만으로 고른 것을 본다.
+    set_agent_context(agent_dir, {"package": PACKAGE})
+    package = loaded(context_dir)
+    serve(gateway, context_dir)
+    # 모델의 답과 도구 결과에 나온 말로는 고르지 않는다.
+    gateway.query = lambda arguments: "집행률과 숙박 한도를 조회했다."
+    model.reply = queries(Q1_ARGUMENTS, answer="집행률은 63.0%이고 숙박 한도를 넘지 않았습니다.")
+    async with open_harness() as harness:
+        first = ask(question, agent=AGENT)
+        await collect(harness, first)
+        # 이름이 없는 후속 질문에도 같은 정의가 붙는다.
+        await collect(harness, ask("팀별로는?", after=first))
+
+    assert len(model.requests) == 4
+    chosen = [attached(body)[1] for body in model.requests]
+    assert chosen[0] == chosen[1] == chosen[2] == chosen[3]
+    assert wanted <= refs(chosen[0])
+    assert not unwanted & refs(chosen[0])
+    assert chosen[0] == [package.stamp(ref) for ref in sorted(refs(chosen[0]), key=chosen_order)]
+    assert chosen[0] == list(select(package, [], [question]).stamps)
+
+
+def chosen_order(ref: str) -> tuple[int, str]:
+    kind, _, key = ref.partition(".")
+    return ["dimension", "group", "period", "metric", "term", "concept"].index(kind), key
+
+
+async def test_always_is_attached_whatever_the_question(
+    env: dict, model: Any, ask: Ask, context_dir: Path
+) -> None:
+    package = loaded(context_dir)
+    model.reply = lambda body: {"role": "assistant", "content": "네"}
+    async with open_harness() as harness:
+        await collect(harness, ask("안녕?", agent=AGENT))
+    _, stamps = attached(model.requests[0])
+    assert set(stamps) == {package.stamp(f"metric.{key}") for key in ALWAYS}
+
+
+async def test_nothing_chosen_attaches_nothing(
+    env: dict, model: Any, ask: Ask, agent_dir: Path, collector: Any, context_dir: Path
+) -> None:
+    set_agent_context(agent_dir, {"package": PACKAGE})
+    model.reply = lambda body: {"role": "assistant", "content": "네"}
+    async with open_harness() as harness:
+        await collect(harness, ask("안녕?", agent=AGENT))
+    instructions = (agent_dir / AGENT / "AGENTS.md").read_text(encoding="utf-8")
+    assert model.requests[0]["messages"][0]["content"] == instructions
+    # 붙인 정의가 없어도 어느 판으로 돌았는지는 남는다.
+    chat, root = collector.spans()
+    for span in (chat, root):
+        assert span.attributes["aiagenthub.context.version"] == loaded(context_dir).version
+    assert chat.json("aiagenthub.context.definitions") == []
+    assert "aiagenthub.context.definitions" not in root.attributes
+
+
+@pytest.mark.parametrize("removed", [True, False])
+async def test_removed_definition_is_not_attached(
+    env: dict, model: Any, gateway: Any, ask: Ask, context_dir: Path, removed: bool
+) -> None:
+    """AC-M2-04의 하네스 쪽. 두 쪽의 차이는 패키지의 파일뿐이다."""
+    if removed:
+        edit_package(context_dir, lambda doc: doc["metrics"].pop("execution_rate"))
+    serve(gateway, context_dir)
+    rate = {**Q1_ARGUMENTS, "metric": "집행률"}
+    model.reply = lambda body: queries(rate if "집행률은?" in str(body) else Q1_ARGUMENTS)(body)
+    async with open_harness() as harness:
+        first = ask(Q1, agent=AGENT)
+        await collect(harness, first)
+        events = await collect(harness, ask("집행률은?", after=first))
+
+    before, after = attached(model.requests[0])[1], attached(model.requests[-1])[1]
+    assert "metric.execution_rate" not in refs(before)
+    assert ("metric.execution_rate" in refs(after)) is not removed
+    assert "집행률" not in attached(model.requests[-1])[0] if removed else True
+    # 정의되지 않은 이름도 같은 판으로 답한 결과다. 버리지 않는다.
+    [result] = results(events)
+    assert result["status"] == "ok"
+    assert json.loads(result["result"])["status"] == ("undefined" if removed else "ok")
+
+
+async def test_resumed_run_gets_the_definitions_again(
+    env: dict, model: Any, gateway: Any, ask: Ask, context_dir: Path
+) -> None:
+    package = loaded(context_dir)
+    gateway.query = lambda arguments: asyncio.sleep(30)
+    model.reply = queries(Q1_ARGUMENTS)
+    request = ask(Q1, agent=AGENT)
+    async with open_harness() as harness:
+        running = asyncio.create_task(collect(harness, request))
+        async with asyncio.timeout(10):
+            while not gateway.queries:
+                await asyncio.sleep(0.02)
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+        serve(gateway, context_dir)
+        events = await collect(harness, ask(after=request))
+    assert events[-1].type == "message.assistant"
+    # 체크포인트에는 붙인 글이 없고(attached가 본다) 재개한 호출에 새로 붙는다.
+    assert len(model.requests) == 2
+    assert package.stamp("term.balance") in attached(model.requests[-1])[1]
+
+
+async def test_agent_without_context_runs_as_before(
+    env: dict, model: Any, gateway: Any, ask: Ask, collector: Any, agent_dir: Path
+) -> None:
+    """context가 없는 에이전트는 정의를 붙이지 않고, 도구 결과의 판도 견주지 않는다."""
+    stale = json.dumps({"available": 1, "context": {"package": PACKAGE, "version": "0" * 64}})
+    gateway.behavior["get_budget_status"] = lambda: stale
+    async with open_harness() as harness:
+        events = await collect(harness, ask())
+    assert [result["status"] for result in results(events)] == ["ok"] * 3
+    assert results(events)[0]["result"] == stale
+    instructions = (agent_dir / "expense-agent/AGENTS.md").read_text(encoding="utf-8")
+    assert {body["messages"][0]["content"] for body in model.requests} == {instructions}
+    for span in collector.spans():
+        assert not [name for name in span.attributes if "context" in name]
+
+
+# 스팬
+
+
+def ledger_names() -> set[str]:
+    """원장의 표와 열의 이름, 그리고 패키지가 원장에 닿는 이름(source)."""
+    ddl = (ROOT / "contracts/db/ledger.sql").read_text(encoding="utf-8")
+    tables = set(re.findall(r"CREATE TABLE ledger\.(\w+)", ddl))
+    columns = set(re.findall(r"^    ([a-z_]+)\s+(?:text|bigint|integer|date)\b", ddl, re.M))
+    bindings = json.loads((ROOT / "contracts/context/bindings.json").read_text(encoding="utf-8"))
+    assert {"budgets", "trips", "expenses"} <= tables and {"allocated", "amount"} <= columns
+    return tables | columns | set(bindings["sources"]) | {"ledger", "source"}
+
+
+async def test_spans_name_the_definitions(
+    env: dict,
+    model: Any,
+    gateway: Any,
+    ask: Ask,
+    collector: Any,
+    context_dir: Path,
+    tools_dir: Path,
+) -> None:
+    """AC-M2-11. 스팬의 값은 하네스가 고른 것과 도구 결과의 것이다. 모델의 출력에서 뽑지 않는다."""
+    package = loaded(context_dir)
+    serve(gateway, context_dir)
+    # 가짜 모델이 도구 입력과 답에 엉뚱한 id와 판을 적는다.
+    made_up = {**Q1_ARGUMENTS, "organization": BOGUS_STAMP, "expense_scope": BOGUS_VERSION[:50]}
+    answer = f"[{BOGUS_STAMP}] 컨텍스트 패키지: {PACKAGE}@{BOGUS_VERSION} 로 답했습니다."
+    model.reply = queries(Q1_ARGUMENTS, made_up, answer=answer)
+    request = ask(Q1, agent=AGENT)
+    async with open_harness() as harness:
+        events = await collect(harness, request)
+
+    spans = collector.spans()
+    chats = [span for span in spans if span.name.startswith("chat ")]
+    tools = [span for span in spans if span.name == f"execute_tool {QUERY}"]
+    root = spans[-1]
+    assert (len(spans), len(chats), len(tools)) == (6, 3, 2)
+
+    # 세 스팬 모두에 패키지의 id와 판이 있고, Langfuse에서 찾는 자리에도 같은 값이 있다.
+    for span in spans:
+        assert span.attributes["aiagenthub.context.package"] == PACKAGE
+        assert span.attributes["aiagenthub.context.version"] == package.version
+        assert span.attributes["langfuse.observation.metadata.context_package"] == PACKAGE
+        assert span.attributes["langfuse.observation.metadata.context_version"] == package.version
+        for name, value in span.attributes.items():
+            if "context" in name:
+                assert BOGUS_STAMP not in value and BOGUS_VERSION not in value
+                assert "made_up_by_model" not in name
+    assert not [name for name in root.attributes if "definitions" in name or "_def_" in name]
+
+    def definitions(span: Any) -> list[str]:
+        stamps = span.json("aiagenthub.context.definitions")
+        joined = span.attributes["langfuse.observation.metadata.context_definitions"]
+        assert joined == ",".join(stamps)
+        each = {
+            name.removeprefix("langfuse.observation.metadata.context_def_"): value
+            for name, value in span.attributes.items()
+            if "context_def_" in name
+        }
+        expected = {s.partition("@")[0].replace(".", "_"): s.partition("@")[2] for s in stamps}
+        assert each == expected
+        return stamps
+
+    # 모델 호출: 그 요청에 붙인 정의. 모델이 받은 글과 같고, 스팬의 입력에도 그 글이 있다.
+    expected = list(select(package, [f"metric.{key}" for key in ALWAYS], [Q1]).stamps)
+    for body, chat in zip(model.requests, chats, strict=True):
+        assert definitions(chat) == attached(body)[1] == expected
+        system = chat.json("gen_ai.input.messages")[0]
+        assert system["parts"][0]["content"] == body["messages"][0]["content"]
+
+    # 도구 호출: 도구가 결과로 돌려준 정의, 풀린 지표와 범위.
+    contract = json.loads((tools_dir / "expense-ledger.json").read_text(encoding="utf-8"))
+    [schema] = [tool["outputSchema"] for tool in contract["tools"] if tool["name"] == QUERY]
+    found, undefined = (json.loads(result["result"]) for result in results(events))
+    for result in (found, undefined):
+        Draft202012Validator(schema).validate(result)  # 흉내 낸 결과가 계약의 꼴이다
+    assert (found["status"], undefined["status"]) == ("ok", "undefined")
+    assert definitions(tools[0]) == found["definitions"]
+    assert package.stamp("metric.available_balance") in found["definitions"]
+    assert tools[0].json("aiagenthub.context.resolved") == {
+        "metric": found["metric"],
+        "scope": found["scope"],
+    }
+    assert found["scope"]["departments"] == ["영업1팀", "영업2팀", "영업3팀"]
+    # 정의되지 않은 이름의 결과에는 옮길 정의도 풀린 범위도 없다.
+    for name in ("definitions", "resolved"):
+        assert f"aiagenthub.context.{name}" not in tools[1].attributes
+
+    # M1의 스팬 내용은 그대로다.
+    assert not any(span.failed for span in spans)
+    completed = results(events)
+    for (name, headers), span, end in zip(gateway.received, tools, completed, strict=True):
+        assert span.attributes["gen_ai.tool.name"] == name
+        assert span.attributes["aiagenthub.call_id"] == headers["x-tool-call-id"] == end["call_id"]
+        assert span.attributes["gen_ai.tool.call.result"] == end["result"]
+    assert json.loads(root.attributes["gen_ai.output.messages"])[0]["parts"][0]["content"] == answer
+
+    # 모델에게 가는 글에는 뜻풀이와 관계만 있다. 원장의 표와 열 이름, source가 없다.
+    names = ledger_names()
+    for body in model.requests:
+        text, _ = attached(body)
+        # 정의의 id와 패키지의 id는 원장의 이름이 아니다. 지표의 키가 열 이름과 같을 수 있어 뺀다.
+        prose = re.sub(r"\[[^\]]+\]|컨텍스트 패키지: \S+", "", text)
+        assert not set(re.findall(r"[A-Za-z_]+", prose)) & names
+        whole = json.dumps(body, ensure_ascii=False)
+        assert "ledger." not in whole
+        assert not [source for source in ("budget_allocated", "trip_committed") if source in whole]
+
+
+# 도구 결과의 판
+
+
+def other_version(result: dict[str, Any]) -> None:
+    result["context"]["version"] = "0" * 64
+
+
+def tampered_definition(result: dict[str, Any]) -> None:
+    ref = result["definitions"][0].partition("@")[0]
+    result["definitions"][0] = f"{ref}@000000000000"
+
+
+@pytest.mark.parametrize("change", [other_version, tampered_definition])
+async def test_result_of_another_version_is_discarded(
+    env: dict,
+    model: Any,
+    gateway: Any,
+    ask: Ask,
+    collector: Any,
+    context_dir: Path,
+    caplog: pytest.LogCaptureFixture,
+    change: Callable[[dict[str, Any]], None],
+) -> None:
+    """한 서비스만 다시 띄워 판이 어긋난 때다. 그 값이 답에 들어가지 않는다."""
+    package = loaded(context_dir)
+    secret_value = 987_654_321
+
+    def stale(arguments: dict[str, Any]) -> dict[str, Any]:
+        result = gateway.result_for(package, arguments)
+        result["value"] = secret_value
+        change(result)
+        return result
+
+    gateway.query = stale
+    model.reply = queries(Q1_ARGUMENTS)
+    request = ask(Q1, agent=AGENT)
+    async with open_harness() as harness:
+        events = await collect(harness, request)
+        # 버린 결과는 체크포인트에도 없다. 다음 질문의 요청에 실리지 않는다.
+        model.reply = lambda body: {"role": "assistant", "content": "네"}
+        await collect(harness, ask("고마워", after=request))
+
+    [result] = results(events)
+    assert (result["status"], result["error_kind"]) == ("error", "context_mismatch")
+    assert result["result"] == CONTEXT_MISMATCH
+    assert events[-1].type == "message.assistant"  # 실행은 실패가 아니다
+    assert [m["content"] for m in model.requests[1]["messages"] if m["role"] == "tool"] == [
+        CONTEXT_MISMATCH
+    ]
+    spans = collector.spans()
+    [tool] = [span for span in spans if span.name == f"execute_tool {QUERY}"]
+    assert tool.failed and tool.attributes["error.type"] == "context_mismatch"
+    assert tool.attributes["gen_ai.tool.call.result"] == CONTEXT_MISMATCH
+    # 하네스의 판을 넣는다. 도구가 돌려준 판과 정의는 넣지 않는다.
+    assert tool.attributes["aiagenthub.context.version"] == package.version
+    assert not [name for name in tool.attributes if "definitions" in name or "resolved" in name]
+    assert not [name for name in tool.attributes if "context_def_" in name]
+    everything = json.dumps(
+        [model.requests, [event.data for event in events], [s.attributes for s in spans]],
+        ensure_ascii=False,
+    )
+    assert str(secret_value) not in everything and "0" * 12 not in everything
+    [record] = [r for r in caplog.records if r.getMessage() == "tool.context_mismatch"]
+    assert vars(record)["call_id"] == result["call_id"]
+    assert str(secret_value) not in str(vars(record))
+
+
+@pytest.mark.parametrize("result", ["글로 된 결과", '["context"]', '{"found": false}'])
+async def test_result_without_context_is_passed_on(
+    env: dict, model: Any, gateway: Any, ask: Ask, result: str
+) -> None:
+    gateway.query = lambda arguments: result
+    model.reply = queries(Q1_ARGUMENTS)
+    async with open_harness() as harness:
+        events = await collect(harness, ask(Q1, agent=AGENT))
+    [completed] = results(events)
+    assert (completed["status"], completed["result"]) == ("ok", result)
+
+
+# 에이전트 정의의 context
+
+
+@pytest.mark.parametrize(
+    ("context", "reason"),
+    [
+        ({"package": "no-such-package"}, "unknown_context_package"),
+        ({"package": PACKAGE, "always": ["metric.no_such"]}, "unknown_context_definition"),
+        ({"package": PACKAGE, "always": ["contract.budget_transfer.item_defined"]}, "schema"),
+        ({"always": ["metric.spent"]}, "schema"),
+    ],
+)
+async def test_definition_must_match_the_loaded_packages(
+    env: dict,
+    model: Any,
+    ask: Ask,
+    agent_dir: Path,
+    collector: Any,
+    caplog: pytest.LogCaptureFixture,
+    context: dict[str, Any],
+    reason: str,
+) -> None:
+    set_agent_context(agent_dir, context)
+    async with open_harness() as harness:
+        with pytest.raises(HarnessError) as caught:
+            await collect(harness, ask(Q1, agent=AGENT))
+    assert caught.value.code == "agent_definition_invalid"
+    [record] = [r for r in caplog.records if r.getMessage() == "agent.definition_invalid"]
+    assert vars(record)["reason"].startswith(reason)
+    assert model.requests == []
+    [span] = collector.spans()
+    assert span.failed and span.attributes["error.type"] == "agent_definition_invalid"
+
+
+async def test_definition_is_read_per_run_but_the_package_is_not(
+    env: dict, model: Any, ask: Ask, agent_dir: Path, context_dir: Path
+) -> None:
+    """도는 동안 패키지의 파일을 바꾸거나 지워도 읽어 둔 판으로 돈다."""
+    package = loaded(context_dir)
+    model.reply = lambda body: {"role": "assistant", "content": "네"}
+    async with open_harness() as harness:
+        (context_dir / PACKAGE / "package.yaml").unlink()
+        await collect(harness, ask(Q1, agent=AGENT))
+        set_agent_context(agent_dir, {"package": PACKAGE})
+        await collect(harness, ask(Q1, agent=AGENT))
+    first, second = (attached(body) for body in model.requests)
+    assert (
+        f"{PACKAGE}@{package.version}" in first[0] and f"{PACKAGE}@{package.version}" in second[0]
+    )
+    assert package.stamp("metric.overspent") in first[1]
+    assert package.stamp("metric.overspent") not in second[1]
+
+
+# 시작: 읽기와 판 남기기
+
+
+async def start() -> None:
+    async with open_harness():
+        pass
+
+
+def logged(caplog: pytest.LogCaptureFixture, message: str) -> list[dict[str, Any]]:
+    return [vars(r) for r in caplog.records if r.getMessage() == message]
+
+
+async def test_versions_are_recorded_once(
+    env: dict,
+    model: Any,
+    gateway: Any,
+    ask: Ask,
+    collector: Any,
+    context_dir: Path,
+    admin: psycopg.Connection,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """AC-M2-12의 하네스 쪽. 판마다 한 줄이 남고, 남은 줄은 바뀌지 않는다."""
+    caplog.set_level(logging.INFO)
+    model.reply = lambda body: {"role": "assistant", "content": "네"}
+    before = loaded(context_dir)
+
+    async def run_once() -> str:
+        async with open_harness() as harness:
+            await collect(harness, ask(Q1, agent=AGENT))
+        return collector.spans()[-1].attributes["aiagenthub.context.version"]
+
+    assert await run_once() == before.version
+    [first] = rows(admin)
+    assert first[:3] == (before.version, PACKAGE, before.content)
+    assert hashlib.sha256(first[2].encode()).hexdigest() == first[0]
+    assert logged(caplog, "context.loaded")[-1]["package"] == PACKAGE
+    assert logged(caplog, "context.loaded")[-1]["version"] == before.version
+
+    # 같은 판으로 다시 띄우면 줄이 늘지 않는다.
+    assert await run_once() == before.version
+    assert rows(admin) == [first]
+
+    # "잔액"이 가리키는 지표를 바꾼다(AC-M2-07의 변경). 새 판이 한 줄 더 남고 앞의 판은 그대로다.
+    def repoint(doc: dict[str, Any]) -> None:
+        doc["terms"]["balance"]["metric"] = "execution_balance"
+
+    edit_package(context_dir, repoint)
+    after = loaded(context_dir)
+    assert after.version != before.version
+    assert await run_once() == after.version
+    assert sorted(rows(admin)) == sorted([first, rows(admin)[-1]])
+    by_version = {row[0]: json.loads(row[2]) for row in rows(admin)}
+    assert by_version[before.version]["terms"]["balance"]["metric"] == "available_balance"
+    assert by_version[after.version]["terms"]["balance"]["metric"] == "execution_balance"
+
+
+@pytest.mark.parametrize("problem", ["missing", "empty", "no_file", "invalid"])
+async def test_does_not_start_without_valid_packages(
+    env: dict,
+    context_dir: Path,
+    admin: psycopg.Connection,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    problem: str,
+) -> None:
+    marker = "틀린-패키지의-내용-41c7"
+    path = context_dir / PACKAGE / "package.yaml"
+    if problem == "missing":
+        monkeypatch.setenv("CONTEXT_PACKAGES_DIR", str(context_dir / "no-such"))
+    elif problem == "empty":
+        path.unlink()
+        path.parent.rmdir()
+    elif problem == "no_file":
+        path.unlink()
+    else:
+        # 묶음의 구성원이 축의 값에 없다(규칙 2).
+        edit_package(context_dir, lambda doc: doc["groups"]["travel"]["members"].append(marker))
+
+    with pytest.raises((ValueError, ContextStartupError)) as caught:
+        await start()
+
+    if problem in ("missing", "empty"):
+        assert [r["variable"] for r in logged(caplog, "config.invalid")] == ["CONTEXT_PACKAGES_DIR"]
+    else:
+        [record] = logged(caplog, "context.invalid")
+        assert (record["package"], record["problems"]) == (PACKAGE, 1)
+        assert record["levelno"] == logging.ERROR
+    # 틀린 곳의 내용과 경로는 로그와 예외에 넣지 않는다.
+    everything = str([vars(r) for r in caplog.records]) + str(caught.value)
+    assert marker not in everything and str(context_dir) not in everything
+    assert caught.value.__cause__ is None and caught.value.__context__ is None
+    assert rows(admin) == []
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        sql.SQL("REVOKE INSERT ON app.context_packages FROM {}"),
+        sql.SQL("REVOKE SELECT ON app.context_packages FROM {}"),
+        sql.SQL("DROP TABLE app.context_packages"),
+    ],
+)
+async def test_does_not_start_when_the_version_cannot_be_recorded(
+    env: dict, database: str, admin: psycopg.Connection, statement: sql.SQL
+) -> None:
+    role = psycopg.conninfo.conninfo_to_dict(database)["user"]
+    admin.execute(statement.format(sql.Identifier(str(role))))
+    with pytest.raises(psycopg.Error):
+        await start()
+
+
+@pytest.mark.parametrize("taken", ["content", "package_id"])
+async def test_does_not_start_when_the_version_is_taken(
+    env: dict,
+    context_dir: Path,
+    admin: psycopg.Connection,
+    caplog: pytest.LogCaptureFixture,
+    taken: str,
+) -> None:
+    """그 판의 자리에 다른 내용이 먼저 들어가 있다(ADR-T057-01). 넣는 명령은 오류 없이 지나간다."""
+    package = loaded(context_dir)
+    planted = "먼저-넣은-틀린-내용-5d2e"
+    row = (
+        (package.version, PACKAGE, planted)
+        if taken == "content"
+        else (package.version, "planted-id-5d2e", package.content)
+    )
+    insert = "INSERT INTO app.context_packages (version, package_id, content) VALUES (%s, %s, %s)"
+    admin.execute(insert, row)
+    kept = rows(admin)
+
+    with pytest.raises(ContextStartupError) as caught:
+        await start()
+
+    [record] = logged(caplog, "context.record_mismatch")
+    assert (record["package"], record["version"]) == (PACKAGE, package.version)
+    assert record["levelno"] == logging.ERROR
+    # 표에 있던 내용은 로그와 예외에 넣지 않는다.
+    everything = str([vars(r) for r in caplog.records]) + str(caught.value)
+    assert "5d2e" not in everything
+    assert rows(admin) == kept
+
+
+async def test_starts_when_the_same_version_is_already_there(
+    env: dict, context_dir: Path, admin: psycopg.Connection
+) -> None:
+    package = loaded(context_dir)
+    insert = "INSERT INTO app.context_packages (version, package_id, content) VALUES (%s, %s, %s)"
+    admin.execute(insert, (package.version, PACKAGE, package.content))
+    kept = rows(admin)
+    await start()
+    assert rows(admin) == kept

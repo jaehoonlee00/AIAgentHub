@@ -1,10 +1,11 @@
 """Deep Agents 루프를 돌리고 이어 간다."""
 
 import logging
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Mapping
 from contextlib import aclosing, asynccontextmanager
 from typing import Any, cast
 
+from aiagenthub_context import Package
 from deepagents import FilesystemMiddleware, create_deep_agent
 from deepagents.profiles import (
     GeneralPurposeSubagentProfile,
@@ -23,6 +24,7 @@ from psycopg import AsyncConnection
 from psycopg.rows import DictRow, dict_row
 from psycopg_pool import AsyncConnectionPool
 
+from aiagenthub_harness.context import load_context, record_packages
 from aiagenthub_harness.contract import Harness, HarnessError, HarnessEvent, RunRequest
 from aiagenthub_harness.definition import (
     DefinitionSource,
@@ -57,6 +59,8 @@ PROFILE = HarnessProfile(
 @asynccontextmanager
 async def open_runtime() -> AsyncGenerator[Harness]:
     settings = load_settings()
+    # 패키지 없이, 틀린 패키지로 뜨는 길은 없다. DB를 열기 전에 본다.
+    packages = load_context(settings.context_packages_dir)
     # 모델 이름까지 적어 등록해야 이름이 "openai:…"처럼 생겨도 내장 프로필이 끼어들지 않는다.
     register_harness_profile(f"{PROVIDER}:{settings.model_name}", PROFILE)
     pool = AsyncConnectionPool[AsyncConnection[DictRow]](
@@ -79,7 +83,8 @@ async def open_runtime() -> AsyncGenerator[Harness]:
         await pool.open(wait=True, timeout=30)
         checkpointer = AsyncPostgresSaver(pool)
         await checkpointer.setup()
-        yield DeepAgentsHarness(settings, checkpointer, tracing.get_tracer(SCOPE))
+        await record_packages(pool, packages)
+        yield DeepAgentsHarness(settings, checkpointer, tracing.get_tracer(SCOPE), packages)
     finally:
         await pool.close()
         tracing.shutdown()
@@ -87,8 +92,13 @@ async def open_runtime() -> AsyncGenerator[Harness]:
 
 class DeepAgentsHarness:
     def __init__(
-        self, settings: Settings, checkpointer: AsyncPostgresSaver, tracer: trace.Tracer
+        self,
+        settings: Settings,
+        checkpointer: AsyncPostgresSaver,
+        tracer: trace.Tracer,
+        packages: Mapping[str, Package],
     ) -> None:
+        self._packages = packages  # 시작할 때 읽은 것. 도는 동안 다시 읽지 않는다
         self._settings = settings
         self._checkpointer = checkpointer
         self._tracer = tracer
@@ -139,10 +149,17 @@ class DeepAgentsHarness:
     ) -> AsyncGenerator[HarnessEvent]:
         settings = self._settings
         definition = load_definition(
-            source, settings.agent_defs_dir, settings.tool_contracts_dir, request
+            source, settings.agent_defs_dir, settings.tool_contracts_dir, self._packages, request
         )
+        if definition.context is not None:
+            span.set_attributes(definition.context.attributes())
         boundary = BoundaryMiddleware(
-            request, settings, definition.tools, self._tracer, trace.set_span_in_context(span)
+            request,
+            settings,
+            definition.tools,
+            definition.context,
+            self._tracer,
+            trace.set_span_in_context(span),
         )
         # 큰 글을 파일로 옮기고 read_file로 읽으라고 바꾸는 기능도 끈다.
         files = FilesystemMiddleware(

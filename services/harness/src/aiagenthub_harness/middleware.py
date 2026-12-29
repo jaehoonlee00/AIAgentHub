@@ -9,13 +9,19 @@ from uuid import uuid4
 
 from langchain.agents.middleware import AgentMiddleware
 from langchain.agents.middleware.types import ModelRequest, ModelResponse, ToolCallRequest
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.types import Command
 from mcp.types import Tool
 from opentelemetry import trace
 from opentelemetry.context import Context
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 
+from aiagenthub_harness.context import (
+    CONTEXT_MISMATCH,
+    AgentContext,
+    check_result,
+    definition_attributes,
+)
 from aiagenthub_harness.contract import HarnessError, HarnessEvent, RunRequest
 from aiagenthub_harness.gateway import gateway_tool, reported_error
 from aiagenthub_harness.model import error_code, is_usable
@@ -41,6 +47,7 @@ class BoundaryMiddleware(AgentMiddleware):
         run: RunRequest,
         settings: Settings,
         tools: dict[str, Tool],
+        context: AgentContext | None,
         tracer: trace.Tracer,
         run_context: Context,
     ) -> None:
@@ -48,6 +55,9 @@ class BoundaryMiddleware(AgentMiddleware):
         self._run = run
         self._settings = settings
         self._definitions = tools
+        self._context = context
+        # 판은 정의를 쓴 스팬마다 넣는다. 뿌리 스팬은 강제 종료되면 전송되지 못한다.
+        self._context_attributes = context.attributes() if context else {}
         self._tracer = tracer
         self._run_context = run_context
         self._model_calls = 0
@@ -59,7 +69,9 @@ class BoundaryMiddleware(AgentMiddleware):
         return self._tracer.start_as_current_span(
             f"{operation} {target}",
             context=self._run_context,
-            attributes=common_attributes(self._run, operation) | attributes,
+            attributes=common_attributes(self._run, operation)
+            | self._context_attributes
+            | attributes,
             # 예외의 글에 비밀이 섞일 수 있다.
             record_exception=False,
             set_status_on_exception=False,
@@ -74,11 +86,13 @@ class BoundaryMiddleware(AgentMiddleware):
             raise HarnessError("step_limit")
         self._model_calls += 1
 
+        attributes = {"gen_ai.request.model": self._settings.model_name}
+        if self._context is not None:
+            # 스팬을 만드는 이 미들웨어 안에서 붙여야 붙인 글이 스팬에도 남는다.
+            request, stamps = _with_definitions(request, self._context)
+            attributes |= definition_attributes(stamps)
         system = [request.system_message] if request.system_message else []
-        attributes = {
-            "gen_ai.request.model": self._settings.model_name,
-            "gen_ai.input.messages": input_messages([*system, *request.messages]),
-        }
+        attributes["gen_ai.input.messages"] = input_messages([*system, *request.messages])
         with self._span("chat", self._settings.model_name, attributes) as span:
             outcome = await self._ask(request, handler)
             if isinstance(outcome, str):
@@ -127,6 +141,16 @@ class BoundaryMiddleware(AgentMiddleware):
             started = {"call_id": call_id, "tool": name, "arguments": request.tool_call["args"]}
             emit(HarnessEvent("tool.started", started))
             error_kind, result = await self._call(request, handler, call_id)
+            if error_kind is None and self._context is not None:
+                checked = check_result(self._context, result)
+                if checked.matches:
+                    span.set_attributes(checked.attributes)
+                else:
+                    # 어긋난 판으로 낸 값을 버린다. 체크포인트, 이벤트, 스팬에 넣지 않는다.
+                    error_kind, result = "context_mismatch", CONTEXT_MISMATCH
+                    logger.warning(
+                        "tool.context_mismatch", extra=self._log_fields | {"call_id": call_id}
+                    )
             span.set_attribute("gen_ai.tool.call.result", clean(result))
             if error_kind is not None:
                 _mark_failed(span, error_kind)
@@ -173,6 +197,23 @@ class BoundaryMiddleware(AgentMiddleware):
             fields = {"call_id": call_id, "error_type": type(error).__name__}
             logger.warning("tool.failed", extra=self._log_fields | fields)
             return "call_failed", CALL_FAILED
+
+
+def _with_definitions(
+    request: ModelRequest[Any], context: AgentContext
+) -> tuple[ModelRequest[Any], tuple[str, ...]]:
+    """그 세션의 사용자 메시지에서 정의를 골라 지침 뒤에 붙인다.
+
+    시스템 메시지에만 넣는다. 대화에 넣지 않으므로 체크포인트에 남지 않고 호출마다 새로 만든다.
+    모델의 답과 도구 결과에서는 찾지 않는다.
+    """
+    asked = [str(m.text) for m in request.messages if isinstance(m, HumanMessage)]
+    chosen = context.select(asked)
+    if not chosen.text:
+        return request, chosen.stamps
+    instructions = str(request.system_message.text) if request.system_message else ""
+    text = f"{instructions}\n\n{chosen.text}" if instructions else chosen.text
+    return request.override(system_message=SystemMessage(text)), chosen.stamps
 
 
 def _mark_failed(span: trace.Span, error_type: str) -> None:
