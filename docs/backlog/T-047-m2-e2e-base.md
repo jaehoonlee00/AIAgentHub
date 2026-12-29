@@ -2,11 +2,11 @@
 id: T-047
 title: M2 종단 시험의 기반
 role: qa-engineer
-status: todo
+status: done
 phase: 5
 milestone: M2
 depends_on: [T-043, T-045]
-owns: [evals/src/, evals/tests/, evals/e2e/conftest.py, evals/README.md, infra/compose.e2e.yaml, scripts/e2e.sh]
+owns: [evals/src/, evals/tests/, evals/e2e/conftest.py, evals/e2e/base/, evals/README.md, infra/compose.e2e.yaml, scripts/e2e.sh]
 ---
 
 ## 목표
@@ -36,4 +36,31 @@ M2의 종단 시험 셋(T-048, T-049, T-050)과 실모델 평가(T-051)가 서�
 
 ## 결과
 
-(끝낼 때 채운다)
+도구의 쓰는 법은 `evals/README.md`의 "도구"와 "띄워 둔 전체 구성"에 있다.
+
+**만든 것**
+
+- 고친 패키지로 다시 띄우기: `stack.edit_package(change)`. 사본은 `infra/.local/e2e-context-packages`에 두고 `CONTEXT_PACKAGES_DIR`로 붙인다. 세 서비스가 읽은 판이 파일의 판과 같은지까지 본다. 서비스를 골라 띄우면 판이 어긋난 상태가 된다.
+- 되돌리기: 시험이 끝나면 `postgres`, `expense-ledger`, `contract-check`, `gateway`, `runtime`을 모두 띄우고, 원본이 아닌 판을 읽은 서비스를 다시 띄운다.
+- 가짜 모델의 대본: `scenarios.py`의 Q1~Q8(`conversation`)과 엉뚱한 id와 판을 적는 `misled`.
+- 기록 읽기: `read_audit`이 행동 계약의 거부를 "거부, 실행 안 됨"으로 읽고 까닭(`refusal`)을 준다. `read_decisions`, `decisions_of`(`call_id`로 잇기), `expected_received`(호출 수의 셈).
+- 직접 보내기: `stack.request_transfer()`, 입력을 글 그대로 보내는 `stack.send_arguments()`.
+- 읽기: 모델이 받은 정의(`injected`), 스팬의 근거(`span_context`. 약속과 다른 점은 `span_problems`가 함께 본다), `stack.context_packages()`, `stack.recall_package(판)`.
+- 기준과 파일의 대응: `evals/README.md`의 M2 표. 작업의 `status`가 `done`인데 표의 자리에 파일이 없으면 `make check`가 실패한다. 뒤의 작업은 표를 고치지 않는다.
+
+**확인한 것** (전체를 띄운 시험 `evals/e2e/base/`)
+
+- 고친 패키지로 다시 띄우면 세 서비스, 모델이 받은 요청, 도구 결과, 스팬의 판이 같다. 하네스에서 진짜 게이트웨이를 거친 `query_budget_metric`이 바뀐 값(22,750,000)을 준다.
+- 전용 신청의 감사 기록과 판정 기록이 `call_id`로 이어진다. 통과, 계약 위반, 허용 목록의 거부가 서로 구별된다.
+- 검사 서비스가 내려간 동안 하네스를 거친 질문은 도구가 `call_failed`로 끝나고 실행은 끝까지 간다.
+- 판으로 내용을 되찾는 명령이 `runtime` 컨테이너에서 돈다(`docs/architecture/m2.md` 10절이 여기로 넘긴 것).
+- 부서가 두 번 든 조회를 원장이 뒤의 값으로 실행했다. 감사 기록의 입력도 그 값이다.
+
+**검토에서 고친 것.** 커밋 64cde94에서 `security-reviewer`는 "병합 가능", `code-reviewer`는 "수정 필요"였다. DB를 멈춘 시험 뒤에 원장의 연결 풀이 늦게 다시 이어져 다음 시험이 가끔 실패했다. DB를 다시 띄울 때 `expense-ledger`와 `runtime`도 다시 띄우게 했다. 멈춘 시간을 0초에서 25초까지 바꿔 여덟 번 돌렸고 되돌린 직후의 신청이 모두 통과했다. 그 밖의 제안도 반영했다.
+
+**알릴 것**
+
+- `docs/backlog/inbox/T-045-gateway-wiring-followups.md`를 지웠다. 남아 있던 세 항목(감사 기록 읽기, `contract-check` 되돌리기, 판정 기록 읽기)이 이 작업에서 끝났다.
+- PostgreSQL을 멈추면 사유가 `lookup_failed`가 아니라 `lookup_timeout`이다. `docs/backlog/inbox/T-047-stopped-database-is-a-timeout.md`에 적었다. T-049의 기대값에 닿는다.
+- `evals/e2e/base/`를 `owns`에 더했다. 연기 시험을 둘 자리가 원래 목록에 없었고, `smoke/`는 T-050의 것이다.
+- `infra/compose.e2e.yaml`과 `scripts/e2e.sh`는 고칠 것이 없었다. 게이트웨이의 설정을 바꾸는 도구는 쓰는 작업이 없어 만들지 않았다.

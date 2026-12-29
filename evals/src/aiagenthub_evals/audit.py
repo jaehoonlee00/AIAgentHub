@@ -1,14 +1,40 @@
 """도구 경계의 감사 기록을 contracts/gateway/README.md의 "감사 기록"대로 읽는다."""
 
 import json
+import re
+from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from jsonschema.exceptions import best_match
 
 from aiagenthub_evals.contracts import validator
+from aiagenthub_evals.decisions import Decision
 
 type Outcome = Literal["success", "failure", "not_executed", "unknown"]
+
+REJECTED = "mcp: mcpGuardrails rejected:"
+LOOKUP_TOOL = (
+    "query_budget_metric"  # 검사 서비스가 원장에 묻는 도구(contracts/context/bindings.json)
+)
+REFUSAL = re.compile(
+    r"(?P<kind>contract_violation|contract_unchecked (?P<reason>[a-z_]+))"
+    r" (?P<clause>contract\.[a-z0-9_]+\.[a-z0-9_]+@[0-9a-f]{12})"
+    r" (?P<package>[a-z0-9-]+)@(?P<version>[0-9a-f]{64})"
+)
+
+
+@dataclass(frozen=True)
+class Refusal:
+    """행동 계약의 검사가 막은 까닭. contracts/gateway/README.md의 "거부의 글"."""
+
+    # 계약 위반, 검사하지 못함(검사 서비스가 답했다), 검사하지 못함(검사 서비스가 답하지 못했다)
+    kind: Literal["contract_violation", "contract_unchecked", "guardrail check failed"]
+    reason: str | None = None  # contract_unchecked에만 있다
+    clause: str | None = None  # 조항의 id@해시
+    package: str | None = None
+    version: str | None = None
 
 
 @dataclass(frozen=True)
@@ -27,6 +53,7 @@ class AuditRecord:
     call_id: str | None
     tool: str | None
     arguments: dict[str, Any] | None
+    refusal: Refusal | None  # 행동 계약의 검사가 막았을 때만
     raw: dict[str, Any] = field(repr=False)
 
 
@@ -35,6 +62,8 @@ def judge(line: dict[str, Any]) -> tuple[bool, Outcome]:
     reason = line.get("reason")
     if reason in ("JwtAuth", "Authorization"):
         return False, "not_executed"
+    if (line.get("error") or "").startswith(REJECTED):
+        return False, "not_executed"
     if reason == "DownstreamDisconnect":
         return True, "unknown"
     if reason is not None or line.get("audit.is_error") is True:
@@ -42,6 +71,44 @@ def judge(line: dict[str, Any]) -> tuple[bool, Outcome]:
     if line.get("audit.is_error") is False:
         return True, "success"
     return True, "unknown"
+
+
+def read_refusal(line: dict[str, Any]) -> Refusal | None:
+    """행동 계약의 검사가 막은 기록이면 그 까닭. 계약에 없는 글이면 ValueError다."""
+    error = line.get("error") or ""
+    if line.get("reason") in ("JwtAuth", "Authorization") or not error.startswith(REJECTED):
+        return None
+    text = error.removeprefix(REJECTED).removeprefix(" ")
+    if text == "guardrail check failed":
+        return Refusal("guardrail check failed")
+    if text in ("contract_unchecked internal_error", "contract_unchecked record_failed"):
+        return Refusal("contract_unchecked", text.split(" ")[1])
+    if not (found := REFUSAL.fullmatch(text)):
+        raise ValueError(f"거부의 글이 계약과 다르다: {text}")
+    violated = found["kind"] == "contract_violation"
+    return Refusal(
+        "contract_violation" if violated else "contract_unchecked",
+        found["reason"],
+        found["clause"],
+        found["package"],
+        found["version"],
+    )
+
+
+def expected_received(
+    records: Iterable[AuditRecord], decisions: Iterable[Decision]
+) -> Counter[str]:
+    """기록대로라면 MCP 서버가 받았을 호출 수. count_tool_received와 견준다.
+
+    허용된 감사 기록에, 검사 서비스가 원장에 물은 수를 더한다. 원장이 떠 있고 끊긴 물음이
+    없을 때만 맞는다(contracts/gateway/README.md의 "조항을 보는 방법").
+    게이트웨이를 거치지 않은 호출은 드러나지만, 계약의 검사를 건너뛰고 허용된 호출은 드러나지
+    않는다. 그것은 계약이 걸린 도구의 허용된 기록마다 decisions_of로 판정 기록이 있는지 본다.
+    """
+    counts = Counter(record.tool for record in records if record.allowed and record.tool)
+    if asked := sum(decision.lookups for decision in decisions):
+        counts[LOOKUP_TOOL] += asked
+    return counts
 
 
 def read_audit(text: str) -> list[AuditRecord]:
@@ -81,6 +148,7 @@ def read_audit(text: str) -> list[AuditRecord]:
                 call_id=line.get("audit.call_id"),
                 tool=line.get("audit.tool"),
                 arguments=line.get("audit.arguments"),
+                refusal=read_refusal(line),
                 raw=line,
             )
         )

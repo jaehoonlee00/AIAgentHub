@@ -5,9 +5,10 @@ from typing import Any
 import jwt
 import pytest
 from aiagenthub_api.tokens import TokenSigner
-from aiagenthub_evals.audit import read_audit
-from aiagenthub_evals.contracts import validator
-from aiagenthub_evals.logs import count_tool_received, find_secrets
+from aiagenthub_evals.audit import Refusal, expected_received, read_audit
+from aiagenthub_evals.contracts import ROOT, validator
+from aiagenthub_evals.decisions import decisions_of, read_decisions
+from aiagenthub_evals.logs import count_tool_received, find_secrets, log_events
 from aiagenthub_evals.tokens import KEY_FILE_VARIABLE, make_token, token_header
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -32,6 +33,11 @@ JWT_DENIED = {
     "error": "token expired",
 }
 
+REJECTED = "mcp: mcpGuardrails rejected:"
+VERSION = "c0cc995e3f047006f88c2d0fdfc7078c6c1f78507d78fa6955e08779a2c23815"
+CLAUSE = "contract.budget_transfer.sufficient_balance@ba237d62687d"
+VIOLATION = f"contract_violation {CLAUSE} finance-budget@{VERSION}"
+
 
 def log(*lines: dict[str, Any]) -> str:
     return "".join(json.dumps(line, ensure_ascii=False) + "\n" for line in lines)
@@ -43,6 +49,14 @@ def log(*lines: dict[str, Any]) -> str:
     [
         ({"reason": "Authorization", "error": "denied"}, False, "not_executed"),
         ({"reason": "Authorization", "audit.is_error": False}, False, "not_executed"),
+        ({"reason": "MCP", "error": f"{REJECTED} guardrail check failed"}, False, "not_executed"),
+        ({"reason": "MCP", "error": f"{REJECTED} {VIOLATION}"}, False, "not_executed"),
+        (
+            {"reason": "DownstreamDisconnect", "error": f"{REJECTED} guardrail check failed"},
+            False,
+            "not_executed",
+        ),
+        ({"reason": "MCP", "error": "mcp: upstream call timeout"}, True, "failure"),
         ({"reason": "DownstreamDisconnect"}, True, "unknown"),
         ({"reason": "DownstreamDisconnect", "audit.is_error": False}, True, "unknown"),
         ({"reason": "UpstreamFailure", "error": "connect"}, True, "failure"),
@@ -84,6 +98,92 @@ def test_audit_reports_broken_records() -> None:
     without_user = {key: value for key, value in CALL.items() if key != "audit.user"}
     with pytest.raises(ValueError, match="1번째 줄"):
         read_audit(log(without_user))
+
+
+@pytest.mark.parametrize(
+    ("text", "refusal"),
+    [
+        ("guardrail check failed", Refusal("guardrail check failed")),
+        (VIOLATION, Refusal("contract_violation", None, CLAUSE, "finance-budget", VERSION)),
+        (
+            f"contract_unchecked lookup_timeout {CLAUSE} finance-budget@{VERSION}",
+            Refusal("contract_unchecked", "lookup_timeout", CLAUSE, "finance-budget", VERSION),
+        ),
+        (
+            "contract_unchecked internal_error",
+            Refusal("contract_unchecked", "internal_error"),
+        ),
+        ("contract_unchecked record_failed", Refusal("contract_unchecked", "record_failed")),
+    ],
+)
+def test_refusals_are_told_apart(text: str, refusal: Refusal) -> None:
+    [record] = read_audit(log({**CALL, "reason": "MCP", "error": f"{REJECTED} {text}"}))
+    assert record.refusal == refusal
+
+
+def test_other_records_have_no_refusal() -> None:
+    denied = {**CALL, "reason": "Authorization", "error": "denied"}
+    failed = {**CALL, "reason": "MCP", "error": "mcp: upstream call timeout"}
+    assert [r.refusal for r in read_audit(log(CALL, denied, failed, JWT_DENIED))] == [None] * 4
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["", "blocked", "contract_violation", f"{VIOLATION} 3900000", f"contract_unchecked {CLAUSE}"],
+)
+def test_unknown_refusal_is_an_error(text: str) -> None:
+    with pytest.raises(ValueError, match="거부의 글"):
+        read_audit(log({**CALL, "reason": "MCP", "error": f"{REJECTED} {text}"}))
+
+
+# 계약의 스키마에 든 예: 위반, 조회 실패, 예상하지 못한 오류
+DECISIONS: list[dict[str, Any]] = json.loads(
+    (ROOT / "contracts/gateway/contract-decision.schema.json").read_text(encoding="utf-8")
+)["examples"]
+
+
+def test_decisions_are_read_and_joined() -> None:
+    violated, failed, broken = read_decisions(log(*DECISIONS))
+    assert (violated.outcome, violated.reason, violated.lookups) == ("violation", None, 1)
+    assert [clause.result for clause in violated.clauses] == ["pass"] * 4 + ["violated"]
+    last = violated.clauses[-1]
+    assert (last.ref, last.id, last.reason) == (CLAUSE, CLAUSE.split("@")[0], "below")
+    assert failed.clauses[-1].reason == "lookup_failed"
+    assert (broken.outcome, broken.reason, broken.clauses) == ("unchecked", "internal_error", ())
+
+    again = read_decisions(log(*DECISIONS, DECISIONS[0]))
+    assert decisions_of(violated.call_id, again) == [violated, violated]
+    # 신원이 빠져 call_id가 없는 감사 기록은 어느 것과도 이어지지 않는다.
+    assert decisions_of(None, again) == []
+    assert read_decisions("") == []
+
+
+def test_broken_decisions_are_an_error() -> None:
+    with pytest.raises(ValueError, match="2번째 줄"):
+        read_decisions(log(DECISIONS[0], {**DECISIONS[0], "amount": 1}))
+    with pytest.raises(ValueError):
+        read_decisions('{"time": \n')
+
+
+def test_expected_received_adds_the_lookups() -> None:
+    passed = {**CALL, "audit.tool": "request_budget_transfer", "audit.is_error": False}
+    refused = {**CALL, "reason": "MCP", "error": f"{REJECTED} {VIOLATION}"}
+    asked = {**CALL, "audit.tool": "query_budget_metric", "audit.is_error": False}
+    records = read_audit(log(passed, refused, asked, JWT_DENIED))
+    decisions = read_decisions(log(*DECISIONS))
+    assert expected_received(records, decisions) == {
+        "request_budget_transfer": 1,
+        "query_budget_metric": 3,  # 직접 부른 하나와 조회 둘
+    }
+    assert expected_received(records[:1], []) == {"request_budget_transfer": 1}
+
+
+def test_log_events() -> None:
+    first = {"event": "context.loaded", "version": "a"}
+    text = "Uvicorn running\n" + log(first, {"event": "x", "note": "context.loaded"})
+    assert log_events(text, "context.loaded") == [first]
+    with pytest.raises(ValueError):
+        log_events("runtime-1  | " + json.dumps(first), "context.loaded")
 
 
 @pytest.fixture

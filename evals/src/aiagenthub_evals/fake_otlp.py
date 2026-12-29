@@ -6,7 +6,9 @@
 import base64
 import gzip
 import json
+import re
 import zlib
+from dataclasses import dataclass
 from typing import Any
 
 import httpx
@@ -162,6 +164,76 @@ NAMED_BY = {
 }
 
 
+CONTEXT = "aiagenthub.context."
+LANGFUSE = "langfuse.observation.metadata.context_"
+DEFINITION = re.compile(
+    r"(?:dimension|group|period|metric|term|concept)\.[a-z][a-z0-9_]{0,39}@[0-9a-f]{12}"
+)
+
+
+@dataclass(frozen=True)
+class SpanContext:
+    """스팬에 남은 근거. contracts/telemetry/README.md의 "어떤 정의로 답했는지"."""
+
+    package: str
+    version: str
+    definitions: list[str] | None  # id@해시. None은 속성이 없는 것이고 빈 목록과 뜻이 다르다
+    resolved: dict[str, Any] | None  # 도구 호출에만. 풀린 metric과 scope
+
+
+def span_context(span: dict[str, Any]) -> SpanContext | None:
+    """context가 없는 에이전트의 스팬이면 None이다."""
+    attributes = span["attributes"]
+    if CONTEXT + "package" not in attributes:
+        return None
+    definitions, resolved = (
+        json.loads(attributes[CONTEXT + name]) if CONTEXT + name in attributes else None
+        for name in ("definitions", "resolved")
+    )
+    return SpanContext(
+        attributes[CONTEXT + "package"], attributes[CONTEXT + "version"], definitions, resolved
+    )
+
+
+def context_problems(span: dict[str, Any]) -> list[str]:
+    """근거의 속성이 약속과 다른 점. Langfuse에서 찾으려고 한 번 더 넣은 값까지 견준다."""
+    attributes = span["attributes"]
+    operation = attributes.get("gen_ai.operation.name")
+    given = {key for key in attributes if key.startswith((CONTEXT, LANGFUSE))}
+    if not given:
+        return []
+    if missing := {CONTEXT + "package", CONTEXT + "version"} - given:
+        return [f"근거의 속성이 빠졌다: {', '.join(sorted(missing))}"]
+    try:
+        context = span_context(span)
+    except (TypeError, ValueError):
+        return ["근거의 속성이 JSON이 아니다"]
+    assert context is not None
+    problems = []
+    expected = {
+        LANGFUSE + "package": context.package,
+        LANGFUSE + "version": context.version,
+    }
+    refs = context.definitions
+    if refs is not None:
+        if not isinstance(refs, list) or not all(
+            isinstance(ref, str) and DEFINITION.fullmatch(ref) for ref in refs
+        ):
+            return ["definitions가 id@해시의 목록이 아니다"]
+        expected[LANGFUSE + "definitions"] = ",".join(refs)
+        for name, _, digest in (ref.partition("@") for ref in refs):
+            expected[f"{LANGFUSE}def_{name.replace('.', '_')}"] = digest
+    if {key: attributes[key] for key in given if key.startswith(LANGFUSE)} != expected:
+        problems.append("langfuse.*의 값이 aiagenthub.context.*와 다르다")
+    if operation == "chat" and refs is None:
+        problems.append("모델 호출에 definitions가 없다")
+    if operation == "invoke_agent" and refs is not None:
+        problems.append("실행의 스팬에 definitions가 있다")
+    if operation != "execute_tool" and context.resolved is not None:
+        problems.append("도구 호출이 아닌데 resolved가 있다")
+    return problems
+
+
 def span_problems(span: dict[str, Any]) -> list[str]:
     """contracts/telemetry/의 약속과 다른 점. 없으면 빈 목록."""
     attributes = span["attributes"]
@@ -172,6 +244,7 @@ def span_problems(span: dict[str, Any]) -> list[str]:
         expected = f"{operation} {attributes.get(NAMED_BY[operation])}"
         if span["name"] != expected:
             problems.append(f"이름이 '{expected}'이 아니다: {span['name']}")
+    problems += context_problems(span)
     # *.result는 모델에게 돌려준 글 그대로라 JSON이 아닐 수 있다.
     for key, value in attributes.items():
         if key.startswith("gen_ai.") and key.endswith((".messages", ".arguments")):
