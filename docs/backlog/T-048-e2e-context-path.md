@@ -72,4 +72,4 @@ owns: [evals/e2e/context/]
 **확인하지 못한 것**
 
 - 진짜 Langfuse의 화면(AC-M2-13)과 실제 모델(AC-M2-14~18)은 이 작업의 범위가 아니다.
-- 종단 시험은 GitHub CI에서 돌지 않는다. 클라우드 세션에서만 돌렸다.
+- 위의 수와 시간은 클라우드 세션에서 돌린 것이다. GitHub CI도 `evals/`를 고친 PR에서 `make e2e`를 돌린다(`.github/workflows/e2e.yml`). 그 결과는 PR의 검사에 있다.
