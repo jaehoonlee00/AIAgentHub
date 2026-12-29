@@ -7,6 +7,7 @@ PyYAML의 값 짓는 코드를 빌리지 않는다. 정수는 십진수만 받�
 밑줄(1_000)은 리뷰어가 본 글과 읽힌 값이 다르게 보이는 꼴이라 받지 않는다.
 """
 
+import os
 import re
 import stat
 import unicodedata
@@ -30,8 +31,32 @@ _KINDS = {
     "tag:yaml.org,2002:merge": "병합 키(<<)",
     "tag:yaml.org,2002:binary": "이진 값",
 }
-# 규칙 1의 네 범주에, UTF-8로 쓸 수 없어 표준 꼴을 만들지 못하는 홀로 선 대리 문자(Cs)를 더한다.
-_BAD_CATEGORIES = {"Cc", "Cf", "Zl", "Zp", "Cs"}
+# 규칙 1의 "보이지 않는 글자". 목록의 원본은 contracts/context/README.md의 표이고, 줄의 순서도 같다.
+# 범주는 이 파이썬의 unicodedata가 아는 유니코드 판으로 가린다.
+_BAD_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp", "Cs", "Co", "Cn"})
+_SPACE = "\u0020"  # 범주 Zs 가운데 이것만 받는다
+_BAD_RANGES = (
+    # 한글 채움 글자
+    (0x115F, 0x1160),
+    (0x3164, 0x3164),
+    (0xFFA0, 0xFFA0),
+    # 변형 선택자
+    (0xFE00, 0xFE0F),
+    (0xE0100, 0xE01EF),
+    (0x180B, 0x180D),
+    (0x180F, 0x180F),
+    # 그리지 않는 결합 글자
+    (0x034F, 0x034F),
+    (0x17B4, 0x17B5),
+    # 빈 꼴로 그려지는 글자
+    (0x2800, 0x2800),
+    (0xFFFC, 0xFFFC),
+    (0x16FE4, 0x16FE4),
+    (0x1D159, 0x1D159),
+    (0x13441, 0x13442),
+)
+_BAD_CODE_POINTS = frozenset(code for first, last in _BAD_RANGES for code in range(first, last + 1))
+BAD_CHARACTERS_NOTE = "contracts/context/README.md의 검사 규칙 1"
 _BOOLS = yaml.SafeLoader.bool_values
 MAX_INT_DIGITS = 18
 _DECIMAL = re.compile(r"-?(0|[1-9][0-9]*)", re.ASCII)
@@ -45,11 +70,16 @@ class PackageFileError(Exception):
         self.problems = problems
 
 
+def _is_bad(ch: str) -> bool:
+    if ch == _SPACE:
+        return False
+    category = unicodedata.category(ch)
+    return category in _BAD_CATEGORIES or category == "Zs" or ord(ch) in _BAD_CODE_POINTS
+
+
 def bad_characters(text: str) -> list[str]:
-    """글에 든 제어·서식·줄 나눔 글자와 대리 문자의 이름(U+XXXX). 없으면 빈 목록."""
-    return sorted(
-        {f"U+{ord(ch):04X}" for ch in text if unicodedata.category(ch) in _BAD_CATEGORIES}
-    )
+    """글에 든 "보이지 않는 글자"(검사 규칙 1의 표)의 이름(U+XXXX). 없으면 빈 목록."""
+    return [f"U+{code:04X}" for code in sorted({ord(ch) for ch in text if _is_bad(ch)})]
 
 
 def _join(where: str, key: str) -> str:
@@ -70,7 +100,7 @@ class _Builder:
             self.problems.append(
                 (
                     where,
-                    f"{what}에 쓸 수 없는 글자가 있다(제어, 서식, 줄 나눔, 대리): {', '.join(bad)}",
+                    f"{what}에 보이지 않는 글자가 있다({BAD_CHARACTERS_NOTE}): {', '.join(bad)}",
                 )
             )
         if not unicodedata.is_normalized("NFC", value):
@@ -120,10 +150,10 @@ class _Builder:
                     self.problems.append((at, f"키로 {kind}을(를) 쓸 수 없다 ({_line(key_node)})"))
                     continue
                 key = key_node.value
-                if bad_characters(key) or not unicodedata.is_normalized("NFC", key):
-                    self.problems.append(
-                        (at, f"키에 보이지 않는 글자가 있거나 NFC가 아니다 ({_line(key_node)})")
-                    )
+                # 키는 자리의 이름으로 쓰지 않는다. 틀린 키의 글을 출력에 싣지 않고 줄만 알린다.
+                found = len(self.problems)
+                self.text(f"{at}의 키 ({_line(key_node)})", key, "키")
+                if len(self.problems) > found:
                     continue
                 child = _join(where, key)
                 if key in result:
@@ -140,7 +170,8 @@ def _too_deep(text: str) -> bool:
 
     PyYAML은 깊게 겹친 흐름 꼴([[[[...)을 읽는 데 깊이의 제곱만큼 걸린다. 256KB 안에서도
     몇 분이 걸려 검사와 서비스의 시작을 멈출 수 있어서, 읽기 전에 글자만 세어 막는다.
-    따옴표 안인지는 가리지 않는다. 뜻풀이에 닫지 않은 괄호를 이만큼 쓸 일은 없다.
+    글자만 세므로 따옴표와 주석 안의 닫지 않은 괄호도 센다. 그런 글이 MAX_FLOW_DEPTH겹을
+    넘으면 맞는 파일도 거부된다(contracts/context/README.md의 "파일").
     """
     depth = 0
     for ch in text:
@@ -188,9 +219,12 @@ def read_package_file(path: Path) -> Any:
     """package.yaml을 읽는다. 없으면 FileNotFoundError, 그 밖에 못 읽으면 PackageFileError다."""
     try:
         # 보통 파일만 읽는다. FIFO나 장치를 package.yaml로 두면 읽기가 끝나지 않는다.
-        if not stat.S_ISREG(path.stat().st_mode):
-            raise PackageFileError([("맨 위", "보통 파일이 아니다")])
-        with path.open("rb") as handle:
+        # 먼저 열고, 연 것을 본다. 보고 나서 열면 그 사이에 파일이 FIFO로 바뀔 수 있다.
+        # O_NONBLOCK이 없으면 FIFO는 여는 데서 멈춘다. 심볼릭 링크는 따라간다.
+        descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+        with os.fdopen(descriptor, "rb") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                raise PackageFileError([("맨 위", "보통 파일이 아니다")])
             raw = handle.read(MAX_BYTES + 1)
     except FileNotFoundError:
         raise

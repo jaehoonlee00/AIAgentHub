@@ -3,6 +3,7 @@
 규칙마다 그것을 어긴 패키지가 실패하고, 어느 자리가 왜 틀렸는지 나오는지 본다.
 """
 
+import copy
 from collections.abc import Callable
 from typing import Any
 
@@ -97,6 +98,34 @@ def test_invisible_characters_are_rejected_anywhere(doc: Doc, char: str) -> None
     doc["metrics"]["spent"]["description"] = "이미 쓴 금액."
     doc["groups"]["travel"]["aliases"] = ["출장" + char + "비"]
     assert problems(doc)[0][0] == "groups.travel.aliases[0]"
+
+
+def test_department_value_with_a_hangul_filler_is_rejected(doc: Doc) -> None:
+    """`영업1팀`과 `영업1팀ㅤ`(U+3164)은 눈으로 가릴 수 없다. 두 값이 다른 부서로 통과하지 않는다."""
+    doc["dimensions"]["department"]["values"].append("영업1팀\u3164")
+    one(doc, "dimensions.department.values[5]", "보이지 않는 글자가 있다")
+    assert problems(doc)[0][1].endswith(": U+3164")
+
+
+def test_values_given_directly_are_checked_like_a_file(doc: Doc) -> None:
+    """읽은 값을 직접 받아도 키의 글자와 NFC를 본다."""
+    import unicodedata
+
+    doc["groups"]["travel\u3164"] = doc["groups"]["travel"]
+    found = problems(doc)
+    assert found[0][0] == "groups의 키" and found[0][1].endswith(": U+3164"), found
+    del doc["groups"]["travel\u3164"]
+    doc["title"] = unicodedata.normalize("NFD", "예산")
+    one(doc, "title", "NFC가 아니다")
+
+
+@pytest.mark.parametrize("value", ["SECRET_KEY=abc123 TOKEN=xyz", 3, ["SECRET_KEY=abc123"], None])
+def test_top_level_value_that_is_not_an_object_is_not_echoed(value: object) -> None:
+    """심볼릭 링크로 다른 파일을 읽게 해도 그 파일의 글이 오류의 글에 실리지 않는다."""
+    found = validate_document(value)
+    assert [(p.where, p.reason) for p in found] == [
+        ("맨 위", "형식에 맞지 않는다: 맨 위의 값이 객체가 아니다")
+    ]
 
 
 # 규칙 2, 3
@@ -280,6 +309,26 @@ def test_rule_7b_one_contract_per_tool_across_packages(doc: Doc, write) -> None:
     assert [p.line() for p in report.problems] == [
         "other-budget/package.yaml: contracts.budget_transfer.tool: "
         "도구 'request_budget_transfer'의 계약이 패키지 finance-budget에도 있다"
+    ]
+    assert list(report.packages) == ["finance-budget"]
+
+
+def test_rule_7b_wrong_package_still_holds_its_other_tools(doc: Doc, write) -> None:
+    """겹쳐서 틀린 패키지의 다른 도구와 겹치는 것도 한 번에 드러난다."""
+    write(doc)
+    middle, last = copy.deepcopy(doc), copy.deepcopy(doc)
+    middle["id"], last["id"] = "other-a", "other-b"
+    middle["contracts"]["second"] = copy.deepcopy(middle["contracts"]["budget_transfer"])
+    middle["contracts"]["second"]["tool"] = "other_tool"
+    last["contracts"] = {"second": copy.deepcopy(middle["contracts"]["second"])}
+    write(middle)
+    root = write(last)
+    report = check_packages(root)
+    assert [p.line() for p in report.problems] == [
+        "other-a/package.yaml: contracts.budget_transfer.tool: "
+        "도구 'request_budget_transfer'의 계약이 패키지 finance-budget에도 있다",
+        "other-b/package.yaml: contracts.second.tool: "
+        "도구 'other_tool'의 계약이 패키지 other-a에도 있다",
     ]
     assert list(report.packages) == ["finance-budget"]
 
