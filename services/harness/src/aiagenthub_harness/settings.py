@@ -89,9 +89,12 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
     # 추적을 끄면 trace_id가 0이 되고 traceparent가 나가지 않아 감사 기록과 이을 수 없다.
     if env.get("OTEL_SDK_DISABLED", "").strip().lower() == "true":
         invalid.append("OTEL_SDK_DISABLED")
-    # 형식이 틀리면 전송기가 헤더의 값을 경고에 적으므로 미리 막는다.
+    # 형식이 틀리면 전송기가 헤더를 버리고 그 값을 경고에 적으므로 미리 막는다.
     if not _are_headers(env.get(OTLP_HEADERS, "")):
         invalid.append(OTLP_HEADERS)
+    # 계약에 없지만 전송기가 위 변수 대신 읽는다. 검사하지 않은 인증 헤더가 나가지 않게 막는다.
+    if env.get("OTEL_EXPORTER_OTLP_HEADERS"):
+        invalid.append("OTEL_EXPORTER_OTLP_HEADERS")
     if invalid:
         invalid = list(dict.fromkeys(invalid))
         for name in invalid:
@@ -112,7 +115,10 @@ def _are_headers(value: str) -> bool:
     """비었거나 "이름=값"을 쉼표로 이은 글인지 본다. 값은 퍼센트 인코딩일 수 있다."""
     pairs = [item.strip(" ").partition("=") for item in value.split(",")] if value else []
     return all(
-        re.fullmatch(r"[A-Za-z0-9-]+", name) and re.fullmatch(r"[ -~]+", unquote(content))
+        re.fullmatch(r"[A-Za-z0-9-]+", name)
+        # 전송기는 인코딩하지 않은 따옴표, 세미콜론, 역슬래시를 받지 않는다.
+        and re.fullmatch(r'[^";\\]+', content)
+        and re.fullmatch(r"[ -~]+", unquote(content))
         for name, _, content in pairs
     )
 

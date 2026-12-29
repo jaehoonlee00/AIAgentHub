@@ -9,7 +9,7 @@ import requests  # OTLP 전송기가 쓰는 HTTP 클라이언트. 버전도 전�
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.sdk.resources import SERVICE_NAME, Resource
-from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
+from opentelemetry.sdk.trace import ReadableSpan, SpanLimits, TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.sampling import ALWAYS_ON
 
@@ -31,9 +31,13 @@ class OwnSpanProcessor(SimpleSpanProcessor):
 
 
 def open_tracing(endpoint: str | None) -> TracerProvider:
-    # 표본 추출을 환경 변수(OTEL_TRACES_SAMPLER)에 맡기면 스팬이 빠질 수 있다.
+    # OTEL_TRACES_SAMPLER와 OTEL_SPAN_ATTRIBUTE_*_LIMIT 같은 환경 변수에 맡기면 스팬이나
+    # 필수 속성이 빠질 수 있다.
+    limits = SpanLimits(
+        max_span_attributes=SpanLimits.UNSET, max_span_attribute_length=SpanLimits.UNSET
+    )
     resource = Resource.create({SERVICE_NAME: "runtime"})
-    provider = TracerProvider(sampler=ALWAYS_ON, resource=resource)
+    provider = TracerProvider(sampler=ALWAYS_ON, resource=resource, span_limits=limits)
     if endpoint is None:
         logger.warning("telemetry.disabled")
         return provider

@@ -56,6 +56,10 @@ def test_accepts_otlp_headers(value: str) -> None:
         ("OTEL_EXPORTER_OTLP_TRACES_HEADERS", "wrong-secret"),
         ("OTEL_EXPORTER_OTLP_TRACES_HEADERS", "Authorization=wrong-secret%0A"),
         ("OTEL_EXPORTER_OTLP_TRACES_HEADERS", "a=1,,b=wrong-secret"),
+        ("OTEL_EXPORTER_OTLP_TRACES_HEADERS", 'Authorization="wrong-secret"'),
+        ("OTEL_EXPORTER_OTLP_TRACES_HEADERS", "Authorization=wrong-secret;x"),
+        ("OTEL_EXPORTER_OTLP_TRACES_HEADERS", "Authorization=wrong\\secret"),
+        ("OTEL_EXPORTER_OTLP_HEADERS", "Authorization=wrong-secret"),
         ("AGENT_DEFS_DIR", "/wrong-secret "),
         ("AGENT_DEFS_DIR", "/wrong-secret"),
     ],
@@ -95,6 +99,15 @@ def test_schema_matches_the_contract() -> None:
 def test_agent_id_cannot_leave_the_directory(agent_id: str) -> None:
     assert not definition.has_definition(ROOT / "packages/agent-defs", agent_id)
     assert definition.has_definition(ROOT / "packages/agent-defs", "expense-agent")
+
+
+def test_unreachable_definition_is_not_an_exception(monkeypatch: pytest.MonkeyPatch) -> None:
+    def denied(_: Path) -> bool:
+        raise PermissionError
+
+    monkeypatch.setattr(Path, "is_file", denied)
+    source = definition.read_source(ROOT / "packages/agent-defs", "expense-agent")
+    assert source == definition.DefinitionSource(None, None)
 
 
 def test_fastmcp_writes_nothing_by_itself() -> None:

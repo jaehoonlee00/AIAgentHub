@@ -188,6 +188,8 @@ def test_every_span_is_sent_as_it_ends(
     collector: Any, ask: Ask, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("OTEL_TRACES_SAMPLER", "always_off")
+    monkeypatch.setenv("OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT", "2")
+    monkeypatch.setenv("OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT", "4")
     provider = telemetry.open_tracing(collector.url)
     tracer = provider.get_tracer(telemetry.SCOPE)
     # 짝 없는 서로게이트는 모델의 JSON에서 올 수 있고, UTF-8로 쓸 수 없다.

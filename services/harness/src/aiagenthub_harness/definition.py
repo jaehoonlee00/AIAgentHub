@@ -46,11 +46,10 @@ def has_definition(defs_dir: Path, agent_id: str) -> bool:
 
 
 def read_source(defs_dir: Path, agent_id: str) -> DefinitionSource:
-    if not has_definition(defs_dir, agent_id):
-        return DefinitionSource(None, None)
-
     def read(name: str) -> bytes | None:
         try:
+            if not has_definition(defs_dir, agent_id):
+                return None
             return (defs_dir / agent_id / name).read_bytes()
         except OSError:
             return None
