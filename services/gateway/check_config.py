@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """도구 경계의 설정 검사.
 
-contracts/gateway/README.md의 "허용"에 적힌 항목을 운영 설정과 시험 설정에서 확인한다.
+contracts/gateway/README.md의 "허용"과 "설정 검사가 검사에 관해 보는 것"의 항목을
+운영 설정과 시험 설정에서 확인한다.
 make check에서는 tests/test_check_config.py가 부른다.
 인자로 다른 뿌리 디렉터리를 줄 수 있다(시험에서 쓴다).
 """
@@ -21,12 +22,27 @@ TEST_CONFIG = "services/gateway/config.test.yaml"
 REFERENCE = "contracts/gateway/reference-config.yaml"
 
 FORBIDDEN_TOOL = "request_budget_transfer"
-TEST_AGENT = "expense-tester"
-# contracts/gateway/README.md에 적힌 줄. 시험 설정에만 있어야 한다.
-TEST_RULE = (
-    '- allow: \'jwt.act.sub == "expense-tester" && mcp.tool.name in '
-    '["get_budget_status", "list_expenses", "check_expense_policy", "request_budget_transfer"]\''
-)
+# contracts/gateway/README.md에 적힌 두 줄. 시험 설정에만 있어야 한다.
+# expense-tester는 M1의 시험용 에이전트, expense-baseline은 M2 기준선 구성의 시험용 에이전트다.
+TEST_RULES = {
+    "expense-tester": (
+        '- allow: \'jwt.act.sub == "expense-tester" && mcp.tool.name in '
+        '["get_budget_status", "list_expenses", "check_expense_policy", '
+        '"request_budget_transfer"]\''
+    ),
+    "expense-baseline": (
+        '- allow: \'jwt.act.sub == "expense-baseline" && mcp.tool.name in '
+        '["get_budget_status", "list_expenses", "check_expense_policy"]\''
+    ),
+}
+# 행동 계약의 검사(mcpGuardrails). 기준 설정까지 함께 바꿔도 아래에서 벗어나면 잡는다.
+# 처리기가 하나이고, 검사 서비스에 묻고(remote), 답이 없으면 막고(failClosed),
+# 도구 호출의 요청에 건다.
+GUARDRAIL_KIND = "remote"
+GUARDRAIL_FAILURE_MODE = "failClosed"
+GUARDRAIL_METHODS = {"tools/call": "request"}
+# 검사 서비스에 넘기지 않는 헤더. 도구 토큰이 든다. HTTP의 헤더 이름은 대소문자를 가리지 않는다.
+SECRET_HEADER = "authorization"
 # 허용 규칙은 이 모양만 받는다. 다른 모양은 누구에게 무엇을 여는지 검사할 수 없다.
 ALLOW = re.compile(
     r'jwt\.act\.sub == "(?P<agent>[a-z0-9][a-z0-9._-]{0,63})"'
@@ -165,6 +181,8 @@ class Checker:
             if isinstance(target, dict) and "policies" in target:
                 self.err(name, f"mcp.targets[{index}].policies가 있다. 시간 제한을 덮을 수 있다")
 
+        self.check_guardrail(name, config)
+
         rules = rules_of(config)
         requires = values_of(rules, "require")
         if len(requires) != 1:
@@ -190,6 +208,39 @@ class Checker:
             self.err(name, f"allow 규칙 말고 기준 설정과 다른 곳이 있다: {found}")
         return allowed
 
+    def check_guardrail(self, name: str, config: Any) -> None:
+        """행동 계약의 검사가 걸려 있고, 꺼지거나 토큰을 넘기는 모양이 아닌지 본다."""
+        where = "mcp.policies.mcpGuardrails.processors"
+        processors = dig(config, "mcp", "policies", "mcpGuardrails", "processors")
+        if not isinstance(processors, list) or len(processors) != 1:
+            count = len(processors) if isinstance(processors, list) else 0
+            self.err(name, f"{where}의 처리기는 하나여야 한다. 지금 {count}개다")
+            return
+        processor = processors[0]
+        if dig(processor, "kind") != GUARDRAIL_KIND:
+            self.err(name, f"{where}[0].kind가 {GUARDRAIL_KIND}가 아니다")
+        if dig(processor, "failureMode") != GUARDRAIL_FAILURE_MODE:
+            self.err(
+                name,
+                f"{where}[0].failureMode가 {GUARDRAIL_FAILURE_MODE}가 아니다. "
+                "검사 서비스가 답하지 못할 때 도구 호출이 검사 없이 실행된다",
+            )
+        if dig(processor, "methods") != GUARDRAIL_METHODS:
+            self.err(name, f"{where}[0].methods가 tools/call: request 하나가 아니다")
+        headers = dig(processor, "requestHeaders", "allowed")
+        if (
+            not isinstance(headers, list)
+            or not headers
+            or not all(isinstance(header, str) and header.strip() for header in headers)
+        ):
+            self.err(
+                name,
+                f"{where}[0].requestHeaders.allowed가 비어 있다. "
+                "비면 도구 토큰까지 모든 헤더가 검사 서비스로 넘어간다",
+            )
+        elif any(header.strip().lower() == SECRET_HEADER for header in headers):
+            self.err(name, f"{where}[0].requestHeaders.allowed에 {SECRET_HEADER}이 있다")
+
     def check_agent_defs(self, allowed: dict[str, set[str]]) -> int:
         """에이전트 정의가 아직 없으면 볼 것도 없다."""
         base = self.root / "packages/agent-defs"
@@ -210,18 +261,21 @@ class Checker:
         return len(files)
 
     def check_test_config(self) -> None:
-        """시험 설정에서 정해진 한 줄을 빼면 운영 설정과 글자까지 같아야 한다."""
+        """시험 설정에서 정해진 두 줄을 빼면 운영 설정과 글자까지 같아야 한다."""
         production, test = self.read(CONFIG), self.read(TEST_CONFIG)
         if production is None or test is None:
             return
         lines = test.split("\n")
-        added = [index for index, line in enumerate(lines) if line.strip() == TEST_RULE]
-        if len(added) != 1:
-            self.err(TEST_CONFIG, f"{TEST_AGENT}의 allow 규칙이 계약에 적힌 한 줄이 아니다")
-            return
-        del lines[added[0]]
-        if lines != production.split("\n"):
-            self.err(TEST_CONFIG, f"{TEST_AGENT}의 allow 한 줄 말고도 운영 설정과 다르다")
+        complete = True
+        for agent, rule in TEST_RULES.items():
+            added = [index for index, line in enumerate(lines) if line.strip() == rule]
+            if len(added) != 1:
+                self.err(TEST_CONFIG, f"{agent}의 allow 규칙이 계약에 적힌 한 줄이 아니다")
+                complete = False
+                continue
+            del lines[added[0]]
+        if complete and lines != production.split("\n"):
+            self.err(TEST_CONFIG, "시험용 에이전트의 allow 두 줄 말고도 운영 설정과 다르다")
 
     def run(self) -> int:
         reference = self.load(REFERENCE)
@@ -232,8 +286,11 @@ class Checker:
             for expression in values_of(rules_of(production), "allow"):
                 if FORBIDDEN_TOOL in str(expression):
                     self.err(CONFIG, f"운영 설정에서 {FORBIDDEN_TOOL}를 허용한다")
-            if TEST_AGENT in allowed:
-                self.err(CONFIG, f"시험용 에이전트 {TEST_AGENT}의 규칙이 운영 설정에 있다")
+            # 모양이 달라 읽지 못한 규칙에 숨겨도 잡히게 규칙의 글도 본다.
+            for agent in TEST_RULES:
+                named = any(agent in str(e) for e in values_of(rules_of(production), "allow"))
+                if agent in allowed or named:
+                    self.err(CONFIG, f"시험용 에이전트 {agent}의 규칙이 운영 설정에 있다")
             agents = self.check_agent_defs(allowed)
             self.check_common(TEST_CONFIG, test, reference)
             self.check_test_config()

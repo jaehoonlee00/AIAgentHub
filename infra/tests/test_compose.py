@@ -32,7 +32,7 @@ IMAGE = "aiagenthub-python:local"
 NETWORKS = {
     "edge": {"runtime"},
     "boundary": {"runtime", "gateway"},
-    "tools": {"gateway", "expense-ledger"},
+    "tools": {"gateway", "expense-ledger", "contract-check"},
     "db-runtime": {"runtime", "postgres"},
     "db-ledger": {"expense-ledger", "postgres", "migrate"},
     "observe": {"runtime"},
@@ -68,11 +68,15 @@ ADDED_PORTS = {
     },
 }
 
+# 컨텍스트 패키지를 읽는 서비스
+READERS = ("runtime", "expense-ledger", "contract-check")
+
 # contracts/common.md 표의 "쓰는 곳"
 USERS = {
     "runtime": {"진입 API", "하네스"},
     "expense-ledger": {"MCP 서버"},
     "gateway": {"게이트웨이"},
+    "contract-check": {"검사 서비스"},
     "migrate": {"`migrate`"},
 }
 
@@ -92,6 +96,8 @@ class Project:
         self.env |= {"LANGFUSE_LOCAL_DIR": str(local / "langfuse")}
         self.env |= {f"E2E_FAKE_{name}_PORT": "0" for name in ("MODEL", "MODEL_2", "OTLP")}
         self.env |= {"E2E_AGENT_DEFS_DIR": str(ROOT / "evals/agent-defs")}
+        # 셸에 남은 값이 붙일 패키지를 바꾸지 않게 지운다. 바꾸는 길은 따로 시험한다.
+        self.env.pop("CONTEXT_PACKAGES_DIR", None)
         otlp = str(local / "langfuse/otlp.env")
         self.options = {
             "base": [],
@@ -234,14 +240,48 @@ def test_mounts_and_privileges(project: Project, kind: str, config: dict[str, An
     )
     assert mounts["runtime", "/app/contracts"] == str(ROOT / "contracts")
     # 컨텍스트 패키지는 읽는 서비스에만 붙는다(위에서 읽기 전용임을 봤다).
-    for name in ("runtime", "expense-ledger"):
+    for name in READERS:
         assert mounts[name, "/app/packages/context"] == str(ROOT / "packages/context")
         environment = config["services"][name]["environment"]
         assert environment["CONTEXT_PACKAGES_DIR"] == "/app/packages/context"
     assert (
         config["services"]["expense-ledger"]["environment"]["CONTEXT_PACKAGE"] == "finance-budget"
     )
-    assert len(mounts) == 8
+    # 검사 서비스는 게이트웨이와 같은 설정 파일을 같은 자리에서 읽는다.
+    # 다르면 둘이 다른 규칙을 든다.
+    assert (
+        mounts["contract-check", "/etc/agentgateway/config.yaml"]
+        == mounts["gateway", "/etc/agentgateway/config.yaml"]
+    )
+    assert config["services"]["contract-check"]["environment"] == {
+        "CONTEXT_PACKAGES_DIR": "/app/packages/context",
+        "CONTRACT_CHECK_GATEWAY_CONFIG": "/etc/agentgateway/config.yaml",
+        "CONTRACT_LOOKUP_URL": "http://expense-ledger:9101/mcp",
+        "CONTRACT_DECISION_LOG_PATH": "/var/log/contract-check/decisions.jsonl",
+    }
+    assert len(mounts) == 10
+    # 기록이 남는 볼륨은 쓰는 서비스에만 붙는다. 다른 컨테이너가 기록을 고치거나 지우지 못한다.
+    named = {
+        (name, volume["source"]): volume["target"]
+        for name, service in config["services"].items()
+        if not name.startswith("langfuse-")
+        for volume in service.get("volumes", [])
+        if volume["type"] == "volume"
+    }
+    assert named == {
+        ("postgres", "postgres-data"): "/var/lib/postgresql",
+        ("gateway", "gateway-audit"): "/var/log/agentgateway",
+        ("contract-check", "contract-decisions"): "/var/log/contract-check",
+    }
+
+
+def test_gateway_waits_for_the_check_service(config: dict[str, Any]) -> None:
+    # 검사 서비스 없이 뜬 게이트웨이는 모든 도구 호출을 막는다. 띄우는 순서로 그 틈을 줄인다.
+    assert config["services"]["gateway"]["depends_on"]["contract-check"]["condition"] == (
+        "service_healthy"
+    )
+    # 검사 서비스는 원장 MCP 서버와 DB를 기다리지 않는다(docs/architecture/m2.md 4절).
+    assert "depends_on" not in config["services"]["contract-check"]
 
 
 def test_context_packages_come_from_the_named_directory(project: Project, tmp_path: Path) -> None:
@@ -250,12 +290,13 @@ def test_context_packages_come_from_the_named_directory(project: Project, tmp_pa
     result = project.compose(*project.options["e2e"], "config", "--format", "json", **given)
     assert result.returncode == 0, result.stderr[-3000:]
     services = json.loads(result.stdout)["services"]
-    for name in ("runtime", "expense-ledger"):
-        sources = {v["target"]: (v["source"], v["read_only"]) for v in services[name]["volumes"]}
+    for name in READERS:
+        volumes = services[name]["volumes"]
+        sources = {v["target"]: (v["source"], v.get("read_only")) for v in volumes}
         assert sources["/app/packages/context"] == (str(tmp_path), True)
         assert services[name]["environment"]["CONTEXT_PACKAGES_DIR"] == "/app/packages/context"
     # 디렉터리가 없으면 Docker가 빈 디렉터리를 만들어 붙이지 않고 멈춘다.
-    for name in ("runtime", "expense-ledger"):
+    for name in READERS:
         mount = next(v for v in services[name]["volumes"] if v["target"] == "/app/packages/context")
         assert mount["bind"]["create_host_path"] is False
 
@@ -366,6 +407,26 @@ def test_runtime_cannot_reach_the_ledger_but_reaches_the_gateway(places: Places)
     assert places.reachable("gateway", [("expense-ledger", PORT)]) == [True]
 
 
+def test_runtime_cannot_reach_the_check_service(places: Places) -> None:
+    # 검사 서비스는 부르는 쪽을 확인하지 않는다.
+    # 하네스의 자리에서 닿으면 신원을 지어내 판정을 묻고
+    # 판정 기록을 쓰게 할 수 있다. 이름으로도 주소로도 닿지 않아야 한다.
+    check = [
+        (address, PORT)
+        for (place, _), address in places.addresses.items()
+        if place == "contract-check"
+    ]
+    assert len(check) == 1
+    assert places.reachable("runtime", [*check, ("contract-check", PORT)]) == [False, False]
+    assert places.reachable("gateway", [("contract-check", PORT)]) == [True]
+    assert places.reachable("contract-check", [("expense-ledger", PORT)]) == [True]
+    # 검사 서비스의 자리에서는 DB와 하네스에 닿지 않는다.
+    assert places.reachable("contract-check", [("postgres", PORT), ("runtime", PORT)]) == [
+        False,
+        False,
+    ]
+
+
 def test_containers_connect_only_through_shared_networks(places: Places) -> None:
     targets = list(places.addresses.items())
     addresses = [(address, PORT) for _, address in targets]
@@ -423,17 +484,8 @@ def test_missing_model_settings_are_named(running: Project) -> None:
 
 
 def test_gateway_listens_only_on_the_mcp_port(running: Project) -> None:
-    script = "id -u; cat /proc/net/tcp; test -s /proc/net/tcp6 && cat /proc/net/tcp6; true"
-    user, *lines = running.run("exec", "-T", "gateway", "sh", "-c", script).splitlines()
-    assert user == "10002"
-    listening = {
-        fields[1] for line in lines if (fields := line.split())[3:4] == ["0A"]
-    }  # 0A는 LISTEN
-    # 127.0.0.11은 Docker의 내부 DNS다.
-    ports = {
-        int(entry.split(":")[1], 16) for entry in listening if not entry.startswith("0B00007F")
-    }
-    assert ports == {9102}
+    user, ports = listening_ports(running, "gateway")
+    assert user == "10002" and ports == {9102}
 
 
 def test_gateway_cannot_change_its_settings(running: Project) -> None:
@@ -441,6 +493,71 @@ def test_gateway_cannot_change_its_settings(running: Project) -> None:
         script = f": >> /etc/agentgateway/{name}"
         assert running.compose("exec", "-T", "gateway", "sh", "-c", script).returncode != 0
     running.run("exec", "-T", "gateway", "test", "-f", "/var/log/agentgateway/audit.log")
+
+
+def listening_ports(running: Project, service: str) -> tuple[str, set[int]]:
+    """컨테이너의 사용자 번호와 듣고 있는 TCP 포트. Docker의 내부 DNS(127.0.0.11)는 뺀다."""
+    # IPv6가 있는 곳(GitHub CI)에서는 gRPC가 0.0.0.0을 [::]로 열어 tcp6에만 나온다.
+    # /proc의 파일은 크기가 0으로 보여 test -s로는 가릴 수 없다. 없으면 오류만 버린다.
+    script = "id -u; cat /proc/net/tcp; cat /proc/net/tcp6 2>/dev/null; true"
+    user, *lines = running.run("exec", "-T", service, "sh", "-c", script).splitlines()
+    listening = {fields[1] for line in lines if (fields := line.split())[3:4] == ["0A"]}
+    ports = {
+        int(entry.split(":")[1], 16) for entry in listening if not entry.startswith("0B00007F")
+    }
+    return user, ports
+
+
+def test_check_service_runs_with_the_gateways_rules(running: Project) -> None:
+    user, ports = listening_ports(running, "contract-check")
+    assert user == "10001" and ports == {9103}
+    events = [
+        json.loads(line)
+        for line in running.run("logs", "--no-log-prefix", "contract-check").splitlines()
+        if line.startswith("{")
+    ]
+    names = [event["event"] for event in events]
+    assert "service.started" in names and "config.invalid" not in names
+    # 무엇에 계약이 걸렸는지는 이 줄로 안다.
+    [loaded] = [event for event in events if event["event"] == "contract.loaded"]
+    assert loaded["tools"] == ["request_budget_transfer"]
+    # 게이트웨이와 같은 파일을 읽는다. 글자까지 같다.
+    read = "cat /etc/agentgateway/config.yaml"
+    assert running.run("exec", "-T", "contract-check", "sh", "-c", read) == running.run(
+        "exec", "-T", "gateway", "sh", "-c", read
+    )
+    # 비밀은 하나도 받지 않는다.
+    environment = running.run("exec", "-T", "contract-check", "env")
+    for value in running.secrets.values():
+        assert value not in environment
+    assert MODEL_KEY not in environment and "DATABASE" not in environment
+
+
+def test_check_service_writes_only_its_decision_log(running: Project) -> None:
+    for path in ("/etc/agentgateway/config.yaml", "/app/packages/context/new.yaml", "/app/new"):
+        script = f": >> {path}"
+        assert running.compose("exec", "-T", "contract-check", "sh", "-c", script).returncode != 0
+    # 시작할 때 판정 기록 파일을 만들어 본다. 디렉터리는 검사 서비스만 읽고 쓴다.
+    listed = running.run(
+        "exec", "-T", "contract-check", "stat", "-c", "%a %u %n",
+        "/var/log/contract-check", "/var/log/contract-check/decisions.jsonl",
+    )  # fmt: skip
+    assert listed.splitlines() == [
+        "700 10001 /var/log/contract-check",
+        "640 10001 /var/log/contract-check/decisions.jsonl",
+    ]
+
+
+def test_only_the_gateway_reaches_the_check_service(running: Project) -> None:
+    # 실제로 띄운 컨테이너에서 본다.
+    # 임시 컨테이너로 보는 시험(places)은 구성의 네트워크만 옮긴 것이다.
+    script = "import socket; socket.create_connection(('contract-check', 9103), 3)"
+    assert running.compose("exec", "-T", "runtime", "python", "-c", script).returncode != 0
+    assert running.compose("exec", "-T", "expense-ledger", "python", "-c", script).returncode == 0
+    open_port = "exec 3<>/dev/tcp/contract-check/9103"
+    assert running.compose("exec", "-T", "gateway", "bash", "-c", open_port).returncode == 0
+    # 호스트에 연 포트가 없다.
+    assert running.compose("port", "contract-check", "9103").returncode != 0
 
 
 def test_runtime_image_reads_its_key_and_definitions(running: Project) -> None:
@@ -460,7 +577,7 @@ def test_runtime_image_reads_its_key_and_definitions(running: Project) -> None:
     )
 
 
-@pytest.mark.parametrize("service", ["runtime", "expense-ledger"])
+@pytest.mark.parametrize("service", READERS)
 def test_context_packages_are_readable_and_not_writable(running: Project, service: str) -> None:
     script = (
         "import os, pathlib, aiagenthub_context;"
@@ -488,7 +605,7 @@ def test_context_packages_are_readable_and_not_writable(running: Project, servic
 
 
 def test_image_has_the_check_service_and_its_grpc_code(running: Project) -> None:
-    # 검사 서비스는 같은 이미지로 띄운다(컨테이너는 T-045가 넣는다).
+    # 검사 서비스는 같은 이미지로 띄운다.
     script = (
         "import grpc, yaml, mcp, aiagenthub_context, aiagenthub_contract_check;"
         "from aiagenthub_contract_check import ext_mcp_pb2, ext_mcp_pb2_grpc;"

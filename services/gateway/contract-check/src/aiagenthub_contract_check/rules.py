@@ -41,27 +41,32 @@ ALLOW = re.compile(
 SUBSTITUTION = re.compile(r"\$(?!\")")
 
 
-# require 규칙에서 값마다 정규식이 걸린 자리.
-_REQUIRE_SUBJECTS = {
-    "jwt.sub": "user",
-    "jwt.act.sub": "agent",
-    "jwt.sid": "session_id",
-    "jwt.run_id": "run_id",
-    'request.headers["x-tool-call-id"]': "call_id",
-}
-_MATCHES = re.compile(r'(?<![\w.])([\w.]+(?:\["[^"]*"\])?)\.matches\("([^"]*)"\)')
+# require 규칙의 글. 기준 설정(contracts/gateway/reference-config.yaml)의 것에서 공백을 접은 것이다.
+# 정규식만이 아니라 식 전체를 견준다. 정규식이 같아도 끝에 `|| true`를 붙이거나 `&&`를 `||`로
+# 바꾸거나 `!`로 뒤집으면 게이트웨이는 2번으로 넘긴 호출을 거부하지 않는다.
+REQUIRE_EXPRESSION = " && ".join(
+    [
+        *(
+            f'type({claim}) == string && {claim}.matches("{IDENTITY_PATTERNS[key]}")'
+            for claim, key in (
+                ("jwt.sub", "user"),
+                ("jwt.act.sub", "agent"),
+                ("jwt.sid", "session_id"),
+                ("jwt.run_id", "run_id"),
+            )
+        ),
+        f'request.headers["x-tool-call-id"].matches("{IDENTITY_PATTERNS["call_id"]}")',
+    ]
+)
 # 눈에 보이지 않는 글자. PyYAML은 U+2028, U+2029, U+0085를 줄 바꿈으로 읽어, 주석에 숨긴 규칙이
 # 규칙으로 읽힌다. 다른 해석기는 다르게 읽을 수 있다.
 _INVISIBLE = ("Cc", "Cf", "Zl", "Zp", "Cs")
 
 
-def require_patterns(expression: object) -> dict[str, str]:
-    """require 규칙의 글에서 값마다 걸린 정규식을 뽑는다. 값이 겹치면 빈 것을 돌려준다."""
-    if not isinstance(expression, str):
-        return {}
-    found = _MATCHES.findall(expression)
-    patterns = {_REQUIRE_SUBJECTS.get(subject, subject): pattern for subject, pattern in found}
-    return patterns if len(patterns) == len(found) else {}
+def is_reference_require(expression: object) -> bool:
+    """require 규칙의 글이 공백의 수만 빼고 기준 설정의 것과 글자까지 같은가."""
+    # 기준 글의 공백은 낱말 사이에만 있다. 정규식 안에 공백을 넣은 글은 접어도 같아지지 않는다.
+    return isinstance(expression, str) and " ".join(expression.split()) == REQUIRE_EXPRESSION
 
 
 class GatewayConfigError(Exception):
@@ -98,6 +103,15 @@ def parse_allow_rules(text: str) -> dict[str, frozenset[str]]:
         config = yaml.load(text, Loader=_UniqueKeyLoader)  # noqa: S506 (SafeLoader를 이은 것)
     except (yaml.YAMLError, RecursionError):
         raise GatewayConfigError("YAML을 읽을 수 없다") from None
+    # 대상에 policies가 있으면 그 대상의 호출은 여기서 읽는 규칙과 다른 규칙으로 판정될 수 있다.
+    # 설정 검사(make check)도 같은 것을 본다. 붙여 준 파일이 그 검사를 거쳤다고 믿지 않는다.
+    if isinstance(config, dict) and isinstance(config.get("mcp"), dict):
+        targets = config["mcp"].get("targets")
+        if targets is not None and not isinstance(targets, list):
+            raise GatewayConfigError("대상의 목록을 읽을 수 없다")
+        for target in targets or []:
+            if not isinstance(target, dict) or "policies" in target:
+                raise GatewayConfigError("대상에 policies가 있다")
     node: Any = config
     for key in ("mcp", "policies", "mcpAuthorization", "rules"):
         node = node.get(key) if isinstance(node, dict) else None
@@ -113,9 +127,9 @@ def parse_allow_rules(text: str) -> dict[str, frozenset[str]]:
         ((kind, expression),) = rule.items()
         if kind == "require":
             # 2번이 통과로 답해도 되는 까닭은 게이트웨이의 require가 같은 호출을 거부하기 때문이다.
-            # 붙여 준 파일의 require가 여기의 정규식과 글자까지 같은지 본다.
-            if require_patterns(expression) != IDENTITY_PATTERNS:
-                raise GatewayConfigError("require 규칙의 정규식이 다르다")
+            # 붙여 준 파일의 require가 식 전체로 기준 설정의 것과 같은지 본다.
+            if not is_reference_require(expression):
+                raise GatewayConfigError("require 규칙이 기준 설정과 다르다")
             requires += 1
             continue
         match = (
@@ -135,14 +149,40 @@ def parse_allow_rules(text: str) -> dict[str, frozenset[str]]:
     return allowed
 
 
+def _read(path: Path) -> bytes:
+    with path.open("rb") as handle:
+        raw = handle.read(MAX_CONFIG_BYTES + 1)
+    if len(raw) > MAX_CONFIG_BYTES:
+        raise GatewayConfigError("파일이 너무 크다")
+    return raw
+
+
+class GatewayConfig:
+    """시작할 때 읽은 설정 파일. allow 규칙과, 그때의 파일 내용을 든다.
+
+    agentgateway는 도는 동안 설정 파일이 바뀌면 다시 띄우지 않아도 새 규칙을 쓴다(1.8.1에서
+    1초 안). 검사 서비스는 시작할 때 읽은 규칙으로 돌므로, 그 사이에 새로 허용된 에이전트의
+    호출을 "게이트웨이가 거부할 호출"로 보고 넘기면 계약의 검사 없이 실행된다. 그래서 물음마다
+    파일이 읽은 그대로인지 보고, 달라졌으면 답하지 않는다(unchanged).
+    """
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+        try:
+            self._raw = _read(path)
+            text = self._raw.decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            raise GatewayConfigError("파일을 읽을 수 없다") from None
+        self.allowed = parse_allow_rules(text)
+
+    def unchanged(self) -> bool:
+        """파일의 내용이 시작할 때 읽은 것과 바이트까지 같은가. 읽지 못해도 달라진 것이다."""
+        try:
+            return _read(self._path) == self._raw
+        except (OSError, GatewayConfigError):
+            return False
+
+
 def load_allow_rules(path: Path) -> dict[str, frozenset[str]]:
     """설정 파일을 읽는다. 파일을 읽지 못해도 GatewayConfigError다."""
-    try:
-        with path.open("rb") as handle:
-            raw = handle.read(MAX_CONFIG_BYTES + 1)
-        if len(raw) > MAX_CONFIG_BYTES:
-            raise GatewayConfigError("파일이 너무 크다")
-        text = raw.decode("utf-8")
-    except (OSError, UnicodeDecodeError):
-        raise GatewayConfigError("파일을 읽을 수 없다") from None
-    return parse_allow_rules(text)
+    return GatewayConfig(path).allowed

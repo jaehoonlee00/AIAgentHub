@@ -318,3 +318,77 @@ def test_starts_without_the_ledger(launch: Callable[..., Process]) -> None:
         assert reason is not None and reason.startswith(
             "contract_unchecked lookup_failed contract."
         )
+
+
+def test_does_not_follow_a_symlink_at_the_decision_log(
+    launch: Callable[..., Process], tmp_path: Path
+) -> None:
+    """판정 기록의 자리에 심볼릭 링크가 있으면 따라가 다른 파일에 쓰지 않고 뜨지 않는다."""
+    elsewhere = tmp_path / "elsewhere.jsonl"
+    elsewhere.write_text("", encoding="utf-8")
+    link = tmp_path / "decisions" / "decisions.jsonl"
+    link.symlink_to(elsewhere)
+    errors = refused(launch(CONTRACT_DECISION_LOG_PATH=str(link)))
+    assert [(line["event"], line["variable"]) for line in errors] == [
+        ("config.invalid", "CONTRACT_DECISION_LOG_PATH")
+    ]
+    assert elsewhere.read_text(encoding="utf-8") == ""
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param(lambda text: text.replace("expense-tester", "expense-other"), id="규칙"),
+        pytest.param(lambda text: text + "# 주석\n", id="주석 한 줄"),
+        pytest.param(None, id="지움"),
+    ],
+)
+def test_no_answer_once_the_gateway_config_changes(
+    launch: Callable[..., Process], tmp_path: Path, change: Callable[[str], str] | None
+) -> None:
+    """게이트웨이는 설정 파일이 바뀌면 다시 띄우지 않아도 새 규칙을 쓴다.
+
+    여기의 규칙은 시작할 때 읽은 것이라, 파일이 달라지면 어떤 도구 호출에도 답하지 않는다.
+    답했다면 새로 허용된 에이전트의 호출이 계약의 검사 없이 실행된다.
+    """
+    config = tmp_path / "config.yaml"
+    original = config.read_text(encoding="utf-8")
+    process = launch()
+    process.wait_started()
+    with stopped(process):
+        assert process.ask(tool="list_expenses") is None
+        if change is None:
+            config.unlink()
+        else:
+            config.write_text(change(original), encoding="utf-8")
+        for name in ("list_expenses", "request_budget_transfer"):
+            with pytest.raises(grpc.RpcError) as caught:
+                process.ask(tool=name)
+            error = caught.value
+            assert isinstance(error, grpc.Call)
+            assert error.code() == grpc.StatusCode.FAILED_PRECONDITION
+            assert error.details() == "contract check failed"
+        # 같은 내용으로 돌아오면 게이트웨이의 규칙도 돌아온 것이라 다시 답한다.
+        config.write_text(original, encoding="utf-8")
+        assert process.ask(tool="list_expenses") is None
+    events = process.events()
+    assert events.count("config.changed") == 2
+    assert not (tmp_path / "decisions" / "decisions.jsonl").read_text(encoding="utf-8")
+
+
+def test_refuses_questions_over_the_size_limit(launch: Callable[..., Process]) -> None:
+    """받는 물음은 256KB까지다. 넘으면 gRPC 오류라서 게이트웨이가 그 호출을 막는다."""
+    process = launch()
+    process.wait_started()
+
+    def params(size: int) -> bytes:
+        return json.dumps({"name": "list_expenses", "arguments": {"note": "가" * size}}).encode()
+
+    with stopped(process):
+        # 계약이 없는 도구라 한도 안이면 통과다. json.dumps는 한글 한 자를 6바이트로 적는다.
+        assert process.ask(raw=params(200 * 1024 // 6)) is None
+        with pytest.raises(grpc.RpcError) as caught:
+            process.ask(raw=params(300 * 1024 // 6))
+        error = caught.value
+        assert isinstance(error, grpc.Call)
+        assert error.code() == grpc.StatusCode.RESOURCE_EXHAUSTED

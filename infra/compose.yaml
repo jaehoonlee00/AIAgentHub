@@ -75,6 +75,9 @@ services:
         read_only: true
         bind: { create_host_path: false }
       - gateway-audit:/var/log/agentgateway
+    # 검사 서비스가 답하지 못하면 게이트웨이는 모든 도구 호출을 막는다(failClosed). 그래서 먼저 띄운다.
+    depends_on:
+      contract-check: { condition: service_healthy }
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -83,6 +86,42 @@ services:
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9102"]
       interval: 2s
       timeout: 3s
+      retries: 30
+
+  # 행동 계약의 검사 서비스. 게이트웨이가 도구 호출마다 묻는다. 약속은 contracts/gateway/README.md의
+  # "행동 계약의 검사"에 있다. 부르는 쪽을 확인하지 않고 원장 MCP 서버에 토큰 없이 닿으므로,
+  # runtime이 닿지 않는 tools에만 붙이고 포트를 호스트에 열지 않는다. 비밀은 하나도 주지 않는다.
+  contract-check:
+    <<: *python-service
+    command: [python, -m, aiagenthub_contract_check, --host, 0.0.0.0]
+    environment:
+      CONTEXT_PACKAGES_DIR: /app/packages/context
+      CONTRACT_CHECK_GATEWAY_CONFIG: /etc/agentgateway/config.yaml
+      CONTRACT_LOOKUP_URL: http://expense-ledger:9101/mcp
+      CONTRACT_DECISION_LOG_PATH: /var/log/contract-check/decisions.jsonl
+    networks: [tools]
+    volumes:
+      # 컨텍스트 패키지. 시작할 때 한 번 읽으므로 고치면 다시 띄운다(contracts/context/README.md).
+      - type: bind
+        source: ${CONTEXT_PACKAGES_DIR:-packages/context}
+        target: /app/packages/context
+        read_only: true
+        bind: { create_host_path: false }
+      # 게이트웨이에 붙인 것과 같은 파일이어야 한다. allow 규칙을 여기서 읽는다. 시작할 때 한 번 읽으므로
+      # 설정을 고치면 gateway와 함께 다시 띄운다. 둘이 다른 규칙을 들면 검사 없이 지나가는 호출이 생긴다.
+      # 물음마다 이 파일이 시작할 때 읽은 것과 같은지 본다. 떠 있는 동안 고치면 모든 도구 호출이 막힌다.
+      - type: bind
+        source: services/gateway/config.yaml
+        target: /etc/agentgateway/config.yaml
+        read_only: true
+        bind: { create_host_path: false }
+      # 판정 기록. 다시 띄워도 남는다.
+      - contract-decisions:/var/log/contract-check
+    healthcheck:
+      # gRPC 포트가 열렸는지만 본다. 패키지나 설정을 읽지 못하면 뜨지 않고 끝나므로 포트도 열리지 않는다.
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 9103), 2)"]
+      interval: 2s
+      timeout: 5s
       retries: 30
 
   # DB를 준비하고 끝나는 일회성 컨테이너. 아래 둘은 이것이 성공해야 뜬다. 관리 역할의 접속 정보는 여기와 postgres에만 준다.
@@ -206,6 +245,7 @@ networks:
 volumes:
   postgres-data:
   gateway-audit:
+  contract-decisions:
 
 secrets:
   # 이미지를 만들 때만 쓰는 인증서 묶음. 이미지와 컨테이너에는 남지 않는다.

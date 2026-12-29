@@ -11,6 +11,7 @@ from aiagenthub_contract_check.rules import (
     ALLOW,
     IDENTITY_PATTERNS,
     MAX_CONFIG_BYTES,
+    REQUIRE_EXPRESSION,
     GatewayConfigError,
     load_allow_rules,
     parse_allow_rules,
@@ -19,10 +20,9 @@ from aiagenthub_contract_check.rules import (
 
 from .conftest import GATEWAY_CONFIG, ROOT
 
-# 검사 서비스가 읽게 될 설정 파일과 그 기준. pending의 것은 T-045가 contracts/gateway/로 옮긴다.
+# 검사 서비스가 읽게 될 설정 파일과 그 기준.
 CONFIGS = [
     "contracts/gateway/reference-config.yaml",
-    "contracts/pending/gateway/reference-config.yaml",
     "services/gateway/config.yaml",
     "services/gateway/config.test.yaml",
 ]
@@ -38,14 +38,7 @@ MATCHES = re.compile(r'(?<![\w.])([\w.]+(?:\["[^"]*"\])?)\.matches\("([^"]*)"\)'
 UUID = "3f0e7a52-5c0e-4a39-9d5e-6a3f0f6f1a03"
 
 
-def existing_configs() -> list[str]:
-    found = [name for name in CONFIGS if (ROOT / name).is_file()]
-    # 기준 설정은 pending에 있든 제자리에 있든 하나는 반드시 본다.
-    assert "contracts/gateway/reference-config.yaml" in found
-    return found
-
-
-@pytest.mark.parametrize("name", existing_configs())
+@pytest.mark.parametrize("name", CONFIGS)
 def test_identity_patterns_are_literally_in_the_gateways_require(name: str) -> None:
     document = yaml.safe_load((ROOT / name).read_text(encoding="utf-8"))
     rules = document["mcp"]["policies"]["mcpAuthorization"]["rules"]
@@ -55,6 +48,8 @@ def test_identity_patterns_are_literally_in_the_gateways_require(name: str) -> N
     assert {REQUIRE_SUBJECTS[subject]: pattern for subject, pattern in found} == IDENTITY_PATTERNS
     assert len(found) == len(IDENTITY_PATTERNS)
     assert require.count(".matches(") == len(IDENTITY_PATTERNS)
+    # 식 전체도 공백의 수만 빼고 검사 서비스가 든 글과 같다. 시작할 때 이것으로 견준다.
+    assert " ".join(require.split()) == REQUIRE_EXPRESSION
 
 
 def test_allow_shape_is_the_config_checkers() -> None:
@@ -170,6 +165,20 @@ GOOD = """allow: 'jwt.act.sub == "a" && mcp.tool.name in ["t"]'"""
         .replace("jwt.sid.matches", "jwt.act.sub.matches")
         .replace("X.matches", "jwt.sid.matches"),
         rules(GOOD).replace("jwt.run_id.matches", "jwt.sid.matches"),
+        # 정규식은 다섯 다 그대로인데 식이 다르다. 게이트웨이가 신원이 빠진 호출을 받게 된다.
+        rules(GOOD).replace('{12}$")\n', '{12}$") || true\n'),
+        rules(GOOD).replace(
+            "- require: >-\n          type", "- require: >-\n          true || type"
+        ),
+        rules(GOOD).replace("string && jwt.sid.matches", "string || jwt.sid.matches"),
+        rules(GOOD).replace("&& jwt.sid.matches", "&& !jwt.sid.matches"),
+        rules(GOOD).replace("type(jwt.sub) == string && ", ""),
+        rules(GOOD).replace('jwt.sub.matches("^[a-z0-9]', 'jwt.sub.matches("^[a-z0-9] '),
+        # 대상에 policies가 있으면 그 대상은 다른 규칙으로 판정될 수 있다.
+        rules(GOOD) + "  targets:\n  - name: t\n    policies: {}\n",
+        rules(GOOD) + "  targets:\n  - name: t\n    policies:\n      mcpAuthorization: {}\n",
+        rules(GOOD) + "  targets: {}\n",
+        rules(GOOD) + "  targets:\n  - x\n",
         # 눈에 보이지 않는 글자. PyYAML은 U+2028을 줄 바꿈으로 읽어 주석에 숨긴 규칙을 읽는다.
         rules(GOOD)
         + """      # x\u2028      - allow: 'jwt.act.sub == "b1" && mcp.tool.name in ["t"]'\n""",
@@ -206,6 +215,13 @@ def test_refuses_configs_it_cannot_follow(text: str) -> None:
 def test_accepts_the_dollar_that_ends_a_regex() -> None:
     assert "$" in REQUIRE
     assert parse_allow_rules(rules(GOOD)) == {"a": frozenset({"t"})}
+
+
+def test_accepts_a_require_folded_differently_and_targets_without_policies() -> None:
+    # 줄을 다르게 접은 것은 같은 식이다. 대상은 policies가 없으면 받는다.
+    one_line = "      - require: '" + REQUIRE_EXPRESSION + "'\n"
+    text = HEAD + one_line + f"      - {GOOD}\n" + "  targets:\n  - name: t\n    mcp: {host: h}\n"
+    assert parse_allow_rules(text) == {"a": frozenset({"t"})}
 
 
 def test_refuses_files_it_cannot_read(tmp_path: Path) -> None:

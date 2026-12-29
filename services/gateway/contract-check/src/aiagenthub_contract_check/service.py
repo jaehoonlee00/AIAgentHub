@@ -5,7 +5,7 @@
 
 import json
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, NoReturn
@@ -115,9 +115,12 @@ class ContractChecker(ext_mcp_pb2_grpc.ExtMcpServicer):
         allowed: Mapping[str, frozenset[str]],
         lookup: Lookup,
         decisions: DecisionLog,
+        config_unchanged: Callable[[], bool] = lambda: True,
     ) -> None:
         self._contracts = contracts_by_tool(packages)
         self._allowed = allowed
+        # 게이트웨이의 설정 파일이 시작할 때 읽은 그대로인가(rules.GatewayConfig.unchanged).
+        self._config_unchanged = config_unchanged
         self._lookup = lookup
         self._decisions = decisions
 
@@ -129,6 +132,12 @@ class ContractChecker(ext_mcp_pb2_grpc.ExtMcpServicer):
     async def CheckRequest(  # noqa: N802 (gRPC가 정한 이름)
         self, request: ext_mcp_pb2.McpRequest, context: grpc.aio.ServicerContext
     ) -> ext_mcp_pb2.McpRequestResult:
+        if request.method == TOOL_CALL and not self._config_unchanged():
+            # 게이트웨이는 바뀐 설정 파일의 규칙을 이미 쓰고 있을 수 있다. 여기의 규칙은 옛것이라
+            # 3번의 "게이트웨이가 거부할 호출"이 더는 참이 아니다. 계약이 없는 도구의 호출에도
+            # 답하지 않는다. 둘을 함께 다시 띄울 때까지 모든 도구 호출이 막힌다.
+            logger.error("config.changed", extra=_call_id(request))
+            await context.abort(grpc.StatusCode.FAILED_PRECONDITION, REFUSAL)
         try:
             call = self._admit(request)
         except Exception:
