@@ -15,7 +15,7 @@ docs/01-architecture-baseline.md   기준 구조 (계층, 오픈소스 기준 �
 docs/02-decision-policy.md    누가 무엇을 정하는지, 사람에게 묻는 기준과 방법
 docs/03-workflow.md           단계, 병렬 작업 방식, 에이전트 사이의 소통
 docs/04-module-map.md         경로별 내용과 담당 역할
-docs/decisions/               결정 기록 (ADR). 최상위 결정 4건이 들어 있다
+docs/decisions/               결정 기록 (ADR). 최상위 결정이 들어 있다
 docs/backlog/                 작업 파일. 첫 작업 5건이 들어 있다
 contracts/                    모듈 사이의 약속 (설계 단계에서 채운다)
 prompts/                      프로젝트 지침과 시작 메시지
@@ -72,7 +72,7 @@ scripts/, Makefile            make check
 
 ## 사람이 정하는 것
 
-이미 정한 것은 `docs/decisions/ADR-0001`부터 `0004`에 있다.
+이미 정한 것은 `docs/decisions/`의 `ADR-00nn` 파일에 있다.
 
 | 결정 | 내용 |
 |---|---|
@@ -80,6 +80,7 @@ scripts/, Makefile            make check
 | 자율 범위 | 병합까지 자율. 사람에게는 정책성 결정만 묻는다 |
 | 모델 정책 | 개발은 상용 API 허용, 운영은 폐쇄망 전제 |
 | 기준 구조 | 테크니컬 맵의 계층과 오픈소스 기준 스택 |
+| 라이선스 | 허용 목록에 PSF-2.0 추가 |
 
 앞으로 올라올 질문의 종류는 `docs/02-decision-policy.md`의 L0 목록이다. 가장 먼저 올라올 것은 M1에서 시연할 업무 시나리오다(T-002).
 
