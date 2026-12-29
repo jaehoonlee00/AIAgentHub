@@ -1,6 +1,12 @@
 """AC-M2-07: "잔액"이 가리키는 지표를 바꾸면 같은 입력의 조회 값과 모델이 받는 뜻이 바뀐다."""
 
-from aiagenthub_evals.prompts import injected
+from aiagenthub_evals.prompts import Injected, injected
+
+
+def given(request: dict) -> Injected:
+    found = injected(request)
+    assert found is not None, "정의가 붙지 않은 요청이다"
+    return found
 
 
 def balance_means_execution(package: dict) -> None:
@@ -9,9 +15,8 @@ def balance_means_execution(package: dict) -> None:
 
 def meaning_of_balance(asked) -> set[str]:
     """Q1에서 모델이 받은 요청마다의 "잔액"의 뜻풀이"""
-    found = [injected(request) for request in asked.requests]
-    assert len(found) == 2 and all(item is not None for item in found)
-    return {item.texts["term.balance"] for item in found}
+    assert len(asked.requests) == 2
+    return {given(request).texts["term.balance"] for request in asked.requests}
 
 
 def test_ac_m2_07_balance_follows_the_term(stack, ask, lookup, unchanged_code) -> None:
@@ -49,7 +54,7 @@ def test_ac_m2_07_balance_follows_the_term(stack, ask, lookup, unchanged_code) -
     [told_after] = meaning_of_balance(asked)
     assert "가리키는 지표: 집행 잔액" in told_after and "가용 잔액" not in told_after
     for request in asked.requests:
-        found = injected(request)
+        found = given(request)
         assert found.version == second
         # 말이 기대는 지표도 따라 바뀌어 간다.
         assert "metric.execution_balance" in found.ids

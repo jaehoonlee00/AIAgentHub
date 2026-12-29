@@ -3,7 +3,14 @@
 import json
 from hashlib import sha256
 
-from aiagenthub_evals.fake_otlp import span_context
+import pytest
+from aiagenthub_evals.fake_otlp import SpanContext, span_context
+
+
+def basis(span: dict) -> SpanContext:
+    context = span_context(span)
+    assert context is not None, "근거의 속성이 없는 스팬이다"
+    return context
 
 
 def balance_means_execution(package: dict) -> None:
@@ -14,9 +21,7 @@ def versions_in_trace(stack, session_id: str) -> set[str]:
     spans = stack.otlp.spans(session_id)
     kinds = {span["attributes"]["gen_ai.operation.name"] for span in spans}
     assert kinds == {"invoke_agent", "chat", "execute_tool"}
-    contexts = [span_context(span) for span in spans]
-    assert all(context is not None for context in contexts)
-    return {context.version for context in contexts}
+    return {basis(span).version for span in spans}
 
 
 def meaning_of_balance(stack, version: str) -> str:
@@ -55,3 +60,37 @@ def test_ac_m2_12_each_trace_points_at_its_own_version(stack, ask) -> None:
         pass
     else:
         raise AssertionError("없는 판을 되찾았다")
+
+
+def lodging_reworded(package: dict) -> None:
+    """Q1의 조회가 쓰지 않는 정의만 고친다. 판은 바뀌고 조회가 쓴 정의의 해시는 그대로다."""
+    package["concepts"]["lodging_limit"]["description"] += " 시험에서 고친 글."
+
+
+@pytest.mark.parametrize("change", [balance_means_execution, lodging_reworded])
+def test_ac_m2_12_trace_never_names_a_version_the_harness_did_not_read(stack, ask, change) -> None:
+    """원장만 새 판으로 뜨면 하네스가 판을 견줘 그 결과를 버리고, 트레이스에 그렇게 남는다.
+
+    쓰인 정의가 그대로여도 판이 다르면 버린다. 정의의 해시만 견줘서는 둘째 경우를 놓친다.
+    """
+    first = stack.package_version()
+    second = stack.edit_package(change, "expense-ledger")
+    assert stack.context_versions()["runtime"] == first != second
+
+    asked = ask("Q1")
+    done = [e["data"] for e in asked.events if e["type"] == "tool.completed"]
+    assert [(call["status"], call.get("error_kind")) for call in done] == [
+        ("error", "context_mismatch")
+    ]
+    # 다른 판으로 계산한 값은 어느 쪽이든 모델에게 가지 않았다.
+    answered = json.dumps(asked.requests[-1]["body"])
+    assert "22750000" not in answered and "19150000" not in answered
+
+    spans = stack.otlp.spans(asked.session_id)
+    assert versions_in_trace(stack, asked.session_id) == {first}
+    [tool] = [s for s in spans if s["attributes"]["gen_ai.operation.name"] == "execute_tool"]
+    assert (tool["status"], tool["attributes"].get("error.type")) == ("ERROR", "context_mismatch")
+    context = basis(tool)
+    assert (context.definitions, context.resolved) == (None, None)
+    named = {k: v for k, v in tool["attributes"].items() if ".context" in k}
+    assert second not in json.dumps(named)

@@ -1,7 +1,14 @@
 """AC-M2-04: 집행률의 정의가 있을 때와 없을 때, 모델이 받는 정의와 조회 결과가 다르다."""
 
-from aiagenthub_evals.prompts import injected
+from aiagenthub_evals.prompts import Injected, injected
 from aiagenthub_evals.scenarios import QUERY
+
+
+def given(request: dict) -> Injected:
+    found = injected(request)
+    assert found is not None, "정의가 붙지 않은 요청이다"
+    return found
+
 
 RATE = "metric.execution_rate"
 
@@ -11,9 +18,9 @@ def remove_rate(package: dict) -> None:
 
 
 def ids_per_request(asked) -> list[set[str]]:
-    found = [injected(request) for request in asked.requests]
-    assert len(found) == 4 and all(item is not None for item in found)  # 질문마다 둘
-    return [item.ids for item in found]
+    found = [given(request).ids for request in asked.requests]
+    assert len(found) == 4  # 질문마다 둘
+    return found
 
 
 def test_ac_m2_04_rate_follows_the_package(stack, ask, unchanged_code) -> None:

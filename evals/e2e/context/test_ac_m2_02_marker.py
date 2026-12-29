@@ -1,7 +1,14 @@
 """AC-M2-02: 패키지의 뜻풀이에 넣은 문구가 코드와 지침을 고치지 않고 모델에게 간다."""
 
 import yaml
-from aiagenthub_evals.prompts import injected, system_text
+from aiagenthub_evals.prompts import Injected, injected, system_text
+
+
+def given(request: dict) -> Injected:
+    found = injected(request)
+    assert found is not None, "정의가 붙지 않은 요청이다"
+    return found
+
 
 MARK = "표식-ac-m2-02-4c1e"
 HEADING = "## 용어 정의"
@@ -22,8 +29,8 @@ def test_ac_m2_02_marker_in_the_package_reaches_the_model(stack, ask, unchanged_
     after = ask("Q1")
     assert len(after.requests) == len(before.requests) == 2
     for request in after.requests:
-        found = injected(request)
-        assert found is not None and found.version == version
+        found = given(request)
+        assert found.version == version
         assert MARK in found.texts["metric.available_balance"]
         # 문구는 붙인 정의에만 있다. 지침의 글과 대화의 메시지에는 없다.
         text = system_text(request)

@@ -2,7 +2,7 @@
 
 import re
 
-from aiagenthub_evals.prompts import injected, system_text
+from aiagenthub_evals.prompts import Injected, injected, system_text
 from aiagenthub_evals.scenarios import conversation
 
 # docs/prd/prd-v0.md 4.1절의 첫 질문
@@ -13,9 +13,9 @@ M1_QUESTION = (
 HASH = re.compile(r"- \[[a-z]+\.[a-z0-9_]+@[0-9a-f]{12}\] \S")
 
 
-def given(asked) -> list:
-    found = [injected(request) for request in asked.requests]
-    assert found and all(item is not None for item in found)
+def given(asked) -> list[Injected]:
+    found = [item for request in asked.requests if (item := injected(request)) is not None]
+    assert found and len(found) == len(asked.requests), "정의가 붙지 않은 요청이 있다"
     return found
 
 
