@@ -1,0 +1,25 @@
+# 비밀
+.env
+.env.*
+!.env.example
+
+# Claude Code 개인 설정
+.claude/settings.local.json
+.claude/agent-memory-local/
+
+# 파이썬
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# 노드
+node_modules/
+dist/
+build/
+
+# 기타
+.DS_Store
+*.log
