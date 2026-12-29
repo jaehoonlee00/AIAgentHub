@@ -144,18 +144,21 @@ async def test_follow_up_sees_the_earlier_turn(env: dict, model: Any, ask: Ask) 
     assert said[-1] == ("user", "그럼 영업2팀은?")
 
 
-async def test_large_result_reaches_the_model_unchanged(
+async def test_long_conversation_reaches_the_model_unchanged(
     env: dict, model: Any, gateway: Any, ask: Ask
 ) -> None:
-    # 넣어 둔 요약 기능이 있다면 시작될 크기다(모델 정보가 없을 때의 기준은 17만 토큰).
-    text = "가" * 1_000_000
-    gateway.behavior["get_budget_status"] = lambda: text
-    model.reply = once(calls_budget())
+    """요약이나 큰 결과 옮기기가 끼어들면 모델 호출이 늘고 앞 대화가 바뀐다."""
+    text = "가" * 400_000
+    for name in TOOLS:
+        gateway.behavior[name] = lambda: text
     async with open_harness() as harness:
-        events = await collect(harness, ask())
-    assert results(events)[0]["result"] == text
-    assert len(model.requests) == 2
-    assert model.requests[-1]["messages"][-1]["content"] == text
+        first = ask()
+        await collect(harness, first)
+        assert len(model.requests) == 4
+        await collect(harness, ask("그럼 영업2팀은?", after=first))
+    assert len(model.requests) == 8
+    seen = [m["content"] for m in model.requests[-1]["messages"] if m["role"] == "tool"]
+    assert seen == [text] * 6
 
 
 def calls_budget() -> dict[str, Any]:

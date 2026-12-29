@@ -36,8 +36,8 @@ logger = logging.getLogger(__name__)
 # FilesystemMiddleware가 반드시 요구해서 여기서 숨기고 막는다.
 PROFILE = HarnessProfile(
     excluded_tools=frozenset({"read_file"}),
-    # 요약은 모델을 따로 불러, 예외를 바꾸고 호출 수를 세는 BoundaryMiddleware를 거치지 않는다.
-    # 지운 대화를 read_file로 읽으라고 안내하는 것도 여기서는 할 수 없는 일이다.
+    # 요약은 실패하면 BoundaryMiddleware를 거치지 않고 모델을 다시 불러, 원래 예외가
+    # 체크포인터에 닿을 수 있다(ADR-T013-01).
     excluded_middleware=frozenset({"SummarizationMiddleware"}),
     general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=False),
 )
