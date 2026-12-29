@@ -4,9 +4,13 @@ import asyncio
 import contextlib
 import importlib.util
 import os
+import secrets
+import signal
+import socket
 import subprocess
 import sys
-from collections.abc import AsyncIterator
+import threading
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from types import ModuleType
 
@@ -253,3 +257,265 @@ def test_cloud_command_stops_outside_cloud(proxy: str, command: str, tmp_path: P
     done = subprocess.run([TOOLS / "cloud.sh", command], env=env, capture_output=True, text=True)
     assert done.returncode == 1
     assert "make up을 쓴다" in done.stderr
+
+
+@pytest.mark.parametrize(
+    "allow",
+    [
+        "Model.example:443",
+        "model.example",
+        "model.example:",
+        "model.example:443 ",
+        "model.example:443\r\nX-Other: 1",
+        "model.example:443/path",
+        "user@model.example:443",
+        "[::1]:443",
+        "-model.example:443",
+        "model.example:123456",
+        "모델.example:443",
+        "model.example:４４３",
+    ],
+)
+def test_allow_takes_only_host_and_port(allow: str) -> None:
+    """--allow는 프록시로 가는 요청 줄에 쓰인다. 줄을 바꾸거나 늘릴 글자를 받지 않는다."""
+
+    async def lookup() -> object:
+        return None
+
+    with pytest.raises(ValueError, match="호스트:포트"):
+        relay_module.Relay(allow, 1, lookup)
+
+    command = [sys.executable, TOOLS / "model_relay.py", "--listen-host", "127.0.0.1"]
+    command += ["--listen-port", "1", "--upstream-port", "1", "--container", "c", "--network", "n"]
+    done = subprocess.run([*command, f"--allow={allow}"], capture_output=True, text=True)
+    assert done.returncode == 2
+    assert "호스트:포트" in done.stderr
+
+
+def fake_docker(directory: Path, body: str) -> None:
+    directory.mkdir(parents=True, exist_ok=True)
+    script = directory / "docker"
+    script.write_text(f"#!/bin/sh\n{body}\n")
+    script.chmod(0o755)
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ("echo 'true 10.0.0.2'", "10.0.0.2"),
+        ("echo 'false 10.0.0.2'", None),
+        ("echo 'true '", None),
+        ("echo 'true 10.0.0.2 10.0.0.3'", None),
+        ("exec sleep 30", None),
+    ],
+)
+async def test_docker_lookup_gives_no_address_unless_docker_says_so(
+    body: str, expected: object, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Docker가 시간 안에 답하지 않으면 주소가 없는 것으로 본다. 그 사이의 연결은 모두 거절된다."""
+    fake_docker(tmp_path, body)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(relay_module, "INSPECT_TIMEOUT_SECONDS", 0.5)
+    lookup = relay_module.docker_lookup("container", "network")
+    assert await asyncio.wait_for(lookup(), 10) == expected
+
+
+async def test_docker_lookup_reports_a_removed_container(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_docker(tmp_path, "echo 'No such object' >&2; exit 1")
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    assert await relay_module.docker_lookup("container", "network")() is relay_module.GONE
+
+
+async def test_source_is_dropped_while_docker_does_not_answer(upstream: Upstream) -> None:
+    """받던 주소라도 Docker가 답하지 않는 동안에는 받지 않는다."""
+    answers: list[object] = ["127.0.0.1", None]
+
+    async def lookup() -> object:
+        return answers.pop(0) if answers else relay_module.GONE
+
+    relay = relay_module.Relay(ALLOW, upstream.port, lookup)
+    relay.source = await lookup()
+    server = await asyncio.start_server(relay.handle, "127.0.0.1", 0, limit=8192)
+    port = server.sockets[0].getsockname()[1]
+    async with server:
+        assert (await ask(port, HEAD, b"x")).endswith(b"echo:x")
+        relay.source = await lookup()
+        assert await ask(port, HEAD) == b""
+    assert upstream.requests == [HEAD]
+
+
+# cloud.sh가 Docker에 묻는 것마다 파일에 적어 둔 답을 준다. 컨테이너 파일이 없으면 없어진 것이다.
+CLOUD_DOCKER = """
+d="$FAKE_DOCKER_DIR"
+case "$*" in
+  compose*" ps "*) cat "$d/container" 2>/dev/null ;;
+  compose*" down") rm -f "$d/container" ;;
+  exec*) cat "$d/host" ;;
+  "network inspect bridge"*) cat "$d/gateways" ;;
+  inspect*Config.Env*) cat "$d/env" ;;
+  inspect*) if [ -f "$d/container" ]; then echo "true 127.0.0.1"; else exit 1; fi ;;
+  *) echo "fake docker: $*" >&2; exit 64 ;;
+esac
+"""
+
+
+class Cloud:
+    """Docker 자리에 가짜를 두고 cloud.sh를 부른다.
+
+    프록시 자리는 연결마다 받은 머리를 적고 200을 준다.
+    """
+
+    def __init__(self, tmp_path: Path) -> None:
+        self.docker = tmp_path / "docker"
+        self.state = tmp_path / "state"
+        fake_docker(tmp_path / "bin", CLOUD_DOCKER)
+        self.docker.mkdir()
+        self.container = secrets.token_hex(32)
+        self.write("container", self.container)
+        self.write("host", "127.0.0.1")
+        self.write("gateways", "127.0.0.1")
+        self.write("env", "PATH=/usr/bin\nMODEL_BASE_URL=https://Model.Example/v1\nMODEL_NAME=m")
+        (tmp_path / "ca.crt").write_text("ca")
+        self.proxy = socket.create_server(("127.0.0.1", 0))
+        self.heads: list[bytes] = []
+        threading.Thread(target=self.serve, daemon=True).start()
+        self.port = free_port()
+        self.env = {
+            "PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}",
+            "HOME": str(tmp_path),
+            "HTTPS_PROXY": f"http://127.0.0.1:{self.proxy.getsockname()[1]}",
+            "CLOUD_CA_SOURCE": str(tmp_path / "ca.crt"),
+            "CLOUD_STATE_DIR": str(self.state),
+            "FAKE_DOCKER_DIR": str(self.docker),
+            "ENV_FILE": "",
+            "LOCAL_DIR": str(tmp_path / "local"),
+        }
+
+    def write(self, name: str, text: str) -> None:
+        (self.docker / name).write_text(text + "\n")
+
+    def serve(self) -> None:
+        while True:
+            try:
+                connection, _ = self.proxy.accept()
+            except OSError:
+                return
+            with connection:
+                self.heads.append(connection.recv(1000))
+                connection.sendall(OK)
+
+    def run(self, command: str, port: int | None = None) -> subprocess.CompletedProcess[str]:
+        env = self.env | {"CLOUD_RELAY_PORT": str(port or self.port)}
+        return subprocess.run(
+            [TOOLS / "cloud.sh", command], env=env, capture_output=True, text=True, timeout=60
+        )
+
+    def relays(self) -> list[int]:
+        """이 컨테이너 이름으로 떠 있는 넘기는 프로그램."""
+        found = subprocess.run(
+            ["pgrep", "-f", f"model_relay.py .*--container {self.container} "],
+            capture_output=True,
+            text=True,
+        )
+        return [int(pid) for pid in found.stdout.split()]
+
+    def connect(self) -> bytes:
+        with socket.create_connection(("127.0.0.1", self.port), 5) as client:
+            client.sendall(b"CONNECT model.example:443 HTTP/1.1\r\n\r\n")
+            return client.recv(1000)
+
+
+def free_port() -> int:
+    with socket.create_server(("127.0.0.1", 0)) as probe:
+        return int(probe.getsockname()[1])
+
+
+@pytest.fixture
+def cloud(tmp_path: Path) -> Iterator[Cloud]:
+    stage = Cloud(tmp_path)
+    try:
+        yield stage
+    finally:
+        for pid in stage.relays():
+            os.kill(pid, signal.SIGKILL)
+        stage.proxy.close()
+
+
+def test_sync_reads_target_on_the_host_and_waits_for_the_listening_line(cloud: Cloud) -> None:
+    # 브리지에 IPv6 범위가 먼저 있어도 IPv4의 게이트웨이와 견준다.
+    cloud.write("gateways", "fd00::1\n127.0.0.1")
+    done = cloud.run("sync")
+    assert done.returncode == 0, done.stderr
+    (pid,) = cloud.relays()
+    assert f"넘기는 프로그램을 띄웠다(pid {pid})" in done.stdout
+    assert (cloud.state / "relay.pid").read_text().split() == [str(pid)]
+    log = (cloud.state / "relay.log").read_text()
+    assert f"듣는 중: 127.0.0.1:{cloud.port} (pid {pid})" in log.splitlines()
+    # 목적지는 컨테이너 안에서 받은 답(가짜의 exec는 주소만 준다)이 아니라 적혀 있는 설정에서 온다.
+    assert cloud.connect() == OK
+    assert cloud.heads == [HEAD]
+
+
+def test_sync_fails_when_something_else_holds_the_port(cloud: Cloud) -> None:
+    """포트가 열려 있다는 것만으로 띄웠다고 하지 않는다. 방금 띄운 것이 적은 줄이 있어야 한다."""
+    cloud.state.mkdir()
+    # 앞서 띄웠던 것이 남긴 줄은 세지 않는다.
+    (cloud.state / "relay.log").write_text(f"듣는 중: 127.0.0.1:{cloud.port} (pid 1)\n")
+    with socket.create_server(("127.0.0.1", cloud.port)):
+        done = cloud.run("sync")
+    assert done.returncode == 1
+    assert "띄웠다" not in done.stdout
+    assert "넘기는 프로그램이 시작하지 못했다" in done.stderr
+    assert cloud.relays() == []
+
+
+def test_sync_refuses_an_address_that_is_not_a_bridge_gateway(cloud: Cloud) -> None:
+    cloud.write("gateways", "fd00::1\n127.0.0.10")
+    done = cloud.run("sync")
+    assert done.returncode == 1
+    assert "기본 브리지의 게이트웨이가 아니다" in done.stderr
+    assert cloud.relays() == []
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        "MODEL_NAME=m",
+        "MODEL_BASE_URL=http://model.example/v1",
+        "MODEL_BASE_URL=https:///v1",
+        "MODEL_BASE_URL=https://model.example:port/v1",
+        "MODEL_BASE_URL=https://[::1]:443/v1",
+        "MODEL_BASE_URL=https://model.example%0d%0ax:443/v1",
+        "MODEL_BASE_URL=https://model.example x/v1",
+        "MODEL_BASE_URL=https://model.example/v1\nMODEL_BASE_URL=https://other.example/v1",
+        "XMODEL_BASE_URL=https://model.example/v1",
+    ],
+)
+def test_sync_refuses_a_target_that_is_not_one_https_host(cloud: Cloud, env: str) -> None:
+    cloud.write("env", env)
+    done = cloud.run("sync")
+    assert done.returncode == 1
+    assert "https://호스트[:포트] 꼴이 아니다" in done.stderr
+    assert cloud.relays() == []
+
+
+def test_down_finds_the_relay_without_pid_file_or_port(cloud: Cloud) -> None:
+    """번호 파일을 잃고 CLOUD_RELAY_PORT까지 바뀌어도 이 컨테이너로 띄운 것은 끝낸다."""
+    assert cloud.run("sync").returncode == 0
+    assert len(cloud.relays()) == 1
+    (cloud.state / "relay.pid").unlink()
+    other = Cloud(cloud.state.parent / "other")
+    try:
+        assert other.run("sync").returncode == 0
+        done = cloud.run("down", port=free_port())
+        assert done.returncode == 0, done.stderr
+        assert "남아 있지 않다" in done.stdout
+        assert cloud.relays() == []
+        # 다른 컨테이너로 띄운 것(시험, 다른 복제본)은 건드리지 않는다.
+        assert len(other.relays()) == 1
+    finally:
+        for left in other.relays():
+            os.kill(left, signal.SIGKILL)
+        other.proxy.close()
