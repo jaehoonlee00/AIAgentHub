@@ -25,7 +25,8 @@ def _describe(tool: str, error: ValidationError) -> str:
     # 받은 값은 되돌려 적지 않는다. 길이에 제한이 없다.
     where = ".".join(map(str, error.absolute_path))
     if error.validator == "additionalProperties":
-        return f"정의에 없는 항목이 있다. 쓸 수 있는 항목: {', '.join(TOOLS[tool].input_schema['properties'])}"
+        allowed = ", ".join(TOOLS[tool].input_schema["properties"])
+        return f"정의에 없는 항목이 있다. 쓸 수 있는 항목: {allowed}"
     if error.validator == "required":
         missing = [name for name in error.validator_value if name not in error.instance]
         return f"빠진 항목: {', '.join(missing)}"
