@@ -7,7 +7,7 @@ def ask(stack) -> None:
     api = stack.api()
     session = api.wait(api.start(QUESTION))
     assert session["status"] == "completed"
-    assert "-750,000원" in session["runs"][0]["answer"]
+    assert "-750,000원" in session["runs"][0]["answer"]  # 가짜 모델의 각본에 있는 답
 
 
 def test_ac04_only_the_configured_endpoint_gets_requests(stack) -> None:

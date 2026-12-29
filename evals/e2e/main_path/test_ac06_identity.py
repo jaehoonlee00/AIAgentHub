@@ -19,8 +19,16 @@ def test_ac06_every_call_is_recorded_with_its_own_user(stack) -> None:
     users = ["finance-01", "finance-02"]
     # 함께 돌린다. 신원을 실행끼리 나눠 쓰면 섞인다.
     sessions = {user: stack.api(user).start(QUESTION) for user in users}
+    runs = []
     for user, session_id in sessions.items():
-        assert stack.api(user).wait(session_id)["status"] == "completed"
+        session = stack.api(user).wait(session_id)
+        assert session["status"] == "completed"
+        runs += session["runs"]
+    starts, ends = (
+        [datetime.fromisoformat(run[name]) for run in runs]
+        for name in ("started_at", "finished_at")
+    )
+    assert max(starts) < min(ends), "두 실행이 겹치지 않아 섞이는지 볼 수 없다"
 
     for user, session_id in sessions.items():
         records = stack.audit(session_id, at_least=3)
@@ -66,7 +74,7 @@ def test_ac06_follow_up_from_another_user_is_recorded_as_that_user(stack) -> Non
 
     records = stack.audit(session_id, at_least=4)
     assert [record.user for record in records] == ["finance-01"] * 3 + ["finance-02"]
-    assert records[-1].arguments == SALES_2
+    assert (records[-1].arguments, records[-1].outcome) == (SALES_2, "success")
     assert stack.tool_calls().total() == 4
 
 
@@ -91,8 +99,8 @@ def test_ac06_resuming_does_not_change_the_user(stack) -> None:
     # 예산 현황, 끊긴 지출 내역, 다시 부른 지출 내역, 규정 점검
     records = stack.audit(session_id, at_least=4)
     assert who(records) == {("finance-01", "expense-agent")}
-    after = [record.tool for record in records if record.run_id == resumed["run_id"]]
-    assert after == ["list_expenses", "check_expense_policy"]
+    after = [(r.tool, r.outcome) for r in records if r.run_id == resumed["run_id"]]
+    assert after == [("list_expenses", "success"), ("check_expense_policy", "success")]
     assert {r.run_id for r in records} == {interrupted["run_id"], resumed["run_id"]}
     assert all(record.allowed for record in records)
     assert len(records) == stack.tool_calls().total() == 4

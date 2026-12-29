@@ -34,7 +34,7 @@ def test_ac10_follow_up_carries_the_earlier_question_and_answer(stack) -> None:
     session = api.wait(session_id)
     assert session["status"] == "completed"
     assert [run["message"] for run in session["runs"]] == [QUESTION, FOLLOW_UP]
-    assert "3,900,000원" in session["runs"][1]["answer"]
+    assert "3,900,000원" in session["runs"][1]["answer"]  # 가짜 모델의 각본에 있는 답
 
     requests = stack.model.requests()[before:]
     assert len(requests) == 2  # 영업2팀을 조회하는 응답과 답
