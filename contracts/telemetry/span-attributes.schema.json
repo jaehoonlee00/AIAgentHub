@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://aiagenthub.invalid/contracts/telemetry/span-attributes.schema.json",
   "title": "하네스가 남기는 스팬의 속성",
-  "description": "OpenTelemetry 스팬 하나의 속성. gen_ai.*는 OpenTelemetry의 GenAI 이름을 따른다. *.messages, *.arguments, *.result의 값은 JSON을 글로 바꾼 것이다.",
+  "description": "OpenTelemetry 스팬 하나의 속성. gen_ai.*는 OpenTelemetry의 GenAI 이름을 따른다. *.messages와 *.arguments의 값은 JSON을 글로 바꾼 것이다. *.messages는 OpenTelemetry GenAI의 메시지 배열([{\"role\", \"parts\"}])이다. gen_ai.tool.call.result는 JSON이 아닐 수 있다.",
   "type": "object",
   "required": ["session.id", "user.id", "aiagenthub.run_id", "gen_ai.agent.name", "gen_ai.operation.name"],
   "properties": {
@@ -46,7 +46,7 @@
         "aiagenthub.call_id": { "type": "string", "format": "uuid", "description": "감사 기록의 audit.call_id와 같다" },
         "gen_ai.tool.call.id": { "type": "string", "description": "모델이 준 id" },
         "gen_ai.tool.call.arguments": { "type": "string" },
-        "gen_ai.tool.call.result": { "type": "string", "description": "모델에게 돌려준 글. 오류여도 넣는다" }
+        "gen_ai.tool.call.result": { "type": "string", "description": "모델에게 돌려준 글 그대로. JSON으로 한 번 더 감싸지 않는다. tool.completed의 result와 같다. 오류여도 넣으며, 그때는 고정 문구처럼 JSON이 아닌 글일 수 있다" }
       }
     }
   ]
