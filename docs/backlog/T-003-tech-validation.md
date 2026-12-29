@@ -2,7 +2,7 @@
 id: T-003
 title: 기준 스택 기술 검증
 role: architect
-status: todo
+status: done
 phase: 2
 milestone: M1
 depends_on: []
@@ -32,3 +32,21 @@ M2 이후의 구성요소(샌드박스, 신원·정책·금고)는 버전과 라
 
 ## 결과
 
+PR #5.
+
+**한 일**
+
+- 기준 스택의 버전, 라이선스, 배포 시점을 확인해 `docs/spikes/stack-check.md`에 적었다. 기준 문서 6절의 항목에 답했다.
+- Deep Agents 에이전트가 OpenAI 호환 엔드포인트를 부르고, PostgreSQL에 상태를 남기고, 강제 종료 뒤 새 프로세스에서 재개되는 것을 확인했다(`docs/spikes/harness-min/`).
+- 게이트웨이 후보 둘을 띄워 비교하고 agentgateway로 정했다(ADR-T003-01, `docs/spikes/gateway-min/`).
+- 하네스의 MCP 연결은 `langchain[mcp]`로 정했다(ADR-T003-02).
+- 허용 목록 밖 라이선스를 사람에게 물었다(ADR-0007~0010).
+
+**검증**
+
+- 두 확인 스크립트의 명령과 출력이 `docs/spikes/stack-check.md`에 있다.
+
+**확인하지 못한 것**
+
+- 실제 모델. 환경에 `MODEL_BASE_URL`, `MODEL_NAME`, `MODEL_API_KEY`가 없어 가짜 엔드포인트로만 돌렸다.
+- Langfuse는 띄워 보지 않았다. Valkey와 SeaweedFS를 쓰는 구성은 관측 스택을 만드는 작업에서 확인한다.

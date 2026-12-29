@@ -1,0 +1,14 @@
+# 버릴 코드. 저장소 전체의 도구 구성과 섞이지 않게 따로 잠근다.
+[project]
+name = "gateway-min"
+version = "0.0.0"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "langchain[mcp]==1.7.1",
+    "fastmcp==4.2.12",
+    "mcp==2.4.1",
+    "pyjwt[crypto]>=2.13",
+]
+
+[tool.uv]
+package = false

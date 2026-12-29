@@ -5,7 +5,7 @@
 - 「엔터프라이즈 Agentic AI 구현 지형도」의 테크니컬 맵 (2026-11-24 조사, 12-15 구조도 절 추가)
 - 「에이전트 스택 구조도」의 오픈소스 기준 그림 (2026-12-15)
 
-구성요소의 버전, 라이선스, 유지 상태는 조사 시점 기준이다. 쓰기 전에 T-003(기술 검증)에서 다시 확인한다.
+구성요소의 버전, 라이선스, 유지 상태는 T-003에서 2026-12-29에 다시 확인했다. 결과는 `docs/spikes/stack-check.md`에 있다.
 
 ## 1. 계층
 
@@ -32,16 +32,16 @@
 |---|---|---|
 | 업무 앱 | 자체 개발 (상담 채널, 사내 포털) | PoC에서는 운영 콘솔과 채팅 화면 |
 | 에이전트 정의 | Git 저장소 (AGENTS.md, SKILL.md, 도구 목록) | L5 |
-| 진입 API | FastAPI 자체 구현 | 스레드, 스트리밍, 큐. 대체 서버 후보: Aegra |
+| 진입 API | FastAPI 자체 구현 | 스레드, 스트리밍, 큐. 대체 서버 후보: Aegra (Apache-2.0) |
 | 하네스 | Deep Agents (LangChain `create_agent` 기반) | 계획, 서브에이전트, 요약, 모델별 하네스 프로필 |
 | 모델 | vLLM 또는 SGLang (오픈웨이트 모델 서빙) | 개발 중에는 상용 API로 대체 가능 (ADR-0003) |
-| 세션·상태 | LangGraph + PostgreSQL | 체크포인터, 스토어 |
-| 도구 경계 | MCP 게이트웨이. 후보: ContextForge, agentgateway | 승인과 멱등 처리는 직접 구현 |
+| 세션·상태 | LangGraph + PostgreSQL | 체크포인터, 스토어. 드라이버는 psycopg (ADR-0007) |
+| 도구 경계 | MCP 게이트웨이: agentgateway (ADR-T003-01) | 승인과 멱등 처리는 직접 구현 |
 | 자격증명·정책 | OpenBao(금고), OPA(정책), Keycloak(신원) | |
 | 샌드박스 | Kubernetes Agent Sandbox + gVisor 또는 Kata Containers | |
-| MCP 서버 | 사내 MCP 서버 (MCP SDK로 구현) | |
+| MCP 서버 | 사내 MCP 서버 (MCP SDK 2.x로 구현) | 하네스는 `langchain[mcp]`로 붙는다 (ADR-T003-02) |
 | 업무 시스템 | CRM, 원장, 문서 저장소 등 | PoC에서는 합성 데이터의 모의 시스템 |
-| 관측·평가 | Langfuse (자체 호스팅) + OpenTelemetry | 트레이스, 평가셋 |
+| 관측·평가 | Langfuse (자체 호스팅) + OpenTelemetry | 트레이스, 평가셋. PostgreSQL 외에 ClickHouse, Valkey, S3 호환 저장소(SeaweedFS)가 필요하다 |
 
 ## 3. 요청 한 건의 흐름
 
@@ -79,13 +79,16 @@
 | D 조회 | MCP 서버와 업무 시스템 사이 | 시맨틱 계층. 모델이 여러 홉을 걷지 않고 정의된 조회를 한 번 부른다 |
 | E 기록 | 관측 | 어떤 의미 정의로 답했는지 트레이스에 남긴다 |
 
-## 6. T-003에서 확인할 것
+## 6. T-003에서 확인한 것
 
-- 각 구성요소의 현재 버전, 라이선스, 유지 상태. 라이선스가 허용 목록(`docs/02-decision-policy.md`) 밖이면 사람에게 묻는다.
-- LangGraph의 서버 제품(Agent Server)은 상용 라이선스 키가 필요하다고 조사됐다. 그래서 진입 API를 FastAPI로 직접 만든다. Aegra는 라이선스를 확인하지 못했다.
-- Kubernetes Agent Sandbox를 하네스에 붙이는 방법과 그 성숙도는 확인하지 못했다.
-- 게이트웨이 후보 둘(ContextForge, agentgateway) 중 선택은 설계자가 정한다.
-- 오픈웨이트 모델로 Deep Agents 루프가 쓸 만하게 도는지. 근거 자료는 벤더 벤치마크뿐이었다.
+근거와 확인 범위는 `docs/spikes/stack-check.md`에 있다.
+
+- 기준 스택은 그대로 쓸 수 있다. 허용 목록 밖의 라이선스는 ADR-0007~0010에서 다룬다.
+- LangGraph의 서버 제품(Agent Server)은 상용 라이선스 키가 필요하다. 진입 API를 FastAPI로 직접 만든다.
+- Aegra는 Apache-2.0이다.
+- Kubernetes Agent Sandbox는 1.0을 넘겼고, Deep Agents에 붙이는 연결 모듈은 아직 이르다. 돌려 보지 않았다.
+- 게이트웨이는 agentgateway로 정했다(ADR-T003-01).
+- 오픈웨이트 모델로 Deep Agents 루프가 쓸 만하게 도는지는 아직 모른다. 찾은 근거는 여전히 벤더의 평가뿐이다. 실제 모델 엔드포인트로 확인해야 한다.
 
 ## 이 문서를 바꿀 때
 
