@@ -241,6 +241,9 @@ agentgateway 1.8.1에 저장소의 설정을 걸고 확인했다. `services/gate
 | `X-Tool-Call-Id` 헤더가 둘 | 검사 서비스의 `metadata_context.call_id`와 `require`가 같은 값(두 글자열의 **목록**)을 본다. 검사 서비스는 글자열이 아니라서 형식이 틀린 것으로 보고 넘기고(2번), `require`가 거부한다(HTTP 400, `reason: Authorization`). 두 값이 같아도 그렇다. 이때 감사 기록의 `audit.call_id`는 목록이라 `audit-record.schema.json`(글자열)과 맞지 않는다. M1부터 있던 틈이고 고치지 않았다 |
 | 토큰에 없는 값 | `metadata_context`에서 그 키가 빠진 채로 온다 |
 | 검사 서비스가 내려갔다 돌아옴 | 내려간 동안 모든 `tools/call`이 막히고, 돌아오면 게이트웨이를 다시 띄우지 않아도 통과한다 |
+| 검사 서비스가 내려간 동안 하네스를 거친 호출 | 하네스는 `call_failed`로 다룬다. 모델에게 고정 문구("도구를 부르지 못했다…")가 가고 실행은 끝까지 간다. 감사 기록은 `guardrail check failed`다. 전체를 띄워 한 번 확인했고 자동 시험은 아직 없다(T-047, T-049) |
+| 진짜 검사 서비스가 거부한 전용 신청 | 부른 쪽이 "거부의 글"을 도구의 오류 결과로 받는다. 판정 기록에 `violation` 한 줄이 남고 원장 MCP 서버에는 잔액의 조회만 닿는다. 허용되지 않은 에이전트의 같은 신청은 `contract.deferred` 로그만 남기고 `reason: Authorization`으로 거부된다 |
+| 하네스에서 게이트웨이와 원장 MCP 서버를 거친 `query_budget_metric` | 정의에 그 도구를 넣은 임시 사본으로 한 번 확인했다. 결과가 `ok`로 돌아오고 감사 기록은 허용, 성공이다. `expense-agent`의 정의에 넣는 것은 T-046, 자동 시험은 T-047이다 |
 
 ## 감사 기록
 
