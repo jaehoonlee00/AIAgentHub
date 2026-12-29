@@ -57,7 +57,7 @@ M2에서 아래가 더해진다. 각 서비스의 구현 PR이 병합되면서 �
 |---|---|---|---|
 | `CONTEXT_PACKAGES_DIR` | 하네스, MCP 서버, 검사 서비스 | `packages/context` | 컨텍스트 패키지의 디렉터리(`contracts/context/README.md`). 컨테이너에는 읽기 전용으로 붙인다. 시작할 때 한 번 읽는다 |
 | `CONTEXT_PACKAGE` | MCP 서버 | 필수 | 원장 MCP 서버가 계산에 쓰는 패키지의 id. 예: `finance-budget` |
-| `CONTRACT_CHECK_GATEWAY_CONFIG` | 검사 서비스 | 필수 | 게이트웨이의 설정 파일 경로. `allow` 규칙을 읽는다. 게이트웨이에 붙인 것과 같은 파일을 읽기 전용으로 붙인다 |
+| `CONTRACT_CHECK_GATEWAY_CONFIG` | 검사 서비스 | 필수 | 게이트웨이의 설정 파일 경로. 시작할 때 `allow` 규칙을 읽고, `tools/call`의 물음마다 컨테이너가 보는 파일이 그때와 바이트까지 같은지 본다. 다르면 답하지 않는다(`gateway/README.md`의 "판정의 순서"). 게이트웨이에 붙인 것과 같은 파일을 읽기 전용으로 붙인다 |
 | `CONTRACT_LOOKUP_URL` | 검사 서비스 | 필수 | 원장 MCP 서버의 주소. 예: `http://expense-ledger:9101/mcp` |
 | `CONTRACT_DECISION_LOG_PATH` | 검사 서비스 | 필수 | 판정 기록 파일. 디렉터리를 볼륨으로 붙인다 |
 
