@@ -142,7 +142,7 @@ class ContractChecker(ext_mcp_pb2_grpc.ExtMcpServicer):
             return _result(await self._decide(call))
         except Exception:
             # 판정 기록을 쓴 뒤에 난 오류. 기록을 한 줄 더 쓰지 않고 gRPC 오류로 답한다.
-            # 통과 줄이 이미 남았을 수 있다. 실행됐는지는 감사 기록(guardrail check failed)이 말한다.
+            # 통과 줄이 이미 남았을 수 있다. 실행됐는지는 감사 기록이 말한다.
             logger.exception("check.failed", extra={"call_id": call.identity["call_id"]})
             await context.abort(grpc.StatusCode.INTERNAL, REFUSAL)
 

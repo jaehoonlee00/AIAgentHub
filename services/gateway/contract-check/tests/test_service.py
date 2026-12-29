@@ -44,7 +44,8 @@ CLAUSES = [
     "different_departments",
     "sufficient_balance",
 ]
-# (라) 영업3팀에서 영업1팀으로 해외출장비 2026-Q4의 1,000,000원. 가용 잔액은 -400,000, 집행 잔액은 1,800,000
+# (라) 영업3팀에서 영업1팀으로 해외출장비 2026-Q4의 1,000,000원.
+# 가용 잔액은 -400,000, 집행 잔액은 1,800,000이다.
 CASE_D = {"from_department": "영업3팀", "expense_item": "해외출장비"}
 
 
@@ -710,7 +711,7 @@ async def test_an_error_while_checking_leaves_a_record_without_clauses(
     assert record["package"] == service.package.id
     assert record["version"] == service.package.version
     assert [record.msg for record in caplog.records] == ["contract.failed", "contract.checked"]
-    assert caplog.records[-1].outcome == "unchecked"  # type: ignore[attr-defined]
+    assert vars(caplog.records[-1])["outcome"] == "unchecked"
 
 
 async def test_an_error_after_the_lookup_counts_it(
@@ -762,7 +763,7 @@ async def test_an_error_before_the_clauses_logs_only_a_wellformed_call_id(
             await service.ask(raw=b"{", identity=identity)
     first, second = caplog.records
     assert first.msg == second.msg == "check.failed"
-    assert first.call_id == good["call_id"]  # type: ignore[attr-defined]
+    assert vars(first)["call_id"] == good["call_id"]
     assert not hasattr(second, "call_id")
 
 
@@ -782,4 +783,4 @@ async def test_an_error_after_the_record_gets_no_answer_and_no_second_line(
     (record,) = service.records()
     assert record["outcome"] == "pass" and "reason" not in record
     assert caplog.records[-1].msg == "check.failed"
-    assert caplog.records[-1].call_id == identity["call_id"]  # type: ignore[attr-defined]
+    assert vars(caplog.records[-1])["call_id"] == identity["call_id"]

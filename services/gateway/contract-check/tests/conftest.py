@@ -10,7 +10,7 @@ import shutil
 import socket
 import threading
 import uuid
-from collections.abc import AsyncIterator, Callable, Iterator, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from itertools import product
@@ -42,7 +42,8 @@ PACKAGE_FILE = ROOT / "packages/context" / PACKAGE_ID / "package.yaml"
 LOOKUP_TOOL = "query_budget_metric"
 TRANSFER = "request_budget_transfer"
 
-# 시험 설정(services/gateway/config.test.yaml)과 같은 모양이다. 전용 신청은 시험용 에이전트에게만 열려 있다.
+# 시험 설정(services/gateway/config.test.yaml)과 같은 모양이다.
+# 전용 신청은 시험용 에이전트에게만 열려 있다.
 GATEWAY_CONFIG = """\
 mcp:
   policies:
@@ -62,7 +63,10 @@ CELLS: dict[tuple[str, str, str], tuple[int, int, int]] = {
 
 
 def lookup_tool_file() -> Path:
-    """query_budget_metric이 든 도구 파일. T-042가 pending에서 옮기는 때가 앞일 수도 뒤일 수도 있다."""
+    """query_budget_metric이 든 도구 파일.
+
+    T-042가 pending에서 옮기는 때가 이 작업의 앞일 수도 뒤일 수도 있다.
+    """
     for path in (
         ROOT / "contracts/tools/expense-ledger.json",
         ROOT / "contracts/pending/tools/expense-ledger.json",
@@ -181,7 +185,11 @@ class FakeLedger:
         found = [CELLS[cell] for cell in cells if cell in CELLS]
         if not found:
             return {"status": "not_found", "message": "예산이 없다"} | body | context
-        sums = dict(zip(("allocated", "spent", "committed"), map(sum, zip(*found, strict=True))))
+        sums = dict(
+            zip(
+                ("allocated", "spent", "committed"), map(sum, zip(*found, strict=True)), strict=True
+            )
+        )
         base = {key: sums[key] for key in package.base_metrics(metric.metric)}
         value = package.compute(metric.metric, base)
         if value is None:
@@ -326,7 +334,7 @@ async def running(
     *,
     edit: Callable[[str], str] | None = None,
     lookup_url: str | None = None,
-) -> AsyncIterator[Service]:
+) -> AsyncGenerator[Service]:
     """임시 패키지로 검사 서비스를 띄운다. 조회는 진짜 MCP 클라이언트로 흉내 내는 서버에 간다."""
     directory = tmp_path / f"run-{uuid.uuid4().hex[:8]}"
     packages = load_packages(write_package(directory / "packages", edit))

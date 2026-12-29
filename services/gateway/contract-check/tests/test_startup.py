@@ -7,13 +7,14 @@ import socket
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 import grpc
 import pytest
+from aiagenthub_context import load_packages
 from aiagenthub_contract_check import ext_mcp_pb2_grpc
 
 from .conftest import (
@@ -113,7 +114,7 @@ def refused(process: Process) -> list[dict[str, Any]]:
 
 
 @contextmanager
-def stopped(process: Process) -> Iterator[None]:
+def stopped(process: Process) -> Generator[None]:
     yield
     process.process.send_signal(signal.SIGTERM)
     assert process.process.wait(timeout=10) == 0
@@ -122,7 +123,7 @@ def stopped(process: Process) -> Iterator[None]:
 def test_starts_answers_and_logs_without_inputs_or_balances(
     launch: Callable[..., Process], ledger: FakeLedger, tmp_path: Path
 ) -> None:
-    packages = __import__("aiagenthub_context").load_packages(tmp_path / "packages")
+    packages = load_packages(tmp_path / "packages")
     ledger.reset(packages[PACKAGE_ID])
     process = launch()
     process.wait_started()

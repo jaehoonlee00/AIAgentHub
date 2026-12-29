@@ -64,7 +64,8 @@ def build(settings: config.Settings) -> ContractChecker:
 
 
 async def serve(checker: ContractChecker, host: str, port: int) -> None:
-    # 포트를 나눠 쓰지 않는다. 기본값이면 이미 쓰는 포트에도 붙어, 옛 규칙을 든 프로세스와 함께 답한다.
+    # 포트를 나눠 쓰지 않는다. 기본값이면 이미 쓰는 포트에도 붙어,
+    # 옛 규칙을 든 프로세스와 함께 답한다.
     server = grpc.aio.server(options=[("grpc.so_reuseport", 0)])
     ext_mcp_pb2_grpc.add_ExtMcpServicer_to_server(checker, server)
     address = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
