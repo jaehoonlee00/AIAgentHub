@@ -11,6 +11,8 @@ from importlib.resources import files
 from psycopg import Connection, Error, sql
 
 FILES = files("aiagenthub_db")
+# 합성 데이터. M1의 칸, M2에서 더한 칸의 순서다. 서로 다른 행을 넣는다.
+SEEDS = ("seed.sql", "seed_m2.sql")
 
 
 class MigrationError(Exception):
@@ -38,7 +40,8 @@ def prepare(conn: Connection, passwords: dict[str, str]) -> list[str]:
         for role, password in passwords.items():
             _ensure_role(conn, role, password)
         conn.execute((FILES / "grants.sql").read_bytes())
-        conn.execute((FILES / "seed.sql").read_bytes())
+        for name in SEEDS:
+            conn.execute((FILES / name).read_bytes())
     return applied
 
 
