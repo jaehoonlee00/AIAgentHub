@@ -33,7 +33,8 @@ ALLOW = re.compile(
     r' && mcp\.tool\.name in \[(?P<tools>"[a-z0-9_]+"(?:, "[a-z0-9_]+")*)\]'
 )
 # agentgateway는 YAML을 읽기 전에 설정 글 전체(주석도)에서 $X, ${X}, ${X:-값}을 환경 변수로 바꾼다.
-SUBSTITUTION = re.compile(r"\$[A-Za-z_{]")
+# 기준 설정에 있는 정규식의 끝(`$"`)만 빼고 달러 기호를 모두 막는다.
+SUBSTITUTION = re.compile(r"\$(?!\").?")
 
 
 class UniqueKeyLoader(yaml.SafeLoader):
@@ -42,6 +43,8 @@ class UniqueKeyLoader(yaml.SafeLoader):
     def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
         seen = set()
         for key, _ in node.value:
+            if not isinstance(key, yaml.ScalarNode) or key.tag == "tag:yaml.org,2002:merge":
+                raise ConstructorError(problem="쓰지 않는 꼴의 키다", problem_mark=key.start_mark)
             if key.value in seen:
                 raise ConstructorError(
                     problem=f"같은 키가 두 번 나온다: {key.value}", problem_mark=key.start_mark

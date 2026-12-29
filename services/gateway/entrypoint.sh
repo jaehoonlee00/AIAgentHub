@@ -17,6 +17,7 @@ done
 (: >>"$AUDIT_LOG_PATH") 2>/dev/null || die "감사 기록 파일에 이어 쓸 수 없다: $AUDIT_LOG_PATH"
 
 gateway_pid=
+code=
 stopping=
 interrupted=
 # 게이트웨이를 띄우기 전에 온 신호는 기억해 두었다가 띄운 뒤에 넘긴다.
@@ -80,7 +81,7 @@ while :; do
   wait "$gateway_pid"
   result=$?
   # 127은 이미 거둔 프로세스라는 뜻이다. 앞에서 얻은 코드를 쓴다.
-  [ "$result" -eq 127 ] && [ -n "${code:-}" ] || code=$result
+  [ "$result" -eq 127 ] && [ -n "$code" ] || code=$result
   [ -n "$interrupted" ] || break
 done
 trap '' TERM INT

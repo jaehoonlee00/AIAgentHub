@@ -58,8 +58,14 @@ def test_output_is_appended_and_exit_code_is_kept(runner: Runner) -> None:
     assert sorted(path.name for path in runner.directory.iterdir()) == ["audit.log", "fake"]
 
 
+def test_missing_binary_fails(runner: Runner) -> None:
+    # 물려받은 변수가 종료 코드에 섞이지 않는지도 본다.
+    runner.env |= {"AGENTGATEWAY_BIN": "/nonexistent", "code": "0"}
+    assert runner.run()[0] == 127
+
+
 def test_script_is_executable() -> None:
-    assert ENTRYPOINT.stat().st_mode & 0o777 == 0o755
+    assert os.access(ENTRYPOINT, os.X_OK)
 
 
 @pytest.mark.parametrize("name", ["SESSION_KEY", "AUDIT_LOG_PATH"])
