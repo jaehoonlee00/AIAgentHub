@@ -170,7 +170,7 @@ def compose(*args: str) -> subprocess.CompletedProcess[str]:
 def find_runtime() -> tuple[str, str]:
     """떠 있는 runtime의 주소와, 그것이 실제로 쓰는 모델 이름.
 
-    이 셸의 값은 띄울 때와 다를 수 있어 컨테이너에 묻는다. 키와 엔드포인트 주소는 읽지 않는다.
+    이 셸의 값은 띄울 때와 다를 수 있어 컨테이너에 묻는다. 키와 엔드포인트 주소는 묻지 않는다.
     """
     name = compose("exec", "-T", "runtime", "printenv", "MODEL_NAME")
     port = compose("port", "runtime", "8000")
