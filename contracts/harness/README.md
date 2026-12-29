@@ -71,7 +71,7 @@ def open_harness() -> AbstractAsyncContextManager[Harness]: ...
 
 M2에서 더한다. 패키지의 형식, 고르는 규칙, 붙이는 글의 꼴은 `contracts/context/README.md`에 있다. 파이썬 인터페이스(`RunRequest`, `Harness`, `open_harness`)는 바뀌지 않는다. 진입 API는 고칠 것이 없다.
 
-1. **`open_harness`가 패키지를 읽는다.** `CONTEXT_PACKAGES_DIR`의 패키지를 모두 읽어 검사하고, 패키지마다 `app.context_packages`에 판을 남긴다(이미 있으면 넣지 않는다). 디렉터리를 읽지 못하면 `config.invalid`, 패키지가 틀렸으면 `context.invalid` 로그를 남기고 예외를 낸다. 판을 남기지 못해도 예외를 낸다. 도는 동안에는 패키지를 다시 읽지 않는다. 에이전트 정의는 M1처럼 실행마다 새로 읽는다.
+1. **`open_harness`가 패키지를 읽는다.** `CONTEXT_PACKAGES_DIR`의 패키지를 모두 읽어 검사하고, 패키지마다 `app.context_packages`에 판을 남긴다(이미 있으면 넣지 않는다). 넣은 뒤 그 판의 줄을 다시 읽어 `package_id`와 `content`가 읽은 패키지의 것과 글자까지 같은지 본다(`contracts/context/README.md`의 "판을 남기고 되찾기"). 디렉터리를 읽지 못하면 `config.invalid`, 패키지가 틀렸으면 `context.invalid` 로그를 남기고 예외를 낸다. 판을 남기지 못해도, 다시 읽지 못해도, 다시 읽은 줄이 다르면(`context.record_mismatch` 로그) 예외를 낸다. 도는 동안에는 패키지를 다시 읽지 않는다. 에이전트 정의는 M1처럼 실행마다 새로 읽는다.
 2. **에이전트 정의의 `context`를 실행을 시작할 때 본다.** `context.package`가 읽은 패키지 가운데 없거나 `context.always`에 그 패키지에 없는 id가 있으면 `agent_definition_invalid`다. `context`가 없는 에이전트는 M1과 똑같이 돈다. 아래 3~5를 하지 않는다.
 3. **모델을 부를 때마다 정의를 골라 지침 뒤에 붙인다.** 시스템 메시지에만 넣는다. 대화의 메시지로 넣지 않으므로 체크포인트에 남지 않는다. 재개한 실행에도 다시 붙는다. 붙인 글은 모델 호출 스팬의 `gen_ai.input.messages`에 들어 있어야 한다. Deep Agents의 `memory=`와 `skills=`는 쓰지 않는다(`docs/spikes/context-check.md`의 B).
 4. **도구 결과의 판을 견준다.** 결과의 글이 JSON 객체이고 맨 위에 `context`가 있으면, 그 `package`와 `version`이 이 에이전트의 패키지와 하네스가 읽은 판과 같아야 한다. 다르면 그 결과를 버리고 `error_kind`가 `context_mismatch`인 실패로 돌려준다. 모델에게는 고정 문구를 준다. 버린 결과는 체크포인트, 이벤트, 스팬에 넣지 않는다. 실행은 실패가 아니다(위 4번).
