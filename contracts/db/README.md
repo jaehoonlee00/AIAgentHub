@@ -19,3 +19,4 @@ PostgreSQL 데이터베이스 하나에 스키마 셋을 둔다. `app.sql`과 `l
 - 하네스는 접속의 `search_path`를 `checkpoint`로 두어 LangGraph의 테이블을 그 스키마에 넣는다. 비동기 체크포인터로 확인했다.
 - 세션의 상태는 열로 두지 않는다. 가장 최근 실행의 상태다.
 - `events.seq`는 세션의 마지막 번호에 1을 더한다. 세션의 이벤트는 실행을 맡은 프로세스 하나만 쓴다.
+- M2에서 `app.context_packages`가 더해진다. 하네스가 읽은 컨텍스트 패키지를 판마다 한 줄 남기는 표이고, `runtime`에는 다른 `app`의 표처럼 읽기와 추가만 준다. 정의는 `contracts/pending/db/app-context-packages.sql`에 있고, 마이그레이션과 한 PR에서 `app.sql`로 옮긴다. `ledger`의 표는 M2에서 바뀌지 않는다. 교육훈련비의 지출도 지금의 `trips`와 `expenses`에 담는다(`docs/architecture/m2.md` 5절).

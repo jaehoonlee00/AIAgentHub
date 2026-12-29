@@ -14,3 +14,31 @@
 Langfuse 4.106.0의 수신 코드에서 `session.id`, `user.id`, `gen_ai.input.messages`, `gen_ai.output.messages`, `gen_ai.tool.call.arguments`, `gen_ai.tool.call.result`를 읽는 것을 확인했다. T-008에서 서버를 띄워 이 약속의 속성을 넣은 시험 스팬 셋(실행, 모델 호출, 도구 호출)을 보냈다. 세션 ID로 찾아 화면에서 세션과 스팬 셋을, API에서 입력과 출력을 보았다. 그때 시험 스팬의 메시지는 `role`과 `content`로 적은 것이었고, 지금은 스키마가 정한 `parts` 형식으로 보낸다(T-028). 하네스가 보낸 트레이스는 T-021에서 보았다. 세션 ID로 찾으면 강제 종료 전, 재개 뒤, 후속 질문의 실행이 한 세션에 나오고, `parts` 형식의 메시지는 지침, 질문, 도구 호출, 답으로 나뉘어 읽을 수 있게 나온다(`docs/prd/m1-verification.md`의 "Langfuse에서 본 것").
 
 API로 읽을 때는 `/api/public/v2/observations?sessionId=...&fields=core,basic,io`를 쓴다(입력과 출력을 읽는 것을 확인한 형태다). 4.106.0을 빈 볼륨에서 띄우면 예전 조회 API(`/api/public/traces`, `/api/public/sessions`)는 404로 답한다. 띄우고 확인하는 명령은 `infra/langfuse/README.md`에 있다.
+
+## 어떤 정의로 답했는지
+
+M2에서 더한다(지점 E). 에이전트 정의에 `context`가 있을 때 하네스가 아래를 넣는다. 속성의 형식은 `span-attributes.schema.json`에 있다. 모두 있어도 되고 없어도 되는 속성이라 M1의 스팬은 그대로 맞는다.
+
+| 스팬 | 넣는 것 | 값의 출처 |
+|---|---|---|
+| 실행, 모델 호출, 도구 호출 | 패키지의 id와 판 | 하네스가 시작할 때 읽은 패키지 |
+| 모델 호출 | 그 요청에 붙인 정의의 `id@해시` | 하네스의 고르기(`contracts/context/README.md`) |
+| 도구 호출 | 도구가 쓴 정의의 `id@해시`, 풀린 지표와 범위 | 도구 결과의 `definitions`, `metric`, `scope`. 결과에 `context`가 있는 도구만 |
+
+- **값은 하네스와 도구가 적은 것이다.** 모델이 낸 글이나 모델이 채운 도구 입력에서 뽑지 않는다. 시험은 가짜 모델이 답에 엉뚱한 id와 판을 적게 하고, 스팬의 값이 그것이 아니라 고른 정의와 도구 결과의 것임을 본다.
+- 판은 정의를 쓴 스팬마다 넣는다. 뿌리 스팬은 강제 종료되면 전송되지 못한다(`session.id`를 모든 스팬에 넣는 것과 같은 이유다).
+- 모델에 보낸 글(`gen_ai.input.messages`)에는 붙인 정의가 그대로 들어 있다. 정의를 붙이는 일은 이 스팬을 만드는 미들웨어보다 바깥에서 하거나 같은 미들웨어 안에서 한다. 안쪽에서 하면 모델에는 가는데 스팬에는 남지 않는다.
+- 도구가 하네스와 다른 판으로 계산했으면(`context_mismatch`) 도구 호출의 스팬은 `ERROR`이고 `error.type`이 `context_mismatch`다. `aiagenthub.context.version`에는 하네스의 판을 넣는다. 도구가 돌려준 판과 정의는 넣지 않는다.
+
+### Langfuse에서 찾기
+
+같은 값을 두 이름으로 넣는다. `aiagenthub.context.*`가 약속의 이름이고, `langfuse.observation.metadata.*`는 Langfuse의 화면과 API에서 찾으려고 한 번 더 넣는 것이다(`docs/decisions/ADR-T034-04-compiler-and-trace.md`). Langfuse는 접두사가 없는 속성을 `metadata.attributes.<이름>` 아래에 두는데, 그 자리는 화면의 검색으로 찾아지지 않았다(`docs/spikes/context-check.md`의 E).
+
+| 찾는 것 | 화면의 검색창 | API(`/api/public/v2/observations`의 `filter`) |
+|---|---|---|
+| 어느 판을 쓴 실행 | `metadata.context_version:<판 64자>` | 메타데이터 키 `context_version`이 그 값과 같음 |
+| 어느 정의의 어느 해시를 쓴 실행 | `metadata.context_def_metric_available_balance:<해시>` | 메타데이터 키 `context_def_metric_available_balance`가 그 값과 같음 |
+
+- 정의마다 키 하나를 두는 것은 Langfuse의 검색이 "같음"으로 찾기 때문이다. 쉼표로 이은 `context_definitions`는 한 스팬에 쓰인 정의를 한눈에 보는 용도다.
+- T-033이 4.106.0에서 시험 스팬으로 확인한 것은 정의마다 키를 두는 방법이다. `context_version` 키와 하네스가 실제로 보낸 스팬은 M2의 통합 검증(AC-M2-13)에서 확인한다.
+- Langfuse를 다른 것으로 바꾸면 `langfuse.*` 이름만 버리면 된다. 시험은 `aiagenthub.context.*`로 판정한다.

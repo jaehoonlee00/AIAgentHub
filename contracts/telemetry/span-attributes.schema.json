@@ -11,7 +11,21 @@
     "aiagenthub.run_id": { "type": "string", "format": "uuid" },
     "gen_ai.agent.name": { "type": "string", "description": "에이전트 id" },
     "gen_ai.operation.name": { "enum": ["invoke_agent", "chat", "execute_tool"] },
-    "error.type": { "type": "string", "description": "실패했을 때만. 오류 코드나 error_kind. 예외의 글은 넣지 않는다" }
+    "error.type": { "type": "string", "description": "실패했을 때만. 오류 코드나 error_kind. 예외의 글은 넣지 않는다" },
+    "aiagenthub.context.package": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,39}$", "description": "에이전트 정의에 context가 있을 때 세 스팬 모두에 넣는다. 컨텍스트 패키지의 id" },
+    "aiagenthub.context.version": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "위와 같은 때. 하네스가 시작할 때 읽은 그 패키지의 판" },
+    "aiagenthub.context.definitions": { "type": "string", "description": "모델 호출과 도구 호출에만. 정의의 id@해시를 담은 JSON 배열을 글로 바꾼 것. 모델 호출이면 그 요청에 붙인 정의, 도구 호출이면 도구가 결과의 definitions로 돌려준 것. 하네스와 도구가 적은 값이고 모델의 출력에서 뽑지 않는다" },
+    "aiagenthub.context.resolved": { "type": "string", "description": "도구 호출에만. 도구가 결과로 돌려준 metric과 scope를 담은 JSON 객체를 글로 바꾼 것" },
+    "langfuse.observation.metadata.context_package": { "type": "string", "description": "aiagenthub.context.package와 같은 값. Langfuse에서 찾으려고 한 번 더 넣는다" },
+    "langfuse.observation.metadata.context_version": { "type": "string", "description": "aiagenthub.context.version과 같은 값" },
+    "langfuse.observation.metadata.context_definitions": { "type": "string", "description": "aiagenthub.context.definitions의 항목을 쉼표로 이은 글" }
+  },
+  "patternProperties": {
+    "^langfuse\\.observation\\.metadata\\.context_def_(dimension|group|period|metric|term|concept)_[a-z][a-z0-9_]{0,39}$": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{12}$",
+      "description": "정의마다 하나. 키는 id의 점을 밑줄로 바꾼 것이고 값은 그 정의의 해시다. 예: context_def_metric_available_balance. Langfuse에서 '같음'으로 찾는 자리다"
+    }
   },
   "oneOf": [
     {

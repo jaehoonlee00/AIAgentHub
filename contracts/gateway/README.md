@@ -22,7 +22,7 @@
   - 관리, 상태, 준비 확인 포트가 `off`다. 설정 파일에 `session.key`가 없다.
   - `packages/agent-defs/`의 모든 에이전트에 규칙이 있고, 정의의 `tools`가 허용 목록 안에 있다.
   - 운영 설정의 어떤 규칙에도 `request_budget_transfer`가 없다.
-  - `mcp.policies.timeout`의 `backendRequestTimeout`과 `responseIdleTimeout`이 `25s`다(아래 "시간 제한").
+  - `mcp.policies.timeout`의 `backendRequestTimeout`과 `responseIdleTimeout`이 `25s`다(아래 "시간 제한"). `mcp.policies.timeout`에 다른 키가 없고 `mcp.targets[]`에 `policies`가 없다. 이 둘은 기준 설정까지 함께 바꿔도 막는다. 검사가 보는 자리는 이 둘뿐이다. `mcp.policies.http`나 최상위 `policies` 같은 다른 자리의 값은 기준 설정을 바꾸는 diff의 검토에서 본다.
   - 설정 파일에 `$` 글자가 없다. 기준 설정에 있는 정규식의 끝(`$"`)만 예외다. agentgateway는 YAML을 읽기 전에 주석까지 포함해 `$이름`과 `${이름}`을 환경 변수로 바꾸므로, `"request_${X:-budget}_transfer"`처럼 다른 검사를 지나칠 수 있다.
   - `allow` 규칙 말고는 기준 설정과 값이 같다. 주석은 달라도 된다. 대상 주소와 공개 키의 경로도 바꾸지 않는다. `integration` 시험이 만드는 임시 사본만 예외이고, `config.test.yaml`은 예외가 아니다.
 - 시험용 에이전트 `expense-tester`의 규칙은 시험 설정에만 둔다. 시험 설정은 운영 설정에 아래 `allow` 한 줄을 더한 것이다. `expense-tester`의 정의도 이 네 도구를 쓴다.
@@ -83,6 +83,102 @@
 - `entrypoint.sh`는 `AGENTGATEWAY_BIN`이 있으면 그 실행 파일을, 없으면 `PATH`의 `agentgateway`를 쓴다. 이미지에는 `PATH`에 둔다. 컨테이너 없이 시험할 때는 세 파일을 둔 디렉터리에서 `AGENTGATEWAY_BIN`을 주고 돌린다.
 - agentgateway의 버전과 SHA-256은 `scripts/agentgateway.env`에 있다. 이미지와 시험이 같은 파일을 읽는다.
 
+## 행동 계약의 검사
+
+M2에서 더한다. 이 절은 `contracts/pending/gateway/reference-config.yaml`이 기준 설정이 된 뒤의 약속이다. 그 전에는 검사가 없다. 이유와 버린 대안은 `docs/decisions/ADR-T034-03-contract-check-at-gateway.md`에 있다. 아래의 게이트웨이 동작은 agentgateway 1.8.1에 `mcpGuardrails`의 `remote` 처리기를 걸고 시험용 검사 서비스를 붙여 확인했다(`docs/architecture/m2.md` 10절).
+
+게이트웨이는 `tools/call`마다 **검사 서비스**(`contract-check`)에 묻고, 검사 서비스가 통과라고 답한 호출만 MCP 서버로 넘긴다. 검사 서비스는 컨텍스트 패키지의 행동 계약(`contracts/context/`)을 읽어 판정한다. 계약은 "이 호출이 업무 규칙에 맞는가"만 본다. 누가 부를 수 있는지는 여전히 `allow` 규칙이 정한다.
+
+### 게이트웨이와 검사 서비스 사이
+
+- 프로토콜은 agentgateway의 `agentgateway.dev.ext_mcp.ExtMcp`(gRPC, 평문)의 `CheckRequest`다. 정의는 agentgateway 저장소의 `crates/protos/proto/ext_mcp.proto`(v1.8.1, Apache-2.0)에 있다. 검사 서비스는 이 파일의 사본에서 코드를 만든다. `CheckResponse`는 쓰지 않는다.
+- 게이트웨이가 보내는 것: `method`(`tools/call`), `mcp_request`(JSON-RPC의 `params`. 도구 이름과 입력), `metadata_context`(아래 다섯 값), `headers`(`traceparent`만).
+
+| `metadata_context`의 키 | 값 |
+|---|---|
+| `user`, `agent`, `session_id`, `run_id` | 토큰의 `sub`, `act.sub`, `sid`, `run_id` |
+| `call_id` | `X-Tool-Call-Id` 헤더 |
+
+- 토큰에 그 클레임이 없으면 그 키가 빠진 채로 온다. 게이트웨이는 `Authorization` 헤더를 검사 서비스에 넘기지 않는다. 기준 설정의 `requestHeaders.allowed`가 비면 모든 헤더가 넘어가므로 비우지 않는다.
+- 검사 서비스의 답: 통과면 `pass`, 아니면 `error`에 아래 "거부의 글"을 `reason`으로 담는다. `mutated`, `header_mutation`, `metadata`, `mcp_error`는 쓰지 않는다. 통과에 실어 보낸 `metadata`는 감사 기록에서 읽히지 않았고, `mcp_error`는 클라이언트에 전해지지 않았다.
+- `failureMode`는 `failClosed`다. 검사 서비스가 내려가 있거나, gRPC 오류를 내거나, 10초 안에 답하지 않으면 게이트웨이는 그 호출을 넘기지 않는다. **이때는 계약이 없는 조회 도구의 호출도 실행되지 않는다.** 도구 경계가 검사 서비스에 기대게 되는 것이고, M2에서 받아들인다.
+
+### 판정의 순서
+
+**이 검사는 `mcpAuthorization`의 `require`와 `allow`보다 먼저 돈다.** 토큰의 서명과 만료(`jwtAuth`)만 그보다 앞선다. 그래서 허용되지 않은 에이전트의 호출도 검사 서비스에 온다. 검사 서비스가 그런 호출에 계약의 판정을 답하면, 그 도구를 쓸 수 없는 에이전트가 거부의 글로 원장의 사정(잔액이 신청액 이상인가)을 알아낼 수 있다. 그래서 검사 서비스는 아래 순서로 보고, 3번까지는 **계산하지 않고 통과로 답한다.** 그런 호출은 게이트웨이의 `require`나 `allow`가 M1과 똑같이 거부한다.
+
+1. 그 도구에 계약이 없다 → 통과. 판정 기록을 남기지 않는다.
+2. `metadata_context`의 다섯 값 가운데 없는 것이 있거나 형식(`contracts/common.md`의 "식별자")이 틀렸다 → 통과. 기록 없음.
+3. 그 에이전트에게 그 도구를 허용하는 `allow` 규칙이 없다 → 통과. 기록 없음. 원장에 묻지 않는다.
+4. 계약의 조항을 적힌 순서대로 본다. 처음 어기거나 보지 못한 조항에서 멈춘다. 판정 기록을 남기고 답한다.
+
+- 검사 서비스는 `allow` 규칙을 게이트웨이와 **같은 설정 파일**에서 읽는다(`CONTRACT_CHECK_GATEWAY_CONFIG`). 규칙의 모양은 "허용" 절의 것만 받고, 다른 모양이 있으면 시작하지 않는다. 시작할 때 한 번 읽으므로, 설정을 바꾸면 게이트웨이와 검사 서비스를 함께 다시 띄운다. 한쪽만 다시 띄워 둘이 다른 규칙을 들고 있으면, 새로 허용된 에이전트의 호출이 검사 없이 지나갈 수 있다. `infra/`는 두 컨테이너에 같은 파일을 붙이고 함께 띄운다.
+
+### 조항을 보는 방법
+
+| `check` | 통과 | 어긴 것(`reason`) | 보지 못한 것(`reason`) |
+|---|---|---|---|
+| `defined` | 입력의 값이 그 축의 `values`에 있다(`contracts/context/README.md`의 "맞추는 꼴"로 견준다). 묶음의 이름은 값이 아니다 | `not_defined`, `invalid_argument` | |
+| `distinct` | 두 값이 다르다 | `same_value`, `invalid_argument` | |
+| `metric_at_least` | 그 칸의 지표 값이 입력의 금액 이상이다 | `below`, `no_cell`(그 칸의 예산이 없다), `undefined_name`(비목이나 지표가 정의에 없다), `invalid_argument` | `lookup_failed`, `lookup_timeout`, `version_mismatch` |
+
+- `invalid_argument`는 조항이 가리키는 입력 항목이 없거나 형이 다른 것이다(금액이 글자, 분기가 `2026-Q4` 꼴이 아님). 검사 서비스는 MCP 서버의 입력 검사보다 먼저 돈다.
+- `metric_at_least`의 값은 원장 MCP 서버의 `query_budget_metric`을 직접 불러 얻는다(`CONTRACT_LOOKUP_URL`. 게이트웨이를 거치지 않고 토큰도 없다). 입력은 지표의 키, 부서, 비목, 분기에서 뗀 연도와 `Q1`~`Q4`다. 결과가 `ok`이고 `scope.missing`이 비어 있을 때만 값을 견준다. `not_found`이거나 빠진 칸이 있으면 `no_cell`, `undefined`면 `undefined_name`이다. 0원으로 보지 않는다.
+- 묻지 못했거나(`isError`, 연결 실패) 4초 안에 답이 없으면 `lookup_failed`, `lookup_timeout`이다. 결과의 `context.version`이 검사 서비스가 읽은 판과 다르면 `version_mismatch`다. **보지 못한 호출은 실행하지 않는다.**
+- 검사 서비스는 원장의 DB에 닿지 않고 DB의 자격증명도 갖지 않는다. 값은 조회 도구와 같은 정의, 같은 코드로 계산된 것을 받는다.
+- 이 조회는 MCP 서버의 `tool.received` 로그에 한 줄로 남지만 게이트웨이의 감사 기록에는 없다. 그래서 `tool.received`의 수는 "MCP 서버에 닿은 허용된 감사 기록의 수 + 판정 기록의 `lookups`의 합"이다. 계약이 걸린 도구를 부르지 않는 실행(시연 에이전트의 대화)에서는 M1과 같다.
+- 검사는 호출 하나에 5초 안에 답한다. 넘기면 `lookup_timeout`으로 답한다(`contracts/common.md`의 "시간 제한").
+
+### 거부의 글
+
+`error.reason`은 아래 꼴의 한 줄이다. 낱말 사이는 공백 하나다. 게이트웨이는 이 글을 감사 기록의 `error`에 `mcp: mcpGuardrails rejected: ` 뒤에 붙여 남기고, 부른 쪽에는 도구의 오류 결과(`isError`)로 돌려준다. 하네스를 거친 호출이면 모델이 이 글을 받는다. 원장의 값과 입력의 값은 넣지 않는다.
+
+| 판정 | 글 |
+|---|---|
+| 계약 위반 | `contract_violation <조항의 id>@<해시> <패키지 id>@<판>` |
+| 검사하지 못함 | `contract_unchecked <reason> <조항의 id>@<해시> <패키지 id>@<판>` |
+| 검사하지 못함(조항을 보기 전의 오류) | `contract_unchecked internal_error` 또는 `contract_unchecked record_failed` |
+
+감사 기록의 `error`는 이렇게 읽는다.
+
+| `mcp: mcpGuardrails rejected: ` 뒤의 글 | 뜻 |
+|---|---|
+| `contract_violation`으로 시작 | 계약 위반. 어긴 조항과 판이 이어진다 |
+| `contract_unchecked`로 시작 | 검사하지 못함. 검사 서비스가 답했다 |
+| `guardrail check failed` | 검사하지 못함. 검사 서비스가 답하지 못했다(내려감, 오류, 10초 초과). 이때는 판정 기록도, 조항과 판도 없다 |
+
+### 판정 기록
+
+검사 서비스는 4번까지 간 호출마다 `CONTRACT_DECISION_LOG_PATH`의 파일에 JSON 한 줄을 이어 쓴다. 형식은 `contract-decision.schema.json`이다. 통과한 호출이 어느 조항, 어느 판으로 통과했는지는 이 기록에만 있다.
+
+- 감사 기록과는 `call_id` = `audit.call_id`로 잇는다. 트레이스의 도구 호출과도 같은 값으로 이어진다.
+- 답하기 **전에** 쓴다. 쓰지 못하면 통과시키지 않고 `contract_unchecked record_failed`로 답한다.
+- 본 조항마다 id, 해시, 결과가 있고 패키지의 id와 판이 있다. 도구의 입력과 원장의 값은 넣지 않는다. 입력은 감사 기록에 있다.
+- 줄은 `\n`으로만 나눈다. 파일은 검사 서비스를 다시 띄워도 남는다.
+
+### 검사 서비스의 실행
+
+`python -m aiagenthub_contract_check`는 `127.0.0.1:9103`에서 gRPC 요청을 받는다. 컨테이너 안에서는 `--host 0.0.0.0`을 붙이고 포트를 호스트에 열지 않는다. 포트는 `--port`로 바꾼다. 검사 서비스는 부르는 쪽을 확인하지 않으므로 `gateway`만 닿는 네트워크(`tools`)에 둔다. `runtime`과는 네트워크를 함께 쓰지 않는다.
+
+- 설정은 `contracts/common.md`의 표에 있다. 필수 값이 없으면 `config.invalid`, 패키지가 검사에 실패하면 `context.invalid`, 설정 파일의 `allow` 규칙을 읽지 못하면 `CONTRACT_CHECK_GATEWAY_CONFIG`의 `config.invalid`, 그 밖에는 `startup.failed`를 남기고 0이 아닌 코드로 끝난다.
+- 패키지를 읽지 못하면 뜨지 않는다. 그러면 게이트웨이가 모든 도구 호출을 `guardrail check failed`로 막는다. 계약이 없는 채로 통과시키는 길은 없다.
+- 계약이 하나도 없는 패키지로는 뜬다. 모든 호출에 통과로 답한다.
+- 원장 MCP 서버에 닿지 못하는 것은 시작 실패가 아니다. 그동안 `metric_at_least` 조항은 `lookup_failed`다.
+- 로그는 `contracts/common.md`의 형식이고 `service`는 `contract-check`다. 판정마다 `contract.checked`(`info`) 한 줄에 `call_id`, `tool`, `outcome`을 남긴다.
+
+### 설정에서 바뀌는 것
+
+기준 설정을 옮기는 PR이 아래를 함께 한다.
+
+- 운영 설정의 `expense-agent` 규칙에 `query_budget_metric`을 더한다.
+- 시험 설정은 운영 설정에 `allow` **두 줄**을 더한 것이 된다. `expense-tester`의 줄은 그대로이고, 기준선 구성의 시험용 에이전트 `expense-baseline`의 줄이 생긴다. `expense-baseline`의 정의는 `evals/agent-defs/`에만 둔다.
+
+```yaml
+- allow: 'jwt.act.sub == "expense-baseline" && mcp.tool.name in ["get_budget_status", "list_expenses", "check_expense_policy"]'
+```
+
+- 설정 검사(`make check`)가 더 보는 것: `mcpGuardrails.processors`가 기준 설정과 같다(이미 `allow` 말고는 같아야 한다). 처리기가 하나이고 `kind`가 `remote`, `failureMode`가 `failClosed`, `methods`가 `tools/call: request` 하나다. `requestHeaders.allowed`가 비어 있지 않고 `authorization`이 없다. 이 넷은 기준 설정까지 함께 바꿔도 막는다. 운영 설정의 어떤 규칙에도 `expense-baseline`이 없다.
+
 ## 감사 기록
 
 게이트웨이의 표준 출력(JSON 한 줄이 기록 하나)을 파일로도 이어 쓴다. 파일은 게이트웨이를 다시 띄워도 남는다. 경로는 `AUDIT_LOG_PATH`다. 줄은 `\n`으로만 나눈다. 입력에 든 U+2028 같은 글자가 그대로 남으므로 파이썬의 `splitlines()`를 쓰면 기록이 쪼개진다.
@@ -94,12 +190,14 @@
 | 조건 | 허용 여부 | 성공 여부 |
 |---|---|---|
 | `reason`이 `JwtAuth` 또는 `Authorization` | 거부 | 실행 안 됨 |
+| `error`가 `mcp: mcpGuardrails rejected:`로 시작한다 | 거부 (행동 계약의 검사) | 실행 안 됨 |
 | `reason`이 `DownstreamDisconnect` | 허용 | 알 수 없음. 하네스가 결과를 받기 전에 끊겼다 |
 | 그 밖의 `reason`이 있음 | 허용 | 실패 |
 | `audit.is_error`가 `true` | 허용 | 실패 (도구가 오류를 돌려줌) |
 | `audit.is_error`가 `false` | 허용 | 성공 |
 | 그 밖 | 허용 | 알 수 없음 |
 
+- 행동 계약의 검사가 막은 호출은 `reason`이 `MCP`라서, 위의 둘째 줄이 없으면 "허용, 실패"로 읽힌다. 실제로는 MCP 서버에 닿지 않았다. 허용 목록의 거부(`reason: Authorization`)와는 `reason`으로 구별된다. 계약을 어긴 것인지 검사하지 못한 것인지는 `error`의 나머지 글로 가린다(아래 "행동 계약의 검사"). 이 줄은 기준 설정에 `mcpGuardrails`가 들어간 뒤에만 생긴다.
 - 게이트웨이가 MCP 서버를 기다리다 끊은 호출은 끊긴 구간에 따라 "그 밖의 `reason`"(실패)이나 "그 밖"(알 수 없음)으로 읽힌다. 둘 다 도구가 실행됐을 수 있다. `error`의 글로 가려낸다(위의 "시간 제한").
 - 트레이스의 도구 호출과는 `audit.call_id` = `aiagenthub.call_id`로 잇는다. 호출마다 새 값이라 한 건만 나온다. 재개 뒤에 다시 부른 호출은 값이 다르다.
 - 도구 이름이 허용되지 않아도, 신원이 빠져도 거부 기록에 도구와 입력이 남는다. 토큰이 아예 없거나 만료됐거나 서명이 틀리면 사유만 남고 도구와 신원은 남지 않는다.
