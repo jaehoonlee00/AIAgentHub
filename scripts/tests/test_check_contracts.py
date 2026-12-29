@@ -77,6 +77,14 @@ def test_unchanged_contracts_pass(root: Path) -> None:
         pytest.param(
             "api/openapi.yaml", '"call_id":"5a1f', '"call_id":"', "/example", id="OpenAPI의 예시"
         ),
+        pytest.param(
+            "api/openapi.yaml",
+            "schema: { type: string }\n              example: |",
+            "schema: { type: string }\n              examples: { a: { value: 1 } }\n"
+            "              x-example: |",
+            "1 is not of type 'string'",
+            id="OpenAPI의 examples",
+        ),
         pytest.param("api/openapi.yaml", "event: tool.started", "event: x", "seq, type", id="SSE"),
         pytest.param(
             "api/openapi.yaml",
@@ -139,3 +147,13 @@ def test_agent_definition_without_instructions_fails(root: Path) -> None:
     result = check(root)
     assert result.returncode == 1
     assert "AGENTS.md가 없다" in result.stdout
+
+
+def test_agent_directory_without_definition_fails(root: Path) -> None:
+    add_agent(root, "expense-agent", AGENT)
+    (root / "packages/agent-defs/expense-agent/agent.yaml").rename(
+        root / "packages/agent-defs/expense-agent/agent.yml"
+    )
+    result = check(root)
+    assert result.returncode == 1
+    assert "agent.yaml: 파일이 없다" in result.stdout

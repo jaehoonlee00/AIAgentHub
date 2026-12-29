@@ -46,6 +46,7 @@ HTTP 오류는 RFC 9457(`application/problem+json`)에 `code`를 더한 형식�
 | `TEST_DELAY_TOOL`, `TEST_DELAY_SECONDS` | MCP 서버 | 없음 | 시험에서만 (`tools/README.md`) |
 | `AUDIT_LOG_PATH` | 게이트웨이 | 필수 | 감사 기록 파일 |
 | `SESSION_KEY` | 게이트웨이 | 필수 | MCP 세션 id를 암호화하는 키. 16진수 64자 (비밀). 게이트웨이는 이 값이 없어도 뜨므로 `infra/`가 `${SESSION_KEY:?}`로 막는다 |
+| `IPV6_ENABLED` | 게이트웨이 | `false` | agentgateway가 IPv6 주소로 여는지. `entrypoint.sh`가 기본값을 정한다 |
 | `DATABASE_ADMIN_URL` | `migrate` | 필수 | 관리 역할의 접속 주소 (비밀) |
 | `RUNTIME_DB_PASSWORD`, `LEDGER_READER_DB_PASSWORD` | `migrate` | 필수 | 두 접속 역할의 비밀번호 (비밀) |
 

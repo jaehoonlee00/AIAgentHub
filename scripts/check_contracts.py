@@ -81,9 +81,12 @@ class Checker:
             return False
         for pointer, node in nodes:
             # OpenAPI의 미디어 타입은 schema와 example을 나란히 둔다.
-            if isinstance(node.get("schema"), dict) and "example" in node:
+            if isinstance(node.get("schema"), dict):
                 validator = validator_at(registry, uri, f"{pointer}/schema")
-                self.check_media_example(path, f"{where}{pointer}", node["example"], validator)
+                examples = [node["example"]] if "example" in node else []
+                examples += [item.get("value") for item in node.get("examples", {}).values()]
+                for example in examples:
+                    self.check_media_example(path, f"{where}{pointer}", example, validator)
             elif isinstance(node.get("examples"), list):
                 validator = validator_at(registry, uri, pointer)
                 for index, example in enumerate(node["examples"]):
@@ -167,13 +170,16 @@ class Checker:
         return names
 
     def check_agent_defs(self, tool_names: set[str]) -> int:
-        files = sorted((self.root / "packages/agent-defs").glob("*/agent.yaml"))
+        base = self.root / "packages/agent-defs"
+        files = [path / "agent.yaml" for path in sorted(base.glob("*")) if path.is_dir()]
         validator = Draft202012Validator(
             self.schemas["agent-def/agent.schema.json"], format_checker=FORMATS
         )
         for path in files:
-            definition = self.load(path)
             before = len(self.errors)
+            definition = self.load(path)
+            if len(self.errors) > before:
+                continue
             self.check_value(path, "agent.yaml", validator, definition)
             if len(self.errors) > before:
                 continue
