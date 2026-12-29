@@ -1,0 +1,175 @@
+"""저장소의 설정이 검사를 통과하고, 항목마다 어긋난 설정은 실패하는지 확인한다."""
+
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[3]
+GATEWAY = Path("services/gateway")
+AGENT_RULE = (
+    '      - allow: \'jwt.act.sub == "expense-agent" && mcp.tool.name in '
+    '["get_budget_status", "list_expenses", "check_expense_policy"]\'\n'
+)
+
+
+def check(root: Path) -> tuple[int, str]:
+    script = ROOT / GATEWAY / "check_config.py"
+    result = subprocess.run([sys.executable, script, root], capture_output=True, text=True)
+    return result.returncode, result.stdout + result.stderr
+
+
+@pytest.fixture
+def root(tmp_path: Path) -> Path:
+    for name in (
+        "contracts/gateway/reference-config.yaml",
+        "services/gateway/config.yaml",
+        "services/gateway/config.test.yaml",
+    ):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / name, tmp_path / name)
+    return tmp_path
+
+
+def edit(root: Path, old: str, new: str, *names: str) -> None:
+    """설정을 고친다. 기본은 두 설정을 똑같이 고쳐, 둘이 다르다는 오류가 끼어들지 않게 한다."""
+    for name in names or ("config.yaml", "config.test.yaml"):
+        path = root / GATEWAY / name
+        text = path.read_text(encoding="utf-8")
+        assert text.count(old) == 1, (name, old)
+        path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+def add_agent(root: Path, agent: str, tools: str) -> None:
+    directory = root / "packages/agent-defs" / agent
+    directory.mkdir(parents=True)
+    text = f"id: {agent}\ndescription: 시험\ntools: {tools}\n"
+    (directory / "agent.yaml").write_text(text, encoding="utf-8")
+
+
+def test_repository_config_passes() -> None:
+    code, output = check(ROOT)
+    assert code == 0, output
+
+
+def test_passes_without_agent_definitions(root: Path) -> None:
+    code, output = check(root)
+    assert code == 0, output
+    assert "에이전트 정의 0" in output
+
+
+def test_addresses_and_paths_may_differ(root: Path) -> None:
+    edit(root, "http://expense-ledger:9101/mcp", "http://127.0.0.1:1234/mcp")
+    edit(root, "./jwks.json", "/run/keys/jwks.json")
+    code, output = check(root)
+    assert code == 0, output
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        ("mode: strict", "mode: optional", "jwtAuth.mode가 strict가 아니다"),
+        ("      mode: strict\n", "", "jwtAuth.mode가 strict가 아니다"),
+        ('adminAddr: "off"', 'adminAddr: "127.0.0.1:15000"', "config.adminAddr"),
+        ('  adminAddr: "off"\n', "", "config.adminAddr"),
+        # YAML 1.1에서 따옴표 없는 off는 거짓이다. agentgateway가 읽는 값과 다를 수 있다.
+        ('adminAddr: "off"', "adminAddr: off", "config.adminAddr"),
+        ('statsAddr: "off"', 'statsAddr: "0.0.0.0:15020"', "config.statsAddr"),
+        ('readinessAddr: "off"', 'readinessAddr: "0.0.0.0:15021"', "config.readinessAddr"),
+        ("  logging:\n", '  session:\n    key: "00"\n  logging:\n', "config.session이 있다"),
+        ("- require: >-", "- allow: >-", "require 규칙은 하나여야 한다. 지금 0개다"),
+        (AGENT_RULE, "      - require: 'true'\n" + AGENT_RULE, "지금 2개다"),
+        (AGENT_RULE, "      - deny: 'false'\n" + AGENT_RULE, "deny 규칙은 쓰지 않는다"),
+        (AGENT_RULE, AGENT_RULE + AGENT_RULE, "expense-agent의 allow 규칙이 둘 이상이다"),
+        (AGENT_RULE, "      - allow: 'true'\n" + AGENT_RULE, "allow 규칙의 모양"),
+        (
+            '"expense-agent" && mcp.tool.name in',
+            '"expense-agent" || mcp.tool.name in',
+            "allow 규칙의 모양",
+        ),
+        # 아래는 "허용"의 항목 밖이지만 기준 설정과 달라지면 경계나 감사 기록이 바뀐다.
+        ("type(jwt.sub) == string && ", "", "mcpAuthorization.rules[0].require의 값이 다르다"),
+        ("issuer: aiagenthub-api", "issuer: other", "jwtAuth.issuer의 값이 다르다"),
+        ("[mcp-gateway]", "[mcp-gateway, other]", "jwtAuth.audiences의 값이 다르다"),
+        ("format: json", "format: text", "config.logging.format의 값이 다르다"),
+        ("      audit.user: jwt.sub\n", "", "accessLog.add.audit.user가 없다"),
+        ("mcp:\n  port: 9102", "binds: []\nmcp:\n  port: 9102", "binds는 기준 설정에 없다"),
+    ],
+)
+def test_broken_config_fails(root: Path, old: str, new: str, message: str) -> None:
+    edit(root, old, new)
+    code, output = check(root)
+    assert code == 1, output
+    assert message in output
+
+
+def test_missing_allow_rule_fails(root: Path) -> None:
+    edit(root, AGENT_RULE, "")
+    code, output = check(root)
+    assert code == 1
+    assert "config.yaml: allow 규칙이 없다" in output
+
+
+def test_forbidden_tool_in_production_fails(root: Path) -> None:
+    edit(
+        root,
+        AGENT_RULE,
+        AGENT_RULE.replace('"check_expense_policy"', '"request_budget_transfer"'),
+    )
+    code, output = check(root)
+    assert code == 1
+    assert "운영 설정에서 request_budget_transfer를 허용한다" in output
+
+
+def test_test_agent_in_production_fails(root: Path) -> None:
+    rule = AGENT_RULE.replace("expense-agent", "expense-tester")
+    edit(root, AGENT_RULE, AGENT_RULE + rule, "config.yaml")
+    code, output = check(root)
+    assert code == 1
+    assert "시험용 에이전트 expense-tester의 규칙이 운영 설정에 있다" in output
+
+
+def test_agent_definitions_are_checked(root: Path) -> None:
+    add_agent(root, "expense-agent", "[get_budget_status, list_expenses]")
+    code, output = check(root)
+    assert code == 0, output
+    add_agent(root, "other-agent", "[]")
+    code, output = check(root)
+    assert code == 1
+    assert "other-agent의 allow 규칙이 없다" in output
+
+
+def test_agent_tool_outside_allow_list_fails(root: Path) -> None:
+    add_agent(root, "expense-agent", "[get_budget_status, request_budget_transfer]")
+    code, output = check(root)
+    assert code == 1
+    assert "허용 목록에 없는 도구다: request_budget_transfer" in output
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        ('"check_expense_policy", "request_budget_transfer"', '"check_expense_policy"', "한 줄이"),
+        ('"expense-tester"', '"other-tester"', "한 줄이"),
+        ("expense-ledger:9101", "elsewhere:9101", "운영 설정과 다르다"),
+        ("# 도구 경계의 설정.", "# 다른 설명.", "운영 설정과 다르다"),
+    ],
+)
+def test_test_config_must_match_production(root: Path, old: str, new: str, message: str) -> None:
+    edit(root, old, new, "config.test.yaml")
+    code, output = check(root)
+    assert code == 1
+    assert message in output
+
+
+@pytest.mark.parametrize("name", ["config.yaml", "config.test.yaml"])
+def test_missing_or_unreadable_config_fails(root: Path, name: str) -> None:
+    path = root / GATEWAY / name
+    path.write_text("mcp: [", encoding="utf-8")
+    assert "YAML로 읽을 수 없다" in check(root)[1]
+    path.unlink()
+    code, output = check(root)
+    assert code == 1
+    assert f"{name}: 읽을 수 없다" in output

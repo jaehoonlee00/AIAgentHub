@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+"""도구 경계의 설정 검사.
+
+contracts/gateway/README.md의 "허용"에 적힌 항목을 운영 설정과 시험 설정에서 확인한다.
+make check에서는 tests/test_check_config.py가 부른다.
+인자로 다른 뿌리 디렉터리를 줄 수 있다(시험에서 쓴다).
+"""
+
+import copy
+import json
+import re
+import sys
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+CONFIG = "services/gateway/config.yaml"
+TEST_CONFIG = "services/gateway/config.test.yaml"
+REFERENCE = "contracts/gateway/reference-config.yaml"
+
+FORBIDDEN_TOOL = "request_budget_transfer"
+TEST_AGENT = "expense-tester"
+# contracts/gateway/README.md에 적힌 줄. 시험 설정에만 있어야 한다.
+TEST_RULE = (
+    '- allow: \'jwt.act.sub == "expense-tester" && mcp.tool.name in '
+    '["get_budget_status", "list_expenses", "check_expense_policy", "request_budget_transfer"]\''
+)
+# 허용 규칙은 이 모양만 받는다. 다른 모양은 누구에게 무엇을 여는지 검사할 수 없다.
+ALLOW = re.compile(
+    r'jwt\.act\.sub == "(?P<agent>[a-z0-9][a-z0-9._-]{0,63})"'
+    r' && mcp\.tool\.name in \[(?P<tools>"[^"\\]+"(?:, "[^"\\]+")*)\]'
+)
+
+
+def dig(node: Any, *keys: str) -> Any:
+    for key in keys:
+        node = node.get(key) if isinstance(node, dict) else None
+    return node
+
+
+def rules_of(config: Any) -> list[Any]:
+    rules = dig(config, "mcp", "policies", "mcpAuthorization", "rules")
+    return rules if isinstance(rules, list) else []
+
+
+def values_of(rules: list[Any], kind: str) -> list[Any]:
+    return [rule[kind] for rule in rules if isinstance(rule, dict) and kind in rule]
+
+
+def skeleton(config: Any) -> Any:
+    """환경마다 달라도 되는 값(대상 주소, jwks의 경로, allow 규칙)을 지운 설정."""
+    config = copy.deepcopy(config)
+    jwks = dig(config, "mcp", "policies", "jwtAuth", "jwks")
+    if isinstance(jwks, dict) and isinstance(jwks.get("file"), str):
+        jwks["file"] = "*"
+    targets = dig(config, "mcp", "targets")
+    for target in targets if isinstance(targets, list) else []:
+        mcp = dig(target, "mcp")
+        if isinstance(mcp, dict) and isinstance(mcp.get("host"), str):
+            mcp["host"] = "*"
+    authorization = dig(config, "mcp", "policies", "mcpAuthorization")
+    if isinstance(authorization, dict):
+        authorization["rules"] = [
+            rule
+            for rule in rules_of(config)
+            if not (isinstance(rule, dict) and set(rule) == {"allow"})
+        ]
+    return config
+
+
+def difference(expected: Any, actual: Any, path: str = "") -> str | None:
+    """처음으로 다른 자리."""
+    if isinstance(expected, dict) and isinstance(actual, dict):
+        for key in [*expected, *(key for key in actual if key not in expected)]:
+            where = f"{path}.{key}" if path else str(key)
+            if key not in actual:
+                return f"{where}가 없다"
+            if key not in expected:
+                return f"{where}는 기준 설정에 없다"
+            if found := difference(expected[key], actual[key], where):
+                return found
+        return None
+    if isinstance(expected, list) and isinstance(actual, list) and len(expected) == len(actual):
+        for index, pair in enumerate(zip(expected, actual, strict=True)):
+            if found := difference(*pair, f"{path}[{index}]"):
+                return found
+        return None
+    # 1과 True, 1과 1.0을 같다고 보지 않는다.
+    same = type(expected) is type(actual) and expected == actual
+    return None if same else f"{path}의 값이 다르다"
+
+
+class Checker:
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.errors: list[str] = []
+
+    def err(self, where: str, message: str) -> None:
+        self.errors.append(f"{where}: {message}")
+
+    def read(self, name: str) -> str | None:
+        try:
+            return (self.root / name).read_text(encoding="utf-8")
+        except (OSError, ValueError) as exc:
+            self.err(name, f"읽을 수 없다: {type(exc).__name__}")
+            return None
+
+    def load(self, name: str) -> Any:
+        text = self.read(name)
+        if text is None:
+            return None
+        try:
+            return yaml.safe_load(text)
+        except yaml.YAMLError as exc:
+            self.err(name, f"YAML로 읽을 수 없다: {exc}")
+            return None
+
+    def check_common(self, name: str, config: Any, reference: Any) -> dict[str, set[str]]:
+        """두 설정에 모두 걸리는 항목을 보고, 에이전트마다 허용된 도구를 돌려준다."""
+        if dig(config, "mcp", "policies", "jwtAuth", "mode") != "strict":
+            self.err(name, "jwtAuth.mode가 strict가 아니다. 토큰 없는 요청이 통과한다")
+        for port in ("adminAddr", "statsAddr", "readinessAddr"):
+            if dig(config, "config", port) != "off":
+                self.err(name, f'config.{port}가 "off"가 아니다')
+        if dig(config, "config", "session") is not None:
+            self.err(name, "config.session이 있다. 세션 키는 SESSION_KEY로만 준다")
+
+        rules = rules_of(config)
+        requires = values_of(rules, "require")
+        if len(requires) != 1:
+            self.err(name, f"require 규칙은 하나여야 한다. 지금 {len(requires)}개다")
+        if values_of(rules, "deny"):
+            self.err(name, "deny 규칙은 쓰지 않는다. 식을 계산하지 못하면 아무것도 막지 않는다")
+        allows = values_of(rules, "allow")
+        if not allows:
+            self.err(name, "allow 규칙이 없다. 하나도 없으면 모든 도구가 열린다")
+
+        allowed: dict[str, set[str]] = {}
+        for expression in allows:
+            match = ALLOW.fullmatch(expression) if isinstance(expression, str) else None
+            if match is None:
+                self.err(name, f"allow 규칙의 모양이 기준 설정과 다르다: {expression}")
+                continue
+            agent = match["agent"]
+            if agent in allowed:
+                self.err(name, f"{agent}의 allow 규칙이 둘 이상이다")
+            allowed.setdefault(agent, set()).update(json.loads(f"[{match['tools']}]"))
+
+        if found := difference(skeleton(reference), skeleton(config)):
+            self.err(name, f"주소, 경로, allow 말고 기준 설정과 다른 곳이 있다: {found}")
+        return allowed
+
+    def check_agent_defs(self, allowed: dict[str, set[str]]) -> int:
+        """에이전트 정의가 아직 없으면 볼 것도 없다."""
+        base = self.root / "packages/agent-defs"
+        files = sorted(base.glob("*/agent.yaml"))
+        for path in files:
+            name = path.relative_to(self.root).as_posix()
+            before = len(self.errors)
+            definition = self.load(name)
+            if len(self.errors) > before:
+                continue
+            agent, tools = dig(definition, "id"), dig(definition, "tools")
+            if not isinstance(agent, str) or not isinstance(tools, list):
+                self.err(name, "id나 tools를 읽을 수 없다")
+            elif agent not in allowed:
+                self.err(name, f"{CONFIG}에 {agent}의 allow 규칙이 없다")
+            elif extra := sorted({str(tool) for tool in tools} - allowed[agent]):
+                self.err(name, f"{CONFIG}의 허용 목록에 없는 도구다: {', '.join(extra)}")
+        return len(files)
+
+    def check_test_config(self) -> None:
+        """시험 설정에서 정해진 한 줄을 빼면 운영 설정과 글자까지 같아야 한다."""
+        production, test = self.read(CONFIG), self.read(TEST_CONFIG)
+        if production is None or test is None:
+            return
+        lines = test.splitlines()
+        added = [index for index, line in enumerate(lines) if line.strip() == TEST_RULE]
+        if len(added) != 1:
+            self.err(TEST_CONFIG, f"{TEST_AGENT}의 allow 규칙이 계약에 적힌 한 줄이 아니다")
+            return
+        del lines[added[0]]
+        if lines != production.splitlines():
+            self.err(TEST_CONFIG, f"{TEST_AGENT}의 allow 한 줄 말고도 운영 설정과 다르다")
+
+    def run(self) -> int:
+        reference = self.load(REFERENCE)
+        production, test = self.load(CONFIG), self.load(TEST_CONFIG)
+        agents = 0
+        if not self.errors:
+            allowed = self.check_common(CONFIG, production, reference)
+            for expression in values_of(rules_of(production), "allow"):
+                if FORBIDDEN_TOOL in str(expression):
+                    self.err(CONFIG, f"운영 설정에서 {FORBIDDEN_TOOL}를 허용한다")
+            if TEST_AGENT in allowed:
+                self.err(CONFIG, f"시험용 에이전트 {TEST_AGENT}의 규칙이 운영 설정에 있다")
+            agents = self.check_agent_defs(allowed)
+            self.check_common(TEST_CONFIG, test, reference)
+            self.check_test_config()
+
+        if self.errors:
+            print(f"게이트웨이 설정 검사 실패: {len(self.errors)}건")
+            for line in self.errors:
+                print(f"  - {line}")
+            return 1
+        print(f"게이트웨이 설정 검사 통과 (에이전트 정의 {agents})")
+        return 0
+
+
+if __name__ == "__main__":
+    root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[2]
+    sys.exit(Checker(root.resolve()).run())

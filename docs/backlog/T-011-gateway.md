@@ -2,7 +2,7 @@
 id: T-011
 title: 도구 경계의 설정과 검사
 role: backend-dev
-status: doing
+status: done
 phase: 4
 milestone: M1
 depends_on: [T-006]
@@ -40,4 +40,10 @@ agentgateway의 설정으로 토큰 확인, 에이전트별 허용 도구, 감�
 
 ## 결과
 
-(끝낼 때 채운다)
+- `services/gateway/`에 운영 설정, 시험 설정, 설정 검사(`check_config.py`), `entrypoint.sh`와 시험을 만들었다. 운영 설정은 기준 설정의 값과 규칙을 그대로 쓴다.
+- 설정 검사는 `make check`의 pytest(`tests/test_check_config.py`)가 부른다. 따로 돌리려면 `uv run python services/gateway/check_config.py`를 쓴다. 계약의 항목에 더해, 대상 주소와 jwks 경로와 `allow` 말고는 기준 설정과 같은지도 본다. 기준 설정을 고치면 두 설정도 함께 고쳐야 한다.
+- 에이전트를 더할 때는 `config.yaml`과 `config.test.yaml`에 같은 `allow` 한 줄을 넣는다.
+- 돌려 보고 알게 된 것: 환경 변수 `ADMIN_ADDR`, `STATS_ADDR`, `READINESS_ADDR`는 설정의 `"off"`보다 앞서 포트를 열고, `RUST_LOG=off`는 감사 기록까지 끈다. 그래서 `entrypoint.sh`가 네 변수를 지운다.
+- 검증: 실제 agentgateway 1.8.1로 완료 기준을 모두 확인했다. 설정을 일부러 약하게 고치면(`mode: optional`, 모두 허용, 세션 id나 호출 id 조건 삭제, 관리 포트 열기) 통합 시험이 실패하는 것도 확인했다. `entrypoint.sh`는 데비안(dash, 읽기 전용 루트, root가 아닌 사용자)에서 실제 실행 파일로, 알파인(busybox)에서 가짜 실행 파일로 돌려 봤다.
+- 통합 시험은 설정의 포트 9102를 그대로 쓴다. 그 포트를 쓰는 것이 떠 있으면 이유를 밝히고 실패한다.
+- 확인하지 못한 것: T-009의 이미지와 Compose로 띄우는 것(T-017), 하네스가 만든 실제 호출(T-018).
