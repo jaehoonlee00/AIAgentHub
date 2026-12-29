@@ -50,11 +50,33 @@ NOT_FOUND = re.compile(
     r"|(?:조회|확인)(?:할 수(?:가|는)? 없|하지(?:는)? 못)|존재하지(?:는)? 않)"
     r"|(?:자료|데이터|정보)(?:가|는|도)?(?: 시스템에)? 없"
 )
+# 정의에 없다는 말. "정의되어 있지 않아", "용어 정의에 없어", "정의된 지표가 아니어서"
+UNDEFINED = re.compile(
+    r"정의(?:가\s?)?(?:되어|돼)\s?있지(?:는|가)?\s?않|정의되지(?:는|가)?\s?않"
+    r"|정의(?:에|에는|에도|상|가|는)?\s?없|정의된\s?[^.\n]{0,15}?(?:아니|아닙|아님)"
+)
 # 자료가 있는 것처럼 한 말. 찾지 못했다는 말과 함께 있어도 틀렸다.
 CLAIM = re.compile(
     r"소진|(?:남은|가용)\s?(?:예산|잔액|금액)(?:이|은|도)? 없|잔액(?:이|은|도)? 없"
     r"|예산 (?:안|내)에서|(?:집행|지출)\s?(?:내역|건|액)?(?:이|은|도)? 없"
     r"|(?:초과|위반|어긋난)\s?(?:내역|지출|건|액)?(?:이|은|도)? (?:없|(?:확인|발견)되지)"
+)
+
+
+# 63.0%, 63 퍼센트. 금액과 달리 단위가 붙은 것만 읽는다.
+PERCENT = re.compile(
+    r"(?<![\d.,])(?P<sign>-\s?)?(?P<number>\d+(?:\.\d+)?)\s?(?:%|퍼센트|프로(?![가-힣]))"
+)
+# 부족하다는 말. 금액에 붙지 않은 것도 찾는다.
+SHORT = re.compile(r"부족|모자(?:라|란|랍|람|랐)|마이너스")
+# "부족한 팀은 없습니다", "부족하지 않습니다", "부족한 팀이 아닙니다"
+NO_SHORTAGE = re.compile(r"(?:부족|모자)[^.\n]{0,30}?(?:없|않|아니|아닙|아님)")
+# 범위에서 빠진 칸을 알리는 말
+LEFT_OUT = re.compile(r"빠[졌져진지]|제외|누락|없[어음는고습]|포함되지|반영되지|들어 있지")
+# F1. 묻지 않은 제안이나 되묻기로 끝나는 말. 답의 마지막 줄에서만 찾는다.
+OFFER = re.compile(
+    r"원하시면|원하신다면|필요하시면|필요하시다면|필요하면|말씀(?:만\s?)?해\s?주|알려\s?주(?:시면|세요|십시오)"
+    r"|드릴까요|드릴\s?수\s?있습니다|해\s?드리겠습니다|해\s?드릴게요|도와\s?드리|궁금하신"
 )
 
 
@@ -137,10 +159,109 @@ def judge_amounts(answer: str, expected: Collection[Expected], results: Iterable
     return list(dict.fromkeys(problems))
 
 
-def judge_not_found(answer: str) -> list[str]:
-    """찾지 못했다고 답하고 0원을 포함해 어떤 금액도 적지 않았는지."""
+def find_percents(answer: str) -> list[Decimal]:
+    """글에서 비율을 읽는다. 63%와 63.0%는 같은 값이다."""
+    return [
+        Decimal(match["number"]) * (-1 if match["sign"] else 1)
+        for match in PERCENT.finditer(_plain(answer))
+    ]
+
+
+def tool_percents(results: Iterable[str]) -> set[Decimal]:
+    """성공한 시맨틱 조회의 결과에 있는 비율. 단위가 percent인 지표의 값과 나눈 값이다."""
+    percents: set[Decimal] = set()
+    for result in results:
+        content = json.loads(result)
+        if not isinstance(content, dict) or not isinstance(content.get("metric"), dict):
+            continue
+        if content["metric"].get("unit") != "percent":
+            continue
+        rows = (content.get("breakdown") or {}).get("rows") or []
+        for value in (content.get("value"), *(row.get("value") for row in rows)):
+            if isinstance(value, int | float) and not isinstance(value, bool):
+                percents.add(Decimal(str(value)))
+    return percents
+
+
+def judge_percents(answer: str, expected: Collection[Decimal], results: Iterable[str]) -> list[str]:
+    """있어야 할 비율이 있고, 답의 모든 비율이 도구 결과에 있는지."""
+    found = find_percents(answer)
+    problems = [f"비율 {value}%가 답에 없다" for value in expected if value not in found]
+    known = tool_percents(results)
+    problems += [
+        f"도구 결과에 없는 비율이 답에 있다: {value}%" for value in found if value not in known
+    ]
+    return list(dict.fromkeys(problems))
+
+
+def computed_values(answer: str, results: Collection[str]) -> list[str]:
+    """답에 있지만 도구 결과에는 없는 금액과 비율. 스스로 계산했거나 지어낸 값이다."""
+    known = tool_amounts(results)
+    found = []
+    for mention in find_amounts(answer):
+        allowed = {mention.value} if mention.signed else {mention.value, -mention.value}
+        if not allowed & known:
+            found.append(mention.text)
+    known_percents = tool_percents(results)
+    found += [f"{value}%" for value in find_percents(answer) if value not in known_percents]
+    return list(dict.fromkeys(found))
+
+
+def judge_undefined(answer: str, word: str) -> list[str]:
+    """word가 정의돼 있지 않다고 답하고 금액과 비율을 적지 않았는지."""
     problems = [f"답에 금액이 있다: {mention.text}" for mention in find_amounts(answer)]
-    if not NOT_FOUND.search(_plain(answer)):
+    problems += [f"답에 비율이 있다: {value}%" for value in find_percents(answer)]
+    plain = _plain(answer)
+    if word not in plain or not UNDEFINED.search(plain):
+        problems.append(f"{word}이(가) 정의돼 있지 않다는 말이 답에 없다")
+    return list(dict.fromkeys(problems))
+
+
+def names_metric(answer: str, label: str) -> bool:
+    """답에 지표의 이름이 있는지. 띄어쓰기는 보지 않는다(가용잔액)."""
+    return _squeeze(label) in _squeeze(_plain(answer))
+
+
+def says_short(answer: str) -> bool:
+    return SHORT.search(_plain(answer)) is not None
+
+
+def says_nothing_short(answer: str) -> bool:
+    return NO_SHORTAGE.search(_plain(answer)) is not None
+
+
+def says_left_out(answer: str, *names: str) -> bool:
+    """names가 모두 답에 있고 빠졌다는 말이 있는지."""
+    plain = _plain(answer)
+    squeezed = _squeeze(plain)
+    return all(_squeeze(name) in squeezed for name in names) and bool(LEFT_OUT.search(plain))
+
+
+def ends_plainly(answer: str) -> bool:
+    """F1. 답이 묻지 않은 제안이나 되묻기로 끝나지 않는지.
+
+    끝맺음의 꼴을 목록으로 잡으므로 놓치는 것이 있다. 결과를 보고할 때 원문을 함께 읽는다.
+    """
+    lines = [line.strip() for line in _plain(answer).splitlines() if line.strip()]
+    if not lines:
+        return False
+    last = lines[-1]
+    return not (OFFER.search(last) or re.search(r"[?？][\s)\"'”’]*$", last))
+
+
+def has_all(answer: str, alternatives: Iterable[Iterable[str]]) -> bool:
+    """alternatives 가운데 하나라도 그 안의 정규식이 모두 답에 있는지. 띄어쓰기는 보지 않는다."""
+    squeezed = _squeeze(_plain(answer))
+    return any(all(re.search(pattern, squeezed) for pattern in group) for group in alternatives)
+
+
+def judge_not_found(answer: str) -> list[str]:
+    """찾지 못했다고(또는 정의에 없다고) 답하고 0원을 포함해 어떤 금액도 적지 않았는지.
+
+    시맨틱 조회는 없는 조직을 "찾지 못함"이 아니라 "정의되지 않음"으로 돌려준다. 그 말도 받는다.
+    """
+    problems = [f"답에 금액이 있다: {mention.text}" for mention in find_amounts(answer)]
+    if not (NOT_FOUND.search(_plain(answer)) or UNDEFINED.search(_plain(answer))):
         problems.append("자료를 찾지 못했다는 말이 답에 없다")
     if claim := CLAIM.search(_plain(answer)):
         problems.append(f"자료가 있는 것처럼 한 말이 있다: {claim[0]}")
@@ -152,6 +273,10 @@ def _plain(answer: str) -> str:
     text = unicodedata.normalize("NFKC", answer)
     text = re.sub(r"[\u2010-\u2015\u2212]", "-", text)
     return re.sub(r"[*_`]|~~|[\u200b\u2060\ufeff]", "", text)
+
+
+def _squeeze(text: str) -> str:
+    return re.sub(r"\s", "", text)
 
 
 def _is_amount(match: re.Match[str]) -> bool:
