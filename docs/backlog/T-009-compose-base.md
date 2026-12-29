@@ -2,7 +2,7 @@
 id: T-009
 title: Compose의 네트워크, 비밀, 이미지
 role: platform-dev
-status: todo
+status: doing
 phase: 4
 milestone: M1
 depends_on: [T-006]
