@@ -841,8 +841,9 @@ async def test_rules_changed_while_running_stop_every_tool_call(
         opened = line.replace("in [", f'in ["{TRANSFER}", ')
         config.write_text(gateway.config.replace(line, opened), encoding="utf-8")
 
-        # 게이트웨이가 새 규칙을 쓰기까지(1.8.1에서 1초 안) 같은 호출을 되풀이한다.
-        # 막는 것이 allow에서 검사 서비스로 넘어가야 하고, 그 사이 어느 때에도 닿지 않아야 한다.
+        # 검사는 allow보다 먼저 돌아서, 고친 코드에서는 첫 호출부터 검사 서비스가 막는다.
+        # 되풀이는 검사 서비스가 파일을 보지 않게 됐을 때를 위한 것이다. 그때는 게이트웨이가
+        # 새 규칙을 읽는 순간(1.8.1에서 1초 안) 이체가 닿아 아래 단언이 깨진다.
         deadline = time.monotonic() + 15
         while True:
             done = await call(claims("expense-baseline"), TRANSFER)
@@ -851,7 +852,7 @@ async def test_rules_changed_while_running_stop_every_tool_call(
             record = gateway.record(done.call_id)
             if record.get("reason") != "Authorization":
                 break
-            assert time.monotonic() < deadline, "게이트웨이가 바뀐 설정을 읽지 않았다"
+            assert time.monotonic() < deadline, "검사 서비스도 게이트웨이도 바뀐 설정을 보지 않았다"
             await asyncio.sleep(0.2)
         assert record["error"] == REJECTED + UNCHECKED and record["reason"] == "MCP"
 

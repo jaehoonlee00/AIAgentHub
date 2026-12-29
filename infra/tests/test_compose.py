@@ -497,7 +497,9 @@ def test_gateway_cannot_change_its_settings(running: Project) -> None:
 
 def listening_ports(running: Project, service: str) -> tuple[str, set[int]]:
     """컨테이너의 사용자 번호와 듣고 있는 TCP 포트. Docker의 내부 DNS(127.0.0.11)는 뺀다."""
-    script = "id -u; cat /proc/net/tcp; test -s /proc/net/tcp6 && cat /proc/net/tcp6; true"
+    # IPv6가 있는 곳(GitHub CI)에서는 gRPC가 0.0.0.0을 [::]로 열어 tcp6에만 나온다.
+    # /proc의 파일은 크기가 0으로 보여 test -s로는 가릴 수 없다. 없으면 오류만 버린다.
+    script = "id -u; cat /proc/net/tcp; cat /proc/net/tcp6 2>/dev/null; true"
     user, *lines = running.run("exec", "-T", service, "sh", "-c", script).splitlines()
     listening = {fields[1] for line in lines if (fields := line.split())[3:4] == ["0A"]}
     ports = {

@@ -109,6 +109,7 @@ services:
         bind: { create_host_path: false }
       # 게이트웨이에 붙인 것과 같은 파일이어야 한다. allow 규칙을 여기서 읽는다. 시작할 때 한 번 읽으므로
       # 설정을 고치면 gateway와 함께 다시 띄운다. 둘이 다른 규칙을 들면 검사 없이 지나가는 호출이 생긴다.
+      # 물음마다 이 파일이 시작할 때 읽은 것과 같은지 본다. 떠 있는 동안 고치면 모든 도구 호출이 막힌다.
       - type: bind
         source: services/gateway/config.yaml
         target: /etc/agentgateway/config.yaml

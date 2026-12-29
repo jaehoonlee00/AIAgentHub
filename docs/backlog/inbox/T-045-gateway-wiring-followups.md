@@ -23,7 +23,10 @@ architect가 볼 것:
 - `contracts/README.md`의 8줄과 27줄도 `pending/`을 가리킨다(PR 59의 설계 검토). 지금 쓰는 문서라 고쳐야 한다.
 - `docs/architecture/m2.md` 169줄은 `contracts/gateway/README.md`의 절 "설정에서 바뀌는 것"을 가리키는데, 그 절은 "설정 검사가 검사에 관해 보는 것"으로 바뀌었다.
 - `docs/architecture/m2.md` 192줄과 ADR-T034-03 40줄의 호출 수 식은 검사 서비스의 조회가 원장 MCP 서버에 한 번 더 닿는 것을 빼고 적혀 있다(종단 시험의 기대값은 `request_budget_transfer` 1, `query_budget_metric` 1이다).
-- 설정 파일을 바꿔치기한 뒤 게이트웨이만 다시 만들면 검사 서비스가 옛 규칙으로 답한다(`contracts/gateway/README.md`의 "남는 틈"). 지금은 "둘을 함께 다시 띄운다"는 운영 규칙이 막는다. 구조로 닫으려면 파일 하나가 아니라 디렉터리를 붙이거나(둘이 같은 새 파일을 본다), 설정을 이미지에 넣는다. 폐쇄망 배치의 설정 변경 절차와 함께 정한다.
+- 설정 파일을 바꿔치기한 뒤 게이트웨이만 다시 만들면 검사 서비스가 옛 규칙으로 답한다(`contracts/gateway/README.md`의 "남는 틈"). 지금은 "둘을 함께 다시 띄운다"는 운영 규칙이 막는다. 구조로 닫으려면 파일 하나가 아니라 디렉터리를 붙이거나(둘이 같은 새 파일을 본다), 설정을 이미지에 넣는다. 폐쇄망 배치의 설정 변경 절차와 함께 정한다. 컨테이너를 다시 만들지 않고 다시 시작만(`docker restart`) 해도 붙인 파일이 새 것으로 바뀌는지는 확인하지 않았다.
+- PR 59 재검토의 제안: 검사 서비스가 물음마다 설정 파일을 견주게 된 것은 `docs/architecture/m2.md` 139줄("운영 절차로 막는다")과 206줄("규칙이 같은지의 실행 중 확인"을 생략)을 뒤집는다. 두 줄을 맞추고, 버린 대안(검사 서비스가 바뀐 규칙을 다시 읽기, 디렉터리 붙이기, 설정을 이미지에 넣기)을 짧은 ADR(ADR-T045-01)로 남긴다.
+- `contracts/tools/README.md`의 공통 규칙과 ADR-T059-01이 "같은 키가 두 번 든 입력의 전제는 확인하지 않았다"고 적는데, `services/gateway/tests/test_gateway.py`의 `test_check_and_ledger_see_the_same_arguments`가 agentgateway 1.8.1에서 두 값이 다른 겹친 키로 확인했다(가짜 검사 서비스, 인자의 키). 그 글이 `contracts/gateway/README.md`의 표를 가리키게 하고, T-049에는 진짜 검사 서비스를 붙인 종단 확인만 남긴다.
+- `contracts/common.md`의 `CONTRACT_CHECK_GATEWAY_CONFIG` 설명에 "물음마다 시작할 때 읽은 것과 같은지 본다"가 없다.
 - `docs/backlog/inbox/T-044-contract-check-followups.md`에서 T-045가 한 것: "계약에 적을 것" 넷을 `contracts/gateway/README.md`와 `contract-decision.schema.json`에 적었다. "T-045가 확인할 것" 다섯을 확인해 같은 문서에 적었다. `mcp.targets[].policies`는 검사 서비스도 시작할 때 보게 했다. 남은 것은 T-047, T-049에 알릴 `request_budget_transfer`의 `inputSchema` 밖 항목과, `httpx`/`httpx2` 의존성(`uv.lock`)이다.
 
 platform-dev가 볼 것:

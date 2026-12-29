@@ -42,8 +42,8 @@ Langfuse의 서비스를 다룰 때는 `Makefile`의 `LANGFUSE`에 있는 옵션
 - 게이트웨이는 검사 서비스가 답하지 못하면 **모든** 도구 호출을 막는다(`failClosed`). 그래서 `gateway`는 `contract-check`가 준비된 뒤에 뜬다. `contract-check`가 뜨지 못하면 `make up`이 실패하고, 로그의 `config.invalid`나 `context.invalid`가 이유를 말한다.
 - `contract-check`는 `tools` 네트워크에만 붙고 포트를 호스트에 열지 않는다. 부르는 쪽을 확인하지 않으므로 `runtime`에서 닿지 않아야 한다. 비밀은 하나도 받지 않는다.
 - 게이트웨이와 **같은 설정 파일**(`services/gateway/config.yaml`, 종단 시험에서는 `config.test.yaml`)이 두 컨테이너의 `/etc/agentgateway/config.yaml`에 읽기 전용으로 붙는다. 검사 서비스는 거기서 `allow` 규칙을 시작할 때 한 번 읽는다. 설정을 고치면 둘을 함께 다시 띄운다.
-- **떠 있는 동안 설정 파일을 고치면 모든 도구 호출이 막힌다.** 게이트웨이는 파일이 바뀌면 다시 띄우지 않아도 새 규칙을 쓰는데 검사 서비스의 규칙은 시작할 때의 것이라, 검사 서비스가 파일이 달라진 것을 보고 답하지 않는다(로그 `config.changed`, 감사 기록 `guardrail check failed`). 주석만 고쳐도, `git checkout`으로 파일이 바뀌어도 그렇다. 아래 명령으로 둘을 다시 띄우면 풀린다.
-- 이 검사가 잡지 못하는 경우가 있다. 파일을 바꿔치기하는 도구(`git checkout`, 여러 편집기)로 고친 뒤 `gateway`만 다시 만들면, `contract-check`는 옛 파일을 계속 보고 있어 바뀐 것을 모른다. 설정을 고친 뒤에는 반드시 둘을 함께 다시 만든다.
+- **떠 있는 동안 설정 파일을 고치면 모든 도구 호출이 막힌다.** 게이트웨이는 파일이 바뀌면 다시 띄우지 않아도 새 규칙을 쓰는데 검사 서비스의 규칙은 시작할 때의 것이라, 검사 서비스가 파일이 달라진 것을 보고 답하지 않는다(로그 `config.changed`, 감사 기록 `guardrail check failed`). 주석만 고쳐도, `git checkout`으로 파일이 바뀌어도 그렇다. 아래 명령으로 둘을 다시 띄우면 풀린다. 검사 서비스가 내려가 막힌 것과 감사 기록의 글이 같으므로, 어느 쪽인지는 `contract-check`의 로그로 가린다.
+- 이 검사가 잡지 못하는 경우가 있다. 파일을 바꿔치기하는 도구(`git checkout`, 여러 편집기)로 고친 뒤 `gateway`나 `contract-check` 하나만 다시 만들면, 다른 하나는 옛 파일을 계속 보고 있어 둘의 규칙이 갈린다. 설정을 고친 뒤에는 반드시 둘을 함께 다시 만든다.
 
 ```
 infra/tools/compose.sh up --detach --wait --force-recreate contract-check gateway
