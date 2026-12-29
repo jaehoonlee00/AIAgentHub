@@ -6,7 +6,7 @@ requires-python = ">=3.13,<3.14"
 dependencies = [
     "aiagenthub-context",
     "grpcio==1.86.1",
-    "httpx==0.29.0",
+    "httpx2==2.18.4",
     "jsonschema==4.26.0",
     "mcp==2.4.1",
     "protobuf==7.37.1",

@@ -3,7 +3,7 @@
 import logging
 from typing import Any
 
-import httpx2  # fastmcp가 쓰는 HTTP 클라이언트. 버전도 fastmcp를 따른다
+import httpx2  # fastmcp도 쓰는 HTTP 클라이언트. 버전은 pyproject.toml에 고정한다
 from fastmcp.client import Client
 from fastmcp.client.transports import StreamableHttpTransport
 from langchain_core._api import suppress_langchain_beta_warning

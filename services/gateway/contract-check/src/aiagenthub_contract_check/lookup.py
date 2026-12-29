@@ -9,7 +9,7 @@ import asyncio
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
-import httpx2  # mcp가 쓰는 HTTP 클라이언트. 버전도 mcp를 따른다
+import httpx2  # mcp도 쓰는 HTTP 클라이언트. 버전은 pyproject.toml에 고정한다
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 

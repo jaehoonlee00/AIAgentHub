@@ -16,10 +16,16 @@ def test_settings_have_no_values() -> None:
 
 def test_every_variable_in_the_contract_is_listed() -> None:
     contract = (ROOT / "contracts/common.md").read_text(encoding="utf-8")
-    table = contract.split("| 변수 | 쓰는 곳 |")[1].split("\n\n")[0]
+    # 변수의 표는 마일스톤마다 하나씩 있다. 첫 표만 읽으면 뒤에 더한 변수의 빠짐을 놓친다.
+    tables = [part.split("\n\n")[0] for part in contract.split("| 변수 | 쓰는 곳 |")[1:]]
+    assert len(tables) >= 2
     names = {
-        name for row in table.splitlines()[2:] for name in re.findall(r"`(\w+)`", row.split("|")[1])
+        name
+        for table in tables
+        for row in table.splitlines()[2:]
+        for name in re.findall(r"`(\w+)`", row.split("|")[1])
     }
+    assert {"CONTEXT_PACKAGES_DIR", "CONTRACT_LOOKUP_URL"} <= names
     assert len(names) > 20
     assert names <= SETTINGS.keys() | COMMENTED.keys()
 
