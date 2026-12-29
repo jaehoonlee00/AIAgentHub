@@ -53,13 +53,8 @@ def test_ac_m2_12_each_trace_points_at_its_own_version(stack, ask) -> None:
     # 정의를 바꾼 뒤에도 앞 세션의 트레이스는 앞의 판을 가리킨다.
     assert versions_in_trace(stack, before.session_id) == {first}
     # 없는 판은 되찾아지지 않는다. 아무 판에나 답하는 명령이 아니다.
-    missing = "0" * 64
-    try:
-        stack.recall_package(missing)
-    except RuntimeError:
-        pass
-    else:
-        raise AssertionError("없는 판을 되찾았다")
+    with pytest.raises(RuntimeError):
+        stack.recall_package("0" * 64)
 
 
 def lodging_reworded(package: dict) -> None:

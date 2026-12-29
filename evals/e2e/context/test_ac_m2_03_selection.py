@@ -2,8 +2,17 @@
 
 import re
 
-from aiagenthub_evals.prompts import Injected, injected, system_text
+from aiagenthub_evals.prompts import PACKAGE_LINE, Injected, injected, system_text
 from aiagenthub_evals.scenarios import conversation
+
+
+def attached(request: dict) -> str:
+    """하네스가 지침 뒤에 붙인 글. 계약이 정한 판의 줄부터 본다. 제목은 하네스가 정한다."""
+    text = system_text(request)
+    head = PACKAGE_LINE.search(text)
+    assert head is not None, "정의가 붙지 않은 요청이다"
+    return text[head.start() :]
+
 
 # docs/prd/prd-v0.md 4.1절의 첫 질문
 M1_QUESTION = (
@@ -21,9 +30,7 @@ def given(asked) -> list[Injected]:
 
 def lines_of_definitions(request: dict) -> list[str]:
     """붙은 글에서 정의를 적은 줄"""
-    text = system_text(request)
-    block = text[text.index("## 용어 정의") :]
-    return [line for line in block.split("\n") if line.startswith("-")]
+    return [line for line in attached(request).split("\n") if line.startswith("-")]
 
 
 def test_ac_m2_03_q1_gets_what_it_names_and_what_that_needs(stack, ask) -> None:
@@ -43,8 +50,8 @@ def test_ac_m2_03_q1_gets_what_it_names_and_what_that_needs(stack, ask) -> None:
         assert {"term.balance", "group.sales_division"} <= found.ids
         assert not {"concept.policy_excess", "concept.lodging_limit"} & found.ids
         assert "metric.execution_rate" not in found.ids
-        assert "규정 초과액" not in system_text(request).split("## 용어 정의")[1]
-        assert "숙박 한도" not in system_text(request).split("## 용어 정의")[1]
+        assert "규정 초과액" not in attached(request)
+        assert "숙박 한도" not in attached(request)
 
         # 넣은 정의마다 id가 붙어 있다. id 없이 적힌 정의의 줄이 없다.
         lines = lines_of_definitions(request)
@@ -58,6 +65,6 @@ def test_ac_m2_03_m1_question_gets_the_policy_term(ask) -> None:
         assert "concept.policy_excess" in found.ids
         assert "규정 초과액" in found.texts["concept.policy_excess"]
         assert "metric.execution_rate" not in found.ids
-        assert "집행률" not in system_text(request).split("## 용어 정의")[1]
+        assert "집행률" not in attached(request)
         lines = lines_of_definitions(request)
         assert len(lines) == len(found.refs) and all(HASH.match(line) for line in lines)

@@ -1,6 +1,6 @@
 """AC-M2-04: 집행률의 정의가 있을 때와 없을 때, 모델이 받는 정의와 조회 결과가 다르다."""
 
-from aiagenthub_evals.prompts import Injected, injected
+from aiagenthub_evals.prompts import Injected, injected, system_text
 from aiagenthub_evals.scenarios import QUERY
 
 
@@ -41,12 +41,14 @@ def test_ac_m2_04_rate_follows_the_package(stack, ask, unchanged_code) -> None:
     for ids in ids_per_request(removed):
         assert RATE not in ids
     for request in removed.requests:
-        assert "집행률:" not in str(request["body"]["messages"][0])
+        assert "집행률:" not in system_text(request)
     balance_again, rate = removed.results
     assert rate["status"] == "undefined"
     assert rate["undefined"] == [{"kind": "metric", "name": "집행률"}]
     assert not {"value", "base", "breakdown", "metric", "definitions"} & rate.keys()
-    assert "63" not in str(rate)
+    # 판의 해시에는 어떤 숫자든 들 수 있으므로 안내의 글에서만 찾는다.
+    assert rate.keys() == {"status", "message", "undefined", "context"}
+    assert "63" not in rate["message"]
     assert rate["context"] == {"package": "finance-budget", "version": version}
 
     # 같은 대본, 같은 질문이었다. 집행률이 아닌 조회는 그대로다.
