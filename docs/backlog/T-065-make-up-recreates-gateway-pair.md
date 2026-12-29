@@ -26,6 +26,7 @@ owns: [infra/tools/up.sh, infra/tests/, infra/README.md, docs/decisions/ADR-T045
 ## 참고
 
 - `depends_on`의 T-052는 `infra/tools/`와 `infra/README.md`를 `owns`로 가져 겹친다.
+- PR 61의 재검토가 이 작업에서 하라고 남긴 제안 넷이 위 산출물에 없다(`up.sh`가 규칙이 갈리는 순간을 만들지 않는 순서, `contracts/gateway/README.md`의 문장 순서, `owns` 밖인 `infra/compose.yaml`의 주석, `docs/architecture/m2.md` 8절의 한정). 시작할 때 두 댓글을 읽는다: [architect 재검토](https://github.com/jaehoonlee00/AIAgentHub/pull/61#issuecomment-8197123278), [security-reviewer 재검토](https://github.com/jaehoonlee00/AIAgentHub/pull/61#issuecomment-8197123572).
 - M2 검증(T-053)은 이 작업을 기다리지 않는다. 운영 설정에 계약이 걸린 도구가 없어 지금 새는 업무가 없다.
 
 ## 결과

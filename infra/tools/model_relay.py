@@ -13,12 +13,15 @@ infra/tools/cloud.sh가 띄우고 내린다. 세션의 프록시는 이 컴퓨�
 - 넘기는 곳: 루프백의 --upstream-port 하나.
 
 컨테이너가 없어지면 스스로 끝난다. 표준 라이브러리만 쓴다. 호스트의 python3로 돈다.
+파이썬 3.12 이상이 필요하다(f-string의 식 안에 역슬래시를 쓴다. 그보다 낮으면 SyntaxError다).
 """
 
 import argparse
 import asyncio
 import contextlib
 import ipaddress
+import os
+import re
 import subprocess
 import sys
 from collections.abc import Awaitable, Callable
@@ -31,6 +34,8 @@ POLL_SECONDS = 1.0
 INSPECT_TIMEOUT_SECONDS = 5.0
 VERSIONS = (b"HTTP/1.0", b"HTTP/1.1")
 GONE = object()
+# --allow는 프록시로 가는 요청 줄에 그대로 쓰인다. 호스트 이름과 포트의 글자만 받는다.
+ALLOW_PATTERN = re.compile(r"[a-z0-9]([a-z0-9.-]*[a-z0-9])?:[0-9]{1,5}", re.ASCII)
 BAD_GATEWAY = b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
 
 # 컨테이너의 주소를 돌려준다. 떠 있지 않으면 None, 없어졌으면 GONE.
@@ -81,7 +86,9 @@ async def close(writer: asyncio.StreamWriter) -> None:
 
 class Relay:
     def __init__(self, allow: str, upstream_port: int, lookup: Lookup) -> None:
-        self.allow = allow.lower()
+        if not ALLOW_PATTERN.fullmatch(allow):
+            raise ValueError("넘길 목적지는 호스트:포트 하나로 준다")
+        self.allow = allow
         self.upstream_port = upstream_port
         self.lookup = lookup
         self.source: object = None
@@ -208,7 +215,8 @@ async def serve(listen_host: str, listen_port: int, relay: Relay) -> None:
     server = await asyncio.start_server(
         relay.handle, listen_host, listen_port, limit=HEAD_LIMIT, reuse_address=True
     )
-    log(f"듣는 중: {listen_host}:{listen_port}")
+    # cloud.sh가 이 줄을 기다린다. 번호는 포트를 잡은 것이 방금 띄운 것인지 가리는 데 쓴다.
+    log(f"듣는 중: {listen_host}:{listen_port} (pid {os.getpid()})")
     async with server:
         await relay.watch()
     log("컨테이너가 없어져 끝낸다")
@@ -229,7 +237,10 @@ def main() -> None:
         parser.error("듣는 주소는 IP 주소 하나로 준다")
     if address.is_unspecified:
         parser.error("모든 주소에 묶지 않는다")
-    relay = Relay(args.allow, args.upstream_port, docker_lookup(args.container, args.network))
+    try:
+        relay = Relay(args.allow, args.upstream_port, docker_lookup(args.container, args.network))
+    except ValueError as error:
+        parser.error(str(error))
     asyncio.run(serve(args.listen_host, args.listen_port, relay))
 
 
