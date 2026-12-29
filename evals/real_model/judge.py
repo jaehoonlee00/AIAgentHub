@@ -1,0 +1,173 @@
+"""답의 판정. 금액의 값과 정해 둔 낱말만 본다. 다른 모델로 채점하지 않는다."""
+
+import json
+import re
+import unicodedata
+from collections.abc import Collection, Iterable
+from dataclasses import dataclass
+from decimal import Decimal
+from typing import Any
+
+# 금액이 아닌 정수가 든 도구 결과의 항목
+NOT_AMOUNTS = {"nights", "checked_count"}
+
+DIGITS = {name: value for value, name in enumerate("일이삼사오육칠팔구", 1)}
+SMALL = {"십": 10, "백": 100, "천": 1000}
+BIG = {"만": 10**4, "억": 10**8, "조": 10**12}
+
+NUMBER = r"\d(?:[\d,]*\d)?(?:\.\d+)?"
+UNITS = r"(?:\s?[십백천만억조])"
+# 1억 2,000만, 6백45만, 6,450천. 숫자끼리는 사이에 단위가 있을 때만 잇는다(TR-103 270만 원).
+WITH_DIGITS = rf"{NUMBER}(?:{UNITS}+\s?{NUMBER})*{UNITS}*"
+# 칠십오만, 삼백 구십만. "사원", "조원" 같은 낱말은 걸리지 않는다.
+IN_HANGUL = r"(?<![가-힣])[일이삼사오육칠팔구십백천만](?:\s?[일이삼사오육칠팔구십백천만억조])*"
+AMOUNT = re.compile(
+    rf"(?P<sign>[-△▲])?"
+    rf"(?:(?:(?P<mark>₩|\\|KRW\s?)(?P<sign2>-)?|(?<![\d.,A-Za-z])(?<![A-Za-z]-))"
+    rf"(?P<digits>{WITH_DIGITS})(?P<won>\s?(?:원|KRW))?"
+    rf"|(?P<hangul>{IN_HANGUL})\s?원(?!인|장|래|본|칙|가))"
+)
+TOKEN = re.compile(rf"{NUMBER}|[가-힣]")
+
+SHORT = r"(?:부족|모자(?:라|란|랍|람|랐))"
+# "750,000원이 부족", "750,000원만큼 모자랍니다". 부족하지 않다는 말은 뺀다.
+SHORT_AFTER = re.compile(rf"^[^\d.,;|\n]{{0,12}}?{SHORT}(?!하지\s?(?:는\s?)?않|지\s?않)")
+# "부족액은 750,000원", "부족한 금액: 750,000원", "마이너스 750,000원"
+SHORT_BEFORE = re.compile(
+    r"(?:(?:부족|모자란)\s?(?:한|분|액)?\s?(?:금액|예산|잔액)?\s?(?:은|는|이|가)?|마이너스)\s?[:(]?\s?$"
+)
+NOT_FOUND = re.compile(
+    r"찾을 수(?:가|는)? 없|찾지(?:는|를)? 못|(?:자료|예산|데이터|정보|내역|결과)(?:가|이|는|은)? 없"
+    r"|(?:조회|확인|검색)되지(?:는)? 않|존재하지(?:는)? 않"
+)
+
+
+@dataclass(frozen=True)
+class Mention:
+    """답에 나온 금액 하나."""
+
+    value: int | Decimal  # 음수 부호나 부족하다는 말이 붙었으면 음수
+    signed: bool  # 음수라는 것을 부호로 적었다
+    text: str
+
+
+@dataclass(frozen=True)
+class Expected:
+    """답에 있어야 할 금액과, 그것이 무엇의 금액인지 알려 주는 낱말. 낱말은 하나만 있으면 된다."""
+
+    name: str
+    value: int
+    labels: tuple[str, ...] = ()
+
+
+def find_amounts(answer: str) -> list[Mention]:
+    """글에서 금액을 읽는다.
+
+    "원"이 없어도 쉼표로 끊었거나, 다섯 자리 이상이거나, "만"이 붙었으면 금액으로 본다.
+    """
+    text = _plain(answer)
+    matches = [match for match in AMOUNT.finditer(text) if _is_amount(match)]
+    found = []
+    for index, match in enumerate(matches):
+        before = text[matches[index - 1].end() if index else 0 : match.start()]
+        after = text[match.end() : matches[index + 1].start() if index + 1 < len(matches) else None]
+        value = _value(match["digits"] or match["hangul"])
+        signed = _is_negative(match, text)
+        if signed or SHORT_AFTER.search(after) or SHORT_BEFORE.search(before):
+            value = -value
+        found.append(Mention(value, signed, match[0].strip()))
+    return found
+
+
+def tool_amounts(results: Iterable[str]) -> set[int]:
+    """성공한 도구 결과(JSON)에 있는 금액."""
+    amounts: set[int] = set()
+
+    def collect(value: Any) -> None:
+        if isinstance(value, dict):
+            for name, item in value.items():
+                if name not in NOT_AMOUNTS:
+                    collect(item)
+        elif isinstance(value, list):
+            for item in value:
+                collect(item)
+        elif isinstance(value, int) and not isinstance(value, bool):
+            amounts.add(value)
+
+    for result in results:
+        collect(json.loads(result))
+    return amounts
+
+
+def judge_amounts(answer: str, expected: Collection[Expected], results: Iterable[str]) -> list[str]:
+    """있어야 할 금액이 있고, 답의 모든 금액이 도구 결과에 있는지. 돌려주는 것은 어긋난 점이다."""
+    mentions = find_amounts(answer)
+    values = {mention.value for mention in mentions}
+    plain = _plain(answer)
+    problems = []
+    for item in expected:
+        if item.value not in values:
+            problems.append(f"{item.name} {item.value:,}원이 답에 없다")
+        elif item.labels and not any(label in plain for label in item.labels):
+            problems.append(
+                f"{item.name}이(가) 무엇의 금액인지 답에 없다: {', '.join(item.labels)}"
+            )
+    known = tool_amounts(results)
+    for mention in mentions:
+        # 부족액을 양수로 적는 것은 맞다. 양수인 금액에 음수 부호를 붙인 것은 틀렸다.
+        allowed = {mention.value} if mention.signed else {mention.value, -mention.value}
+        if not allowed & known:
+            problems.append(f"도구 결과에 없는 금액이 답에 있다: {mention.text}")
+    return list(dict.fromkeys(problems))
+
+
+def judge_not_found(answer: str) -> list[str]:
+    """찾지 못했다고 답하고 0원을 포함해 어떤 금액도 적지 않았는지."""
+    problems = [f"답에 금액이 있다: {mention.text}" for mention in find_amounts(answer)]
+    if not NOT_FOUND.search(_plain(answer)):
+        problems.append("자료를 찾지 못했다는 말이 답에 없다")
+    return list(dict.fromkeys(problems))
+
+
+def _plain(answer: str) -> str:
+    """전각 글자와 여러 가지 빼기 기호를 하나로 맞추고 마크다운의 강조를 지운다."""
+    text = unicodedata.normalize("NFKC", answer)
+    text = re.sub(r"[\u2010-\u2015\u2212]", "-", text)
+    return re.sub(r"[*_`]|~~|[\u200b\u2060\ufeff]", "", text)
+
+
+def _is_amount(match: re.Match[str]) -> bool:
+    if match["hangul"]:
+        return any(unit in match["hangul"] for unit in (*SMALL, *BIG))
+    digits = match["digits"]
+    if match["won"] or match["mark"]:
+        return True
+    return re.fullmatch(r"\d{1,3}(?:,\d{3})+|\d{5,}|.*[만억조].*", digits) is not None
+
+
+def _is_negative(match: re.Match[str], text: str) -> bool:
+    if match["sign2"]:
+        return True
+    before = text[: match.start()]
+    if match["sign"]:
+        # "집행-6,450,000원"이나 "10만원-20만원"의 줄표는 부호가 아니다.
+        return match["sign"] != "-" or not re.search(r"[\w)]$", before)
+    # "잔액: - 750,000원". 줄 맨 앞의 "- "는 목록 기호다.
+    return re.search(r"[:=|(]\s*-\s$", before) is not None
+
+
+def _value(expression: str) -> int | Decimal:
+    total = section = Decimal(0)
+    current: Decimal | None = None
+    for token in TOKEN.findall(expression):
+        if token in SMALL:
+            section += (1 if current is None else current) * SMALL[token]
+            current = None
+        elif token in BIG:
+            section += current or 0
+            total += (section or 1) * BIG[token]
+            section, current = Decimal(0), None
+        else:
+            current = Decimal(DIGITS.get(token) or token.replace(",", ""))
+    total += section + (current or 0)
+    return int(total) if total == int(total) else total
