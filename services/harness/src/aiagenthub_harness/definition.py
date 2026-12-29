@@ -4,14 +4,17 @@ import hashlib
 import json
 import logging
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
+from aiagenthub_context import Package
 from jsonschema import Draft202012Validator
 from mcp.types import Tool
 from pydantic import ValidationError
 
+from aiagenthub_harness.context import AgentContext
 from aiagenthub_harness.contract import HarnessError, RunRequest
 
 logger = logging.getLogger(__name__)
@@ -38,6 +41,7 @@ class DefinitionSource:
 class AgentDefinition:
     instructions: str
     tools: dict[str, Tool]  # 정의에 적힌 순서
+    context: AgentContext | None = None  # 없으면 M1과 똑같이 돈다
 
 
 def has_definition(defs_dir: Path, agent_id: str) -> bool:
@@ -58,9 +62,14 @@ def read_source(defs_dir: Path, agent_id: str) -> DefinitionSource:
 
 
 def load_definition(
-    source: DefinitionSource, defs_dir: Path, tools_dir: Path, run: RunRequest
+    source: DefinitionSource,
+    defs_dir: Path,
+    tools_dir: Path,
+    packages: Mapping[str, Package],
+    run: RunRequest,
 ) -> AgentDefinition:
-    result = _parse(source, defs_dir, tools_dir, run.agent_id)
+    """packages는 하네스가 시작할 때 읽은 컨텍스트 패키지다."""
+    result = _parse(source, defs_dir, tools_dir, packages, run.agent_id)
     if isinstance(result, str):
         fields = {
             "session_id": run.session_id,
@@ -74,7 +83,11 @@ def load_definition(
 
 
 def _parse(
-    source: DefinitionSource, defs_dir: Path, tools_dir: Path, agent_id: str
+    source: DefinitionSource,
+    defs_dir: Path,
+    tools_dir: Path,
+    packages: Mapping[str, Package],
+    agent_id: str,
 ) -> AgentDefinition | str:
     """정의를 해석한다. 쓸 수 없으면 이유를 돌려준다."""
     if not has_definition(defs_dir, agent_id):
@@ -96,7 +109,17 @@ def _parse(
         return "unreadable_tool_contract"
     if not set(spec["tools"]) <= contracts.keys():
         return "unknown_tool"
-    return AgentDefinition(instructions, {name: contracts[name] for name in spec["tools"]})
+    context = None
+    if "context" in spec:
+        package = packages.get(spec["context"]["package"])
+        if package is None:
+            return "unknown_context_package"
+        always = tuple(spec["context"].get("always", []))
+        if not all(package.has(ref) for ref in always):
+            return "unknown_context_definition"
+        context = AgentContext(package, always)
+    tools = {name: contracts[name] for name in spec["tools"]}
+    return AgentDefinition(instructions, tools, context)
 
 
 def _read_tools(tools_dir: Path) -> dict[str, Tool]:

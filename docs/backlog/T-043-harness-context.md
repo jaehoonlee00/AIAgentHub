@@ -2,7 +2,7 @@
 id: T-043
 title: 하네스의 컨텍스트 붙이기, 판 남기기, 스팬
 role: backend-dev
-status: todo
+status: done
 phase: 4
 milestone: M2
 depends_on: [T-036, T-040, T-041]
@@ -46,4 +46,35 @@ owns: [services/harness/, contracts/agent-def/, contracts/pending/agent-def/]
 
 ## 결과
 
-(끝낼 때 채운다)
+**한 일**
+
+- `contracts/pending/agent-def/agent.schema.json`을 `contracts/agent-def/`로 옮겼다. 내용은 바꾸지 않았다. 하네스의 사본도 같게 했다. `contracts/pending/README.md`는 T-045의 경로라 건드리지 않았다. 표의 `agent-def` 줄은 T-045가 지운다.
+- `services/harness/src/aiagenthub_harness/context.py`를 더했다. 시작할 때 패키지를 읽고(`load_context`), 판을 남긴 뒤 그 줄을 다시 읽어 견주고(`record_packages`, ADR-T057-01), 도구 결과의 판과 정의를 견준다(`check_result`).
+- 미들웨어가 모델 호출마다 그 세션의 사용자 메시지로 정의를 골라 지침 뒤에 붙인다. 시스템 메시지에만 넣는다. 스팬을 만드는 같은 미들웨어 안에서 붙여 스팬의 입력에도 그 글이 남는다.
+- 세 스팬에 패키지의 id와 판을, 모델 호출에 붙인 정의를, 도구 호출에 도구 결과의 `definitions`, `metric`, `scope`를 적는다. Langfuse에서 찾는 이름으로도 한 번 더 넣는다.
+- 설정에 `CONTEXT_PACKAGES_DIR`을 더했다(기본 `packages/context`). `.env.example`과 구성에는 T-036이 이미 넣었다.
+- 하네스의 시험이 `packages/agent-defs/`를 쓰지 않게 했다. 시험 전용 정의는 `services/harness/tests/agent-defs/`에 있고, `context`가 있는 시험용 에이전트는 픽스처가 임시 디렉터리에 만든다.
+
+**계약에 없는데 이 코드가 정한 것**
+
+- 도구 결과의 `context`가 객체가 아니거나 `definitions`가 목록이 아닌 것도 `context_mismatch`로 본다. 도구 결과는 믿지 않는 입력이라 꼴이 틀린 것을 통과시키지 않는다.
+- 도구가 `definitions`에 조항(`contract.*`)을 적으면 해시가 맞아도 `context_mismatch`다. 조항은 계산에 쓰는 정의가 아니고 스팬의 속성에도 자리가 없다.
+- JSON으로 읽히지 않는 결과, 객체가 아닌 결과, 맨 위에 `context`가 없는 결과는 견주지 않고 그대로 준다(계약의 "JSON 객체이고 맨 위에 context가 있으면").
+- 결과에 `metric`도 `scope`도 없으면(`status: undefined`) `aiagenthub.context.resolved`를 넣지 않는다. `definitions`가 없으면 그 속성도 넣지 않는다.
+- 고른 정의가 하나도 없는 모델 호출의 스팬에는 `aiagenthub.context.definitions`가 `[]`로 들어간다.
+- `context_mismatch`일 때 `tool.context_mismatch`(`warning`) 한 줄에 `session_id`, `run_id`, `call_id`를 남긴다. 버린 결과의 내용은 넣지 않는다.
+- 에이전트 정의의 `context`가 맞지 않을 때 `agent.definition_invalid`의 `reason`은 `unknown_context_package`와 `unknown_context_definition`이다.
+- 패키지는 DB를 열기 전에 읽는다. 패키지가 틀리면 DB에 아무것도 남기지 않고 끝난다.
+- 판의 자리에 다른 내용이 있으면 하네스가 `context.record_mismatch`를 남기고 예외를 낸다. 진입 API는 그 예외에 `startup.failed`도 남긴다(`config.invalid` 때와 같다).
+
+**검증**
+
+- `make check` 통과. `make check-integration` 통과(클라우드 세션에서는 `BUILD_CA_FILE=/root/.ccr/ca-bundle.crt`가 있어야 이미지를 만드는 시험 13개가 돈다).
+- `services/harness/tests/test_context.py`(통합, 31개)가 완료 기준의 항목을 본다. `test_context_units.py`(35개)는 `make check`에서 돈다.
+- 흉내 내는 서버의 결과는 도구 파일의 `outputSchema`와 견준다. 도구 파일은 `contracts/tools/`에 `query_budget_metric`이 있으면 그것을, 없으면 `contracts/pending/tools/`의 것을 읽는다. T-042가 병합된 뒤라 지금은 앞의 것이다.
+
+**확인하지 못한 것**
+
+- 진짜 원장 MCP 서버와 게이트웨이를 거친 `query_budget_metric`. 게이트웨이의 허용 규칙에 이 도구가 아직 없다(T-045). 종단은 T-047이 본다.
+- 실제 모델이 붙여 준 정의를 읽고 맞게 부르는지(AC-M2-14), Langfuse의 화면에서 찾아지는지(AC-M2-13).
+- AC-M2-03의 기대값은 `packages/context/finance-budget`의 사본에서 본다. 그 패키지의 이름이나 별칭을 바꾸면 이 시험의 기대값을 함께 본다.

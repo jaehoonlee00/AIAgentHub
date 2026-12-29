@@ -12,14 +12,16 @@ from aiagenthub_harness import definition
 from aiagenthub_harness.settings import load_settings
 
 ROOT = Path(__file__).resolve().parents[3]
+AGENT_DEFS = Path(__file__).resolve().parent / "agent-defs"  # 시험 전용 정의
 VALID = {
     "DATABASE_URL": "postgresql://runtime:db-secret@db/app",
     "MODEL_BASE_URL": "http://model/v1",
     "MODEL_NAME": "m",
     "MODEL_API_KEY": "key-secret",
     "MCP_GATEWAY_URL": "http://gateway:9102/mcp",
-    "AGENT_DEFS_DIR": str(ROOT / "packages/agent-defs"),
+    "AGENT_DEFS_DIR": str(AGENT_DEFS),
     "TOOL_CONTRACTS_DIR": str(ROOT / "contracts/tools"),
+    "CONTEXT_PACKAGES_DIR": str(ROOT / "packages/context"),
 }
 
 
@@ -62,6 +64,7 @@ def test_accepts_otlp_headers(value: str) -> None:
         ("OTEL_EXPORTER_OTLP_HEADERS", "Authorization=wrong-secret"),
         ("AGENT_DEFS_DIR", "/wrong-secret "),
         ("AGENT_DEFS_DIR", "/wrong-secret"),
+        ("CONTEXT_PACKAGES_DIR", "/wrong-secret"),
     ],
 )
 def test_invalid_setting_is_named(name: str, value: str, caplog: pytest.LogCaptureFixture) -> None:
@@ -97,8 +100,8 @@ def test_schema_matches_the_contract() -> None:
 
 @pytest.mark.parametrize("agent_id", ["", "../agent-defs/expense-agent", "expense-agent\n", "/etc"])
 def test_agent_id_cannot_leave_the_directory(agent_id: str) -> None:
-    assert not definition.has_definition(ROOT / "packages/agent-defs", agent_id)
-    assert definition.has_definition(ROOT / "packages/agent-defs", "expense-agent")
+    assert not definition.has_definition(AGENT_DEFS, agent_id)
+    assert definition.has_definition(AGENT_DEFS, "expense-agent")
 
 
 def test_unreachable_definition_is_not_an_exception(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -106,7 +109,7 @@ def test_unreachable_definition_is_not_an_exception(monkeypatch: pytest.MonkeyPa
         raise PermissionError
 
     monkeypatch.setattr(Path, "is_file", denied)
-    source = definition.read_source(ROOT / "packages/agent-defs", "expense-agent")
+    source = definition.read_source(AGENT_DEFS, "expense-agent")
     assert source == definition.DefinitionSource(None, None)
 
 

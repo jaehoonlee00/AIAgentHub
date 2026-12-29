@@ -18,6 +18,7 @@ import psycopg
 import psycopg.conninfo
 import pytest
 import uvicorn
+from aiagenthub_context import Package, load_packages
 from aiagenthub_harness import RunRequest
 from jsonschema import Draft202012Validator
 from jsonschema.validators import validator_for
@@ -26,6 +27,14 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTrace
 from psycopg import sql
 
 ROOT = Path(__file__).resolve().parents[3]
+# 시험 전용 에이전트 정의. packages/agent-defs/의 실제 정의에 기대지 않는다.
+AGENT_DEFS = Path(__file__).resolve().parent / "agent-defs"
+CONTEXT_AGENT = "context-agent"
+CONTEXT_PACKAGE = "finance-budget"
+ALWAYS = ["allocated", "spent", "committed", "available_balance", "overspent"]
+QUERY = "query_budget_metric"
+# 흉내 내는 서버가 범위의 합계로 돌려주는 지어낸 값(원).
+BASE = {"allocated": 61_500_000, "spent": 38_750_000, "committed": 3_600_000}
 ARGUMENTS = {"department": "영업1팀", "expense_item": "국내출장비", "quarter": "2026-Q4"}
 TOOLS = ["get_budget_status", "list_expenses", "check_expense_policy"]
 ANSWER = "가용 잔액은 -1,200,000원입니다."
@@ -65,6 +74,70 @@ def since_question(body: dict[str, Any]) -> list[dict[str, Any]]:
     messages = body["messages"]
     last = max(i for i, message in enumerate(messages) if message["role"] == "user")
     return messages[last + 1 :]
+
+
+def ledger_tools_file() -> Path:
+    """query_budget_metric이 든 도구 파일. T-042가 옮기기 전이면 pending의 것이다."""
+    for folder in ("contracts/tools", "contracts/pending/tools"):
+        path = ROOT / folder / "expense-ledger.json"
+        if path.is_file() and QUERY in path.read_text(encoding="utf-8"):
+            return path
+    raise FileNotFoundError(f"{QUERY}이 든 도구 파일이 없다")
+
+
+def query_result(package: Package, arguments: dict[str, Any]) -> dict[str, Any]:
+    """query_budget_metric을 흉내 낸다. 이름은 패키지로 풀고 금액은 지어낸 BASE다.
+
+    결과의 꼴은 도구 파일의 outputSchema를 따른다(시험이 견준다).
+    """
+    context = {"package": package.id, "version": package.version}
+    metric = package.resolve_metric(arguments["metric"])
+    organization = package.resolve_organization(arguments["organization"])
+    expense_scope = package.resolve_expense_scope(arguments["expense_scope"])
+    period = package.resolve_period(arguments.get("period"))
+    found = {
+        "metric": metric,
+        "organization": organization,
+        "expense_scope": expense_scope,
+        "period": period,
+    }
+    unknown = [{"kind": k, "name": arguments[k]} for k, match in found.items() if match is None]
+    if metric is None or organization is None or expense_scope is None or period is None:
+        message = "정의되지 않은 이름이 있다. 금액은 없다."
+        return {"status": "undefined", "message": message, "undefined": unknown, "context": context}
+    bases = package.base_metrics(metric.metric)
+    refs = [
+        metric.ref,
+        *(f"metric.{key}" for key in bases),
+        metric.via,
+        organization.ref,
+        expense_scope.ref,
+        period.ref,
+    ]
+    resolved = {
+        "ref": metric.ref,
+        "label": package.metric(metric.metric)["label"],
+        "unit": package.metric_unit(metric.metric),
+    }
+    if metric.via is not None:
+        resolved["via"] = metric.via
+    base = {key: BASE[key] for key in bases}
+    value = package.compute(metric.metric, base)
+    assert value is not None
+    return {
+        "status": "ok",
+        "metric": resolved,
+        "value": value.as_number(),
+        "base": base,
+        "scope": {
+            "departments": list(organization.values),
+            "expense_items": list(expense_scope.values),
+            "quarters": [f"{arguments['year']}-Q{quarter}" for quarter in period.quarters],
+            "missing": [],
+        },
+        "definitions": [package.stamp(ref) for ref in dict.fromkeys(refs) if ref is not None],
+        "context": context,
+    }
 
 
 def one_by_one(body: dict[str, Any]) -> Reply:
@@ -141,10 +214,21 @@ class FakeGateway:
     received: list[tuple[str, dict[str, str]]] = field(default_factory=list)
     behavior: dict[str, Callable[[], Any]] = field(default_factory=dict)
     reject: int | None = None  # 모든 요청에 돌려줄 HTTP 상태
+    # query_budget_metric의 입력을 받아 결과를 정한다. 글이면 그대로, 아니면 JSON으로 돌려준다.
+    query: Callable[[dict[str, Any]], Any] | None = None
+    queries: list[dict[str, Any]] = field(default_factory=list)
     deny: bool = False  # agentgateway처럼 tools/call만 JSON-RPC 오류로 거부한다
 
     def count(self, tool: str) -> int:
         return sum(name == tool for name, _ in self.received)
+
+    def result_for(self, package: Package, arguments: dict[str, Any]) -> dict[str, Any]:
+        """그 패키지로 계산한 query_budget_metric의 결과. 시험이 고쳐서 돌려줄 때 쓴다."""
+        return query_result(package, arguments)
+
+    def serve_package(self, package: Package) -> None:
+        """query_budget_metric이 그 패키지로 답하게 한다."""
+        self.query = lambda arguments: query_result(package, arguments)
 
     def app(self) -> Any:
         server = MCPServer("fake-ledger")
@@ -160,6 +244,32 @@ class FakeGateway:
 
         for name in [*TOOLS, "request_budget_transfer"]:
             add(name)
+
+        async def query_budget_metric(
+            metric: str,
+            organization: str,
+            expense_scope: str,
+            year: int,
+            period: str | None = None,
+            group_by: str | None = None,
+        ) -> str:
+            given = {
+                "metric": metric,
+                "organization": organization,
+                "expense_scope": expense_scope,
+                "year": year,
+                "period": period,
+                "group_by": group_by,
+            }
+            arguments = {name: value for name, value in given.items() if value is not None}
+            self.queries.append(arguments)
+            assert self.query is not None
+            result = self.query(arguments)
+            if asyncio.iscoroutine(result):
+                result = await result
+            return result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)
+
+        server.add_tool(query_budget_metric, name=QUERY, description=QUERY)
         inner = server.streamable_http_app()
 
         async def app(scope: Any, receive: Any, send: Any) -> None:
@@ -303,17 +413,64 @@ def database() -> Iterator[str]:
         with psycopg.connect(admin_url, dbname=name, autocommit=True) as owner:
             owner.execute("CREATE SCHEMA checkpoint")
             owner.execute(sql.SQL("GRANT USAGE, CREATE ON SCHEMA checkpoint TO {}").format(role))
+            # 판을 남기는 표는 계약의 SQL 그대로 만든다. runtime에는 읽기와 추가만 있다.
+            owner.execute((ROOT / "contracts/db/app.sql").read_text(encoding="utf-8").encode())
+            owner.execute(sql.SQL("GRANT USAGE ON SCHEMA app TO {}").format(role))
+            grant = "GRANT SELECT, INSERT ON app.context_packages TO {}"
+            owner.execute(sql.SQL(grant).format(role))
         yield f"postgresql://{name}:{password}@{info['host']}:{info['port']}/{name}"
         admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(role))
         admin.execute(sql.SQL("DROP ROLE {}").format(role))
 
 
 @pytest.fixture
+def admin(database: str) -> Iterator[psycopg.Connection]:
+    """시험 DB에 관리 역할로 붙은 접속. runtime이 못 하는 일(지우기, 권한 바꾸기)을 한다."""
+    name = psycopg.conninfo.conninfo_to_dict(database)["dbname"]
+    with psycopg.connect(
+        os.environ["TEST_DATABASE_ADMIN_URL"], dbname=name, autocommit=True
+    ) as connection:
+        yield connection
+
+
+@pytest.fixture
 def agent_dir(tmp_path: Path) -> Path:
-    """고쳐도 되는 에이전트 정의의 사본."""
+    """고쳐도 되는 시험용 에이전트 정의의 사본. context가 있는 에이전트를 하나 더 둔다."""
     target = tmp_path / "agent-defs"
-    shutil.copytree(ROOT / "packages/agent-defs", target)
+    shutil.copytree(AGENT_DEFS, target)
+    folder = target / CONTEXT_AGENT
+    folder.mkdir()
+    spec = {
+        "id": CONTEXT_AGENT,
+        "description": "하네스의 시험용 에이전트. 컨텍스트 패키지를 쓴다",
+        "tools": [QUERY, *TOOLS],
+        "context": {"package": CONTEXT_PACKAGE, "always": [f"metric.{key}" for key in ALWAYS]},
+    }
+    (folder / "agent.yaml").write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
+    (folder / "AGENTS.md").write_text("# 시험용 지침\n\n조회한 값으로 답한다.\n", encoding="utf-8")
     return target
+
+
+@pytest.fixture
+def context_dir(tmp_path: Path) -> Path:
+    """고쳐도 되는 컨텍스트 패키지의 사본(임시 디렉터리)."""
+    target = tmp_path / "context"
+    shutil.copytree(ROOT / "packages/context", target)
+    return target
+
+
+@pytest.fixture
+def tools_dir(tmp_path: Path) -> Path:
+    """query_budget_metric이 든 도구 파일만 둔 디렉터리. context가 있는 에이전트의 시험이 쓴다."""
+    target = tmp_path / "tools"
+    target.mkdir()
+    shutil.copy(ledger_tools_file(), target / "expense-ledger.json")
+    return target
+
+
+def read_package(context_dir: Path) -> Package:
+    """시험이 기대값을 스스로 계산할 때 쓴다. 하네스와 따로 읽는다."""
+    return load_packages(context_dir)[CONTEXT_PACKAGE]
 
 
 @pytest.fixture
@@ -323,6 +480,7 @@ def env(
     gateway: FakeGateway,
     database: str,
     agent_dir: Path,
+    context_dir: Path,
 ) -> dict[str, str]:
     values = {
         "DATABASE_URL": database,
@@ -332,6 +490,7 @@ def env(
         "MCP_GATEWAY_URL": gateway.url,
         "AGENT_DEFS_DIR": str(agent_dir),
         "TOOL_CONTRACTS_DIR": str(ROOT / "contracts/tools"),
+        "CONTEXT_PACKAGES_DIR": str(context_dir),
         "TOOL_TIMEOUT_SECONDS": "20",
         "MODEL_TIMEOUT_SECONDS": "20",
         "LANGSMITH_TRACING": "false",
@@ -346,7 +505,9 @@ def env(
 def ask() -> Callable[..., RunRequest]:
     """실행 요청을 만든다. 앞선 요청을 주면 그것을 재개하거나(message 없음) 이어서 묻는다."""
 
-    def make(message: str | None = None, after: RunRequest | None = None) -> RunRequest:
+    def make(
+        message: str | None = None, after: RunRequest | None = None, agent: str = "expense-agent"
+    ) -> RunRequest:
         run_id = str(uuid4())
         resumed = after if message is None else None
         return RunRequest(
@@ -354,7 +515,7 @@ def ask() -> Callable[..., RunRequest]:
             run_id=run_id,
             message_id=resumed.message_id if resumed else run_id,
             message=resumed.message if resumed else message or QUESTION,
-            agent_id="expense-agent",
+            agent_id=after.agent_id if after else agent,
             subject="user-1",
             tool_token=lambda: f"tool-token-{secrets.token_hex(8)}",
         )
