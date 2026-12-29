@@ -2,7 +2,7 @@
 id: T-006
 title: 패키지 뼈대와 검사 명령
 role: platform-dev
-status: todo
+status: doing
 phase: 4
 milestone: M1
 depends_on: [T-005]
