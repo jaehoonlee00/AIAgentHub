@@ -2,7 +2,7 @@
 id: T-017
 title: 전체를 띄우고 질문 하나를 끝까지 돌리기
 role: platform-dev
-status: todo
+status: doing
 phase: 4
 milestone: M1
 depends_on: [T-007, T-008, T-009, T-010, T-011, T-012, T-013, T-014, T-015]

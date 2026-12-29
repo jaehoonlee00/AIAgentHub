@@ -45,8 +45,8 @@ services:
       # 사용자는 비밀을 만들 때 정한 한 명뿐이다.
       AUTH_DISABLE_SIGNUP: "true"
     env_file:
-      - infra/langfuse/.local/server.env
-      - infra/langfuse/.local/web.env
+      - "${LANGFUSE_LOCAL_DIR:-infra/langfuse/.local}/server.env"
+      - "${LANGFUSE_LOCAL_DIR:-infra/langfuse/.local}/web.env"
     networks: [observe, langfuse-backend, langfuse-ui]
     ports:
       # 이 컴퓨터에서만 접속할 수 있게 루프백에만 연다.
@@ -68,7 +68,7 @@ services:
       langfuse-web:
         condition: service_healthy
     environment: *langfuse-server-env
-    env_file: [infra/langfuse/.local/server.env]
+    env_file: ["${LANGFUSE_LOCAL_DIR:-infra/langfuse/.local}/server.env"]
     networks: [langfuse-backend]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -81,7 +81,7 @@ services:
   # 사용자, 프로젝트, 키. 플랫폼의 postgres와 나눈다.
   langfuse-postgres:
     image: ${LANGFUSE_POSTGRES_IMAGE:-postgres:18.7}
-    env_file: [infra/langfuse/.local/postgres.env]
+    env_file: ["${LANGFUSE_LOCAL_DIR:-infra/langfuse/.local}/postgres.env"]
     networks: [langfuse-backend]
     volumes:
       - langfuse-postgres-data:/var/lib/postgresql
@@ -96,7 +96,7 @@ services:
   # 트레이스 본문
   langfuse-clickhouse:
     image: ${LANGFUSE_CLICKHOUSE_IMAGE:-clickhouse/clickhouse-server:26.12.10}
-    env_file: [infra/langfuse/.local/clickhouse.env]
+    env_file: ["${LANGFUSE_LOCAL_DIR:-infra/langfuse/.local}/clickhouse.env"]
     networks: [langfuse-backend]
     volumes:
       - langfuse-clickhouse-data:/var/lib/clickhouse
@@ -111,7 +111,7 @@ services:
   # 큐와 캐시
   langfuse-valkey:
     image: ${LANGFUSE_VALKEY_IMAGE:-valkey/valkey:9.2.2}
-    env_file: [infra/langfuse/.local/valkey.env]
+    env_file: ["${LANGFUSE_LOCAL_DIR:-infra/langfuse/.local}/valkey.env"]
     # 비밀번호가 프로세스 목록이나 볼륨에 남지 않게 메모리의 설정 파일로 준다.
     # 진입 스크립트를 거쳐야 root가 아닌 valkey 사용자로 돈다.
     tmpfs: [/run]
@@ -136,7 +136,7 @@ services:
   # 그 gRPC 포트(18333, 인증 없는 신원 추가가 거절되는 것만 확인)에 닿는다.
   langfuse-seaweedfs:
     image: ${LANGFUSE_SEAWEEDFS_IMAGE:-chrislusf/seaweedfs:4.59}
-    env_file: [infra/langfuse/.local/seaweedfs.env]
+    env_file: ["${LANGFUSE_LOCAL_DIR:-infra/langfuse/.local}/seaweedfs.env"]
     command:
       - server
       - -ip=127.0.0.1

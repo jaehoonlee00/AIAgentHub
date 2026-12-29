@@ -1,4 +1,7 @@
-"""infra/compose.yaml의 변수, 포트, 네트워크 분리를 확인한다. Docker가 필요하다.
+"""Compose 구성의 변수, 포트, 네트워크 분리를 확인한다. Docker가 필요하다.
+
+구성을 보는 시험은 셋을 모두 본다. 플랫폼만(base), Langfuse를 합친 것(langfuse), 종단 시험(e2e).
+네트워크를 실제로 띄워 보는 시험은 Langfuse를 합친 전체로 한다.
 
 개발용으로 띄워 둔 것을 건드리지 않게 프로젝트 이름과 비밀 디렉터리를 따로 쓴다.
 """
@@ -34,7 +37,34 @@ NETWORKS = {
     "observe": {"runtime"},
     "postgres-port": {"postgres"},
 }
-NOT_INTERNAL = {"edge", "postgres-port"}
+NOT_INTERNAL = {"edge", "postgres-port", "langfuse-ui", "fake-otlp-port"}
+
+# 합칠 때 더 붙는 것. 여기에 없는 것이 플랫폼의 네트워크에 붙으면 실패한다.
+LANGFUSE = {"web", "worker", "postgres", "clickhouse", "valkey", "seaweedfs"}
+ADDED = {
+    "base": {},
+    "langfuse": {
+        "observe": {"langfuse-web"},
+        "langfuse-ui": {"langfuse-web"},
+        "langfuse-backend": {f"langfuse-{name}" for name in LANGFUSE},
+    },
+    "e2e": {
+        "edge": {"fake-model", "fake-model-2"},
+        "boundary": {"boundary-client"},
+        "observe": {"fake-otlp"},
+        "fake-otlp-port": {"fake-otlp"},
+    },
+}
+PORTS = {"postgres": [("127.0.0.1", 5432)], "runtime": [("127.0.0.1", 8000)]}
+ADDED_PORTS = {
+    "base": {},
+    "langfuse": {"langfuse-web": [("127.0.0.1", 3000)]},
+    "e2e": {
+        "fake-model": [("127.0.0.1", 9201)],
+        "fake-model-2": [("127.0.0.1", 9201)],
+        "fake-otlp": [("127.0.0.1", 9202)],
+    },
+}
 
 # contracts/common.md 표의 "쓰는 곳"
 USERS = {
@@ -54,11 +84,25 @@ class Project:
         # 셸의 환경 변수는 만들어 둔 비밀보다 앞서므로 같은 이름을 뺀다. 포트는 빈 것을 고르게 한다.
         self.env = {k: v for k, v in os.environ.items() if k not in self.secrets}
         self.env |= {"LOCAL_DIR": str(local), "MODEL_API_KEY": MODEL_KEY}
-        self.env |= {"POSTGRES_PORT": "0", "API_PORT": "0"}
+        self.env |= {"POSTGRES_PORT": "0", "API_PORT": "0", "LANGFUSE_PORT": "0"}
+        # 개발용 .env의 값이 섞이지 않게 한다. 여기에는 부르지 않는 주소를 준다.
+        self.env |= {"ENV_FILE": "", "MODEL_BASE_URL": "http://127.0.0.1:9/v1", "MODEL_NAME": "m"}
+        self.env |= {"LANGFUSE_LOCAL_DIR": str(local / "langfuse")}
+        self.env |= {f"E2E_FAKE_{name}_PORT": "0" for name in ("MODEL", "MODEL_2", "OTLP")}
+        self.env |= {"E2E_AGENT_DEFS_DIR": str(ROOT / "evals/agent-defs")}
+        otlp = str(local / "langfuse/otlp.env")
+        self.options = {
+            "base": [],
+            "langfuse": ["--env-file", otlp, "-f", "infra/langfuse/compose.yaml"],
+            "e2e": ["-f", "infra/compose.e2e.yaml"],
+        }
 
     def compose(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
-        command = [str(COMPOSE), "-p", self.name, "--profile", "*", *args]
+        command = [str(COMPOSE), "-p", self.name, *args]
         return subprocess.run(command, env=self.env | env, capture_output=True, text=True)
+
+    def config(self, kind: str) -> dict[str, Any]:
+        return json.loads(self.run(*self.options[kind], "config", "--format", "json"))
 
     def run(self, *args: str) -> str:
         result = self.compose(*args)
@@ -70,12 +114,19 @@ class Project:
 def project(tmp_path_factory: pytest.TempPathFactory) -> Project:
     local = tmp_path_factory.mktemp("compose") / "local"
     subprocess.run([sys.executable, ROOT / "infra/tools/make_secrets.py", local], check=True)
+    langfuse = [sys.executable, ROOT / "infra/langfuse/make_secrets.py", local / "langfuse"]
+    subprocess.run(langfuse, check=True)
     return Project(local)
 
 
+@pytest.fixture(scope="module", params=["base", "langfuse", "e2e"])
+def kind(request: pytest.FixtureRequest) -> str:
+    return request.param
+
+
 @pytest.fixture(scope="module")
-def config(project: Project) -> dict[str, Any]:
-    return json.loads(project.run("config", "--format", "json"))
+def config(project: Project, kind: str) -> dict[str, Any]:
+    return project.config(kind)
 
 
 @pytest.fixture(scope="module")

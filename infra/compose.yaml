@@ -84,13 +84,9 @@ services:
       timeout: 3s
       retries: 30
 
-  # 아래 셋은 프로필로 나눠 둔다. make up은 이미지를 모두 만들고 migrate만 따로 한 번 돌린다.
-  # expense-ledger가 아직 구현되지 않아 전체를 띄우는 일은 T-017이 한다.
-
-  # DB를 준비하고 끝나는 일회성 컨테이너. 관리 역할의 접속 정보는 여기와 postgres에만 준다.
+  # DB를 준비하고 끝나는 일회성 컨테이너. 아래 둘은 이것이 성공해야 뜬다. 관리 역할의 접속 정보는 여기와 postgres에만 준다.
   migrate:
     <<: *python-service
-    profiles: [app]
     command: [python, -m, aiagenthub_db]
     environment:
       DATABASE_ADMIN_URL: postgresql://${POSTGRES_USER:-aiagenthub}:${POSTGRES_PASSWORD:?make up이 만든다}@postgres:5432/${POSTGRES_DB:-aiagenthub}
@@ -102,7 +98,6 @@ services:
 
   expense-ledger:
     <<: *python-service
-    profiles: [app]
     command: [python, -m, expense_ledger, --host, 0.0.0.0]
     environment:
       LEDGER_DATABASE_URL: postgresql://ledger_reader:${LEDGER_READER_DB_PASSWORD:?make up이 만든다}@postgres:5432/${POSTGRES_DB:-aiagenthub}
@@ -119,7 +114,6 @@ services:
   # 그 값이 있으면 도구 경계를 거치지 않고 원장을 읽을 수 있다.
   runtime:
     <<: *python-service
-    profiles: [app]
     command: [python, -m, aiagenthub_api, --host, 0.0.0.0]
     # 개인 키 파일의 주인과 같아야 읽을 수 있다. 값은 infra/tools/make_secrets.py가 정한다.
     user: "${RUNTIME_UID:?make up이 만든다}:10001"

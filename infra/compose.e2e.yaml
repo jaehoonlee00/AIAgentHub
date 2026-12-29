@@ -1,0 +1,100 @@
+# 종단 시험의 구성. infra/compose.yaml 위에 덧붙인다. evals/e2e/conftest.py가 띄우고 내린다(make e2e).
+# 여기서 읽는 변수의 값은 모두 conftest.py가 준다. 시험 키와 가짜 모델만 쓴다.
+# 게이트웨이와 MCP 서버의 포트는 여기서도 열지 않는다. 경계로 직접 보내는 시험은 boundary-client에서 한다.
+
+x-test-service: &test-service
+  image: aiagenthub-python-test:local
+  build:
+    context: .
+    dockerfile: infra/images/python.Dockerfile
+    target: test
+    args:
+      PYTHON_IMAGE: ${PYTHON_IMAGE:-python:3.13.18-slim-trixie}
+      PACKAGE_INDEX_URL: ${PACKAGE_INDEX_URL:-https://pypi.org/simple}
+    secrets: [build_ca]
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+# 시험이 서비스를 여러 번 다시 띄우므로 준비됐는지를 더 자주 본다. Docker 25부터 된다.
+x-fast-start: &fast-start
+  start_period: 60s
+  start_interval: 300ms
+
+x-fake-model: &fake-model
+  <<: *test-service
+  command: [python, -m, aiagenthub_evals.fake_model, --host, 0.0.0.0]
+  networks: [edge]
+  healthcheck:
+    <<: *fast-start
+    test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 9201), 2)"]
+    interval: 2s
+    timeout: 5s
+    retries: 30
+
+services:
+  # 가짜 서버의 /_test/ 경로에는 인증이 없다. 루프백에만 연다.
+  fake-model:
+    <<: *fake-model
+    ports: ["127.0.0.1:${E2E_FAKE_MODEL_PORT:?}:9201"]
+
+  # 모델 설정을 바꿨을 때 옮겨 갈 곳
+  fake-model-2:
+    <<: *fake-model
+    ports: ["127.0.0.1:${E2E_FAKE_MODEL_2_PORT:?}:9201"]
+
+  # Langfuse의 자리
+  fake-otlp:
+    <<: *test-service
+    command: [python, -m, aiagenthub_evals.fake_otlp, --host, 0.0.0.0]
+    # observe는 internal이라 포트를 열 수 없어 네트워크를 하나 더 붙인다.
+    networks: [observe, fake-otlp-port]
+    ports: ["127.0.0.1:${E2E_FAKE_OTLP_PORT:?}:9202"]
+    healthcheck:
+      <<: *fast-start
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 9202), 2)"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  # 하네스를 거치지 않고 게이트웨이를 부르는 자리. 할 일은 시험이 exec로 준다. 키는 주지 않는다.
+  boundary-client:
+    <<: *test-service
+    command: [sleep, infinity]
+    init: true
+    networks: [boundary]
+
+  postgres:
+    healthcheck: *fast-start
+
+  gateway:
+    healthcheck: *fast-start
+    volumes:
+      # 같은 자리에 붙는 운영 설정을 대신한다.
+      - type: bind
+        source: services/gateway/config.test.yaml
+        target: /etc/agentgateway/config.yaml
+        read_only: true
+        bind: { create_host_path: false }
+
+  expense-ledger:
+    healthcheck: *fast-start
+    environment:
+      TEST_DELAY_TOOL: ${TEST_DELAY_TOOL:-}
+      TEST_DELAY_SECONDS: ${TEST_DELAY_SECONDS:-}
+
+  runtime:
+    healthcheck: *fast-start
+    volumes:
+      # packages/agent-defs/와 evals/agent-defs/를 모아 둔 디렉터리. 운영 정의의 자리를 대신한다.
+      - type: bind
+        source: ${E2E_AGENT_DEFS_DIR:?}
+        target: /app/packages/agent-defs
+        read_only: true
+        bind: { create_host_path: false }
+
+networks:
+  fake-otlp-port:
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"

@@ -5,6 +5,7 @@
 !db/pyproject.toml
 !db/src
 !evals/pyproject.toml
+!evals/src
 !services/api/pyproject.toml
 !services/api/src
 !services/harness/pyproject.toml
