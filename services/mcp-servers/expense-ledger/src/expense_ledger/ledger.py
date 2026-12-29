@@ -1,8 +1,12 @@
-"""원장에서 읽은 자료와 금액 계산. 표의 모양은 contracts/db/ledger.sql에 있다."""
+"""원장에서 읽은 자료와 건마다의 계산. 표의 모양은 contracts/db/ledger.sql에 있다.
 
+지표의 식은 여기에 없다. 컨텍스트 패키지에 있고 metrics.py가 그것으로 계산한다.
+"""
+
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import date
-from typing import Any
+from typing import Any, LiteralString
 
 from psycopg import AsyncConnection, IsolationLevel
 from psycopg.rows import class_row
@@ -42,6 +46,32 @@ class Budget:
     trips: list[Trip]
     expenses: list[Expense]
     policies: list[Policy]
+
+
+type Cell = tuple[str, str, str]  # 부서, 비목, 분기
+
+_IN_SCOPE: LiteralString = (
+    " WHERE department = ANY(%s) AND expense_item = ANY(%s) AND quarter = ANY(%s)"
+)
+_PER_CELL: LiteralString = " GROUP BY department, expense_item, quarter"
+_CELLS: LiteralString = "SELECT department, expense_item, quarter FROM ledger.budgets" + _IN_SCOPE
+# contracts/context/bindings.json의 sources마다 읽는 문장. 칸마다 값 하나를 낸다.
+# 패키지는 이름만 고른다. 패키지의 글도 모델이 보낸 글도 문장에 이어 붙지 않는다.
+# 부서, 비목, 분기는 값으로만 넘긴다.
+SOURCE_SQL: dict[str, LiteralString] = {
+    "budget_allocated": (
+        "SELECT department, expense_item, quarter, allocated FROM ledger.budgets" + _IN_SCOPE
+    ),
+    "expense_amount": (
+        "SELECT department, expense_item, quarter, sum(amount)"
+        " FROM ledger.expenses JOIN ledger.trips USING (trip_id)" + _IN_SCOPE + _PER_CELL
+    ),
+    "trip_committed": (
+        "SELECT department, expense_item, quarter, sum(committed) FROM ledger.trips"
+        + _IN_SCOPE
+        + _PER_CELL
+    ),
+}
 
 
 async def _configure(conn: AsyncConnection) -> None:
@@ -101,16 +131,32 @@ async def read_budget(
         )
 
 
-def budget_status(budget: Budget) -> dict[str, Any]:
-    spent = sum(expense.amount for expense in budget.expenses)
-    committed = sum(trip.committed for trip in budget.trips)
-    return {
-        "allocated": budget.allocated,
-        "spent": spent,
-        "committed": committed,
-        "available": budget.allocated - spent - committed,
-        "overspent": max(spent - budget.allocated, 0),
-    }
+async def read_cells(
+    pool: AsyncConnectionPool,
+    departments: Sequence[str],
+    expense_items: Sequence[str],
+    quarters: Sequence[str],
+    sources: Collection[str],
+) -> dict[Cell, dict[str, int]]:
+    """범위 안에서 예산이 있는 칸마다 자료(sources)의 값을 읽는다.
+
+    예산이 없는 칸은 결과에 없다. 0원이 아니다. 예산은 있고 그 자료의 줄이 없으면 0이다.
+    문장 여럿이 한 트랜잭션(REPEATABLE READ)에서 돌아 같은 시점의 자료를 본다.
+    """
+    scope = (list(departments), list(expense_items), list(quarters))
+    async with pool.connection() as conn:
+        cursor = await conn.execute(_CELLS, scope)
+        cells: dict[Cell, dict[str, int]] = {
+            (row[0], row[1], row[2]): dict.fromkeys(sources, 0) for row in await cursor.fetchall()
+        }
+        if not cells:
+            return cells
+        for source in sorted(sources):
+            cursor = await conn.execute(SOURCE_SQL[source], scope)
+            for department, expense_item, quarter, value in await cursor.fetchall():
+                # sum()은 numeric이다. 금액은 원 단위 정수라 잃는 것이 없다.
+                cells[department, expense_item, quarter][source] = int(value)
+    return cells
 
 
 def expense_list(budget: Budget) -> dict[str, Any]:

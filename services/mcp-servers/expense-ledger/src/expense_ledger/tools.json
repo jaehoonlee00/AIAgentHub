@@ -49,27 +49,56 @@
           },
           "allocated": {
             "type": "integer",
-            "description": "편성",
+            "description": "지표 allocated(편성)의 값",
             "minimum": 0
           },
           "spent": {
             "type": "integer",
-            "description": "집행. 지출 건의 합계",
+            "description": "지표 spent(집행)의 값",
             "minimum": 0
           },
           "committed": {
             "type": "integer",
-            "description": "약정. 아직 집행하지 않은 금액",
+            "description": "지표 committed(약정)의 값",
             "minimum": 0
           },
           "available": {
             "type": "integer",
-            "description": "가용 잔액 = 편성 - 집행 - 약정. 음수면 부족한 금액이다"
+            "description": "지표 available_balance의 값. 뜻과 식은 컨텍스트 패키지에 있다"
           },
           "overspent": {
             "type": "integer",
-            "description": "편성 대비 초과 집행액 = max(집행 - 편성, 0). 약정은 넣지 않는다",
-            "minimum": 0
+            "description": "지표 overspent의 값. 뜻과 식은 컨텍스트 패키지에 있다"
+          },
+          "definitions": {
+            "type": "array",
+            "uniqueItems": true,
+            "description": "계산에 쓴 정의. id@정의의 해시",
+            "items": {
+              "type": "string",
+              "pattern": "^(dimension|group|period|metric|term|concept)\\.[a-z][a-z0-9_]{0,39}@[0-9a-f]{12}$"
+            }
+          },
+          "context": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "package",
+              "version"
+            ],
+            "description": "계산에 쓴 컨텍스트 패키지. 하네스가 자기가 읽은 판과 견준다",
+            "properties": {
+              "package": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]{0,39}$",
+                "description": "패키지의 id"
+              },
+              "version": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$",
+                "description": "패키지의 판"
+              }
+            }
           }
         },
         "if": {
@@ -85,7 +114,9 @@
             "spent",
             "committed",
             "available",
-            "overspent"
+            "overspent",
+            "definitions",
+            "context"
           ],
           "not": {
             "required": [
@@ -429,6 +460,438 @@
           ],
           "maxProperties": 2
         }
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "query_budget_metric",
+      "description": "정의된 지표 하나를 조직, 비목, 기간의 범위로 조회한다. 지표와 범위는 정의된 이름으로만 받는다. 본부, 비목군, 반기처럼 묶은 이름을 주면 도구가 풀어서 더한다. 합계와 비율은 이미 계산된 값이다. 결과의 status가 ok가 아니면 금액이 없다.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "metric",
+          "organization",
+          "expense_scope",
+          "year"
+        ],
+        "properties": {
+          "metric": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 50,
+            "description": "지표의 이름이나 사용자가 쓴 말. 예: 가용 잔액, 잔액, 집행률"
+          },
+          "organization": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 50,
+            "description": "부서나 본부의 이름. 예: 영업1팀, 영업본부"
+          },
+          "expense_scope": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 50,
+            "description": "비목이나 비목군의 이름. 예: 국내출장비, 출장비"
+          },
+          "year": {
+            "type": "integer",
+            "minimum": 2000,
+            "maximum": 2100,
+            "description": "연도. 예: 2026"
+          },
+          "period": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 50,
+            "description": "기간의 이름. 분기는 Q1, Q2, Q3, Q4로 적고, 그 밖에는 정의된 이름을 적는다. 예: 하반기. 빼면 그 해 전체다"
+          },
+          "group_by": {
+            "enum": [
+              "department",
+              "expense_item",
+              "quarter"
+            ],
+            "description": "나눠 볼 축. 빼면 합계만 준다"
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status",
+          "context"
+        ],
+        "properties": {
+          "status": {
+            "enum": [
+              "ok",
+              "undefined",
+              "not_found",
+              "not_computable"
+            ],
+            "description": "undefined: 받은 이름이 정의에 없다. not_found: 정의는 있는데 범위 안에 예산이 하나도 없다. not_computable: 0으로 나누게 된다. 어느 것도 0원이 아니다"
+          },
+          "message": {
+            "type": "string",
+            "description": "status가 ok가 아닐 때의 안내. 금액을 넣지 않는다"
+          },
+          "undefined": {
+            "type": "array",
+            "minItems": 1,
+            "description": "정의에 없는 이름",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "name"
+              ],
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "metric",
+                    "organization",
+                    "expense_scope",
+                    "period"
+                  ]
+                },
+                "name": {
+                  "type": "string",
+                  "maxLength": 50,
+                  "description": "받은 이름 그대로"
+                }
+              }
+            }
+          },
+          "metric": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "ref",
+              "label",
+              "unit"
+            ],
+            "description": "풀린 지표",
+            "properties": {
+              "ref": {
+                "type": "string",
+                "pattern": "^metric\\.[a-z][a-z0-9_]{0,39}$"
+              },
+              "label": {
+                "type": "string",
+                "description": "지표의 이름. 답에 이 이름을 밝힌다"
+              },
+              "unit": {
+                "enum": [
+                  "krw",
+                  "percent"
+                ]
+              },
+              "via": {
+                "type": "string",
+                "pattern": "^term\\.[a-z][a-z0-9_]{0,39}$",
+                "description": "말로 받아 지표로 풀었을 때 그 말의 정의"
+              }
+            }
+          },
+          "value": {
+            "type": "number",
+            "description": "지표의 값. krw는 원 단위 정수, percent는 정의가 정한 소수 자리까지"
+          },
+          "base": {
+            "type": "object",
+            "description": "범위 안 기초 값의 합계(원). 키는 기초 지표의 키다",
+            "propertyNames": {
+              "pattern": "^[a-z][a-z0-9_]{0,39}$"
+            },
+            "additionalProperties": {
+              "type": "integer"
+            }
+          },
+          "breakdown": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "by",
+              "rows"
+            ],
+            "description": "group_by를 주었을 때만 있다. 예산이 하나도 없는 값은 줄이 없다",
+            "properties": {
+              "by": {
+                "enum": [
+                  "department",
+                  "expense_item",
+                  "quarter"
+                ]
+              },
+              "rows": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "key",
+                    "base"
+                  ],
+                  "properties": {
+                    "key": {
+                      "type": "string",
+                      "description": "부서, 비목, 또는 분기(2026-Q3)"
+                    },
+                    "value": {
+                      "type": "number",
+                      "description": "0으로 나누게 되는 줄에는 없다"
+                    },
+                    "base": {
+                      "type": "object",
+                      "description": "범위 안 기초 값의 합계(원). 키는 기초 지표의 키다",
+                      "propertyNames": {
+                        "pattern": "^[a-z][a-z0-9_]{0,39}$"
+                      },
+                      "additionalProperties": {
+                        "type": "integer"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "scope": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "departments",
+              "expense_items",
+              "quarters",
+              "missing"
+            ],
+            "description": "풀린 범위. 정의가 가리키는 부서, 비목, 분기와 그 가운데 예산이 없어 빠진 칸",
+            "properties": {
+              "departments": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "expense_items": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "quarters": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[0-9]{4}-Q[1-4]$"
+                }
+              },
+              "missing": {
+                "type": "array",
+                "description": "예산이 없는 칸. 0원으로 더한 것이 아니라 뺀 것이다",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "department",
+                    "expense_item",
+                    "quarter"
+                  ],
+                  "properties": {
+                    "department": {
+                      "type": "string"
+                    },
+                    "expense_item": {
+                      "type": "string"
+                    },
+                    "quarter": {
+                      "type": "string",
+                      "pattern": "^[0-9]{4}-Q[1-4]$"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "definitions": {
+            "type": "array",
+            "uniqueItems": true,
+            "description": "계산에 쓴 정의. id@정의의 해시",
+            "items": {
+              "type": "string",
+              "pattern": "^(dimension|group|period|metric|term|concept)\\.[a-z][a-z0-9_]{0,39}@[0-9a-f]{12}$"
+            }
+          },
+          "context": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "package",
+              "version"
+            ],
+            "description": "계산에 쓴 컨텍스트 패키지. 하네스가 자기가 읽은 판과 견준다",
+            "properties": {
+              "package": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]{0,39}$",
+                "description": "패키지의 id"
+              },
+              "version": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$",
+                "description": "패키지의 판"
+              }
+            }
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "ok"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "metric",
+                "value",
+                "base",
+                "scope",
+                "definitions"
+              ],
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "message"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "undefined"
+                    ]
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "undefined"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "message",
+                "undefined"
+              ],
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "value"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "base"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "breakdown"
+                    ]
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "not_found"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "message",
+                "metric",
+                "scope",
+                "definitions"
+              ],
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "value"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "base"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "breakdown"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "undefined"
+                    ]
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "not_computable"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "message",
+                "metric",
+                "base",
+                "scope",
+                "definitions"
+              ],
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "value"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "undefined"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        ]
       },
       "annotations": {
         "readOnlyHint": true,

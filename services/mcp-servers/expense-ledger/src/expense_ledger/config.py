@@ -10,6 +10,8 @@ from pydantic import SecretStr
 
 from expense_ledger.contract import TOOLS
 
+DEFAULT_PACKAGES_DIR = "packages/context"
+
 
 class ConfigError(Exception):
     """없거나 틀린 변수의 이름만 담는다."""
@@ -22,6 +24,8 @@ class ConfigError(Exception):
 @dataclass(frozen=True)
 class Settings:
     database_url: SecretStr
+    context_packages_dir: str
+    context_package: str
     delay_tool: str | None  # 시험에서만 쓴다
     delay_seconds: float
 
@@ -37,6 +41,12 @@ def load(env: Mapping[str, str]) -> Settings:
     if not database_url:
         invalid.append("LEDGER_DATABASE_URL")
 
+    # 패키지 없이 계산하는 길을 두지 않는다. 디렉터리는 비워 두면 기본값이다.
+    context_packages_dir = env.get("CONTEXT_PACKAGES_DIR") or DEFAULT_PACKAGES_DIR
+    context_package = env.get("CONTEXT_PACKAGE", "")
+    if not context_package:
+        invalid.append("CONTEXT_PACKAGE")
+
     delay_tool = env.get("TEST_DELAY_TOOL") or None
     delay_seconds = 0.0
     if delay_tool is not None:
@@ -51,4 +61,6 @@ def load(env: Mapping[str, str]) -> Settings:
 
     if invalid:
         raise ConfigError(invalid)
-    return Settings(SecretStr(database_url), delay_tool, delay_seconds)
+    return Settings(
+        SecretStr(database_url), context_packages_dir, context_package, delay_tool, delay_seconds
+    )
