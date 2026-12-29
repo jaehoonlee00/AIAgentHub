@@ -152,7 +152,11 @@ class FakeLedger:
         }
         undefined = [{"kind": kind, "name": name} for kind, (hit, name) in named.items() if not hit]
         if metric is None or departments is None or items is None or period is None:
-            return {"status": "undefined", "message": "정의에 없다", "undefined": undefined} | context
+            return {
+                "status": "undefined",
+                "message": "정의에 없다",
+                "undefined": undefined,
+            } | context
         quarters = [f"{arguments['year']}-Q{quarter}" for quarter in period.quarters]
         cells = list(product(departments.values, items.values, quarters))
         missing = [

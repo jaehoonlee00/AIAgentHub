@@ -210,7 +210,13 @@ def test_settings_name_the_missing_variable(variable: str) -> None:
 
 @pytest.mark.parametrize(
     "url",
-    ["expense-ledger:9101", "ftp://ledger/mcp", "http://", "http://user:pw@ledger/mcp", "http://l:x/"],
+    [
+        "expense-ledger:9101",
+        "ftp://ledger/mcp",
+        "http://",
+        "http://user:pw@ledger/mcp",
+        "http://l:x/",
+    ],
 )
 def test_settings_refuse_lookup_urls_that_are_not_plain_http(url: str) -> None:
     with pytest.raises(config.ConfigError) as caught:

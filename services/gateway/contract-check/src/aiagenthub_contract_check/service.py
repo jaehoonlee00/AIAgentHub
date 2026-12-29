@@ -7,6 +7,7 @@ import json
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any, NoReturn
 
 import grpc
@@ -74,7 +75,13 @@ def parse_params(raw: bytes) -> Any:
     검사가 본 값과 실행되는 값이 달라질 수 있다.
     """
     # 바이트를 그대로 주면 json이 UTF-16과 UTF-32도 알아서 읽는다. UTF-8만 받는다.
-    return json.loads(raw.decode("utf-8"), object_pairs_hook=_unique, parse_constant=_no_constant)
+    # 소수는 실수로 바꾸지 않고 적힌 그대로 읽는다. 0.9999999999999999999를 1로 보지 않는다.
+    return json.loads(
+        raw.decode("utf-8"),
+        object_pairs_hook=_unique,
+        parse_constant=_no_constant,
+        parse_float=Decimal,
+    )
 
 
 def _result(reason: str | None) -> ext_mcp_pb2.McpRequestResult:
