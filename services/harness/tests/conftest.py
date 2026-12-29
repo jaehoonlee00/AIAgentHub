@@ -6,6 +6,7 @@ import os
 import secrets
 import shutil
 import threading
+import time
 from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -18,7 +19,10 @@ import psycopg.conninfo
 import pytest
 import uvicorn
 from aiagenthub_harness import RunRequest
+from jsonschema import Draft202012Validator
+from jsonschema.validators import validator_for
 from mcp.server.mcpserver import MCPServer
+from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 from psycopg import sql
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -26,6 +30,12 @@ ARGUMENTS = {"department": "영업1팀", "expense_item": "국내출장비", "qua
 TOOLS = ["get_budget_status", "list_expenses", "check_expense_policy"]
 ANSWER = "가용 잔액은 -1,200,000원입니다."
 QUESTION = "영업1팀 국내출장비가 얼마나 남았어?"
+SPAN = Draft202012Validator(
+    json.loads(
+        (ROOT / "contracts/telemetry/span-attributes.schema.json").read_text(encoding="utf-8")
+    ),
+    format_checker=validator_for({}).FORMAT_CHECKER,
+)
 
 type Reply = dict[str, Any] | tuple[int, Any] | None
 
@@ -185,6 +195,75 @@ class FakeGateway:
             await inner(scope, replay, send)
 
         return app
+
+
+class CollectedSpan:
+    def __init__(self, span: Any) -> None:
+        self.name: str = span.name
+        self.trace_id: str = span.trace_id.hex()
+        self.span_id: str = span.span_id.hex()
+        self.parent_id: str = span.parent_span_id.hex()
+        self.failed: bool = span.status.code == span.status.STATUS_CODE_ERROR
+        self.status_message: str = span.status.message
+        self.duration: int = span.end_time_unix_nano - span.start_time_unix_nano
+        self.events = list(span.events)
+        self.attributes: dict[str, Any] = {
+            item.key: getattr(item.value, item.value.WhichOneof("value"))
+            for item in span.attributes
+        }
+
+    def json(self, name: str) -> Any:
+        return json.loads(self.attributes[name])
+
+
+class SpanCollector:
+    """OTLP/HTTP로 트레이스를 받는 서버. 꺼내 볼 때마다 모든 스팬을 계약과 견준다."""
+
+    def __init__(self) -> None:
+        self.bodies: list[bytes] = []
+        self.headers: list[dict[str, str]] = []
+        self.delay = 0.0
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                time.sleep(fake.delay)
+                fake.headers.append({k.lower(): v for k, v in self.headers.items()})
+                fake.bodies.append(body)
+                self.send_response(200)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, format: str, *args: object) -> None:
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        self.url = f"http://127.0.0.1:{self.server.server_port}/v1/traces"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def spans(self) -> list[CollectedSpan]:
+        """받은 순서대로 준다."""
+        found = []
+        for body in list(self.bodies):
+            for resource in ExportTraceServiceRequest.FromString(body).resource_spans:
+                for scope in resource.scope_spans:
+                    assert scope.scope.name == "aiagenthub_harness"
+                    found += [CollectedSpan(span) for span in scope.spans]
+        for span in found:
+            SPAN.validate(span.attributes)
+            assert not span.events  # 예외가 기록되지 않았다
+        return found
+
+
+@pytest.fixture
+def collector(monkeypatch: pytest.MonkeyPatch) -> Iterator[SpanCollector]:
+    fake = SpanCollector()
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", fake.url)
+    yield fake
+    fake.server.shutdown()
+    fake.server.server_close()
 
 
 @pytest.fixture

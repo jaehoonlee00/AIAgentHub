@@ -2,10 +2,11 @@
 
 import logging
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 import psycopg
 from langsmith.utils import tracing_is_enabled
@@ -13,6 +14,9 @@ from psycopg.conninfo import conninfo_to_dict
 from pydantic import SecretStr
 
 logger = logging.getLogger(__name__)
+
+OTLP_ENDPOINT = "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"
+OTLP_HEADERS = "OTEL_EXPORTER_OTLP_TRACES_HEADERS"
 
 
 @dataclass(frozen=True)
@@ -27,6 +31,7 @@ class Settings:
     tool_contracts_dir: Path
     gateway_url: str
     tool_timeout: float
+    otlp_endpoint: str | None  # 없으면 트레이스를 보내지 않는다
 
 
 def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
@@ -76,6 +81,7 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         tool_contracts_dir=directory("TOOL_CONTRACTS_DIR", "contracts/tools"),
         gateway_url=url("MCP_GATEWAY_URL"),
         tool_timeout=number("TOOL_TIMEOUT_SECONDS", float, 60.0),
+        otlp_endpoint=url(OTLP_ENDPOINT) if env.get(OTLP_ENDPOINT) else None,
     )
     # LANGCHAIN_TRACING_V2처럼 다른 이름으로도 켜지므로 변수가 아니라 결과를 본다.
     if tracing_is_enabled():
@@ -83,6 +89,9 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
     # 추적을 끄면 trace_id가 0이 되고 traceparent가 나가지 않아 감사 기록과 이을 수 없다.
     if env.get("OTEL_SDK_DISABLED", "").strip().lower() == "true":
         invalid.append("OTEL_SDK_DISABLED")
+    # 형식이 틀리면 전송기가 헤더의 값을 경고에 적으므로 미리 막는다.
+    if not _are_headers(env.get(OTLP_HEADERS, "")):
+        invalid.append(OTLP_HEADERS)
     if invalid:
         invalid = list(dict.fromkeys(invalid))
         for name in invalid:
@@ -97,6 +106,15 @@ def _is_http_url(value: str) -> bool:
         return parts.scheme in ("http", "https") and bool(parts.hostname)
     except ValueError:
         return False
+
+
+def _are_headers(value: str) -> bool:
+    """비었거나 "이름=값"을 쉼표로 이은 글인지 본다. 값은 퍼센트 인코딩일 수 있다."""
+    pairs = [item.strip(" ").partition("=") for item in value.split(",")] if value else []
+    return all(
+        re.fullmatch(r"[A-Za-z0-9-]+", name) and re.fullmatch(r"[ -~]+", unquote(content))
+        for name, _, content in pairs
+    )
 
 
 def _is_conninfo(value: str) -> bool:

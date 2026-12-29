@@ -3,12 +3,13 @@
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from typing import Any
+from contextlib import AbstractContextManager
+from typing import Any, cast
 from uuid import uuid4
 
 from langchain.agents.middleware import AgentMiddleware
 from langchain.agents.middleware.types import ModelRequest, ModelResponse, ToolCallRequest
-from langchain_core.messages import ToolMessage
+from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.types import Command
 from mcp.types import Tool
 from opentelemetry import trace
@@ -19,6 +20,13 @@ from aiagenthub_harness.contract import HarnessError, HarnessEvent, RunRequest
 from aiagenthub_harness.gateway import gateway_tool, reported_error
 from aiagenthub_harness.model import error_code, is_usable
 from aiagenthub_harness.settings import Settings
+from aiagenthub_harness.telemetry import (
+    clean,
+    common_attributes,
+    input_messages,
+    output_message,
+    to_json,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +53,18 @@ class BoundaryMiddleware(AgentMiddleware):
         self._model_calls = 0
         self._log_fields = {"session_id": run.session_id, "run_id": run.run_id}
 
+    def _span(
+        self, operation: str, target: str, attributes: dict[str, str]
+    ) -> AbstractContextManager[trace.Span]:
+        return self._tracer.start_as_current_span(
+            f"{operation} {target}",
+            context=self._run_context,
+            attributes=common_attributes(self._run, operation) | attributes,
+            # 예외의 글에 비밀이 섞일 수 있다.
+            record_exception=False,
+            set_status_on_exception=False,
+        )
+
     async def awrap_model_call(
         self,
         request: ModelRequest[Any],
@@ -54,22 +74,39 @@ class BoundaryMiddleware(AgentMiddleware):
             raise HarnessError("step_limit")
         self._model_calls += 1
 
-        response = failure = None
+        system = [request.system_message] if request.system_message else []
+        attributes = {
+            "gen_ai.request.model": self._settings.model_name,
+            "gen_ai.input.messages": input_messages([*system, *request.messages]),
+        }
+        with self._span("chat", self._settings.model_name, attributes) as span:
+            outcome = await self._ask(request, handler)
+            if isinstance(outcome, str):
+                _mark_failed(span, outcome)
+            else:
+                span.set_attributes(_answer_attributes(outcome))
+        if isinstance(outcome, str):
+            raise HarnessError(outcome)
+        return outcome
+
+    async def _ask(
+        self,
+        request: ModelRequest[Any],
+        handler: Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]],
+    ) -> ModelResponse[Any] | str:
+        """모델을 부른다. 실패하면 코드를 값으로 돌려줘 원래 예외가 따라 나가지 않게 한다."""
         try:
             response = await handler(request)
         except Exception as error:
-            failure = error_code(error)
             fields = {
                 "error_type": type(error).__name__,
                 "status_code": getattr(error, "status_code", None),
             }
             logger.warning("model.failed", extra=self._log_fields | fields)
-        # except 블록 밖에서 새로 내야 원래 예외가 __context__로 따라가지 않는다.
-        if failure is not None:
-            raise HarnessError(failure)
-        if response is None or not is_usable(response):
+            return error_code(error)
+        if not is_usable(response):
             logger.warning("model.unusable_response", extra=self._log_fields)
-            raise HarnessError("model_error")
+            return "model_error"
         return response
 
     async def awrap_tool_call(
@@ -80,17 +117,19 @@ class BoundaryMiddleware(AgentMiddleware):
         name = request.tool_call["name"]
         call_id = str(uuid4())
         emit = request.runtime.stream_writer
-        with self._tracer.start_as_current_span(
-            f"execute_tool {name}",
-            context=self._run_context,
-            record_exception=False,
-            set_status_on_exception=False,
-        ) as span:
+        attributes = {
+            "gen_ai.tool.name": clean(name),
+            "aiagenthub.call_id": call_id,
+            "gen_ai.tool.call.id": clean(request.tool_call["id"] or ""),
+            "gen_ai.tool.call.arguments": to_json(request.tool_call["args"]),
+        }
+        with self._span("execute_tool", clean(name), attributes) as span:
             started = {"call_id": call_id, "tool": name, "arguments": request.tool_call["args"]}
             emit(HarnessEvent("tool.started", started))
             error_kind, result = await self._call(request, handler, call_id)
+            span.set_attribute("gen_ai.tool.call.result", clean(result))
             if error_kind is not None:
-                span.set_status(trace.StatusCode.ERROR)
+                _mark_failed(span, error_kind)
 
         completed = {"call_id": call_id, "tool": name, "status": "ok", "result": result}
         if error_kind is not None:
@@ -134,3 +173,17 @@ class BoundaryMiddleware(AgentMiddleware):
             fields = {"call_id": call_id, "error_type": type(error).__name__}
             logger.warning("tool.failed", extra=self._log_fields | fields)
             return "call_failed", CALL_FAILED
+
+
+def _mark_failed(span: trace.Span, error_type: str) -> None:
+    span.set_status(trace.StatusCode.ERROR)
+    span.set_attribute("error.type", error_type)
+
+
+def _answer_attributes(response: ModelResponse[Any]) -> dict[str, str | int]:
+    message = cast(AIMessage, response.result[-1])  # is_usable이 확인했다
+    attributes: dict[str, str | int] = {"gen_ai.output.messages": output_message(message)}
+    if message.usage_metadata:
+        attributes["gen_ai.usage.input_tokens"] = message.usage_metadata["input_tokens"]
+        attributes["gen_ai.usage.output_tokens"] = message.usage_metadata["output_tokens"]
+    return attributes

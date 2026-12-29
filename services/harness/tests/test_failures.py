@@ -95,6 +95,7 @@ async def test_invalid_definition(
     model: Any,
     ask: Ask,
     agent_dir: Path,
+    collector: Any,
     caplog: pytest.LogCaptureFixture,
     name: str,
     text: str | None,
@@ -111,6 +112,8 @@ async def test_invalid_definition(
     assert vars(record)["session_id"] == request.session_id
     assert vars(record)["run_id"] == request.run_id
     assert model.requests == []
+    [span] = collector.spans()
+    assert span.failed and span.attributes["error.type"] == "agent_definition_invalid"
 
 
 async def test_unexpected_error(
@@ -147,10 +150,13 @@ async def test_secrets_do_not_leak(
     database: str,
     model: Any,
     gateway: Any,
+    collector: Any,
     ask: Ask,
+    monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_HEADERS", "Authorization=Basic otlp-secret")
     caplog.set_level(logging.INFO)
     healthy = model.reply
 
@@ -179,7 +185,18 @@ async def test_secrets_do_not_leak(
     written = "\n".join(
         [logs, *capfd.readouterr(), repr(events), repr(request), *traceback.format_exception(error)]
     )
-    for secret in [key, *tokens]:
-        assert secret.encode() not in stored
+    assert {h["authorization"] for h in collector.headers} == {"Basic otlp-secret"}
+    failed = [span for span in collector.spans() if span.failed]
+    assert [span.attributes["error.type"] for span in failed] == [
+        "call_failed",
+        *["model_auth_failed"] * 2,
+    ]
+    assert {span.status_message for span in failed} == {""}
+    traces = b"\n".join(collector.bodies)
+    assert "찾을 수 있는 질문".encode() in traces
+    for secret in [key, *tokens, "otlp-secret"]:
+        assert secret.encode() not in stored and secret.encode() not in traces
         assert secret not in written
-    assert "Incorrect API key" not in written and b"Incorrect API key" not in stored
+    for output in (written.encode(), stored, traces):
+        assert b"Incorrect API key" not in output
+    assert b"division by zero" not in traces

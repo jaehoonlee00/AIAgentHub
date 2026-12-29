@@ -31,6 +31,12 @@ def test_defaults() -> None:
         20,
     )
     assert "secret" not in repr(settings)
+    assert settings.otlp_endpoint is None
+
+
+@pytest.mark.parametrize("value", ["", "Authorization=Basic cGs6c2s=", "A=Basic%20cGs=, b=c d"])
+def test_accepts_otlp_headers(value: str) -> None:
+    load_settings({**VALID, "OTEL_EXPORTER_OTLP_TRACES_HEADERS": value})
 
 
 @pytest.mark.parametrize(
@@ -46,6 +52,10 @@ def test_defaults() -> None:
         ("TOOL_TIMEOUT_SECONDS", "nan"),
         ("AGENT_MAX_MODEL_CALLS", "0"),
         ("OTEL_SDK_DISABLED", "true"),
+        ("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "langfuse/wrong-secret"),
+        ("OTEL_EXPORTER_OTLP_TRACES_HEADERS", "wrong-secret"),
+        ("OTEL_EXPORTER_OTLP_TRACES_HEADERS", "Authorization=wrong-secret%0A"),
+        ("OTEL_EXPORTER_OTLP_TRACES_HEADERS", "a=1,,b=wrong-secret"),
         ("AGENT_DEFS_DIR", "/wrong-secret "),
         ("AGENT_DEFS_DIR", "/wrong-secret"),
     ],

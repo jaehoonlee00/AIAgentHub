@@ -1,5 +1,6 @@
 """에이전트 정의와 도구 계약을 읽는다. 실행마다 새로 읽는다."""
 
+import hashlib
 import json
 import logging
 import re
@@ -21,6 +22,19 @@ AGENT_ID = re.compile(SCHEMA["properties"]["id"]["pattern"].removeprefix("^").re
 
 
 @dataclass(frozen=True)
+class DefinitionSource:
+    """정의 파일의 바이트. 읽지 못한 파일은 None이다."""
+
+    spec: bytes | None  # agent.yaml
+    instructions: bytes | None  # AGENTS.md
+
+    @property
+    def sha256(self) -> str:
+        # 스팬의 필수 속성이라, 읽지 못한 파일은 빈 것으로 보고 해시한다.
+        return hashlib.sha256((self.spec or b"") + (self.instructions or b"")).hexdigest()
+
+
+@dataclass(frozen=True)
 class AgentDefinition:
     instructions: str
     tools: dict[str, Tool]  # 정의에 적힌 순서
@@ -31,8 +45,23 @@ def has_definition(defs_dir: Path, agent_id: str) -> bool:
     return bool(AGENT_ID.fullmatch(agent_id)) and (defs_dir / agent_id / "agent.yaml").is_file()
 
 
-def load_definition(defs_dir: Path, tools_dir: Path, run: RunRequest) -> AgentDefinition:
-    result = _read(defs_dir, tools_dir, run.agent_id)
+def read_source(defs_dir: Path, agent_id: str) -> DefinitionSource:
+    if not has_definition(defs_dir, agent_id):
+        return DefinitionSource(None, None)
+
+    def read(name: str) -> bytes | None:
+        try:
+            return (defs_dir / agent_id / name).read_bytes()
+        except OSError:
+            return None
+
+    return DefinitionSource(read("agent.yaml"), read("AGENTS.md"))
+
+
+def load_definition(
+    source: DefinitionSource, defs_dir: Path, tools_dir: Path, run: RunRequest
+) -> AgentDefinition:
+    result = _parse(source, defs_dir, tools_dir, run.agent_id)
     if isinstance(result, str):
         fields = {
             "session_id": run.session_id,
@@ -45,14 +74,18 @@ def load_definition(defs_dir: Path, tools_dir: Path, run: RunRequest) -> AgentDe
     return result
 
 
-def _read(defs_dir: Path, tools_dir: Path, agent_id: str) -> AgentDefinition | str:
-    """정의를 읽는다. 쓸 수 없으면 이유를 돌려준다."""
+def _parse(
+    source: DefinitionSource, defs_dir: Path, tools_dir: Path, agent_id: str
+) -> AgentDefinition | str:
+    """정의를 해석한다. 쓸 수 없으면 이유를 돌려준다."""
     if not has_definition(defs_dir, agent_id):
         return "agent_not_found"
+    if source.spec is None or source.instructions is None:
+        return "unreadable_file"
     try:
-        spec = yaml.safe_load((defs_dir / agent_id / "agent.yaml").read_text(encoding="utf-8"))
-        instructions = (defs_dir / agent_id / "AGENTS.md").read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        spec = yaml.safe_load(source.spec.decode("utf-8"))
+        instructions = source.instructions.decode("utf-8")
+    except (UnicodeDecodeError, yaml.YAMLError):
         return "unreadable_file"
     if not Draft202012Validator(SCHEMA).is_valid(spec):
         return "schema_mismatch"
