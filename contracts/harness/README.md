@@ -57,8 +57,8 @@ def open_harness() -> AbstractAsyncContextManager[Harness]: ...
    | 상황 | code |
    |---|---|
    | HTTP 401, 403 | `model_auth_failed` |
-   | 연결 실패, 시간 초과, 429, 5xx | `model_unavailable` |
-   | 그 밖의 4xx, 해석할 수 없는 응답 | `model_error` |
+   | 연결 실패, 시간 초과(서버가 알린 408 포함), 429, 5xx | `model_unavailable` |
+   | 그 밖의 4xx, 해석할 수 없는 응답, 길이 제한에 잘린 응답(`finish_reason`이 `length`), 도구 호출도 글도 없는 빈 답 | `model_error` |
    | 모델 호출 수가 `AGENT_MAX_MODEL_CALLS`를 넘음 | `step_limit` |
    | 에이전트 정의가 스키마에 맞지 않거나 도구 정의가 없음 | `agent_definition_invalid` |
    | 그 밖 | `internal_error` |
