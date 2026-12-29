@@ -2,6 +2,7 @@
 
 import json
 
+from aiagenthub_evals.audit import expected_received
 from aiagenthub_evals.fake_model import SALES_1, call
 
 QUESTION = "영업1팀 2026년 4분기 국내출장비가 왜 초과됐는지 알려 줘."
@@ -22,6 +23,10 @@ def test_ac03_three_tool_calls_then_the_answer(stack) -> None:
     requests = stack.model.requests()
     assert [request["status"] for request in requests] == [200] * 4
     assert stack.tool_calls() == dict.fromkeys(TOOLS, 1)
+    # M2 구성에서도 도구 호출은 셋이다. 검사 서비스가 원장에 따로 묻지 않았다.
+    records = stack.audit(session_id, at_least=3)
+    assert stack.decisions() == []
+    assert stack.tool_calls() == expected_received(records, [])
 
     events = list(api.events(session_id))
     assert [event["type"] for event in events] == [

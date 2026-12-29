@@ -4,6 +4,7 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
+from aiagenthub_evals.audit import expected_received
 from aiagenthub_evals.fake_model import SALES_1
 from aiagenthub_evals.tokens import make_token
 
@@ -30,6 +31,11 @@ def test_ac15_runtime_cannot_reach_the_mcp_server(stack) -> None:
     assert [ip for ip in targets if stack.can_connect("gateway", ip, 9101)] != []
     assert stack.can_connect("runtime", "gateway", 9102)
     assert stack.tool_calls().total() == 0
+    # 검사 서비스의 자리(tools)가 생겼어도 runtime에서는 닿지 않는다. 검사 서비스는 부르는 쪽을
+    # 확인하지 않으므로 닿으면 도구 경계를 돌아가는 길이 된다.
+    [checker] = addresses(stack, "contract-check")
+    assert not stack.can_connect("runtime", checker, 9103)
+    assert stack.can_connect("gateway", checker, 9103)
 
 
 def test_ac15_gateway_denies_broken_identities_while_serving_others(stack) -> None:
@@ -87,3 +93,7 @@ def test_ac15_gateway_denies_broken_identities_while_serving_others(stack) -> No
 
     # 도구가 실행된 것은 정상 호출 하나와 함께 돈 세션의 셋뿐이다.
     assert stack.tool_calls() == {**dict.fromkeys(TOOLS, 1), TOOL: 2}
+    # 거부된 넷은 받은 호출로 세어지지 않고, 검사 서비스가 원장에 따로 묻지도 않았다.
+    everything = stack.audit(at_least=8)
+    assert stack.decisions() == []
+    assert stack.tool_calls() == expected_received(everything, [])
