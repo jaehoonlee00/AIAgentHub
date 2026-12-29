@@ -67,6 +67,20 @@ def open_harness() -> AbstractAsyncContextManager[Harness]: ...
 7. 시작할 때 LangSmith 전송이 켜져 있으면(`langsmith.utils.tracing_is_enabled()`) 끝낸다. `LANGCHAIN_TRACING_V2`처럼 다른 이름의 변수로도 켜질 수 있다.
 8. `asyncio.CancelledError`는 잡지 않고 그대로 올린다.
 
+## 컨텍스트 패키지
+
+M2에서 더한다. 패키지의 형식, 고르는 규칙, 붙이는 글의 꼴은 `contracts/context/README.md`에 있다. 파이썬 인터페이스(`RunRequest`, `Harness`, `open_harness`)는 바뀌지 않는다. 진입 API는 고칠 것이 없다.
+
+1. **`open_harness`가 패키지를 읽는다.** `CONTEXT_PACKAGES_DIR`의 패키지를 모두 읽어 검사하고, 패키지마다 `app.context_packages`에 판을 남긴다(이미 있으면 넣지 않는다). 디렉터리를 읽지 못하면 `config.invalid`, 패키지가 틀렸으면 `context.invalid` 로그를 남기고 예외를 낸다. 판을 남기지 못해도 예외를 낸다. 도는 동안에는 패키지를 다시 읽지 않는다. 에이전트 정의는 M1처럼 실행마다 새로 읽는다.
+2. **에이전트 정의의 `context`를 실행을 시작할 때 본다.** `context.package`가 읽은 패키지 가운데 없거나 `context.always`에 그 패키지에 없는 id가 있으면 `agent_definition_invalid`다. `context`가 없는 에이전트는 M1과 똑같이 돈다. 아래 3~5를 하지 않는다.
+3. **모델을 부를 때마다 정의를 골라 지침 뒤에 붙인다.** 시스템 메시지에만 넣는다. 대화의 메시지로 넣지 않으므로 체크포인트에 남지 않는다. 재개한 실행에도 다시 붙는다. 붙인 글은 모델 호출 스팬의 `gen_ai.input.messages`에 들어 있어야 한다. Deep Agents의 `memory=`와 `skills=`는 쓰지 않는다(`docs/spikes/context-check.md`의 B).
+4. **도구 결과의 판을 견준다.** 결과의 글이 JSON 객체이고 맨 위에 `context`가 있으면, 그 `package`와 `version`이 이 에이전트의 패키지와 하네스가 읽은 판과 같아야 한다. 다르면 그 결과를 버리고 `error_kind`가 `context_mismatch`인 실패로 돌려준다. 모델에게는 고정 문구를 준다. 버린 결과는 체크포인트, 이벤트, 스팬에 넣지 않는다. 실행은 실패가 아니다(위 4번).
+5. **스팬에 판과 정의를 적는다**(`contracts/telemetry/README.md`의 "어떤 정의로 답했는지"). 모델 호출에는 붙인 정의를, 도구 호출에는 도구 결과의 `definitions`, `metric`, `scope`를 옮긴다. 모델의 출력에서 뽑지 않는다. 도구 결과도 믿지 않는 입력이다. `definitions`의 `id@해시`는 하네스가 읽은 패키지에서 계산한 것과 같은 것만 옮기고, 다른 것이 하나라도 있으면 4번처럼 `context_mismatch`로 다룬다.
+
+- `context_mismatch`는 세 서비스 가운데 한쪽만 다시 띄웠을 때 난다. 어긋난 판으로 낸 값이 답에 들어가지 않게 하려는 것이다.
+- 게이트웨이의 행동 계약 검사가 막은 호출은 도구의 오류 결과(`isError`)로 온다. 하네스는 M1처럼 그 글을 모델에게 돌려준다. 고칠 것이 없다(`contracts/gateway/README.md`).
+- 시험에서는 가짜 모델, 계약의 도구를 흉내 내는 MCP 서버, 임시 디렉터리의 패키지를 쓴다. 흉내 내는 서버가 `context.version`을 다르게 돌려주게 해서 4번을 본다.
+
 ## 진입 API가 지킬 것
 
 1. `run`이 낸 이벤트를 받을 때마다 저장한 뒤 다음 것을 받는다. 저장한 것만 스트림으로 보낸다.

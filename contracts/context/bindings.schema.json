@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aiagenthub.invalid/contracts/context/bindings.schema.json",
+  "title": "컨텍스트 패키지와 코드가 만나는 이름 bindings.json",
+  "description": "패키지가 가리킬 수 있는 원장의 자료 이름, 도구의 출력 항목이 따르는 지표, 행동 계약의 검사가 값을 묻는 도구. 패키지의 검사 명령이 이 파일에 비추어 패키지를 본다.",
+  "type": "object",
+  "required": ["sources", "tool_outputs", "contract_lookup"],
+  "additionalProperties": false,
+  "properties": {
+    "$comment": { "type": "string" },
+    "sources": {
+      "type": "object",
+      "description": "기초 지표의 source에 쓸 수 있는 이름. 이름마다 읽는 방법은 그 MCP 서버의 코드에 있다. 패키지는 이름만 고른다.",
+      "minProperties": 1,
+      "propertyNames": { "$ref": "#/$defs/key" },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["server", "description"],
+        "additionalProperties": false,
+        "properties": {
+          "server": { "type": "string", "description": "이 자료를 읽는 MCP 서버. contracts/tools/<server>.json" },
+          "description": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "tool_outputs": {
+      "type": "object",
+      "description": "도구의 출력 항목이 따르는 지표의 키. 도구는 이 지표를 패키지의 정의로 계산한다. 패키지에 이 지표가 없으면 그 MCP 서버는 시작하지 않는다.",
+      "propertyNames": { "pattern": "^[a-z0-9_]{1,64}$" },
+      "additionalProperties": {
+        "type": "object",
+        "minProperties": 1,
+        "additionalProperties": { "$ref": "#/$defs/key" }
+      }
+    },
+    "contract_lookup": {
+      "type": "object",
+      "description": "조항의 check마다, 검사 서비스가 값을 묻는 도구.",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["server", "tool"],
+        "additionalProperties": false,
+        "properties": {
+          "server": { "type": "string" },
+          "tool": { "type": "string", "pattern": "^[a-z0-9_]{1,64}$" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "key": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$" }
+  },
+  "examples": [
+    {
+      "sources": { "budget_allocated": { "server": "expense-ledger", "description": "칸의 편성" } },
+      "tool_outputs": { "get_budget_status": { "allocated": "allocated" } },
+      "contract_lookup": { "metric_at_least": { "server": "expense-ledger", "tool": "query_budget_metric" } }
+    }
+  ]
+}

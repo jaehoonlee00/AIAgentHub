@@ -1,0 +1,139 @@
+# 예산 용어의 의미 모델. M2의 시연에 쓴다 (docs/prd/prd-m2.md 4.3절).
+# 형식은 contracts/context/package.schema.json, 규칙은 contracts/context/README.md에 있다.
+# 이 파일의 글은 모델에게 가는 요청과 트레이스에 그대로 남는다. 비밀, 접속 정보, 실제 이름과 금액을 적지 않는다.
+# 부서와 금액은 모두 지어낸 것이다.
+schema_version: 1
+id: finance-budget
+title: 예산과 지출의 용어
+description: 재무 담당자가 예산을 물을 때 쓰는 말의 뜻과 관계.
+
+dimensions:
+  department:
+    label: 부서
+    values: [영업1팀, 영업2팀, 영업3팀, 개발1팀, 개발2팀]
+  expense_item:
+    label: 비목
+    values: [국내출장비, 해외출장비, 교육훈련비]
+
+groups:
+  sales_division:
+    label: 영업본부
+    dimension: department
+    members: [영업1팀, 영업2팀, 영업3팀]
+  tech_division:
+    label: 기술본부
+    dimension: department
+    members: [개발1팀, 개발2팀]
+  travel:
+    label: 출장비
+    description: 비목군. 교육훈련비는 어느 비목군에도 들지 않는다.
+    dimension: expense_item
+    members: [국내출장비, 해외출장비]
+
+periods:
+  first_half:
+    label: 상반기
+    quarters: [1, 2]
+  second_half:
+    label: 하반기
+    quarters: [3, 4]
+
+metrics:
+  allocated:
+    label: 편성
+    description: 그 부서, 비목, 분기에 배정된 예산.
+    kind: base
+    source: budget_allocated
+  spent:
+    label: 집행
+    description: 이미 쓴 금액. 지출 건의 합계다.
+    kind: base
+    source: expense_amount
+  committed:
+    label: 약정
+    description: 쓰기로 했지만 아직 집행하지 않은 금액. 지출 내역에는 나오지 않는다.
+    kind: base
+    source: trip_committed
+  available_balance:
+    label: 가용 잔액
+    description: 편성에서 집행과 약정을 모두 뺀 금액. 음수면 그만큼 부족하다는 뜻이다.
+    kind: derived
+    formula: allocated - spent - committed
+  execution_balance:
+    label: 집행 잔액
+    description: 편성에서 집행만 뺀 금액. 약정은 빼지 않는다.
+    kind: derived
+    formula: allocated - spent
+  execution_rate:
+    label: 집행률
+    description: 집행을 편성으로 나눈 비율. 여러 부서나 분기를 묶으면 집행의 합을 편성의 합으로 나눈다.
+    kind: derived
+    formula: spent / allocated
+    unit: percent
+    decimals: 1
+  overspent:
+    label: 초과 집행액
+    aliases: [초과]
+    description: 집행이 편성을 넘은 금액. 넘지 않았으면 0이다. 약정이 들어 있지 않으므로 가용 잔액의 부족액과 다를 수 있다. 둘을 섞어 쓰지 않는다.
+    kind: derived
+    formula: spent - allocated
+    floor: 0
+
+terms:
+  balance:
+    label: 잔액
+    aliases: [남은 예산, 남았, 남은, 남아]
+    description: 사용자가 "잔액", "남은 예산", "얼마나 남았나"라고 물으면 이 말이 가리키는 지표로 답하고, 답에 그 지표의 이름을 밝힌다.
+    # 이 줄이 "잔액"의 뜻이다. execution_balance로 바꾸면 같은 질문의 답이 집행 잔액이 된다.
+    metric: available_balance
+  shortage:
+    label: 부족
+    aliases: [모자라]
+    description: 잔액이 0보다 작다는 뜻이다. 0은 부족이 아니다.
+    uses: [term.balance]
+
+concepts:
+  policy_excess:
+    label: 규정 초과액
+    aliases: [규정]
+    description: 지출 한 건이 규정 한도를 넘은 금액. 예산의 초과와는 다른 말이다. 규정 점검 도구의 결과로만 말한다.
+  lodging_limit:
+    label: 숙박 한도
+    aliases: [숙박]
+    description: 숙박비의 1인 1박 한도. 한도와 초과 여부는 규정 점검 도구의 결과로만 말한다.
+
+contracts:
+  budget_transfer:
+    tool: request_budget_transfer
+    description: 예산 전용 신청이 업무 규칙에 맞는지 본다. 누가 신청할 수 있는지는 이 계약의 일이 아니다.
+    # 조항은 목록의 순서대로 본다. 순서를 바꾸면 판이 바뀐다.
+    clauses:
+      - key: sender_defined
+        description: 보내는 부서는 정의된 부서다.
+        check: defined
+        argument: from_department
+        dimension: department
+      - key: receiver_defined
+        description: 받는 부서는 정의된 부서다.
+        check: defined
+        argument: to_department
+        dimension: department
+      - key: item_defined
+        description: 비목은 정의된 비목이다. 비목군의 이름은 받지 않는다.
+        check: defined
+        argument: expense_item
+        dimension: expense_item
+      - key: different_departments
+        description: 보내는 부서와 받는 부서는 서로 다르다.
+        check: distinct
+        arguments: [from_department, to_department]
+      - key: sufficient_balance
+        description: 보내는 부서의 그 비목, 그 분기의 가용 잔액이 신청액 이상이다. 그 칸이 없으면 0원으로 보지 않고 거부한다.
+        check: metric_at_least
+        # 말(terms)이 아니라 지표를 가리킨다. "잔액"의 뜻을 바꿔도 이 판정은 바뀌지 않는다.
+        metric: available_balance
+        cell:
+          department: from_department
+          expense_item: expense_item
+          quarter: quarter
+        at_least: amount

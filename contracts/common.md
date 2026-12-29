@@ -38,7 +38,7 @@ HTTP 오류는 RFC 9457(`application/problem+json`)에 `code`를 더한 형식�
 | `AGENT_DEFS_DIR` | 하네스 | `packages/agent-defs` | |
 | `TOOL_CONTRACTS_DIR` | 하네스 | `contracts/tools` | |
 | `MCP_GATEWAY_URL` | 하네스 | 필수 | 예: `http://gateway:9102/mcp` |
-| `TOOL_TIMEOUT_SECONDS` | 하네스 | `60` | 도구 호출 하나의 상한. 50보다 커야 한다 (아래 "시간 제한") |
+| `TOOL_TIMEOUT_SECONDS` | 하네스 | `60` | 도구 호출 하나의 상한. 55보다 커야 한다 (아래 "시간 제한") |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | 하네스 | 없음 | OTLP/HTTP 주소. 없으면 보내지 않고 시작할 때 경고를 남긴다 |
 | `OTEL_EXPORTER_OTLP_TRACES_HEADERS` | 하네스 | 없음 | Langfuse의 인증 헤더 (비밀) |
 | `OTEL_SDK_DISABLED` | 하네스 | 없음 | 넣지 않는다. `true`(대소문자 무관)면 하네스가 `config.invalid`로 시작하지 않는다. 추적이 꺼지면 `trace_id`가 0이 되고 `traceparent`가 나가지 않아 감사 기록과 이을 수 없다 |
@@ -50,6 +50,18 @@ HTTP 오류는 RFC 9457(`application/problem+json`)에 `code`를 더한 형식�
 | `IPV6_ENABLED` | 게이트웨이 | `false` | agentgateway가 IPv6 주소로 여는지. `entrypoint.sh`가 기본값을 정한다 |
 | `DATABASE_ADMIN_URL` | `migrate` | 필수 | 관리 역할의 접속 주소 (비밀) |
 | `RUNTIME_DB_PASSWORD`, `LEDGER_READER_DB_PASSWORD` | `migrate` | 필수 | 두 접속 역할의 비밀번호 (비밀). 관리 역할의 것까지 셋이 서로 달라야 한다 |
+
+M2에서 아래가 더해진다. 각 서비스의 구현 PR이 병합되면서 생기는 변수다.
+
+| 변수 | 쓰는 곳 | 기본값 | 내용 |
+|---|---|---|---|
+| `CONTEXT_PACKAGES_DIR` | 하네스, MCP 서버, 검사 서비스 | `packages/context` | 컨텍스트 패키지의 디렉터리(`contracts/context/README.md`). 컨테이너에는 읽기 전용으로 붙인다. 시작할 때 한 번 읽는다 |
+| `CONTEXT_PACKAGE` | MCP 서버 | 필수 | 원장 MCP 서버가 계산에 쓰는 패키지의 id. 예: `finance-budget` |
+| `CONTRACT_CHECK_GATEWAY_CONFIG` | 검사 서비스 | 필수 | 게이트웨이의 설정 파일 경로. `allow` 규칙을 읽는다. 게이트웨이에 붙인 것과 같은 파일을 읽기 전용으로 붙인다 |
+| `CONTRACT_LOOKUP_URL` | 검사 서비스 | 필수 | 원장 MCP 서버의 주소. 예: `http://expense-ledger:9101/mcp` |
+| `CONTRACT_DECISION_LOG_PATH` | 검사 서비스 | 필수 | 판정 기록 파일. 디렉터리를 볼륨으로 붙인다 |
+
+검사 서비스에는 DB의 접속 주소나 비밀번호, 서명 키, 모델 키를 주지 않는다. 새 비밀은 없다.
 
 컨테이너에는 표의 "쓰는 곳"에 맞는 변수만 하나씩 넘긴다. `.env`를 `env_file`로 통째로 넘기지 않는다. 특히 `runtime`에는 `ledger_reader`와 관리 역할의 비밀번호나 접속 주소를 주지 않는다. 같은 DB에 닿으므로 그 값이 있으면 도구 경계를 거치지 않고 원장을 읽을 수 있다.
 
@@ -67,7 +79,13 @@ HTTP 오류는 RFC 9457(`application/problem+json`)에 `code`를 더한 형식�
 
 시작하지 못하면 진입 API와 같은 로그를 남기고 0이 아닌 코드로 끝난다. `LEDGER_DATABASE_URL`이 없거나 접속 주소의 형식이 아니면, 또 `TEST_DELAY_TOOL`이 있는데 도구 이름이 아니거나 `TEST_DELAY_SECONDS`가 없거나 유한한 양수가 아니면 `config.invalid`다. 포트가 이미 쓰이는 것 같은 그 밖의 이유는 `startup.failed`다.
 
+M2부터 `CONTEXT_PACKAGE`가 없거나 그 id의 패키지가 디렉터리에 없으면 `config.invalid`이고, 컨텍스트 패키지를 읽지 못하거나 패키지가 검사에 실패하면 `context.invalid`를 남기고 끝난다(`contracts/context/README.md`의 "읽는 때"). 패키지 없이 뜨는 길은 없다.
+
 DB에 닿지 못하는 것은 틀린 비밀번호를 포함해 시작 실패가 아니다. 서버는 뜨고, 그동안의 조회는 `isError`로 끝나며 호출마다 `tool.failed`(`error`) 한 줄에 도구 이름과 예외의 종류, 위치가 남는다. 그래서 컨테이너가 떠 있는 것만으로는 원장에 닿는지 알 수 없다.
+
+### 검사 서비스의 실행
+
+M2에서 더한다. `python -m aiagenthub_contract_check`의 실행 주소, 시작 실패, 로그는 `gateway/README.md`의 "검사 서비스의 실행"에 있다. 진입 API, MCP 서버와 같은 규칙을 따른다. 기본은 루프백이고, 주소는 인자로만 받고, 시작하지 못하면 `config.invalid`, `context.invalid`, `startup.failed` 가운데 하나를 남기고 0이 아닌 코드로 끝난다.
 
 ### DB 준비
 
@@ -112,11 +130,26 @@ DB 접속 실패 같은 그 밖의 이유는 `migrate.failed`(`error`) 한 줄�
 - 도구가 15초 안에 끝나면 어느 구간에도 걸리지 않는다. 게이트웨이의 한 구간(25초)이 도구의 제한보다 10초 길다.
 - "합쳐 50초까지"는 도구 호출의 요청 하나에 대한 것이다. 하네스는 호출마다 연결을 새로 열고, 그 요청(`server/discover`)에도 게이트웨이의 제한이 따로 걸린다. 연결을 여는 데 10초 넘게 걸리면 하네스가 먼저 끊을 수 있다. 지금의 원장은 이 요청에 바로 답한다.
 - 게이트웨이의 값은 설정 파일에 있고 `make check`가 그 값인지 본다. 바꾸려면 이 표, 기준 설정, 두 설정, 설정 검사, 시험을 한 PR에서 함께 고친다. 한 구간은 15초(도구의 제한이자 SDK의 핑 간격)보다 길고, 두 구간의 합은 `TOOL_TIMEOUT_SECONDS`의 기본값보다 짧아야 한다. agentgateway의 기본값(헤더까지 10초)은 15초보다 짧아서, 하네스의 연결 방식에서는 10초를 넘기는 도구가 모두 끊겼다.
-- `TOOL_TIMEOUT_SECONDS`를 50 이하로 두면 하네스가 게이트웨이보다 먼저 끊을 수 있다. 그러면 감사 기록에는 `DownstreamDisconnect`만 남는다. 하네스는 이 순서를 검사하지 않는다.
+- `TOOL_TIMEOUT_SECONDS`를 55 이하로 두면 하네스가 게이트웨이보다 먼저 끊을 수 있다. 그러면 감사 기록에는 `DownstreamDisconnect`만 남는다. 게이트웨이의 두 구간 50초에, M2에서 그 앞에 생기는 검사의 5초를 더한 값이다(아래 "행동 계약의 검사가 걸릴 때"). 검사가 들어가기 전에는 50이 하한이지만, 값을 두 번 바꾸지 않으려고 지금부터 55로 적는다. **하네스는 이 순서를 검사하지 않는다.** M2에서도 검사를 넣지 않는다. 하한은 이 글과 기본값 60으로만 지킨다.
 - 새 MCP 서버도 도구의 일을 15초 안에 끝내거나 그 안에 `isError`로 돌려준다. 진행 알림을 보내 시간을 늘리는 것은 허용하지 않는다. 알림 같은 MCP 메시지가 오면 게이트웨이의 둘째 구간이 다시 시작되므로, 그런 서버는 게이트웨이가 아니라 하네스가 끊게 되어 이 순서가 깨진다.
 - 게이트웨이나 하네스가 끊은 호출은 실패로 전해져도 도구가 실행됐을 수 있다. 조회뿐인 M1에서는 받아들인다. 쓰기 도구를 열기 전에 이런 호출이 반영됐는지 아는 방법을 정한다.
 - 호출 하나가 게이트웨이와 MCP 서버의 연결을 잡는 시간이 10초에서 40초(길게는 50초)로 늘었다. 감사 기록은 호출이 끝난 뒤에 쓰이므로(ADR-T004-02), 실행 중인데 기록이 아직 없는 동안도 그만큼 길다.
 - `TEST_DELAY_SECONDS`의 지연은 MCP 서버의 15초 밖에서 돈다. 40초를 넘기면 게이트웨이가 끊는다.
+
+### 행동 계약의 검사가 걸릴 때
+
+M2에서 게이트웨이가 도구 호출을 MCP 서버로 넘기기 전에 검사 서비스에 묻는다(`gateway/README.md`의 "행동 계약의 검사"). 위의 셋 앞에 구간이 하나 더 생긴다. 여기서도 안쪽이 먼저 끝난다: **값 묻기 < 검사 서비스 < 게이트웨이의 기다림.**
+
+| 거는 곳 | 값 | 재는 것 | 넘기면 |
+|---|---|---|---|
+| 검사 서비스 | 4초 | 원장 MCP 서버에 값을 묻고 답을 받기까지 | `lookup_timeout`. 검사하지 못한 것으로 답한다 |
+| 검사 서비스 | 5초 | 판정 하나 전체 | 위와 같다 |
+| 게이트웨이 | 10초 | 검사 서비스의 답을 기다리는 시간 | 게이트웨이가 그 호출을 넘기지 않는다(`guardrail check failed`) |
+
+- 게이트웨이의 10초는 agentgateway 1.8.1의 기본값이고 설정에 적지 않았다. 40초 동안 답하지 않는 검사 서비스를 붙여 10초에 끊기는 것을 확인했다. agentgateway를 올리면 다시 확인한다.
+- 이 구간은 MCP 서버를 기다리는 두 구간(25초씩)보다 앞에 따로 있다. 통과한 호출은 길게는 5초 + 50초가 걸린다. 그래서 `TOOL_TIMEOUT_SECONDS`는 55보다 커야 하네스가 게이트웨이보다 먼저 끊지 않는다(위 "시간 제한"의 하한이 이 값이다). 기본값 60은 그대로 둔다.
+- 값을 묻는 조회(`query_budget_metric`)에도 도구의 15초가 걸리지만 검사 서비스가 4초에 먼저 그만둔다. 그 조회가 원장에서 계속 돌 수 있다. 읽기뿐이라 받아들인다.
+- 검사가 막은 호출은 MCP 서버에 닿지 않았으므로 "실행됐을 수 있다"에 들지 않는다.
 
 ## 로깅
 
@@ -126,7 +159,7 @@ DB 접속 실패 같은 그 밖의 이유는 `migrate.failed`(`error`) 한 줄�
 {"time":"2026-12-29T02:26:38.383Z","level":"info","service":"runtime","event":"run.finished","session_id":"…","run_id":"…","status":"completed"}
 ```
 
-- 필수: `time`(UTC), `level`(`debug`, `info`, `warning`, `error`), `service`, `event`. 실행에 걸린 줄에는 `session_id`, `run_id`를 넣는다. `service`는 `runtime`(진입 API와 하네스), `migrate`(DB 준비), 또는 MCP 서버의 이름이다.
+- 필수: `time`(UTC), `level`(`debug`, `info`, `warning`, `error`), `service`, `event`. 실행에 걸린 줄에는 `session_id`, `run_id`를 넣는다. `service`는 `runtime`(진입 API와 하네스), `migrate`(DB 준비), `contract-check`(M2의 검사 서비스), 또는 MCP 서버의 이름이다.
 - 메시지 본문, 도구 입력과 결과, 헤더, 토큰, 키, 예외의 글을 넣지 않는다. 예외는 종류의 이름과 위치만 남긴다. 내용은 이벤트, 트레이스, 감사 기록에서 본다.
 - 라이브러리의 로그도 같은 형식으로 모으고 `WARNING` 이상만 남긴다. HTTP 클라이언트의 디버그 로그는 헤더를 찍을 수 있어 켜지 않는다.
 - `runtime`의 표준 출력은 진입 API가 맡는다.

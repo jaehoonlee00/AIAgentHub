@@ -1,0 +1,293 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aiagenthub.invalid/contracts/context/package.schema.json",
+  "title": "컨텍스트 패키지 package.yaml",
+  "description": "패키지 하나가 디렉터리 하나다: <CONTEXT_PACKAGES_DIR>/<id>/package.yaml. 업무 용어의 뜻, 관계, 원장의 자료에 닿는 이름, 행동 계약을 적는다. 이 스키마가 보지 못하는 규칙(가리키는 것이 있는지, 말이 겹치지 않는지, 식의 문법)은 contracts/context/README.md의 '검사'에 있다. 값은 글, 정수, 참거짓, 목록, 객체만 쓴다. 날짜와 소수는 쓰지 않는다.",
+  "type": "object",
+  "required": ["schema_version", "id", "title", "dimensions", "metrics"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": 1 },
+    "id": { "$ref": "#/$defs/package_id", "description": "디렉터리 이름과 같아야 한다." },
+    "title": { "$ref": "#/$defs/text" },
+    "description": { "$ref": "#/$defs/text" },
+    "dimensions": {
+      "type": "object",
+      "description": "조회의 축. 원장에 있는 값을 그대로 적는다. 여기에 없는 값은 '정의되지 않음'이다.",
+      "required": ["department", "expense_item"],
+      "additionalProperties": false,
+      "properties": {
+        "department": { "$ref": "#/$defs/dimension" },
+        "expense_item": { "$ref": "#/$defs/dimension" }
+      }
+    },
+    "groups": {
+      "type": "object",
+      "description": "축의 값을 묶은 것. 본부, 비목군.",
+      "propertyNames": { "$ref": "#/$defs/key" },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["label", "dimension", "members"],
+        "additionalProperties": false,
+        "properties": {
+          "label": { "$ref": "#/$defs/word" },
+          "aliases": { "$ref": "#/$defs/words" },
+          "description": { "$ref": "#/$defs/text" },
+          "dimension": { "enum": ["department", "expense_item"] },
+          "members": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/word" } }
+        }
+      }
+    },
+    "periods": {
+      "type": "object",
+      "description": "분기를 묶은 기간. 어느 해에나 같다.",
+      "propertyNames": { "$ref": "#/$defs/key" },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["label", "quarters"],
+        "additionalProperties": false,
+        "properties": {
+          "label": { "$ref": "#/$defs/word" },
+          "aliases": { "$ref": "#/$defs/words" },
+          "description": { "$ref": "#/$defs/text" },
+          "quarters": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "integer", "minimum": 1, "maximum": 4 } }
+        }
+      }
+    },
+    "metrics": {
+      "type": "object",
+      "description": "지표. 기초 값은 원장에서 읽고, 파생 값은 범위 안의 기초 값을 더한 뒤에 식으로 계산한다.",
+      "minProperties": 1,
+      "propertyNames": { "$ref": "#/$defs/key" },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["label", "description", "kind"],
+        "properties": {
+          "label": { "$ref": "#/$defs/word" },
+          "aliases": { "$ref": "#/$defs/words" },
+          "description": { "$ref": "#/$defs/text", "description": "뜻풀이. 모델에게 가는 요청에 그대로 들어간다." },
+          "kind": { "enum": ["base", "derived"] }
+        },
+        "oneOf": [
+          {
+            "title": "기초 값",
+            "required": ["source"],
+            "additionalProperties": false,
+            "properties": {
+              "label": true,
+              "aliases": true,
+              "description": true,
+              "kind": { "const": "base" },
+              "source": { "$ref": "#/$defs/key", "description": "원장의 자료에 닿는 이름. contracts/context/bindings.json의 sources에 있는 것만 쓴다. 표나 열의 이름, SQL을 적지 않는다. 모델에게 가는 요청에는 넣지 않는다." }
+            }
+          },
+          {
+            "title": "파생 값",
+            "required": ["formula"],
+            "additionalProperties": false,
+            "properties": {
+              "label": true,
+              "aliases": true,
+              "description": true,
+              "kind": { "const": "derived" },
+              "formula": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "pattern": "^[a-z0-9_ +*/()-]+$",
+                "description": "기초 값의 키, 0 이상의 정수, 사칙연산, 괄호만 쓴다. 문법은 README.md의 '식'에 있다."
+              },
+              "unit": { "enum": ["krw", "percent"], "default": "krw", "description": "percent면 식의 값에 100을 곱한다." },
+              "decimals": { "type": "integer", "minimum": 0, "maximum": 2, "default": 0, "description": "반올림해 남기는 소수 자리. krw는 0만 쓴다." },
+              "floor": { "type": "integer", "description": "값이 이보다 작으면 이 값으로 한다. 예: 넘지 않았으면 0" }
+            }
+          }
+        ]
+      }
+    },
+    "terms": {
+      "type": "object",
+      "description": "사용자가 쓰는 말. 지표를 가리키거나, 다른 정의에 기대어 뜻만 풀이한다.",
+      "propertyNames": { "$ref": "#/$defs/key" },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["label", "description"],
+        "additionalProperties": false,
+        "properties": {
+          "label": { "$ref": "#/$defs/word" },
+          "aliases": { "$ref": "#/$defs/words" },
+          "description": { "$ref": "#/$defs/text" },
+          "metric": { "$ref": "#/$defs/key", "description": "이 말로 물으면 답하는 지표의 키. 조회 도구가 이 말을 받으면 이 지표로 푼다." },
+          "uses": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/ref" }, "description": "뜻풀이가 기대는 정의. 함께 골라 넣는다." }
+        }
+      }
+    },
+    "concepts": {
+      "type": "object",
+      "description": "뜻풀이만 두는 말. 계산은 도구가 한다.",
+      "propertyNames": { "$ref": "#/$defs/key" },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["label", "description"],
+        "additionalProperties": false,
+        "properties": {
+          "label": { "$ref": "#/$defs/word" },
+          "aliases": { "$ref": "#/$defs/words" },
+          "description": { "$ref": "#/$defs/text" },
+          "uses": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/ref" } }
+        }
+      }
+    },
+    "contracts": {
+      "type": "object",
+      "description": "행동 계약. 도구 하나에 계약 하나다. 도구 경계의 검사 서비스만 읽고, 모델에게 가는 요청에는 넣지 않는다.",
+      "propertyNames": { "$ref": "#/$defs/key" },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["tool", "description", "clauses"],
+        "additionalProperties": false,
+        "properties": {
+          "tool": { "type": "string", "pattern": "^[a-z0-9_]{1,64}$", "description": "contracts/tools/의 도구 이름" },
+          "description": { "$ref": "#/$defs/text" },
+          "clauses": {
+            "type": "array",
+            "description": "조항의 목록. 목록의 순서대로 보고, 처음 어긴 조항에서 멈춘다. 목록이라 순서가 판에 잡힌다. 조항의 key는 계약 안에서 겹치지 않는다.",
+            "minItems": 1,
+            "items": { "$ref": "#/$defs/clause" }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "package_id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,39}$" },
+    "key": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$" },
+    "ref": {
+      "type": "string",
+      "pattern": "^(dimension|group|period|metric|term|concept)\\.[a-z][a-z0-9_]{0,39}$|^contract\\.[a-z][a-z0-9_]{0,39}\\.[a-z][a-z0-9_]{0,39}$",
+      "description": "정의의 id. 종류와 키를 점으로 잇는다. 조항은 contract.<계약>.<조항>"
+    },
+    "word": { "type": "string", "minLength": 1, "maxLength": 50, "pattern": "^\\S(.*\\S)?$" },
+    "words": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/word" } },
+    "text": { "type": "string", "minLength": 1, "maxLength": 500, "pattern": "^[^\\r\\n]+$", "description": "한 줄의 글. 이 패턴은 끝의 줄 바꿈과 U+2028 같은 글자를 막지 못한다. 그것은 검사 명령의 규칙 1이 막는다" },
+    "argument": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$", "description": "도구 입력의 항목 이름" },
+    "dimension": {
+      "type": "object",
+      "required": ["label", "values"],
+      "additionalProperties": false,
+      "properties": {
+        "label": { "$ref": "#/$defs/word" },
+        "description": { "$ref": "#/$defs/text" },
+        "values": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/word" } }
+      }
+    },
+    "clause": {
+      "type": "object",
+      "required": ["key", "description", "check"],
+      "properties": {
+        "key": { "$ref": "#/$defs/key", "description": "조항의 키. id는 contract.<계약 키>.<이 값>" },
+        "description": { "$ref": "#/$defs/text" },
+        "check": { "enum": ["defined", "distinct", "metric_at_least"] }
+      },
+      "oneOf": [
+        {
+          "title": "입력의 값이 축의 values 가운데 하나와 글자까지 같다",
+          "required": ["argument", "dimension"],
+          "additionalProperties": false,
+          "properties": {
+            "key": true,
+            "description": true,
+            "check": { "const": "defined" },
+            "argument": { "$ref": "#/$defs/argument" },
+            "dimension": { "enum": ["department", "expense_item"] }
+          }
+        },
+        {
+          "title": "입력의 두 값이 서로 다르다",
+          "required": ["arguments"],
+          "additionalProperties": false,
+          "properties": {
+            "key": true,
+            "description": true,
+            "check": { "const": "distinct" },
+            "arguments": { "type": "array", "minItems": 2, "maxItems": 2, "uniqueItems": true, "items": { "$ref": "#/$defs/argument" } }
+          }
+        },
+        {
+          "title": "칸 하나의 지표가 입력의 금액 이상이다. 그 칸이 없으면 어긴 것이다. cell의 부서와 비목은 앞선 defined 조항이 본 항목이어야 한다",
+          "required": ["metric", "cell", "at_least"],
+          "additionalProperties": false,
+          "properties": {
+            "key": true,
+            "description": true,
+            "check": { "const": "metric_at_least" },
+            "metric": { "$ref": "#/$defs/key", "description": "지표의 키. terms의 말을 쓰지 않는다. 말이 가리키는 지표를 바꿔도 판정은 바뀌지 않는다." },
+            "cell": {
+              "type": "object",
+              "description": "칸을 정하는 입력 항목의 이름",
+              "required": ["department", "expense_item", "quarter"],
+              "additionalProperties": false,
+              "properties": {
+                "department": { "$ref": "#/$defs/argument" },
+                "expense_item": { "$ref": "#/$defs/argument" },
+                "quarter": { "$ref": "#/$defs/argument" }
+              }
+            },
+            "at_least": { "$ref": "#/$defs/argument", "description": "금액이 든 입력 항목의 이름" }
+          }
+        }
+      ]
+    }
+  },
+  "examples": [
+    {
+      "schema_version": 1,
+      "id": "example",
+      "title": "가장 작은 패키지",
+      "dimensions": {
+        "department": { "label": "부서", "values": ["영업1팀", "영업2팀"] },
+        "expense_item": { "label": "비목", "values": ["국내출장비"] }
+      },
+      "groups": {
+        "sales_division": { "label": "영업본부", "dimension": "department", "members": ["영업1팀", "영업2팀"] }
+      },
+      "periods": {
+        "second_half": { "label": "하반기", "quarters": [3, 4] }
+      },
+      "metrics": {
+        "allocated": { "label": "편성", "description": "배정된 예산.", "kind": "base", "source": "budget_allocated" },
+        "spent": { "label": "집행", "description": "이미 쓴 금액.", "kind": "base", "source": "expense_amount" },
+        "execution_rate": {
+          "label": "집행률",
+          "description": "집행을 편성으로 나눈 비율.",
+          "kind": "derived",
+          "formula": "spent / allocated",
+          "unit": "percent",
+          "decimals": 1
+        }
+      },
+      "terms": {
+        "balance": { "label": "잔액", "aliases": ["남은 예산"], "description": "남은 예산을 묻는 말.", "metric": "allocated" }
+      },
+      "contracts": {
+        "budget_transfer": {
+          "tool": "request_budget_transfer",
+          "description": "예산 전용 신청",
+          "clauses": [
+            { "key": "sender_defined", "description": "보내는 부서는 정의된 부서다.", "check": "defined", "argument": "from_department", "dimension": "department" },
+            { "key": "item_defined", "description": "비목은 정의된 비목이다.", "check": "defined", "argument": "expense_item", "dimension": "expense_item" },
+            { "key": "different_departments", "description": "보내는 부서와 받는 부서는 다르다.", "check": "distinct", "arguments": ["from_department", "to_department"] },
+            {
+              "key": "sufficient_balance",
+              "description": "보내는 부서의 편성이 신청액 이상이다.",
+              "check": "metric_at_least",
+              "metric": "allocated",
+              "cell": { "department": "from_department", "expense_item": "expense_item", "quarter": "quarter" },
+              "at_least": "amount"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -63,8 +63,8 @@
             "tool": { "type": "string" },
             "status": { "enum": ["ok", "error"] },
             "error_kind": {
-              "enum": ["not_available", "call_failed"],
-              "description": "status가 error일 때만 있다. not_available: 에이전트의 도구 목록에 없어 게이트웨이로 보내지 않았다. call_failed: 게이트웨이나 도구가 오류를 냈거나 닿지 못했다."
+              "enum": ["not_available", "call_failed", "context_mismatch"],
+              "description": "status가 error일 때만 있다. not_available: 에이전트의 도구 목록에 없어 게이트웨이로 보내지 않았다. call_failed: 게이트웨이나 도구가 오류를 냈거나 닿지 못했다. context_mismatch: 도구가 하네스와 다른 판의 컨텍스트 패키지로 계산했다. 결과를 모델에게 주지 않았다."
             },
             "result": { "type": "string", "description": "모델에게 돌려준 글" }
           },

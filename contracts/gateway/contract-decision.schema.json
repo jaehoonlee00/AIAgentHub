@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aiagenthub.invalid/contracts/gateway/contract-decision.schema.json",
+  "title": "행동 계약의 판정 기록",
+  "description": "검사 서비스가 계약의 조항을 본 도구 호출마다 남기는 JSON 한 줄. 감사 기록과는 call_id로 잇는다. 도구의 입력과 원장의 값은 넣지 않는다.",
+  "type": "object",
+  "required": ["time", "call_id", "tool", "agent", "user", "session_id", "run_id", "outcome", "package", "version", "clauses", "lookups"],
+  "additionalProperties": false,
+  "properties": {
+    "time": { "type": "string", "format": "date-time", "description": "UTC" },
+    "call_id": { "type": "string", "format": "uuid", "description": "감사 기록의 audit.call_id, 스팬의 aiagenthub.call_id와 같다. 부른 쪽이 정하는 값이라 같은 값이 여러 줄에 나올 수 있다" },
+    "tool": { "type": "string", "pattern": "^[a-z0-9_]{1,64}$" },
+    "agent": { "$ref": "#/$defs/identifier" },
+    "user": { "$ref": "#/$defs/identifier" },
+    "session_id": { "type": "string", "format": "uuid" },
+    "run_id": { "type": "string", "format": "uuid" },
+    "outcome": {
+      "enum": ["pass", "violation", "unchecked"],
+      "description": "pass만 MCP 서버로 넘어간다. unchecked는 검사하지 못한 것이고 계약 위반과 다르다"
+    },
+    "reason": {
+      "enum": ["internal_error"],
+      "description": "조항을 보기 전에 검사하지 못했을 때만 있다. 판정 기록을 쓰지 못한 호출(record_failed)은 기록이 없다"
+    },
+    "package": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,39}$", "description": "계약이 든 패키지의 id" },
+    "version": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "검사 서비스가 읽은 패키지의 판" },
+    "clauses": {
+      "type": "array",
+      "description": "본 조항. 패키지의 목록 순서이고, pass가 아닌 것이 나오면 거기서 끝난다",
+      "items": {
+        "type": "object",
+        "required": ["ref", "result"],
+        "additionalProperties": false,
+        "properties": {
+          "ref": {
+            "type": "string",
+            "pattern": "^contract\\.[a-z][a-z0-9_]{0,39}\\.[a-z][a-z0-9_]{0,39}@[0-9a-f]{12}$",
+            "description": "조항의 id@해시"
+          },
+          "result": { "enum": ["pass", "violated", "unchecked"] },
+          "reason": {
+            "enum": [
+              "not_defined", "same_value", "below", "no_cell", "undefined_name", "invalid_argument",
+              "lookup_failed", "lookup_timeout", "version_mismatch"
+            ]
+          }
+        },
+        "if": { "properties": { "result": { "const": "pass" } } },
+        "then": { "not": { "required": ["reason"] } },
+        "else": { "required": ["reason"] }
+      }
+    },
+    "lookups": { "type": "integer", "minimum": 0, "description": "이 판정을 하느라 원장 MCP 서버를 부른 횟수" }
+  },
+  "$defs": {
+    "identifier": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$" }
+  },
+  "examples": [
+    {
+      "time": "2026-12-29T09:30:00.123Z",
+      "call_id": "3f0e7a52-5c0e-4a39-9d5e-6a3f0f6f1a03",
+      "tool": "request_budget_transfer",
+      "agent": "expense-tester",
+      "user": "finance-01",
+      "session_id": "3f0e7a52-5c0e-4a39-9d5e-6a3f0f6f1a01",
+      "run_id": "3f0e7a52-5c0e-4a39-9d5e-6a3f0f6f1a02",
+      "outcome": "violation",
+      "package": "finance-budget",
+      "version": "504e80c3538c5cdb489dcfeba602bad0960e8e56e0acadb17e6462859e76eead",
+      "clauses": [
+        { "ref": "contract.budget_transfer.sender_defined@125b8f6293b0", "result": "pass" },
+        { "ref": "contract.budget_transfer.receiver_defined@9a9bcbb6d270", "result": "pass" },
+        { "ref": "contract.budget_transfer.item_defined@d55efbdf41ae", "result": "pass" },
+        { "ref": "contract.budget_transfer.different_departments@51a6146f11a4", "result": "pass" },
+        { "ref": "contract.budget_transfer.sufficient_balance@ba237d62687d", "result": "violated", "reason": "below" }
+      ],
+      "lookups": 1
+    },
+    {
+      "time": "2026-12-29T09:31:00Z",
+      "call_id": "3f0e7a52-5c0e-4a39-9d5e-6a3f0f6f1a04",
+      "tool": "request_budget_transfer",
+      "agent": "expense-tester",
+      "user": "finance-01",
+      "session_id": "3f0e7a52-5c0e-4a39-9d5e-6a3f0f6f1a01",
+      "run_id": "3f0e7a52-5c0e-4a39-9d5e-6a3f0f6f1a02",
+      "outcome": "unchecked",
+      "package": "finance-budget",
+      "version": "504e80c3538c5cdb489dcfeba602bad0960e8e56e0acadb17e6462859e76eead",
+      "clauses": [
+        { "ref": "contract.budget_transfer.sender_defined@125b8f6293b0", "result": "pass" },
+        { "ref": "contract.budget_transfer.receiver_defined@9a9bcbb6d270", "result": "pass" },
+        { "ref": "contract.budget_transfer.item_defined@d55efbdf41ae", "result": "pass" },
+        { "ref": "contract.budget_transfer.different_departments@51a6146f11a4", "result": "pass" },
+        { "ref": "contract.budget_transfer.sufficient_balance@ba237d62687d", "result": "unchecked", "reason": "lookup_failed" }
+      ],
+      "lookups": 1
+    }
+  ]
+}
