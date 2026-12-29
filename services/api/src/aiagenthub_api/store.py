@@ -3,6 +3,7 @@
 세션의 이벤트는 실행을 맡은 이 프로세스만 쓴다. 그래서 seq는 마지막 번호에 1을 더한다.
 """
 
+import math
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID, uuid4
@@ -210,23 +211,28 @@ async def _insert_event(
 async def _finish(
     conn: Connection, session_id: UUID, run_id: UUID, status: str, error_code: str | None
 ) -> None:
-    data = {} if error_code is None else {"error_code": error_code}
-    await _insert_event(conn, session_id, run_id, f"run.{status}", data)
-    await conn.execute(
+    cursor = await conn.execute(
         "UPDATE app.runs SET status = %s, error_code = %s, finished_at = clock_timestamp()"
-        " WHERE run_id = %s",
+        " WHERE run_id = %s AND status = 'running'",
         (status, error_code, run_id),
     )
+    if cursor.rowcount != 1:
+        raise RuntimeError("이미 끝난 실행이다")
+    data = {} if error_code is None else {"error_code": error_code}
+    await _insert_event(conn, session_id, run_id, f"run.{status}", data)
 
 
 def _storable(value: Any) -> Any:
-    """PostgreSQL의 jsonb가 받지 않는 글자(NUL, 짝 없는 서로게이트)를 U+FFFD로 바꾼다.
+    """PostgreSQL의 jsonb가 받지 않는 값을 바꾼다.
 
-    모델이 만든 글에 섞일 수 있고, 그대로 두면 이벤트를 저장하지 못해 실행이 실패한다.
+    NUL과 짝 없는 서로게이트는 U+FFFD로, NaN과 무한대는 null로 바꾼다.
+    모델이 만든 값에 섞일 수 있고, 그대로 두면 이벤트를 저장하지 못해 실행이 실패한다.
     """
     if isinstance(value, str):
         text = value.replace("\0", "\ufffd")
         return "".join("\ufffd" if "\ud800" <= c <= "\udfff" else c for c in text)
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
     if isinstance(value, dict):
         return {_storable(k): _storable(v) for k, v in value.items()}
     if isinstance(value, list | tuple):

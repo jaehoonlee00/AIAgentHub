@@ -5,7 +5,7 @@
 
 import asyncio
 import logging
-from functools import partial
+from contextlib import suppress
 from uuid import UUID
 
 from aiagenthub_harness import Harness, HarnessError, RunRequest
@@ -68,7 +68,11 @@ class Runner:
         ids = {"session_id": str(run.session_id), "run_id": str(run.run_id)}
         try:
             status, error_code = await self._consume(run, live, ids)
-            await self._store.finish(run, status, error_code)
+            # 끝을 기록하는 도중에 취소돼도 기록은 마친다.
+            finishing = asyncio.create_task(self._store.finish(run, status, error_code))
+            with suppress(asyncio.CancelledError):
+                await asyncio.shield(finishing)
+            await finishing
             logger.info("run.finished", extra={**ids, "status": status, "error_code": error_code})
         except Exception:
             # DB에 쓰지 못했다. 실행은 running으로 남고 다시 띄울 때 정리된다.
@@ -80,6 +84,15 @@ class Runner:
             live.notify()
 
     async def _consume(self, run: Run, live: _Live, ids: dict[str, str]) -> tuple[str, str | None]:
+        def tool_token() -> str:
+            # 인자를 받지 않는다. 하네스가 신원을 바꿔 서명받을 수 없다.
+            return self._signer.sign(
+                subject=run.subject,
+                agent_id=run.agent_id,
+                session_id=str(run.session_id),
+                run_id=str(run.run_id),
+            )
+
         request = RunRequest(
             session_id=str(run.session_id),
             run_id=str(run.run_id),
@@ -87,13 +100,7 @@ class Runner:
             message=run.message,
             agent_id=run.agent_id,
             subject=run.subject,
-            tool_token=partial(
-                self._signer.sign,
-                subject=run.subject,
-                agent_id=run.agent_id,
-                session_id=str(run.session_id),
-                run_id=str(run.run_id),
-            ),
+            tool_token=tool_token,
         )
         try:
             events = self._harness.run(request)

@@ -34,7 +34,7 @@ def load(env: Mapping[str, str]) -> Settings:
     database_url = env.get("DATABASE_URL", "")
     try:
         conninfo_to_dict(database_url)
-    except ProgrammingError:
+    except (ProgrammingError, ValueError):
         database_url = ""
     if not database_url:
         invalid.append("DATABASE_URL")

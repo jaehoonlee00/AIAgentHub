@@ -35,7 +35,9 @@ class FakeHarness:
             raise RuntimeError("SECRET-EXCEPTION")
 
         call = {"call_id": str(uuid4()), "tool": "get_budget_status"}
-        yield HarnessEvent("tool.started", {**call, "arguments": {"department": "영업1팀"}})
+        yield HarnessEvent(
+            "tool.started", {**call, "arguments": {"department": "영업1팀", "limit": float("nan")}}
+        )
         while action == "hold" and not Path(f"release-{request.session_id}").exists():
             await asyncio.sleep(0.01)
         yield HarnessEvent("tool.completed", {**call, "status": "ok", "result": "a\0b\u2028c"})

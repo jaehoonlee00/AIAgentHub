@@ -25,7 +25,7 @@ class JsonFormatter(logging.Formatter):
             "time": utc(datetime.fromtimestamp(record.created, UTC)),
             "level": "error" if record.levelno > logging.ERROR else record.levelname.lower(),
             "service": "runtime",
-            "event": str(record.msg) if own else "library.log",
+            "event": _event(record) if own else "library.log",
         }
         if own:
             extra = {k: v for k, v in vars(record).items() if k not in _STANDARD}
@@ -34,7 +34,12 @@ class JsonFormatter(logging.Formatter):
             line |= {"logger": record.name, "at": f"{_short(record.pathname)}:{record.lineno}"}
         if record.exc_info and record.exc_info[1] is not None:
             line |= describe(record.exc_info[1])
-        return json.dumps(line, ensure_ascii=False, default=lambda value: type(value).__name__)
+        return json.dumps(line, default=lambda value: type(value).__name__)
+
+
+def _event(record: logging.LogRecord) -> str:
+    # logger.error(예외)처럼 부르면 예외의 글이 메시지가 된다.
+    return record.msg if isinstance(record.msg, str) else type(record.msg).__name__
 
 
 def describe(error: BaseException) -> dict[str, str]:
@@ -53,6 +58,8 @@ def _short(path: str) -> str:
 
 
 def setup() -> None:
+    # 줄을 쓰지 못하면 표준 logging이 예외의 글을 표준 오류에 찍는다. 그 줄을 버리는 쪽을 고른다.
+    logging.raiseExceptions = False
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(JsonFormatter())
     logging.basicConfig(level=logging.WARNING, handlers=[handler], force=True)

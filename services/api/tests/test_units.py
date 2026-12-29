@@ -1,19 +1,25 @@
 """DB 없이 확인하는 것: 토큰, 설정, 로그, 하네스에서 불러오는 이름."""
 
 import ast
+import asyncio
 import json
 import logging
 import subprocess
 import sys
 import time
+from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import cast
 from uuid import uuid4
 
 import jwt
 import pytest
 from aiagenthub_api import logs
 from aiagenthub_api.config import ConfigError, load
+from aiagenthub_api.runner import Runner
+from aiagenthub_api.store import Run, Store
 from aiagenthub_api.tokens import TokenSigner
+from aiagenthub_harness import HarnessEvent, RunRequest
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from cryptography.hazmat.primitives.serialization import (
     Encoding,
@@ -70,7 +76,12 @@ def test_every_missing_variable_is_named() -> None:
 
 @pytest.mark.parametrize(
     ("name", "value"),
-    [("DEFAULT_AGENT_ID", "Bad Agent"), ("DATABASE_URL", "secret value"), ("KEY", "rsa")],
+    [
+        ("DEFAULT_AGENT_ID", "Bad Agent"),
+        ("DATABASE_URL", "secret value"),
+        ("DATABASE_URL", "postgresql://h/\udcff"),
+        ("KEY", "rsa"),
+    ],
 )
 def test_wrong_value_is_named_but_not_shown(
     env: dict[str, str], tmp_path: Path, name: str, value: str
@@ -126,6 +137,60 @@ def test_library_log_drops_its_text() -> None:
     assert (line["event"], line["logger"]) == ("library.log", "psycopg.pool")
     assert line["at"] == "tests/test_units.py:7"
     assert "SECRET" not in json.dumps(line)
+
+
+def test_exception_as_message_leaves_only_its_type() -> None:
+    logger = logging.getLogger("aiagenthub_harness")
+    made = logger.makeRecord(logger.name, logging.ERROR, __file__, 7, KeyError("SECRET"), (), None)
+    assert json.loads(logs.JsonFormatter().format(made))["event"] == "KeyError"
+
+
+@pytest.mark.parametrize("redirect", ["", ">/dev/full"])
+def test_unwritable_line_does_not_print_the_exception(redirect: str) -> None:
+    code = """
+import logging
+from aiagenthub_api import logs
+logs.setup()
+try:
+    raise RuntimeError("SECRET")
+except RuntimeError:
+    logging.getLogger("aiagenthub_harness").exception("x", extra={"tool": "a\\ud800"})
+"""
+    result = subprocess.run(
+        ["sh", "-c", f'"$0" -c "$1" {redirect}', sys.executable, code],
+        capture_output=True,
+        text=True,
+    )
+    assert "SECRET" not in result.stdout + result.stderr
+    if not redirect:
+        assert json.loads(result.stdout)["tool"] == "a\ud800"
+
+
+async def test_stopping_while_the_end_is_being_recorded_keeps_the_record() -> None:
+    recorded = []
+
+    class SlowStore:
+        async def finish(self, run: Run, status: str, error_code: str | None) -> None:
+            finishing.set()
+            await asyncio.sleep(0.05)
+            recorded.append(status)
+
+    class EmptyHarness:
+        def has_agent(self, agent_id: str) -> bool:
+            return True
+
+        async def run(self, request: RunRequest) -> AsyncIterator[HarnessEvent]:
+            for event in ():
+                yield event
+
+    finishing = asyncio.Event()
+    signer = TokenSigner(pem(ec.generate_private_key(ec.SECP256R1())), "k1")
+    runner = Runner(EmptyHarness(), cast(Store, SlowStore()), signer)
+    run_id = uuid4()
+    runner.start(Run(uuid4(), run_id, run_id, "질문", "expense-agent", "finance-01"))
+    await finishing.wait()
+    await runner.stop()
+    assert recorded == ["completed"]
 
 
 def test_only_contract_names_are_imported_from_the_harness() -> None:

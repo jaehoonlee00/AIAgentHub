@@ -27,7 +27,7 @@ def main() -> int:
         return 1
     try:
         asyncio.run(serve(settings, open_harness, args.host, args.port))
-    except (Exception, SystemExit):  # 포트를 열지 못하면 uvicorn이 SystemExit를 낸다
+    except (Exception, SystemExit):  # SystemExit의 글도 찍히지 않게 한다
         logger.exception("startup.failed")
         return 1
     return 0

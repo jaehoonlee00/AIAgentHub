@@ -2,6 +2,7 @@
 
 import logging
 import signal
+import socket
 from collections.abc import AsyncGenerator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 
@@ -39,11 +40,17 @@ async def open_app(settings: Settings, open_harness: OpenHarness) -> AsyncGenera
 
 
 async def serve(settings: Settings, open_harness: OpenHarness, host: str, port: int) -> None:
+    # 포트를 먼저 연다. 이미 도는 프로세스가 있으면 여기서 끝나, 그쪽의 실행을 건드리지 않는다.
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    with socket.create_server((host, port), family=family) as listener:
+        await _serve(settings, open_harness, listener)
+    logger.info("service.stopped")
+
+
+async def _serve(settings: Settings, open_harness: OpenHarness, listener: socket.socket) -> None:
     async with open_app(settings, open_harness) as app:
         config = uvicorn.Config(
             app,
-            host=host,
-            port=port,
             lifespan="off",
             log_config=None,
             access_log=False,
@@ -54,6 +61,6 @@ async def serve(settings: Settings, open_harness: OpenHarness, host: str, port: 
         # 프로세스가 끝나 도는 실행을 중단으로 기록하지 못한다.
         for number in (signal.SIGINT, signal.SIGTERM):
             signal.signal(number, lambda *_: None)
+        host, port = listener.getsockname()[:2]
         logger.info("service.started", extra={"host": host, "port": port})
-        await uvicorn.Server(config).serve()
-    logger.info("service.stopped")
+        await uvicorn.Server(config).serve(sockets=[listener])

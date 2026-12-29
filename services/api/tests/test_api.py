@@ -210,6 +210,7 @@ def test_question_follow_up_and_replay(server: Server) -> None:
     first = server.events(session_id)
     assert types(first) == FULL_RUN
     assert first[0]["data"] == {"text": "예산이 왜 초과됐어?", "user": "finance-01"}
+    assert first[2]["data"]["arguments"] == {"department": "영업1팀", "limit": None}
     # jsonb가 받지 않는 NUL은 바뀌고, 줄바꿈으로 오해받는 글자는 이스케이프되어 온전히 온다.
     assert first[3]["data"]["result"] == "a\ufffdb\u2028c"
 
@@ -347,6 +348,21 @@ def test_termination_signal_records_the_interruption(server: Server) -> None:
         row = conn.execute("SELECT status, finished_at IS NOT NULL FROM app.runs").fetchone()
         last = conn.execute("SELECT type FROM app.events ORDER BY seq DESC LIMIT 1").fetchone()
     assert (row, last) == (("interrupted", True), ("run.interrupted",))
+
+
+def test_second_process_on_the_same_port_leaves_the_running_run_alone(server: Server) -> None:
+    session_id = server.ask("hold")
+    server.wait_for(session_id, "tool.started")
+    second = subprocess.run(
+        [sys.executable, Path(__file__).with_name("fake_server.py"), str(server.port)],
+        cwd=server.directory,
+        env=server.env,
+        capture_output=True,
+        timeout=20,
+    )
+    assert second.returncode != 0
+    server.release(session_id)
+    assert types(server.events(session_id)) == FULL_RUN
 
 
 @pytest.mark.parametrize(
