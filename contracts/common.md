@@ -62,9 +62,9 @@ HTTP 오류는 RFC 9457(`application/problem+json`)에 `code`를 더한 형식�
 
 `python -m expense_ledger`는 `127.0.0.1:9101`에서 요청을 받는다. 컨테이너 안에서는 `--host 0.0.0.0`을 붙이고, 포트를 호스트에 열지 않는다. 포트는 `--port`로 바꾼다. MCP 서버는 신원을 확인하지 않으므로, 게이트웨이 밖에서 닿는 자리에 실수로 열지 않게 기본을 루프백으로 둔다.
 
-실행 주소는 진입 API처럼 환경 변수가 아니라 인자로만 받는다.
+실행 주소는 진입 API처럼 환경 변수가 아니라 인자로만 받는다. `0.0.0.0`으로 열면 `db-ledger`를 함께 쓰는 `postgres`와 `migrate`도 게이트웨이를 거치지 않고 닿는다. M1에서는 받아들인다. `runtime`과는 네트워크를 함께 쓰지 않는다.
 
-시작하지 못하면 진입 API와 같은 로그를 남기고 0이 아닌 코드로 끝난다. `LEDGER_DATABASE_URL`이 없거나 접속 주소의 형식이 아니면, 또 `TEST_DELAY_TOOL`이 있는데 도구 이름이 아니거나 `TEST_DELAY_SECONDS`가 양수가 아니면 `config.invalid`다. 포트가 이미 쓰이는 것 같은 그 밖의 이유는 `startup.failed`다.
+시작하지 못하면 진입 API와 같은 로그를 남기고 0이 아닌 코드로 끝난다. `LEDGER_DATABASE_URL`이 없거나 접속 주소의 형식이 아니면, 또 `TEST_DELAY_TOOL`이 있는데 도구 이름이 아니거나 `TEST_DELAY_SECONDS`가 없거나 유한한 양수가 아니면 `config.invalid`다. 포트가 이미 쓰이는 것 같은 그 밖의 이유는 `startup.failed`다.
 
 DB에 닿지 못하는 것은 틀린 비밀번호를 포함해 시작 실패가 아니다. 서버는 뜨고, 그동안의 조회는 `isError`로 끝나며 호출마다 `tool.failed`(`error`) 한 줄에 도구 이름과 예외의 종류, 위치가 남는다. 그래서 컨테이너가 떠 있는 것만으로는 원장에 닿는지 알 수 없다.
 
