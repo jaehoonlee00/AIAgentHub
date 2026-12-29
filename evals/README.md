@@ -25,6 +25,34 @@
 | AC-15 | 자동 | `evals/e2e/failure_boundary/test_ac15_boundary.py` | T-019 | `make_token`, `read_audit`, `count_tool_received` |
 | AC-16 | 자동 | `evals/e2e/failure_boundary/test_ac16_secrets.py` | T-019 | `FakeModel.script(error_status=401)`, `FakeOtlp.raw`와 `rejected`, `token_header`, `find_secrets` |
 
+### M2
+
+`docs/prd/prd-m2.md` 5절의 기준이다. 자동 기준의 파일은 기준 하나에 하나이고 이름이 `test_ac_m2_<번호>_<내용>.py`다. 표의 자리에 파일을 두고 작업 파일의 `status`를 `done`으로 바꾸면 된다. 이 표는 고치지 않는다. 끝난 작업의 자리가 비어 있으면 `evals/tests/test_definitions.py`가 실패한다. 그 시험은 파일이 있는지만 본다. 기준대로 확인하는지는 리뷰가 본다.
+
+| 기준 | 확인 | 파일 | 작업 | 주로 쓰는 도구 |
+|---|---|---|---|---|
+| AC-M2-01 | 자동 | `libs/context/tests/test_validate.py` | T-041 | `make check`의 패키지 검사 |
+| AC-M2-02 | 자동 | `evals/e2e/context/test_ac_m2_02_*.py` | T-048 | `edit_package`, `injected`, `system_text` |
+| AC-M2-03 | 자동 | `evals/e2e/context/test_ac_m2_03_*.py` | T-048 | `injected`, `QUESTIONS` |
+| AC-M2-04 | 자동 | `evals/e2e/context/test_ac_m2_04_*.py` | T-048 | `edit_package`, `injected`, `conversation("Q1", "Q3")` |
+| AC-M2-05 | 자동 | `evals/e2e/context/test_ac_m2_05_*.py` | T-048 | `query`, `tool_calls` |
+| AC-M2-06 | 자동 | `evals/e2e/context/test_ac_m2_06_*.py` | T-048 | `query` |
+| AC-M2-07 | 자동 | `evals/e2e/context/test_ac_m2_07_*.py` | T-048 | `edit_package`, `injected` |
+| AC-M2-08 | 자동 | `evals/e2e/context/test_ac_m2_08_*.py` | T-048 | `edit_package` |
+| AC-M2-09 | 자동 | `evals/e2e/context/test_ac_m2_09_*.py` | T-048 | `query` |
+| AC-M2-10 | 자동 | `evals/e2e/contract/test_ac_m2_10_*.py` | T-049 | `request_transfer`, `audit`, `decisions`, `stop_service`, `start_failure` |
+| AC-M2-11 | 자동 | `evals/e2e/context/test_ac_m2_11_*.py` | T-048 | `misled`, `span_context`, `span_problems` |
+| AC-M2-12 | 자동 | `evals/e2e/context/test_ac_m2_12_*.py` | T-048 | `edit_package`, `span_context`, `recall_package` |
+| AC-M2-13 | 시연 | `docs/prd/m2-demo.md` | T-053 | Langfuse |
+| AC-M2-14 | 실모델 | `evals/real_model/` | T-051 | `ApiClient` |
+| AC-M2-15 | 실모델 | `evals/real_model/` | T-051 | `ApiClient`, `expense-baseline` |
+| AC-M2-16 | 실모델 | `evals/real_model/` | T-051 | `ApiClient` |
+| AC-M2-17 | 실모델 | `evals/real_model/` | T-051 | `ApiClient` |
+| AC-M2-18 | 실모델 | `evals/real_model/` | T-051 | 결과 파일 |
+| AC-M2-19 | 자동, 실모델 | `evals/e2e/failure_boundary/test_ac16_*.py` | T-050 | `expected_received`, `decision_text`, `environment`, `recall_package` |
+
+- AC-M2-19의 자동 쪽은 M1의 자동 기준 13개의 시험 전부다. 표에는 찾는 곳이 넓어지는 AC-16의 파일을 적었다. 실모델 쪽은 `evals/real_model/`이고 T-051이 만든 도구를 T-054가 돌린다.
+
 시연에만 쓰는 것(가짜 모델을 띄우는 구성, 도구 지연, 이벤트와 감사 기록 보기)은 `evals/demo/`에 있다. 쓰는 법은 `docs/prd/m1-demo.md`에 있다.
 
 ## 도구
@@ -34,14 +62,36 @@
 | 모듈 | 내용 |
 |---|---|
 | `fake_model` | 가짜 모델 서버와, 시험에서 이를 다루는 `FakeModel` |
-| `fake_otlp` | 가짜 OTLP/HTTP 서버, 이를 다루는 `FakeOtlp`, 스팬을 계약에 비추어 보는 `span_problems` |
+| `fake_otlp` | 가짜 OTLP/HTTP 서버, 이를 다루는 `FakeOtlp`, 스팬을 계약에 비추어 보는 `span_problems`, 스팬에 남은 정의와 판을 읽는 `span_context` |
 | `serving` | `running(app)`은 시험 안에서 가짜 서버를 빈 포트에 띄운다 |
 | `api_client` | 진입 API의 `ApiClient`. 사용자마다 하나씩 만든다 |
 | `tokens` | `make_token`. 시험 키로 도구 토큰을 만든다. `omit`으로 클레임을 뺀다. `token_header`는 실행 중에 쓰인 토큰을 찾을 때 쓴다 |
-| `audit` | `read_audit`. 감사 기록을 `contracts/gateway/README.md`의 표대로 읽는다 |
-| `logs` | `count_tool_received`는 MCP 서버가 받은 호출을 세고, `find_secrets`는 비밀 문자열을 찾는다 |
+| `audit` | `read_audit`. 감사 기록을 `contracts/gateway/README.md`의 표대로 읽는다. 행동 계약의 검사가 막은 기록에는 까닭(`refusal`)이 있다. `expected_received`는 기록대로라면 MCP 서버가 받았을 호출 수다 |
+| `decisions` | `read_decisions`는 행동 계약의 판정 기록을 읽고, `decisions_of`는 감사 기록의 `call_id`로 잇는다 |
+| `prompts` | `injected`는 모델이 받은 요청에 붙은 정의와 판을, `system_text`와 `tool_names`는 지침과 보인 도구를 준다 |
+| `scenarios` | M2의 질문(`QUESTIONS`)과 가짜 모델의 대본(`TURNS`, `conversation`, `query`), 엉뚱한 근거를 적는 대본(`misled`), 통과하는 전용 신청(`TRANSFER`) |
+| `logs` | `log_events`는 이벤트 하나의 줄을 모으고, `count_tool_received`는 MCP 서버가 받은 호출을 세고, `find_secrets`는 비밀 문자열을 찾는다 |
 
 시험용 에이전트 `expense-tester`의 정의는 `evals/agent-defs/`에 있다. 운영 구성에는 싣지 않는다.
+
+### 띄워 둔 전체 구성(`stack`)
+
+`evals/e2e/conftest.py`의 픽스처다. 바꾼 것은 시험이 끝나면 되돌아간다. 아래는 M2에서 더한 것이다. 도구가 듣는지는 `evals/e2e/base/`가 본다.
+
+| 하는 일 | 부르는 것 |
+|---|---|
+| 정의를 바꿔 다시 띄우기 | `edit_package(change)`. `change`는 패키지의 내용(dict)을 그 자리에서 고친다. 세 서비스가 새 판을 읽은 것까지 확인하고 판을 돌려준다. 서비스를 적으면 그것만 다시 띄워 판을 어긋나게 한다 |
+| 틀린 패키지로 뜨지 않는 것 보기 | `package_file()`에 틀린 글을 쓰고 `start_failure("contract-check")`. 그때 남긴 로그를 준다 |
+| 판 보기 | `package_version()`(지금 사본), `context_versions()`(서비스마다 읽은 것), `context_packages()`(DB의 줄), `recall_package(판)`(되찾는 명령) |
+| 전용 신청 보내기 | `request_transfer()`가 AC-M2-10의 (가)다. `request_transfer(amount=3_900_001)`처럼 바꾼다. `agent="expense-agent"`면 시연 에이전트의 신원이다 |
+| 판정 기록 읽기 | `decisions()`, 파일 전부는 `decision_text()` |
+| 서비스 하나를 멈추고 띄우기 | `stop_service(이름)`, `start_service(이름)`. `postgres`, `contract-check`도 된다 |
+| 입력을 글 그대로 보내기 | `send_arguments(토큰, 도구, 글)`. 같은 키가 두 번 든 JSON에 쓴다 |
+| 걸린 시간 | `call_tool`과 `request_transfer`의 `seconds`. 부른 쪽에서 잰 값이다 |
+| 비밀을 찾을 곳 | `environment(서비스)`, `decision_text()`, `recall_package(판)` |
+
+- 게이트웨이의 설정을 바꾸는 도구는 없다. 바꾸는 시험을 만들면 `gateway`와 `contract-check`를 함께 다시 띄운다. 한쪽만 띄우면 모든 도구 호출이 막히거나 두 서비스가 다른 규칙을 든다(`contracts/gateway/README.md`).
+- 같은 키가 두 번 든 입력에서 MCP 서버가 실행한 값은 전용 신청의 결과로 볼 수 없다. 받은 값이 결과에 드러나는 조회 도구(`get_budget_status`)에 두 값이 다른 겹친 키를 보내 본다. `expense-tester`에게 허용돼 있다.
 
 ### 컨테이너에서 띄우기
 
@@ -62,6 +112,8 @@ python -m aiagenthub_evals.fake_otlp --host 0.0.0.0    # 9202, OTEL_EXPORTER_OTL
 - 도구 호출의 결과가 빠진 대화에는 진짜 엔드포인트처럼 400을 낸다.
 - `script(error_status=401)`이면 모든 요청에 401을 내고 받은 키를 오류 글에 되돌려준다.
 
+- M2의 대본은 `write_script(conversation("Q1", "Q2", "Q3"))`처럼 넣고 같은 순서로 `QUESTIONS`의 글을 보낸다. 답은 첫 판의 값으로 정해 둔 글이라 정의를 바꿔도 그대로다.
+
 ### 읽을 때 조심할 것
 
 - 감사 기록은 응답이 끝난 뒤에 쓰인다. 호출 직후에는 나타날 때까지 다시 읽는다.
@@ -69,5 +121,7 @@ python -m aiagenthub_evals.fake_otlp --host 0.0.0.0    # 9202, OTEL_EXPORTER_OTL
 - `find_secrets`에 DB를 넣을 때는 전체를 `pg_dump`한 글을 넣는다. 체크포인트의 `bytea`는 16진수로 적히고, 이 함수는 그것도 찾는다. 비어 있는 출처는 오류다. base64로 다시 바뀐 비밀은 찾지 못한다.
 - 실행 중에 쓰인 도구 토큰은 값을 모르므로 `token_header()`로 찾는다. `make_token()`으로 만든 토큰을 넣으면 다른 토큰은 찾지 못한다.
 - 하네스의 전송을 볼 때는 `FakeOtlp.rejected()`가 비어 있는지도 본다. 다른 형식이나 경로로 보낸 것이 여기 남는다.
+- 행동 계약의 검사가 막은 것은 `record.refusal.kind`로 가린다. 계약 위반, 검사하지 못함, 검사 서비스가 답하지 못함이 서로 다르고, 허용 목록의 거부에는 `refusal`이 없다.
+- `tool_calls()`에는 검사 서비스가 잔액을 묻는 조회도 들어 있다. `expected_received(감사 기록, 판정 기록)`과 견준다. 원장이 멈췄거나 물음이 끊긴 때는 맞지 않는다.
 - 거부를 확인할 때는 `reason`까지 본다. 시험 키나 `kid`가 어긋나면 모든 호출이 `JwtAuth`로 거부되어 엉뚱한 이유로 통과한다. 신원이 빠졌거나 등록되지 않은 에이전트는 `Authorization`이다.
 - "호출 0건"과 "연결되지 않음"은 대조군과 함께 본다. 같은 로그에서 정상 호출이 세어지는지, 같은 주소가 `tools` 네트워크 안에서는 닿는지 확인한다.

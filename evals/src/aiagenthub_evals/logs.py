@@ -3,28 +3,34 @@
 import json
 from collections import Counter
 from collections.abc import Mapping
+from typing import Any
 
 RECEIVED = "tool.received"
 MIN_SECRET_LENGTH = 12
 
 
-def count_tool_received(log: str) -> Counter[str]:
-    """MCP 서버가 받은 도구 호출 수를 도구 이름별로 센다. 모두 더한 수는 .total()이다.
+def log_events(log: str, event: str) -> list[dict[str, Any]]:
+    """서비스의 로그에서 이 이벤트의 줄만 적힌 순서대로 준다.
 
-    log는 MCP 서버의 표준 출력이다. docker compose logs로 모을 때는 --no-log-prefix를 붙인다.
+    log는 서비스의 표준 출력이다. docker compose logs로 모을 때는 --no-log-prefix를 붙인다.
     """
-    counts: Counter[str] = Counter()
+    found = []
     for content in log.split("\n"):
-        if RECEIVED not in content:
+        if event not in content:
             continue
         try:
             line = json.loads(content)
         except ValueError:
-            # 읽지 못한 줄을 넘기면 호출이 없었던 것처럼 보인다.
-            raise ValueError(f"{RECEIVED}가 있는 줄을 JSON으로 읽을 수 없다") from None
-        if isinstance(line, dict) and line.get("event") == RECEIVED:
-            counts[line["tool"]] += 1
-    return counts
+            # 읽지 못한 줄을 넘기면 일이 없었던 것처럼 보인다.
+            raise ValueError(f"{event}가 있는 줄을 JSON으로 읽을 수 없다") from None
+        if isinstance(line, dict) and line.get("event") == event:
+            found.append(line)
+    return found
+
+
+def count_tool_received(log: str) -> Counter[str]:
+    """MCP 서버가 받은 도구 호출 수를 도구 이름별로 센다. 모두 더한 수는 .total()이다."""
+    return Counter(line["tool"] for line in log_events(log, RECEIVED))
 
 
 def find_secrets(secrets: Mapping[str, str], sources: Mapping[str, str | bytes]) -> list[str]:

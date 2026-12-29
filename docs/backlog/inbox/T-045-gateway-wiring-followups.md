@@ -10,11 +10,11 @@ T-045가 검사 서비스를 게이트웨이에 붙이면서 `owns` 밖에서 �
 
 T-047, T-049가 할 것:
 
-- `evals/src/aiagenthub_evals/audit.py`의 `judge`는 검사가 막은 호출(`error`가 `mcp: mcpGuardrails rejected:`로 시작)을 "허용, 실패"로 읽는다. 계약의 "읽기" 표 둘째 줄을 넣는다.
-- `evals/e2e/conftest.py`의 `restore`는 `gateway`, `expense-ledger`, `runtime`만 다시 띄운다. `contract-check`를 멈추거나 패키지와 설정을 바꿔 다시 띄우는 시험을 넣으면 `contract-check`도 되돌려야 한다. 게이트웨이의 설정을 바꾸는 시험은 `gateway`와 `contract-check`를 함께 다시 띄운다. T-045는 이 파일을 고치지 않았고, 지금의 M1 종단 시험 26개는 고치지 않아도 통과한다.
-- 검사 서비스가 내려간 동안 하네스를 거친 호출이 `call_failed`로 끝나는 것은 손으로 한 번 확인했다. 자동 시험이 없다.
-- 하네스에서 진짜 게이트웨이와 원장 MCP 서버를 거친 `query_budget_metric`은 정의를 임시로 고쳐 한 번 확인했다. 자동 시험은 T-046 뒤에 넣는다.
-- 판정 기록은 `contract-check` 컨테이너의 `/var/log/contract-check/decisions.jsonl`에 있다. 볼륨은 그 컨테이너에만 붙는다. 읽을 때는 감사 기록처럼 `docker compose cp`를 쓴다.
+- `evals/src/aiagenthub_evals/audit.py`의 `judge`는 검사가 막은 호출(`error`가 `mcp: mcpGuardrails rejected:`로 시작)을 "허용, 실패"로 읽는다. 계약의 "읽기" 표 둘째 줄을 넣는다. **T-047이 했다.**
+- `evals/e2e/conftest.py`의 `restore`는 `gateway`, `expense-ledger`, `runtime`만 다시 띄운다. `contract-check`를 멈추거나 패키지와 설정을 바꿔 다시 띄우는 시험을 넣으면 `contract-check`도 되돌려야 한다. 게이트웨이의 설정을 바꾸는 시험은 `gateway`와 `contract-check`를 함께 다시 띄운다. T-045는 이 파일을 고치지 않았고, 지금의 M1 종단 시험 26개는 고치지 않아도 통과한다. **T-047이 `contract-check`까지 되돌리게 했다.** 게이트웨이의 설정을 바꾸는 도구는 쓰는 작업이 없어 만들지 않았다.
+- 검사 서비스가 내려간 동안 하네스를 거친 호출이 `call_failed`로 끝나는 것은 손으로 한 번 확인했다. 자동 시험이 없다. **T-047이 `evals/e2e/base/`에 넣었다.**
+- 하네스에서 진짜 게이트웨이와 원장 MCP 서버를 거친 `query_budget_metric`은 정의를 임시로 고쳐 한 번 확인했다. 자동 시험은 T-046 뒤에 넣는다. **T-047이 정의의 사본을 고쳐 `evals/e2e/base/`에 넣었다.** 저장소의 정의로 도는 것은 T-048이 본다.
+- 판정 기록은 `contract-check` 컨테이너의 `/var/log/contract-check/decisions.jsonl`에 있다. 볼륨은 그 컨테이너에만 붙는다. 읽을 때는 감사 기록처럼 `docker compose cp`를 쓴다. **T-047이 `stack.decisions()`로 만들었다.**
 
 architect가 볼 것:
 

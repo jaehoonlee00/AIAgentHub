@@ -11,7 +11,13 @@ from typing import Any
 
 import httpx
 import pytest
-from aiagenthub_evals.fake_otlp import FakeOtlp, create_app, span_problems
+from aiagenthub_evals.fake_otlp import (
+    FakeOtlp,
+    SpanContext,
+    create_app,
+    span_context,
+    span_problems,
+)
 from aiagenthub_evals.serving import running
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 
@@ -162,3 +168,70 @@ def test_servers_start_from_the_command_line(module: str) -> None:
     finally:
         process.terminate()
         process.wait(10)
+
+
+VERSION = "c0cc995e3f047006f88c2d0fdfc7078c6c1f78507d78fa6955e08779a2c23815"
+CONTEXT, LANGFUSE = "aiagenthub.context.", "langfuse.observation.metadata.context_"
+PACKAGE = {
+    CONTEXT + "package": "finance-budget",
+    CONTEXT + "version": VERSION,
+    LANGFUSE + "package": "finance-budget",
+    LANGFUSE + "version": VERSION,
+}
+DEFINED = {
+    CONTEXT + "definitions": '["metric.spent@0123456789ab", "term.balance@ba9876543210"]',
+    LANGFUSE + "definitions": "metric.spent@0123456789ab,term.balance@ba9876543210",
+    LANGFUSE + "def_metric_spent": "0123456789ab",
+    LANGFUSE + "def_term_balance": "ba9876543210",
+}
+
+
+def span(attributes: dict[str, Any]) -> dict[str, Any]:
+    name = "execute_tool get_budget_status"
+    return {"name": name, "status": "UNSET", "attributes": tool_attributes() | attributes}
+
+
+def test_span_context() -> None:
+    assert span_context(span({})) is None
+    assert span_context(span(PACKAGE)) == SpanContext("finance-budget", VERSION, None, None)
+    resolved = {CONTEXT + "resolved": '{"metric": {"ref": "metric.spent"}}'}
+    full = span({**PACKAGE, **DEFINED, **resolved})
+    assert span_context(full) == SpanContext(
+        "finance-budget",
+        VERSION,
+        ["metric.spent@0123456789ab", "term.balance@ba9876543210"],
+        {"metric": {"ref": "metric.spent"}},
+    )
+    assert span_problems(full) == span_problems(span(PACKAGE)) == []
+    # 고른 정의가 없는 모델 호출. 빈 목록은 속성이 없는 것과 다르다.
+    empty = {CONTEXT + "definitions": "[]", LANGFUSE + "definitions": ""}
+    found = span_context(span({**PACKAGE, **empty}))
+    assert found is not None and found.definitions == []
+    assert span_problems(span({**PACKAGE, **empty})) == []
+
+
+@pytest.mark.parametrize(
+    ("changes", "reason"),
+    [
+        ({CONTEXT + "version": None}, "빠졌다"),
+        ({LANGFUSE + "version": "0" * 64}, "다르다"),
+        ({LANGFUSE + "def_term_balance": None}, "다르다"),
+        ({LANGFUSE + "def_metric_allocated": "0123456789ab"}, "다르다"),
+        ({CONTEXT + "definitions": "metric.spent"}, "JSON"),
+        ({CONTEXT + "definitions": '["metric.spent"]'}, "목록"),
+        ({"gen_ai.operation.name": "invoke_agent"}, "실행의 스팬"),
+        (
+            {"gen_ai.operation.name": "chat", CONTEXT + "resolved": "{}"},
+            "resolved",
+        ),
+    ],
+)
+def test_context_that_breaks_the_contract(changes: dict[str, Any], reason: str) -> None:
+    attributes = {**PACKAGE, **DEFINED, **changes}
+    given = {key: value for key, value in attributes.items() if value is not None}
+    assert reason in " ".join(span_problems(span(given)))
+
+
+def test_model_call_without_definitions_is_a_problem() -> None:
+    chat = span({**PACKAGE, "gen_ai.operation.name": "chat"})
+    assert "모델 호출에 definitions가 없다" in span_problems(chat)
