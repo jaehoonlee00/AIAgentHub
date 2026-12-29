@@ -36,4 +36,4 @@ owns: [services/api/tests/]
 - `runtime`이 `app.events`, `app.runs`의 `subject`, `app.sessions`를 고치거나 이벤트를 지우려 하면 거부되는 것을 시험으로 확인한다.
 - 사본에서 두 가지를 일부러 망가뜨려 시험이 실패하는 것을 확인했다. `grants.sql`에서 `trace_id`의 UPDATE를 뺀 것과, 진입 API가 `app.runs`의 `message`도 고치게 한 것이다.
 - 진입 API의 코드는 고치지 않았다.
-- `runtime`과 `ledger_reader`는 서버 전체에 하나씩이다. `db/tests/`와 이 시험은 같은 서버에서 동시에 돌리지 못한다. 나눠 돌리려면 PostgreSQL을 따로 띄운다.
+- `runtime`과 `ledger_reader`는 서버 전체에 하나씩이다. `db/tests/`와 이 시험은 같은 서버에서 동시에 돌리지 못한다. 나눠 돌리려면 PostgreSQL을 따로 띄운다. 끝나면 두 역할을 지우므로 시험 전용 서버에만 돌린다.

@@ -10,6 +10,7 @@ import sys
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, LiteralString
 from uuid import uuid4
@@ -171,9 +172,17 @@ def types(events: list[dict[str, Any]]) -> list[str]:
     return [event["type"] for event in events]
 
 
+@dataclass
+class Database:
+    """접속 주소 둘. 시험이 실패해도 pytest가 비밀번호를 찍지 않게 repr에서 뺀다."""
+
+    url: str = field(repr=False)  # 진입 API가 쓰는 runtime 역할
+    admin_url: str = field(repr=False)
+
+
 @pytest.fixture
-def database() -> Iterator[tuple[str, str]]:
-    """준비 명령을 돌린 새 DB. (runtime 역할의 주소, 관리 주소)를 준다.
+def database() -> Iterator[Database]:
+    """준비 명령을 돌린 새 DB.
 
     권한을 여기서 따로 주지 않는다. 진입 API가 실제로 갖는 권한으로 시험하려는 것이다.
     """
@@ -196,7 +205,7 @@ def database() -> Iterator[tuple[str, str]]:
                 text=True,
             )
             assert prepared.returncode == 0, prepared.stdout + prepared.stderr
-            yield make_conninfo(admin_url, user="runtime", password=password), admin_url
+            yield Database(make_conninfo(admin_url, user="runtime", password=password), admin_url)
         finally:
             owner.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(name)))
             # 역할은 DB가 아니라 서버에 속한다. 다른 시험에 남기지 않는다.
@@ -204,8 +213,8 @@ def database() -> Iterator[tuple[str, str]]:
 
 
 @pytest.fixture
-def server(database: tuple[str, str], tmp_path: Path) -> Iterator[Server]:
-    server = Server(tmp_path, *database)
+def server(database: Database, tmp_path: Path) -> Iterator[Server]:
+    server = Server(tmp_path, database.url, database.admin_url)
     yield server
     server.process.kill()
     server.process.wait()
@@ -221,11 +230,9 @@ def server(database: tuple[str, str], tmp_path: Path) -> Iterator[Server]:
         "DELETE FROM app.events",
     ],
 )
-def test_role_cannot_rewrite_the_record(
-    database: tuple[str, str], statement: LiteralString
-) -> None:
+def test_role_cannot_rewrite_the_record(database: Database, statement: LiteralString) -> None:
     """이 파일의 시험이 실제보다 넓은 권한으로 돌지 않는지 확인한다."""
-    with psycopg.connect(database[0]) as conn:
+    with psycopg.connect(database.url) as conn:
         # 스키마에 닿지 못해도 같은 오류가 난다. 읽기는 되는 것을 먼저 확인한다.
         conn.execute("SELECT FROM app.events, app.runs, app.sessions")
         with pytest.raises(InsufficientPrivilege):
