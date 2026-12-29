@@ -13,5 +13,6 @@ MCP 서버 하나가 파일 하나다. `tools`의 각 항목은 MCP의 도구 �
 - 금액은 원 단위 정수다. 계산은 도구가 끝낸다.
 - 서버는 `tools/call`을 받으면 **입력을 검증하기 전에** `tool.received` 로그를 한 줄 남긴다(`contracts/common.md`). 도구 함수 안이 아니라 요청 처리 단계에서 남긴다. MCP SDK는 입력이 틀리면 함수를 부르지 않는다. 수용 기준은 이 줄을 세어 확인한다.
 - 입력은 `inputSchema` 그대로 검증한다. 정의에 없는 항목이 있어도 `isError`로 거부한다.
+- 도구의 일은 15초 안에 끝내거나 그 안에 `isError`로 돌려준다. 게이트웨이와 하네스의 제한보다 먼저 끝나야 한다(`contracts/common.md`의 "시간 제한").
 - 접속은 Streamable HTTP이고 경로는 `/mcp`다. 진행 중인 호출의 상태를 서버에 두지 않는다.
 - 시험용으로 응답을 미루는 기능은 환경 변수 `TEST_DELAY_TOOL`(도구 이름)과 `TEST_DELAY_SECONDS`로만 켠다. 로그를 남긴 뒤에 미룬다.

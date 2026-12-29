@@ -32,6 +32,10 @@ ALLOW = re.compile(
     r'jwt\.act\.sub == "(?P<agent>[a-z0-9][a-z0-9._-]{0,63})"'
     r' && mcp\.tool\.name in \[(?P<tools>"[a-z0-9_]+"(?:, "[a-z0-9_]+")*)\]'
 )
+# 게이트웨이가 MCP 서버를 기다리는 시간. contracts/common.md의 "시간 제한"에 적힌 값이다.
+# 기준 설정까지 함께 바꿔도 잡는다. 이 둘의 값이 달라지거나, 같은 일을 하는 다른 키가 생긴 때다.
+UPSTREAM_TIMEOUT = "25s"
+UPSTREAM_TIMEOUTS = ("backendRequestTimeout", "responseIdleTimeout")
 # agentgateway는 YAML을 읽기 전에 설정 글 전체(주석도)에서 $X, ${X}, ${X:-값}을 환경 변수로 바꾼다.
 # 기준 설정에 있는 정규식의 끝(`$"`)만 빼고 달러 기호를 모두 막는다.
 SUBSTITUTION = re.compile(r"\$(?!\").?")
@@ -139,6 +143,27 @@ class Checker:
                 self.err(name, f'config.{port}가 "off"가 아니다')
         if dig(config, "config", "session") is not None:
             self.err(name, "config.session이 있다. 세션 키는 SESSION_KEY로만 준다")
+        for key in UPSTREAM_TIMEOUTS:
+            value = dig(config, "mcp", "policies", "timeout", key)
+            if type(value) is not str or value != UPSTREAM_TIMEOUT:
+                self.err(
+                    name,
+                    f"mcp.policies.timeout.{key}가 {UPSTREAM_TIMEOUT}가 아니다. "
+                    "도구 < 게이트웨이 < 하네스의 순서가 깨진다",
+                )
+        # 대상의 http.requestTimeout은 헤더까지의 제한을 덮고, requestTimeout은 더 일찍 끊는다.
+        timeout = dig(config, "mcp", "policies", "timeout")
+        extra = (
+            sorted({str(key) for key in timeout} - set(UPSTREAM_TIMEOUTS))
+            if isinstance(timeout, dict)
+            else []
+        )
+        if extra:
+            self.err(name, f"mcp.policies.timeout에 다른 제한이 있다: {', '.join(extra)}")
+        targets = dig(config, "mcp", "targets")
+        for index, target in enumerate(targets if isinstance(targets, list) else []):
+            if isinstance(target, dict) and "policies" in target:
+                self.err(name, f"mcp.targets[{index}].policies가 있다. 시간 제한을 덮을 수 있다")
 
         rules = rules_of(config)
         requires = values_of(rules, "require")
