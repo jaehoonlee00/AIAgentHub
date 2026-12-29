@@ -31,6 +31,7 @@ owns: [services/harness/, contracts/agent-def/, contracts/pending/agent-def/]
   - AC-M2-12의 하네스 쪽: 패키지를 바꿔 다시 띄우면 새 판이 한 줄 더 남고 앞의 판은 그대로다. 같은 판으로 다시 띄우면 줄이 늘지 않는다.
   - 흉내 내는 서버가 다른 판을 돌려주면 `context_mismatch`다. 정의의 `context`가 읽은 패키지와 맞지 않으면 그 실행이 `agent_definition_invalid`로 실패한다.
   - 패키지 없이, 틀린 패키지로, 판을 남기지 못하는 DB로 각각 뜨지 않는다.
+  - 그 판의 자리에 다른 `content`나 다른 `package_id`가 먼저 들어가 있으면 뜨지 않고 `context.record_mismatch`를 남긴다. 로그에 표에 있던 내용이 없다. 같은 내용이 이미 있으면 뜬다(`contracts/context/README.md`의 "판을 남기고 되찾기", ADR-T057-01. T-057이 더했다).
   - M1의 하네스 시험이 통과한다.
 - 하네스의 시험이 `packages/agent-defs/`의 실제 정의에 기대지 않는다. 지금은 그 디렉터리를 통째로 복사해 쓰고(`tests/conftest.py`) 모델이 받은 요청을 "지침의 글 그대로, 도구 셋"과 견준다(`tests/test_run.py`). T-046이 정의에 `context`와 도구 하나를 넣으면 깨진다. 시험 전용 정의를 쓰거나 기대값을 정의에서 읽게 바꾼다. 확인: 사본에서 `expense-agent`의 정의에 `context`와 `query_budget_metric`을 넣어도 `services/harness/tests/`가 통과한다.
 - `make check`와 `make check-integration`이 통과한다. `architect`(계약 파일), `security-reviewer`(패키지의 글이 모델에게 가는 길), `code-reviewer` 검토를 받았다.
