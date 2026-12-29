@@ -18,7 +18,7 @@ uv run --all-packages python -m evals.real_model.run --rejudge evals/real_model/
 - `runtime`을 새로 만들 때 Compose가 모델 설정을 다시 읽는다. 띄울 때 쓴 `MODEL_*` 값이 이 셸이나 `.env`에 그대로 있어야 한다. 없으면 띄워 둔 것을 건드리지 않고 끝낸다. 결과에 적는 모델 이름은 새로 만든 `runtime`에 물은 값이다.
 - 키를 프록시가 요청에 붙이는 환경에서는 `MODEL_API_KEY`에 가짜 값을 넣는다. 비우면 `runtime`이 시작하지 않는다. 이 도구는 값이 있는지만 보고, 값을 출력하거나 저장하지 않는다.
 - 끝난 상태는 모두 통과하면 0, 통과하지 못한 실행이 있으면 1, 돌릴 수 없으면 2다.
-- 끝나도 평가 구성으로 떠 있다. 패키지는 원본의 판으로 되돌려 둔다. 도중에 실패해 끝나도 그렇고, 그때도 되돌리는 방법을 알린다. 개발용 구성은 띄울 때 쓴 명령(`make up`, `infra/tools/cloud.sh up`)을 다시 부르면 돌아온다.
+- 끝나도 평가 구성으로 떠 있다. 패키지는 원본의 판으로 되돌려 둔다. 되돌리지 못하면 그렇다고 알린다. 도중에 실패해 끝나도 평가 구성일 수 있고, 그때도 개발용 구성으로 되돌리는 방법을 알린다. 개발용 구성은 띄울 때 쓴 명령(`make up`, `infra/tools/cloud.sh up`)을 다시 부르면 돌아온다.
 - Langfuse와 함께 띄운 구성(`make up-langfuse`, `cloud.sh up --langfuse`)에서는 돌리지 않는다. `runtime`을 새로 만들면서 Langfuse로 보내는 설정을 잃는다.
 - `--rejudge`는 모델을 부르지 않는다. 결과 파일의 답과 도구 결과를 지금의 판정 코드로 다시 판정해 `<파일>.rejudged.json`에 쓴다. 판정 코드가 틀려 고친 뒤 같은 답을 다시 볼 때 쓴다.
 
@@ -162,4 +162,4 @@ infra/tools/cloud.sh down
 - `tests/test_stack.py`: `compose` 호출을 가짜로 바꿔 구성을 바꾸는 순서를 본다. 중간에 실패하거나 두 서비스의 설정이 다르면 `gateway`를 멈추는지, `contract-check`만 다시 시작하지 않는지.
 - `tests/test_run.py`: 진입 API의 자리에 정해 둔 세션을 돌려주는 서버를 두고 실행기를 돌린다. Docker 없이 돈다.
 - `evals/e2e/real_model/test_runner.py`: 가짜 모델로 세 구성을 끝까지 돌린다. 도구 결과는 진짜 원장과 게이트웨이의 것이다. `make e2e`에서 돈다.
-- `stack.py`가 개발용 구성을 평가 구성으로 바꾸는 길은 자동 시험이 없다. 실제 모델로 돌릴 때 확인된다.
+- `stack.py`가 개발용 구성을 평가 구성으로 바꾸는 길은 순서만 자동 시험이 본다(`tests/test_stack.py`). 진짜 구성으로는 실제 모델로 돌릴 때 확인된다.

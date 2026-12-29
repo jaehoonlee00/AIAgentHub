@@ -152,18 +152,24 @@ class EvalStack:
         gateway를 먼저 멈춘다. 어디서 실패하든 둘이 시험 설정을 보는지 견주고, 다르거나 읽지 못하면
         gateway를 멈춘다. 갈린 규칙으로 떠 있는 채 끝나지 않는다.
         """
+        problem: BaseException | None = None
         try:
             self._run("stop", "gateway")
             self._run("rm", "--stop", "--force", "gateway", "contract-check")
             # 앞선 평가가 바꾼 판에서 끊겼을 수 있다. 패키지를 읽는 서비스는 늘 새로 만든다.
             self._up("--force-recreate", "contract-check", "gateway", "expense-ledger", "runtime")
+        except BaseException as error:
+            problem = error
+            raise
         finally:
             if not self._same_config():
-                compose(*self._files, "stop", "gateway", env=self._env)
+                stopped = compose(*self._files, "stop", "gateway", env=self._env).returncode == 0
+                done = "gateway를 멈췄다" if stopped else "gateway를 멈추지 못했다. 손으로 멈춘다"
+                # 까닭을 찾을 수 있게 앞선 실패의 글을 잇는다.
+                why = f"\n{problem}" if isinstance(problem, CannotRun) else ""
                 raise CannotRun(
-                    "gateway와 contract-check가 "
-                    f"{GATEWAY_CONFIG.name}을 보는지 확인하지 못했다. gateway를 "
-                    "멈췄다. 띄울 때 쓴 명령을 다시 부른 뒤 평가를 다시 돌린다"
+                    f"gateway와 contract-check가 {GATEWAY_CONFIG.name}을 보는지 확인하지 못했다. "
+                    f"{done}. 띄울 때 쓴 명령을 다시 부른 뒤 평가를 다시 돌린다{why}"
                 )
         self._check()
 

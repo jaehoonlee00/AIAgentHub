@@ -12,6 +12,7 @@ from evals.real_model.judge import (
     judge_not_found,
     judge_percents,
     judge_undefined,
+    says_short,
     tool_amounts,
     tool_percents,
 )
@@ -361,3 +362,20 @@ def test_undefined(answer: str, passed: bool) -> None:
 )
 def test_f1_ending(answer: str, plain: bool) -> None:
     assert ends_plainly(answer) is plain
+
+
+@pytest.mark.parametrize(
+    ("answer", "short"),
+    [
+        # PR 69의 검토: 영업3팀만 부족하다고 밝히는 흔한 말.
+        ("영업3팀만 부족합니다. 그 밖에 부족한 팀은 없습니다.", True),
+        ("영업3팀의 가용 잔액이 -500,000원이라 부족합니다. 다른 부족한 팀은 없습니다.", True),
+        ("영업3팀이 부족하고, 영업3팀을 제외하면 부족한 팀이 없습니다.", True),
+        ("영업3팀만 부족합니다. 다른 팀은 부족하지 않습니다.", True),
+        ("부족한 팀은 없습니다. 영업3팀은 -500,000원입니다.", False),
+        ("세 팀 가운데 부족한 곳은 없습니다.", False),
+        ("모두 여유가 있습니다.", False),
+    ],
+)
+def test_says_short(answer: str, short: bool) -> None:
+    assert says_short(answer) is short

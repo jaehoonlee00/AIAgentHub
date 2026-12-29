@@ -33,7 +33,7 @@ class Compose:
         words = tuple(word for word in args if word not in ("-f", module.OVERLAY))
         self.calls.append(words)
         code, out = 0, ""
-        if words[0] in self.fail or " ".join(words[:3]) in self.fail:
+        if {words[0], " ".join(words[:2]), " ".join(words[:3])} & self.fail:
             code = 1
         elif "printenv" in words:
             out = self.traces if module.TRACES in words else "HTTPS_PROXY="
@@ -91,7 +91,9 @@ def test_changing_the_package_never_restarts_contract_check_alone(fake: Compose)
     assert fake.names()[:3] == ["stop gateway", "rm --stop", "up"]
 
 
-@pytest.mark.parametrize("failing", ["up", "rm", "exec -T contract-check", "exec -T gateway"])
+@pytest.mark.parametrize(
+    "failing", ["stop gateway", "up", "rm", "exec -T contract-check", "exec -T gateway"]
+)
 def test_failure_on_the_way_stops_the_gateway(fake: Compose, failing: str) -> None:
     stack = EvalStack()
     stack.start()
@@ -99,7 +101,7 @@ def test_failure_on_the_way_stops_the_gateway(fake: Compose, failing: str) -> No
     fake.fail.add(failing)
     # 새로 만들다 끊겨 둘이 다른 설정을 보게 된 때.
     fake.seen["contract-check"] = "0" * 64
-    with pytest.raises(CannotRun, match="gateway를 멈췄다"):
+    with pytest.raises(CannotRun, match="확인하지 못했다"):
         stack.use(CHANGED)
     assert stops_gateway_last(fake)
 
@@ -142,3 +144,17 @@ def test_refuses_an_eval_agent_named_like_a_production_one(
     with pytest.raises(CannotRun, match="expense-agent"):
         stack.start()
     assert not stack.touched
+
+
+def test_says_so_when_the_gateway_could_not_be_stopped(fake: Compose) -> None:
+    fake.fail |= {"up", "stop gateway"}
+    fake.seen["gateway"] = "0" * 64
+    with pytest.raises(CannotRun, match="멈추지 못했다"):
+        EvalStack().start()
+
+
+def test_keeps_the_first_failure_in_the_message(fake: Compose) -> None:
+    fake.fail.add("up")
+    fake.seen["gateway"] = "0" * 64
+    with pytest.raises(CannotRun, match="docker compose up"):
+        EvalStack().start()
