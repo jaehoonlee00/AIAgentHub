@@ -25,7 +25,7 @@ python -m aiagenthub_contract_check [--host 127.0.0.1] [--port 9103]
 |---|---|
 | 필수 변수가 없다. `CONTRACT_LOOKUP_URL`이 `http`나 `https` 주소가 아니거나 사용자 이름이 들어 있다 | 변수마다 `config.invalid` |
 | 패키지의 디렉터리가 없거나 패키지가 하나도 없다 | `CONTEXT_PACKAGES_DIR`의 `config.invalid` |
-| 틀린 패키지가 있다 | 패키지마다 `context.invalid`(틀린 곳의 수만) |
+| 틀린 패키지가 있다 | 패키지마다 `context.invalid`(틀린 곳의 수. 읽다 예상 밖의 예외가 났으면 그 종류 `error_type`도) |
 | 설정 파일을 읽지 못한다. `$`가 있다(정규식의 끝 `$"`는 뺀다). 눈에 보이지 않는 글자(유니코드 범주 Cc, Cf, Zl, Zp, Cs. 줄 바꿈과 탭은 뺀다)가 있다. CRLF로 저장한 파일이다(`\r`도 그 글자다). `require`가 하나가 아니거나 그 식이 공백의 수만 빼고 기준 설정의 것과 글자까지 같지 않다. `mcp.targets[]`에 `policies`가 있다. `require`와 `allow` 말고 다른 규칙이 있다. `allow`가 계약의 모양이 아니다. `allow`가 하나도 없다. 한 에이전트의 `allow`가 둘이다 | `CONTRACT_CHECK_GATEWAY_CONFIG`의 `config.invalid` |
 | 판정 기록 파일을 이어 쓰게 열 수 없다 | `CONTRACT_DECISION_LOG_PATH`의 `config.invalid` |
 | 그 밖(포트를 이미 쓰고 있다 등) | `startup.failed` |

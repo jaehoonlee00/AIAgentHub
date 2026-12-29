@@ -89,8 +89,8 @@ def load_context(directory: Path) -> dict[str, Package]:
         logger.error("config.invalid", extra={"variable": CONTEXT_PACKAGES_DIR})
     except InvalidPackagesError as error:
         failure = "틀린 패키지가 있다"
-        for name, count in error.report.problem_counts().items():
-            logger.error("context.invalid", extra={"package": name, "problems": count})
+        for fields in error.report.invalid_fields():
+            logger.error("context.invalid", extra=fields)
     else:
         for package in packages.values():
             fields = {"package": package.id, "version": package.version}

@@ -207,6 +207,48 @@ def test_unexpected_error_becomes_a_problem_without_its_message(doc, write, monk
     assert lines[0] == "finance-budget/package.yaml: 읽는 중에 오류가 났다 (KeyError)"
     assert lines[1].startswith("other/package.yaml: ") and len(lines) == 2
     assert not report.packages
+    # 예외의 종류는 틀린 곳의 글과 따로 나온다. 형식만 틀린 패키지(other)에는 없다.
+    assert report.error_types == {"finance-budget": "KeyError"}
+    assert report.invalid_fields() == [
+        {"package": "finance-budget", "problems": 1, "error_type": "KeyError"},
+        {"package": "other", "problems": 1},
+    ]
+    with pytest.raises(InvalidPackagesError) as caught:
+        load_packages(root)
+    assert caught.value.report.invalid_fields() == report.invalid_fields()
+    assert "SECRET-MARKER" not in repr(caught.value.report) + str(caught.value)
+
+
+def test_error_type_is_a_bare_class_name(doc, write, monkeypatch) -> None:
+    """error_type은 클래스 이름 하나다. 예외의 글, repr, 모듈의 경로가 섞이지 않는다."""
+    from aiagenthub_context import loader
+
+    class OddError(Exception):
+        def __str__(self) -> str:
+            return "글 SECRET-MARKER /etc/passwd"
+
+        __repr__ = __str__
+
+    def explode(*args: object, **kwargs: object) -> None:
+        raise OddError("SECRET-MARKER") from ValueError("SECRET-MARKER")
+
+    root = write(doc)
+    monkeypatch.setattr(loader, "validate_document", explode)
+    report = check_packages(root)
+    assert report.invalid_fields() == [
+        {"package": "finance-budget", "problems": 1, "error_type": "OddError"}
+    ]
+    assert report.error_types["finance-budget"].isidentifier()
+    assert "SECRET-MARKER" not in repr(report)
+
+
+def test_wrong_packages_without_an_exception_have_no_error_type(doc, write) -> None:
+    write(doc, name="broken", text="id: [")
+    root = write(doc, name="empty", text="")
+    (root / "no-file").mkdir()
+    report = check_packages(root)
+    assert report.error_types == {}
+    assert [sorted(fields) for fields in report.invalid_fields()] == [["package", "problems"]] * 3
 
 
 def test_schema_reasons_are_cut_short(doc, write, capsys) -> None:

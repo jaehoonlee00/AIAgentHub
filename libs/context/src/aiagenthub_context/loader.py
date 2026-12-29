@@ -7,7 +7,7 @@
 import json
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -47,6 +47,9 @@ class CheckReport:
 
     packages: Mapping[str, Package]
     problems: tuple[PackageProblem, ...]
+    # 읽다 예상 밖의 예외가 난 패키지(디렉터리 이름)마다 그 예외의 종류(클래스 이름).
+    # 패키지 하나를 한 번만 감싸므로 패키지마다 많아야 하나다. 예외의 글은 어디에도 두지 않는다.
+    error_types: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def ok(self) -> bool:
@@ -59,11 +62,25 @@ class CheckReport:
             counts[problem.package] = counts.get(problem.package, 0) + 1
         return counts
 
+    def invalid_fields(self) -> list[dict[str, str | int]]:
+        """틀린 패키지마다 context.invalid 로그의 항목. 서비스는 이것을 그대로 남긴다.
+
+        package와 problems(틀린 곳의 수)가 있고, 읽다 예상 밖의 예외가 난 패키지에만
+        error_type(클래스 이름)이 더 있다. 틀린 곳의 내용은 넣지 않는다.
+        """
+        lines: list[dict[str, str | int]] = []
+        for name, count in self.problem_counts().items():
+            fields: dict[str, str | int] = {"package": name, "problems": count}
+            if name in self.error_types:
+                fields["error_type"] = self.error_types[name]
+            lines.append(fields)
+        return lines
+
 
 class InvalidPackagesError(Exception):
     """검사에 실패한 패키지가 있다. 서비스는 패키지마다 context.invalid를 남기고 뜨지 않는다.
 
-    틀린 곳의 내용은 report에 있다. 로그에는 수(report.problem_counts())만 넣는다.
+    틀린 곳의 내용은 report에 있다. 로그에는 report.invalid_fields()만 넣는다.
     """
 
     def __init__(self, report: CheckReport) -> None:
@@ -160,6 +177,7 @@ def check_packages(
     tools: Tools | None = load_tools(Path(tools_dir)) if tools_dir is not None else None
     packages: dict[str, Package] = {}
     problems: list[PackageProblem] = []
+    error_types: dict[str, str] = {}
     contract_owner: dict[str, str] = {}  # 도구의 이름 -> 그 계약을 가진 패키지
     for name in names:
         try:
@@ -167,11 +185,13 @@ def check_packages(
         except Exception as exc:  # noqa: BLE001
             # 마지막 막. 패키지 하나를 읽다 난 예상 밖의 예외를 그 패키지의 틀린 곳으로 바꾼다.
             # 예외의 글에는 파일의 내용이 실릴 수 있어서 종류만 적는다.
-            found, package = [Problem("", f"읽는 중에 오류가 났다 ({type(exc).__name__})")], None
+            # 클래스 이름은 코드에 있는 글이다. 서비스가 로그의 error_type에 넣는다.
+            error_types[name] = type(exc).__name__
+            found, package = [Problem("", f"읽는 중에 오류가 났다 ({error_types[name]})")], None
         problems.extend(PackageProblem(name, p.where, p.reason) for p in found)
         if package is not None:
             packages[name] = package
-    return CheckReport(packages=packages, problems=tuple(problems))
+    return CheckReport(packages=packages, problems=tuple(problems), error_types=error_types)
 
 
 def load_packages(

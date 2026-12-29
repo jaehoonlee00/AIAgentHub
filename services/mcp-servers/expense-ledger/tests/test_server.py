@@ -57,6 +57,23 @@ REQUEST = {
 }
 MISSING = "부서, 비목, 분기가 모두 일치하는 예산을 찾지 못했다."
 
+MARKER = "예외의-글-41c7"
+# 시험 안의 가짜. 띄우는 프로세스에서만 라이브러리가 {PACKAGE.id}를 읽다 예외를 내게 한다.
+EXPLODING_LIBRARY = f"""
+from aiagenthub_context import loader
+
+_checked = loader.validate_document
+
+
+def _explode(doc, **kwargs):
+    if kwargs["directory_name"] == "{PACKAGE.id}":
+        raise LookupError("{MARKER} " + repr(doc))
+    return _checked(doc, **kwargs)
+
+
+loader.validate_document = _explode
+"""
+
 BUDGETS = [
     ("영업1팀", "국내출장비", "2026-Q4", 6_000_000),
     ("영업2팀", "국내출장비", "2026-Q4", 6_000_000),
@@ -759,6 +776,44 @@ def test_duplicate_json_keys_take_the_last_value(seeded: Server) -> None:
     assert content["scope"]["quarters"] == ["2026-Q4"]
 
 
+def test_unpaired_surrogate_is_a_parse_error_and_not_a_call(tmp_path: Path) -> None:
+    """짝 없는 대리 문자가 든 요청은 Parse error다. 도구 호출로 세지 않는다(공통 규칙)."""
+    body = (
+        '{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "'
+        + STATUS
+        + '", "arguments": {"department": "\\ud800", "expense_item": "x", "quarter": "x"}}}'
+    )
+    assert "\\ud800" in body  # JSON의 이스케이프 여섯 글자로 보낸다
+    # DB에 닿기 전의 일이라 닿지 않는 주소로 띄운다.
+    with Server(tmp_path, "postgresql://nobody@127.0.0.1:1/none") as server:
+        response = httpx.post(
+            server.url,
+            content=body.encode("ascii"),
+            headers={
+                "Accept": "application/json, text/event-stream",
+                "Content-Type": "application/json",
+            },
+            trust_env=False,
+        )
+        answer = response.json()
+        assert answer["error"]["code"] == -32700  # JSON-RPC의 Parse error
+        assert "result" not in answer
+        assert server.received() == []
+        events = [line["event"] for line in server.lines()]
+        assert "tool.failed" not in events and "tool.completed" not in events
+        # 같은 요청에서 그 글자만 빼면 도구 호출이다. 위에서 세지 않은 까닭이 그 글자다.
+        httpx.post(
+            server.url,
+            content=body.replace("\\ud800", "x").encode("ascii"),
+            headers={
+                "Accept": "application/json, text/event-stream",
+                "Content-Type": "application/json",
+            },
+            trust_env=False,
+        )
+        assert server.received() == [STATUS]
+
+
 def lines_of_failed_start(directory: Path, **env: str) -> list[dict[str, Any]]:
     server = Server(directory, "postgresql://nobody@127.0.0.1:1/none", **env)
     assert server.process.wait(20) != 0
@@ -809,6 +864,47 @@ def test_does_not_start_without_a_valid_package(tmp_path: Path) -> None:
     (both / "other" / "package.yaml").write_text("id: other\nSECRET", "utf-8")
     [line] = lines_of_failed_start(tmp_path, CONTEXT_PACKAGES_DIR=str(both))
     assert (line["event"], line["package"], line["problems"]) == ("context.invalid", "other", 1)
+
+
+def test_unexpected_error_while_reading_leaves_only_its_kind(tmp_path: Path) -> None:
+    """읽다 난 예상 밖의 예외는 그 패키지의 context.invalid에 error_type으로만 남는다(T-061)."""
+    packages = Path(packages_with(tmp_path / "exploding", lambda doc: None))
+    # 형식만 틀린 패키지를 옆에 둔다. 그 줄에는 error_type이 없다.
+    (packages / "other").mkdir()
+    (packages / "other" / "package.yaml").write_text("id: other\nSECRET: [", "utf-8")
+    patch = tmp_path / "patch"
+    patch.mkdir()
+    (patch / "sitecustomize.py").write_text(EXPLODING_LIBRARY, "utf-8")
+    server = Server(
+        tmp_path,
+        "postgresql://nobody@127.0.0.1:1/none",
+        CONTEXT_PACKAGES_DIR=str(packages),
+        PYTHONPATH=str(patch),
+    )
+    assert server.process.wait(20) != 0
+    unexpected, wrong = server.lines()
+    assert unexpected | {"time": ""} == {
+        "time": "",
+        "level": "error",
+        "service": "expense-ledger",
+        "event": "context.invalid",
+        "package": PACKAGE.id,
+        "problems": 1,
+        "error_type": "LookupError",
+    }
+    assert unexpected["error_type"].isidentifier()
+    assert wrong | {"time": ""} == {
+        "time": "",
+        "level": "error",
+        "service": "expense-ledger",
+        "event": "context.invalid",
+        "package": "other",
+        "problems": 1,
+    }
+    # 예외의 글, 경로, 패키지의 내용은 로그에 없다.
+    written = server.output.read_text("utf-8")
+    for hidden in (MARKER, str(tmp_path), "SECRET", "잔액", "schema_version", "Traceback"):
+        assert hidden not in written
 
 
 async def test_package_is_read_once_at_start(seeded_url: str, tmp_path: Path) -> None:

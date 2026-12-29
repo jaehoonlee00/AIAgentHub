@@ -39,8 +39,9 @@ def load(settings: Settings) -> Package:
         raise ConfigError(["CONTEXT_PACKAGES_DIR"]) from None
     except InvalidPackagesError as error:
         # 틀린 곳의 내용은 패키지의 글이라 적지 않는다. 검사 명령으로 본다.
-        for name, count in error.report.problem_counts().items():
-            logger.error("context.invalid", extra={"package": name, "problems": count})
+        # 읽다 예상 밖의 예외가 난 패키지에는 그 종류(error_type)가 함께 온다.
+        for fields in error.report.invalid_fields():
+            logger.error("context.invalid", extra=fields)
         raise ContextError from None
     package = packages.get(settings.context_package)
     if package is None:

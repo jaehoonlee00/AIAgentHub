@@ -30,6 +30,23 @@ from .conftest import (
 
 LEVELS = {"debug", "info", "warning", "error"}
 
+MARKER = "예외의-글-41c7"
+# 시험 안의 가짜. 띄우는 프로세스에서만 라이브러리가 {PACKAGE_ID}를 읽다 예외를 내게 한다.
+EXPLODING_LIBRARY = f"""
+from aiagenthub_context import loader
+
+_checked = loader.validate_document
+
+
+def _explode(doc, **kwargs):
+    if kwargs["directory_name"] == "{PACKAGE_ID}":
+        raise LookupError("{MARKER} " + repr(doc))
+    return _checked(doc, **kwargs)
+
+
+loader.validate_document = _explode
+"""
+
 
 class Process:
     def __init__(self, tmp_path: Path, env: dict[str, str], port: int) -> None:
@@ -239,6 +256,43 @@ def test_does_not_start_with_a_wrong_package(
         # 틀린 곳의 내용은 로그에 넣지 않는다.
         assert "SECRET" not in process.output.read_text("utf-8")
     assert [line["package"] for line in refused(launch(CONTEXT_PACKAGES_DIR=str(cases["secret"])))]
+
+
+def test_unexpected_error_while_reading_leaves_only_its_kind(
+    launch: Callable[..., Process], tmp_path: Path
+) -> None:
+    """읽다 난 예상 밖의 예외는 그 패키지의 context.invalid에 error_type으로만 남는다(T-061)."""
+    directory = write_package(tmp_path / "exploding")
+    # 형식만 틀린 패키지를 옆에 둔다. 그 줄에는 error_type이 없다.
+    (directory / "other").mkdir()
+    (directory / "other" / "package.yaml").write_text("id: other\nSECRET: [", "utf-8")
+    patch = tmp_path / "patch"
+    patch.mkdir()
+    (patch / "sitecustomize.py").write_text(EXPLODING_LIBRARY, "utf-8")
+    process = launch(CONTEXT_PACKAGES_DIR=str(directory), PYTHONPATH=str(patch))
+    unexpected, wrong = refused(process)
+    assert unexpected | {"time": ""} == {
+        "time": "",
+        "level": "error",
+        "service": "contract-check",
+        "event": "context.invalid",
+        "package": PACKAGE_ID,
+        "problems": 1,
+        "error_type": "LookupError",
+    }
+    assert unexpected["error_type"].isidentifier()
+    assert wrong | {"time": ""} == {
+        "time": "",
+        "level": "error",
+        "service": "contract-check",
+        "event": "context.invalid",
+        "package": "other",
+        "problems": 1,
+    }
+    # 예외의 글, 경로, 패키지의 내용은 로그에 없다.
+    written = process.output.read_text("utf-8")
+    for hidden in (MARKER, str(tmp_path), "SECRET", "잔액", "schema_version", "Traceback"):
+        assert hidden not in written
 
 
 @pytest.mark.parametrize(

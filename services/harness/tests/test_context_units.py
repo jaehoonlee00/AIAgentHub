@@ -244,3 +244,38 @@ def test_definition_context_that_cannot_be_used(
     tmp_path: Path, package: Package, context: Any, reason: str
 ) -> None:
     assert parse(tmp_path, package, context) == reason
+
+
+def test_load_context_logs_the_kind_of_an_unexpected_error(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """패키지를 읽다 난 예상 밖의 예외는 종류만 error_type으로 남는다(T-061)."""
+    from aiagenthub_context import loader
+
+    marker = "예외의-글-41c7"
+    checked = loader.validate_document
+
+    def explode(doc: Any, **kwargs: Any) -> Any:
+        if kwargs["directory_name"] == PACKAGE:
+            raise LookupError(f"{marker} {tmp_path} {doc}")
+        return checked(doc, **kwargs)
+
+    directory = tmp_path / "context"
+    shutil.copytree(ROOT / "packages/context", directory)
+    # 형식만 틀린 패키지. id가 디렉터리 이름과 다르다(규칙 1).
+    shutil.copytree(ROOT / "packages/context" / PACKAGE, directory / "renamed-package")
+    monkeypatch.setattr(loader, "validate_document", explode)
+    with pytest.raises(ContextStartupError) as caught:
+        load_context(directory)
+    records = {vars(r)["package"]: vars(r) for r in caplog.records}
+    assert len(caplog.records) == 2 and records.keys() == {PACKAGE, "renamed-package"}
+    assert {r["msg"] for r in records.values()} == {"context.invalid"}
+    unexpected = records[PACKAGE]
+    assert (unexpected["problems"], unexpected["error_type"]) == (1, "LookupError")
+    assert unexpected["error_type"].isidentifier() and unexpected["exc_info"] is None
+    assert "error_type" not in records["renamed-package"]
+    # 예외의 글, 경로, 패키지의 내용은 로그와 예외에 없다.
+    everything = str(list(records.values())) + caplog.text + str(caught.value)
+    for hidden in (marker, str(tmp_path), "가용 잔액", "schema_version"):
+        assert hidden not in everything
+    assert caught.value.__cause__ is None and caught.value.__context__ is None
