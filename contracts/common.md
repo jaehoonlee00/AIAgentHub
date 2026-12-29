@@ -42,13 +42,14 @@ HTTP 오류는 RFC 9457(`application/problem+json`)에 `code`를 더한 형식�
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | 하네스 | 없음 | OTLP/HTTP 주소. 없으면 보내지 않고 시작할 때 경고를 남긴다 |
 | `OTEL_EXPORTER_OTLP_TRACES_HEADERS` | 하네스 | 없음 | Langfuse의 인증 헤더 (비밀) |
 | `LEDGER_DATABASE_URL` | MCP 서버 | 필수 | `ledger_reader` 역할의 접속 주소 (비밀) |
+| `OTEL_SDK_DISABLED` | 하네스 | 없음 | 넣지 않는다. `true`(대소문자 무관)면 하네스가 `config.invalid`로 시작하지 않는다. 추적이 꺼지면 `trace_id`가 0이 되고 `traceparent`가 나가지 않아 감사 기록과 이을 수 없다 |
 | `LANGSMITH_TRACING`, `LANGSMITH_TRACING_V2` | 하네스 | `false`로 명시 | 외부 전송 끄기 |
 | `TEST_DELAY_TOOL`, `TEST_DELAY_SECONDS` | MCP 서버 | 없음 | 시험에서만 (`tools/README.md`) |
 | `AUDIT_LOG_PATH` | 게이트웨이 | 필수 | 감사 기록 파일 |
 | `SESSION_KEY` | 게이트웨이 | 필수 | MCP 세션 id를 암호화하는 키. 16진수 64자 (비밀). 게이트웨이는 이 값이 없어도 뜨므로 `infra/`가 `${SESSION_KEY:?}`로 막는다 |
 | `IPV6_ENABLED` | 게이트웨이 | `false` | agentgateway가 IPv6 주소로 여는지. `entrypoint.sh`가 기본값을 정한다 |
 | `DATABASE_ADMIN_URL` | `migrate` | 필수 | 관리 역할의 접속 주소 (비밀) |
-| `RUNTIME_DB_PASSWORD`, `LEDGER_READER_DB_PASSWORD` | `migrate` | 필수 | 두 접속 역할의 비밀번호 (비밀) |
+| `RUNTIME_DB_PASSWORD`, `LEDGER_READER_DB_PASSWORD` | `migrate` | 필수 | 두 접속 역할의 비밀번호 (비밀). 관리 역할의 것까지 셋이 서로 달라야 한다 |
 
 컨테이너에는 표의 "쓰는 곳"에 맞는 변수만 하나씩 넘긴다. `.env`를 `env_file`로 통째로 넘기지 않는다. 특히 `runtime`에는 `ledger_reader`와 관리 역할의 비밀번호나 접속 주소를 주지 않는다. 같은 DB에 닿으므로 그 값이 있으면 도구 경계를 거치지 않고 원장을 읽을 수 있다.
 
@@ -72,6 +73,16 @@ DB에 닿지 못하는 것은 틀린 비밀번호를 포함해 시작 실패가 
 
 `db/`는 마이그레이션, 역할 만들기, 합성 데이터 넣기를 명령 하나 `python -m aiagenthub_db`로 제공한다. 이미지는 `runtime`과 같은 파이썬 이미지를 쓴다. 여러 번 돌려도 결과가 같다. `infra/`는 이 명령을 일회성 컨테이너 `migrate`로 돌리고, 끝난 뒤에 `runtime`과 `expense-ledger`를 띄운다. 역할의 비밀번호는 `migrate`가 위 변수로 받아 정하고, `infra/`가 같은 값으로 `DATABASE_URL`과 `LEDGER_DATABASE_URL`을 만든다.
 
+관리 역할, `runtime`, `ledger_reader`의 비밀번호는 서로 달라야 한다. 같으면 `runtime`이 다른 역할로 접속해 도구 경계를 거치지 않고 원장을 읽을 수 있다. `migrate`는 같은 값을 발견하면 DB에 접속하지 않고 `config.invalid`로 끝난다.
+
+설정이 틀리면 변수마다 `config.invalid`(`error`) 한 줄을 남기고 0이 아닌 코드로 끝난다. `variable`에 이름이, `reason`에 이유가 붙는다. 값은 남기지 않는다. DB 접속 실패 같은 그 밖의 이유는 `migrate.failed`(`error`) 한 줄에 예외의 종류와 위치를 남긴다.
+
+| reason | 뜻 |
+|---|---|
+| `missing` | 값이 없다 |
+| `malformed` | `DATABASE_ADMIN_URL`이 접속 주소의 형식이 아니다 |
+| `reused` | 역할의 비밀번호가 다른 역할의 것과 같다 |
+
 ### 서명 키
 
 `infra/`의 명령이 키 쌍을 만들어 `infra/.local/keys/`에 둔다. 이 디렉터리는 커밋하지 않는다.
@@ -93,7 +104,7 @@ DB에 닿지 못하는 것은 틀린 비밀번호를 포함해 시작 실패가 
 {"time":"2026-12-29T02:26:38.383Z","level":"info","service":"runtime","event":"run.finished","session_id":"…","run_id":"…","status":"completed"}
 ```
 
-- 필수: `time`(UTC), `level`(`debug`, `info`, `warning`, `error`), `service`, `event`. 실행에 걸린 줄에는 `session_id`, `run_id`를 넣는다. `service`는 `runtime`(진입 API와 하네스) 또는 MCP 서버의 이름이다.
+- 필수: `time`(UTC), `level`(`debug`, `info`, `warning`, `error`), `service`, `event`. 실행에 걸린 줄에는 `session_id`, `run_id`를 넣는다. `service`는 `runtime`(진입 API와 하네스), `migrate`(DB 준비), 또는 MCP 서버의 이름이다.
 - 메시지 본문, 도구 입력과 결과, 헤더, 토큰, 키, 예외의 글을 넣지 않는다. 예외는 종류의 이름과 위치만 남긴다. 내용은 이벤트, 트레이스, 감사 기록에서 본다.
 - 라이브러리의 로그도 같은 형식으로 모으고 `WARNING` 이상만 남긴다. HTTP 클라이언트의 디버그 로그는 헤더를 찍을 수 있어 켜지 않는다.
 - `runtime`의 표준 출력은 진입 API가 맡는다.

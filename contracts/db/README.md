@@ -10,8 +10,10 @@ PostgreSQL 데이터베이스 하나에 스키마 셋을 둔다. `app.sql`과 `l
 
 | 접속 역할 | 권한 |
 |---|---|
-| `runtime` | `app`과 `checkpoint`의 읽기와 쓰기, `checkpoint`에 테이블 만들기. `ledger`에는 권한이 없다 |
+| `runtime` | `app`은 읽기(SELECT)와 추가(INSERT). 고치기(UPDATE)는 `app.runs`의 `status`, `error_code`, `trace_id`, `finished_at` 네 열만. `checkpoint`에는 테이블을 만들고, 만든 테이블을 소유한다. `ledger`에는 권한이 없다 |
 | `ledger_reader` | `ledger`의 읽기만 |
+
+`app`과 `ledger`의 `DELETE`는 두 역할 모두에 없다. 세션과 이벤트, 실행의 질문과 신원은 한 번 쓰면 고치지 못한다.
 
 - 두 역할은 슈퍼유저도 테이블 소유자도 아니다(`checkpoint`의 테이블은 예외). 마이그레이션은 별도의 관리 역할로 돌린다.
 - 하네스는 접속의 `search_path`를 `checkpoint`로 두어 LangGraph의 테이블을 그 스키마에 넣는다. 비동기 체크포인터로 확인했다.

@@ -2,7 +2,7 @@
 id: T-024
 title: 구현에서 정해진 것을 계약에 적기
 role: architect
-status: doing
+status: done
 phase: 4
 milestone: M1
 depends_on: [T-010, T-013]
@@ -37,4 +37,12 @@ T-010과 T-013이 정한 것을 계약에 옮겨, 다른 모듈의 코드를 읽
 
 ## 결과
 
-(끝낼 때 채운다)
+- 산출물에 적힌 다섯 가지를 계약과 작업 흐름 문서에 옮겼다. 코드의 동작은 바꾸지 않았다.
+- 코드와 대조했고 어긋난 것은 없었다. 그래서 `inbox/`에 새로 넣은 제안도 없다.
+  - DB 권한: `db/src/aiagenthub_db/grants.sql`과 `db/tests/test_prepare.py`의 `test_table_privileges`
+  - 비밀번호, `service`, `reason`: `db/src/aiagenthub_db/__main__.py`의 `read_config`와 `log`. `reason`은 `missing`, `malformed`, `reused` 셋이다.
+  - `OTEL_SDK_DISABLED`: `services/harness/src/aiagenthub_harness/settings.py`
+  - 오류 코드: `services/harness/src/aiagenthub_harness/model.py`의 `error_code`와 `is_usable`
+  - DB 스키마의 예외: `db/tests/test_prepare.py`의 `test_result_matches_the_contracts`. 비교하는 것은 표 정의뿐이라 예외도 `contracts/db/*.sql`로 좁혔다. 권한 표는 계약을 먼저 병합하는 규칙 그대로다.
+- `owns` 밖에서 고친 것: `.env.example`에 두 줄. 설정 표의 변수가 이 파일에 없으면 `make check`가 실패한다. 이 파일을 맡은 T-017은 아직 시작 전이다.
+- 확인하지 못한 것: 비밀번호 비교는 `DATABASE_ADMIN_URL`이나 `PGPASSWORD`에 든 관리 비밀번호만 본다. 다른 방법으로 접속하면 관리 비밀번호가 겹쳐도 알아채지 못한다. 지금 Compose 구성은 `DATABASE_ADMIN_URL`에 넣는다.
