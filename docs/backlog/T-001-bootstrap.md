@@ -2,7 +2,7 @@
 id: T-001
 title: 개발 환경과 CI 부트스트랩
 role: platform-dev
-status: doing
+status: done
 phase: 0
 milestone: M1
 depends_on: []
@@ -34,3 +34,25 @@ owns: [scripts/, .github/, Makefile, infra/, .env.example, pyproject.toml]
 
 ## 결과
 
+PR #2.
+
+**한 일**
+
+- `make check`: ruff(린트·형식), ty(타입), pytest(테스트)를 돌린다. Python 3.13과 uv를 쓰고 버전은 `uv.lock`에 고정한다. 의존성을 바꾸면 `uv lock`을 돌려 함께 커밋한다.
+- `make up` / `make down`: PostgreSQL 18.7을 `127.0.0.1:5432`에 띄우고 내린다. 데이터는 볼륨에 남는다.
+- 모델 변수 이름: `MODEL_BASE_URL`, `MODEL_NAME`, `MODEL_API_KEY`.
+- CI: 기존 `check.yml`에 uv 설치와 읽기 전용 권한만 더했다.
+
+**검증**
+
+- `make check`가 통과한다. 실패하는 테스트, 린트 위반, 타입 오류, 낡은 잠금 파일을 사본에 하나씩 넣었을 때 모두 실패했다.
+- `make up` 뒤 `psql` 접속, 쓰기, 읽기가 됐다. 틀린 비밀번호는 거부됐고, 내렸다 다시 띄워도 데이터가 남았다.
+
+**확인하지 못한 것**
+
+- 내부 레지스트리와 내부 패키지 저장소만 있는 폐쇄망에서는 돌려 보지 않았다. 이미지 주소는 `POSTGRES_IMAGE`로 바뀌는 것까지 확인했다.
+- 모델 엔드포인트는 부르지 않았다. 변수 이름만 정했다.
+
+**사람 결정이 필요한 것**
+
+- `typing_extensions`(PSF-2.0)는 라이선스 허용 목록 밖이다. 이 작업에서는 mypy 대신 ty를 써서 피했지만, FastAPI가 쓰는 Pydantic이 이것을 필요로 하므로 진입 API를 만들기 전에 정해야 한다.
