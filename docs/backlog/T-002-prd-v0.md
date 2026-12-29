@@ -2,7 +2,7 @@
 id: T-002
 title: PRD v0와 M1 시연 시나리오
 role: product-planner
-status: blocked
+status: done
 phase: 1
 milestone: M1
 depends_on: []
@@ -35,12 +35,12 @@ M1 시연 시나리오는 사람이 고른다. 후보와 권장안이 준비되�
 
 ## 결과
 
-**멈춘 이유**: M1 시연 시나리오(L0)에 대한 사람의 답을 기다린다. 답이 오면 ADR-0006을 확정하고 병합한다(병합 조건 5).
+PR #4. 프로젝트 소유자가 M1 시연 시나리오로 "지출·예산 문의 응대"를 골랐다.
 
 **한 일**
 
-- `docs/prd/prd-v0.md`: PoC가 답할 질문, 사용자, 시나리오 후보 셋과 권장안, 시연 흐름과 합성 데이터의 정답 값, 수용 기준 14개, M1의 범위 밖, M2 이후 후보.
-- `docs/decisions/ADR-0006-m1-scenario.md`: 권장안(지출·예산 문의 응대)을 임시로 적었다.
+- `docs/prd/prd-v0.md`: PoC가 답할 질문, 사용자, 시나리오 후보 셋과 고른 안, 시연 흐름과 합성 데이터의 정답 값, 수용 기준 14개, M1의 범위 밖, M2 이후 후보.
+- `docs/decisions/ADR-0006-m1-scenario.md`: 고른 시나리오와 버린 대안.
 
 **검증**
 
