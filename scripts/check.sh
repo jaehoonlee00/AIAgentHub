@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 병합 전에 돌리는 검사. 로컬과 CI가 같은 것을 돌린다.
+# 외부 구성요소 없이 도는 검사. 로컬과 CI가 같은 것을 돌린다.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 

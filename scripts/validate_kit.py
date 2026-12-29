@@ -211,6 +211,8 @@ def check_executables():
         "scripts/check.sh",
         "scripts/team.sh",
         "scripts/code-checks.sh",
+        "scripts/check-integration.sh",
+        "scripts/fetch-agentgateway.sh",
         ".claude/hooks/task-completed.sh",
     ]:
         path = ROOT / name
