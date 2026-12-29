@@ -1,12 +1,12 @@
 ---
 id: T-033
-title: M2 기술 검증: 컨텍스트 계층을 붙일 자리
+title: M2 기술 검증, 컨텍스트 계층을 붙일 자리
 role: architect
 status: todo
 phase: 2
 milestone: M2
 depends_on: [T-023]
-owns: [docs/spikes/]
+owns: [docs/spikes/, docs/01-architecture-baseline.md]
 ---
 
 ## 목표
@@ -27,7 +27,7 @@ owns: [docs/spikes/]
 
 - 돌린 명령과 결과가 문서에 있다. 돌리지 못한 것은 무엇이 없어서인지 적는다.
 - 허용 목록 밖의 라이선스가 나오면 **모아서 한 번에** 사람에게 물었다(`docs/prd/m1-retro.md` 5절). 새 구성요소가 없으면 없다고 적는다.
-- 기준 구조와 다른 점이 있으면 `docs/01-architecture-baseline.md`를 고쳤다. `make check`가 통과한다.
+- 기준 구조와 다른 점이 있으면 `docs/01-architecture-baseline.md`를 ADR과 함께 고쳤다. `make check`가 통과한다.
 
 ## 참고
 
