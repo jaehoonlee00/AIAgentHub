@@ -533,6 +533,38 @@ def test_load_refuses_any_invalid_package(
     assert "SECRET" not in caplog.text
 
 
+def test_load_logs_the_kind_of_an_unexpected_error(
+    build: Build, tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """패키지를 읽다 난 예상 밖의 예외는 종류만 error_type으로 남는다(T-061)."""
+    from aiagenthub_context import loader
+
+    build()
+    broken = tmp_path / "packages" / "broken"
+    broken.mkdir()
+    (broken / "package.yaml").write_text("id: broken\nSECRET: [", "utf-8")
+    checked = loader.validate_document
+
+    def explode(doc: Any, **kwargs: Any) -> Any:
+        if kwargs["directory_name"] == "finance-budget":
+            raise LookupError(f"SECRET {tmp_path} {doc}")
+        return checked(doc, **kwargs)
+
+    monkeypatch.setattr(loader, "validate_document", explode)
+    with pytest.raises(context.ContextError) as caught:
+        context.load(settings(tmp_path / "packages"))
+    wrong, unexpected = (vars(r) for r in caplog.records)
+    assert (wrong["msg"], wrong["package"], wrong["problems"]) == ("context.invalid", "broken", 1)
+    assert "error_type" not in wrong  # 형식만 틀린 패키지
+    assert (unexpected["msg"], unexpected["package"]) == ("context.invalid", "finance-budget")
+    assert (unexpected["problems"], unexpected["error_type"]) == (1, "LookupError")
+    assert unexpected["error_type"].isidentifier() and unexpected["exc_info"] is None
+    # 예외의 글, 경로, 패키지의 내용은 로그와 예외에 없다.
+    everything = str([wrong, unexpected]) + caplog.text + str(caught.value)
+    for hidden in ("SECRET", str(tmp_path), "가용 잔액", "schema_version"):
+        assert hidden not in everything
+
+
 def test_load_refuses_a_package_the_tools_cannot_compute_with(
     build: Build, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

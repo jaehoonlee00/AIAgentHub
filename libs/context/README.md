@@ -28,15 +28,15 @@ try:
 except ContextDirectoryError:        # CONTEXT_PACKAGES_DIR의 config.invalid
     ...
 except InvalidPackagesError as exc:  # 패키지마다 context.invalid
-    for name, count in exc.report.problem_counts().items():
-        log("context.invalid", package=name, problems=count)
+    for fields in exc.report.invalid_fields():
+        log("context.invalid", **fields)  # package, problems, 있으면 error_type
     raise
 for package in packages.values():
     log("context.loaded", package=package.id, version=package.version)
 ```
 
 - 검사 명령과 같은 코드다. 도구 파일을 보는 규칙 7의 (가)만 하지 않는다.
-- 틀린 곳의 내용(`exc.report.problems`)은 로그에 넣지 않는다. 수만 넣는다. 디렉터리 이름(`name`)도 파일 시스템에서 온 글이다.
+- 틀린 곳의 내용(`exc.report.problems`)은 로그에 넣지 않는다. `invalid_fields()`가 내주는 것만 넣는다. 패키지마다 `package`(디렉터리 이름), `problems`(틀린 곳의 수)이고, 읽다 예상 밖의 예외가 난 패키지에는 `error_type`(그 예외의 클래스 이름)이 더 있다. 디렉터리 이름도 파일 시스템에서 온 글이다.
 - `resolve_*`에는 글만 준다. 모델이 보낸 입력은 도구의 입력 스키마로 먼저 본다.
 - `package.content`가 `app.context_packages.content`에 넣을 표준 꼴이고 `package.version`이 판이다.
 - 원장 MCP 서버는 `CONTEXT_PACKAGE`의 패키지가 `tool_output_metrics(default_bindings())`의 지표를 모두 갖는지 따로 본다(규칙 8의 뒷부분).
