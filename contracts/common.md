@@ -54,7 +54,9 @@ HTTP 오류는 RFC 9457(`application/problem+json`)에 `code`를 더한 형식�
 
 ### 진입 API의 실행
 
-`python -m aiagenthub_api`는 `127.0.0.1:8000`에서 요청을 받는다. 컨테이너 안에서는 `--host 0.0.0.0`을 붙이고, 포트를 호스트의 루프백에만 연다. 포트는 `--port`로 바꾼다.
+`python -m aiagenthub_api`는 `127.0.0.1:8000`에서 요청을 받는다. 컨테이너 안에서는 `--host 0.0.0.0`을 붙이고, 포트를 호스트의 루프백에만 연다. 포트는 `--port`로 바꾼다. 실행 주소만 환경 변수가 아니라 명령의 인자로 받는다. 실수로 인증 없는 API를 밖에 열지 않게 기본을 루프백으로 두려는 것이다. `0.0.0.0`으로 열면 `runtime`과 네트워크를 함께 쓰는 컨테이너도 이 API에 닿는다. M1에서는 받아들인다.
+
+시작하지 못하면 로그를 남기고 0이 아닌 코드로 끝난다. 설정이 없거나 틀리면 변수마다 `config.invalid`(`error`) 한 줄에 이름을 `variable`로 남긴다. 값은 남기지 않는다. 진입 API와 하네스가 각자 읽는 변수에 대해 남긴다. 그 밖의 이유(DB 연결 실패 등)면 진입 API가 `startup.failed`(`error`) 한 줄에 예외의 종류와 위치를 남긴다.
 
 ### DB 준비
 
@@ -84,7 +86,11 @@ HTTP 오류는 RFC 9457(`application/problem+json`)에 `code`를 더한 형식�
 - 필수: `time`(UTC), `level`(`debug`, `info`, `warning`, `error`), `service`, `event`. 실행에 걸린 줄에는 `session_id`, `run_id`를 넣는다. `service`는 `runtime`(진입 API와 하네스) 또는 MCP 서버의 이름이다.
 - 메시지 본문, 도구 입력과 결과, 헤더, 토큰, 키, 예외의 글을 넣지 않는다. 예외는 종류의 이름과 위치만 남긴다. 내용은 이벤트, 트레이스, 감사 기록에서 본다.
 - 라이브러리의 로그도 같은 형식으로 모으고 `WARNING` 이상만 남긴다. HTTP 클라이언트의 디버그 로그는 헤더를 찍을 수 있어 켜지 않는다.
-- `runtime`의 표준 출력은 진입 API가 맡는다. 시작할 때 파이썬 표준 `logging`의 뿌리에 JSON 처리기를 단다. 하네스는 처리기를 달거나 표준 출력에 직접 쓰지 않고, `aiagenthub_harness`로 시작하는 로거에 `logger.info("model.failed", extra={"session_id": …, "run_id": …, "status_code": 401})`처럼 남긴다. 메시지가 `event`가 되고 `extra`가 그 줄의 필드가 된다. 메시지에 값을 끼워 넣지 않는다. 이 두 패키지 밖의 로거는 글을 버리고 로거 이름, 위치, 예외 종류만 남긴다.
+- `runtime`의 표준 출력은 진입 API가 맡는다.
+  - 진입 API가 `open_harness`를 열기 전에 파이썬 표준 `logging`의 뿌리에 JSON 처리기를 달고, `aiagenthub_api`와 `aiagenthub_harness` 로거를 `INFO`로, 나머지를 `WARNING`으로 둔다. 하네스는 처리기와 수준을 건드리지 않고 표준 출력에 직접 쓰지 않는다.
+  - 하네스는 `aiagenthub_harness`로 시작하는 로거에 `logger.warning("model.failed", extra={"session_id": …, "run_id": …, "status_code": 401})`처럼 남긴다. 메시지가 `event`가 되고 `extra`가 그 줄의 필드가 된다. 메시지에 값을 끼워 넣지 않는다.
+  - `extra`에 `time`, `level`, `service`, `event`와 `LogRecord`의 기본 속성 이름(`name`, `message`, `args`, `module` 등)을 쓰지 않는다. 기본 속성 이름을 쓰면 파이썬이 `KeyError`를 낸다.
+  - 처리기는 모든 로거에서 예외의 글과 스택을 버리고 `error_type`(종류)과 `error_at`(위치)만 남긴다. 위의 두 로거 밖에서 온 줄은 글도 버린다. `event`는 `library.log`이고 `logger`(로거 이름)와 `at`(위치)이 붙는다.
 - MCP 서버는 도구가 불릴 때마다 아래 줄을 남긴다. 시험이 이 줄의 수를 센다.
 
 ```json
