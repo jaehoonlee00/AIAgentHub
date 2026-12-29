@@ -2,7 +2,7 @@
 id: T-032
 title: M2의 PRD와 시연 시나리오
 role: product-planner
-status: todo
+status: doing
 phase: 1
 milestone: M2
 depends_on: [T-023]
