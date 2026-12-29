@@ -14,7 +14,7 @@
 export MODEL_BASE_URL=http://fake-model:9201/v1 MODEL_NAME=fake-model MODEL_API_KEY=demo-key
 ```
 
-실제 모델이면 위의 명령 대신 세 변수에 그 모델의 주소(`/v1`까지), 이름, 키를 넣는다. 키가 셸의 기록에 남지 않게 하려면 `.env`에 적는다(`.env.example`). 다음 블록의 `fake-model` 줄은 건너뛴다. 사내망이나 클라우드 세션처럼 인증서가 따로 필요한 곳에서는 `BUILD_CA_FILE`도 준다(`infra/README.md`의 "이미지").
+실제 모델이면 위의 명령 대신 세 변수에 그 모델의 주소(`/v1`까지), 이름, 키를 넣는다. 키가 셸의 기록에 남지 않게 하려면 `.env`에 적는다(`.env.example`). 다음 블록의 `fake-model` 줄은 건너뛴다. 사내망이나 클라우드 세션처럼 인증서가 따로 필요한 곳에서는 `BUILD_CA_FILE`도 준다(`infra/README.md`의 "이미지"). 클라우드 세션에서는 이 방법으로 실제 모델을 쓸 수 없다. `runtime` 컨테이너가 세션의 프록시에 닿지 못한다(`docs/backlog/T-020-real-model-eval.md`의 결과).
 
 플랫폼과 Langfuse를 띄운다. 가짜 모델은 그 위에 하나 더 띄운다.
 
@@ -34,7 +34,7 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8000/healthz
 infra/tools/compose.sh -f evals/demo/delay.yaml up --detach --wait --no-deps expense-ledger
 ```
 
-재무 담당자(`finance-01`)가 질문을 보낸다. 세션 ID가 바로 돌아온다.
+아래는 **한 번에** 붙여 넣는다. 재무 담당자(`finance-01`)가 질문을 보내면 세션 ID가 바로 돌아온다. 진행을 지켜보다가 둘째 도구의 호출이 시작되면 `runtime`(진입 API와 하네스)을 SIGKILL로 죽인다. 틈이 9초라서 나눠 실행하면 놓친다. 지연은 죽인 뒤에 끈다.
 
 ```sh
 API=http://127.0.0.1:8000/v1/sessions
@@ -42,19 +42,13 @@ S=$(curl -s "$API" -H 'X-User-Id: finance-01' -H 'Content-Type: application/json
   -d '{"message": "영업1팀 2026년 4분기 국내출장비가 왜 초과됐는지 알려 줘. 규정에 어긋난 지출이 있으면 같이 짚어 줘."}' \
   | python3 -c 'import json, sys; print(json.load(sys.stdin)["session_id"])')
 echo "세션 $S"
-```
-
-진행을 지켜보다가, 둘째 도구의 호출이 시작되면 바로 `runtime`(진입 API와 하네스)을 SIGKILL로 죽인다. 틈이 9초라서 두 명령을 한 번에 붙여 넣는다. 지연은 죽인 뒤에 끈다.
-
-```sh
 uv run --all-packages python -m evals.demo.show events "$S" --until-tool list_expenses
 infra/tools/compose.sh kill --signal SIGKILL runtime
 infra/tools/compose.sh up --detach --wait --no-deps expense-ledger
 ```
 
-`get_budget_status`는 `ok`로 끝나 저장됐고, `list_expenses`는 시작만 하고 끝나지 않았다.
+`get_budget_status`는 `ok`로 끝나 저장됐고, 화면은 `list_expenses`가 시작된 줄에서 멈춘다.
 
-- 틈을 놓쳐 `run.completed`까지 나왔으면 재개할 것이 없다(409 `nothing_to_resume`). 이 절을 처음부터 다시 한다.
 - **[실모델]** 도구의 순서는 모델이 정한다. `list_expenses`를 먼저 부르거나 여러 도구를 한꺼번에 부르면 `get_budget_status`의 결과가 저장되기 전에 죽을 수 있다. 그러면 아래의 "한 번뿐"이 나오지 않는다. 실제 모델로 해 보고 이 절을 고친다(T-022).
 
 다시 띄운다. `up`이 아니라 `start`를 쓴다. `up`은 컨테이너를 새로 만들어 Langfuse로 보내는 설정을 잃는다.
@@ -65,7 +59,9 @@ curl -s --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null -w '%{http_co
 curl -s "$API/$S" -H 'X-User-Id: ops-01' | python3 -m json.tool --no-ensure-ascii
 ```
 
-세션의 `status`가 `interrupted`다. 운영자(`ops-01`)가 같은 세션 ID로 재개한다.
+세션의 `status`가 `interrupted`다. `completed`면 틈을 놓쳐 죽기 전에 끝난 것이고, 재개는 409 `nothing_to_resume`이다. 이 절을 처음부터 다시 한다.
+
+운영자(`ops-01`)가 같은 세션 ID로 재개한다.
 
 ```sh
 curl -s -X POST "$API/$S/resume" -H 'X-User-Id: ops-01'; echo
