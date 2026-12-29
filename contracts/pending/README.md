@@ -6,7 +6,7 @@
 
 | 여기의 파일 | 옮길 자리 | 함께 바꿀 것 | 견주는 시험 |
 |---|---|---|---|
-| `tools/expense-ledger.json` | `contracts/tools/expense-ledger.json` | 원장 MCP 서버의 사본 `tools.json`과 도구의 구현 | `services/mcp-servers/expense-ledger/tests/test_units.py` |
+| `tools/expense-ledger.json` (T-042가 옮겼다. 여기에 없다) | `contracts/tools/expense-ledger.json` | 원장 MCP 서버의 사본 `tools.json`과 도구의 구현 | `services/mcp-servers/expense-ledger/tests/test_units.py` |
 | `agent-def/agent.schema.json` | `contracts/agent-def/agent.schema.json` | 하네스의 사본 `agent.schema.json`과 `context`를 읽는 코드 | `services/harness/tests/test_settings.py` |
 | `gateway/reference-config.yaml` | `contracts/gateway/reference-config.yaml` | `services/gateway/`의 두 설정, 설정 검사, 검사 서비스 | `services/gateway/check_config.py` |
 | `db/app-context-packages.sql` | `contracts/db/app.sql`의 끝 | `db/`의 마이그레이션과 `runtime` 역할의 권한 | `db/`의 시험 |
