@@ -1,6 +1,10 @@
-"""서버 프로세스를 띄우고 진짜 PostgreSQL에 PRD 4.4절의 자료를 넣어 확인한다."""
+"""서버 프로세스를 띄우고 진짜 PostgreSQL로 확인한다.
+
+M1의 도구는 PRD 4.4절의 자료로, 시맨틱 조회는 db/의 합성 데이터(PRD M2 4.6절의 33칸)로 본다.
+"""
 
 import asyncio
+import copy
 import json
 import os
 import secrets
@@ -9,14 +13,16 @@ import socket
 import subprocess
 import sys
 import time
-from collections.abc import AsyncGenerator, Iterator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncGenerator, Callable, Generator, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Any
 
 import httpx
 import psycopg
 import pytest
+import yaml
+from aiagenthub_context import load_packages
 from jsonschema import Draft202012Validator
 from mcp import Client, MCPError
 from mcp.client.streamable_http import streamable_http_client
@@ -33,7 +39,13 @@ CONTRACT = {
         "tools"
     ]
 }
-STATUS, EXPENSES, POLICY, TRANSFER = CONTRACT
+STATUS, EXPENSES, POLICY, METRIC, TRANSFER = CONTRACT
+PACKAGES = ROOT / "packages/context"
+PACKAGE = load_packages(PACKAGES)["finance-budget"]
+CONTEXT = {"package": PACKAGE.id, "version": PACKAGE.version}
+# db/가 넣는 합성 데이터. M1의 6칸과 M2의 27칸이다.
+SEEDS = [ROOT / "db/src/aiagenthub_db" / name for name in ("seed.sql", "seed_m2.sql")]
+Q1 = {"organization": "영업본부", "expense_scope": "출장비", "year": 2026, "period": "하반기"}
 TEAM1 = {"department": "영업1팀", "expense_item": "국내출장비", "quarter": "2026-Q4"}
 TEAM2 = {**TEAM1, "department": "영업2팀"}
 REQUEST = {
@@ -75,9 +87,9 @@ SPENDING = [
 ]
 
 
-@pytest.fixture(scope="module")
-def database_url() -> Iterator[str]:
-    """계약의 원장을 넣은 DB와, 읽기만 하는 역할의 접속 주소."""
+@contextmanager
+def ledger_database(fill: Callable[[psycopg.Connection], None]) -> Generator[str]:
+    """계약의 원장을 만들어 자료를 넣은 DB와, 읽기만 하는 역할의 접속 주소."""
     admin = os.environ["TEST_DATABASE_ADMIN_URL"]
     name = f"ledger_{secrets.token_hex(4)}"
     password = secrets.token_hex(16)
@@ -100,6 +112,23 @@ def database_url() -> Iterator[str]:
         with psycopg.connect(admin, autocommit=True) as conn:
             conn.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(identifier))
             conn.execute(sql.SQL("DROP ROLE {}").format(identifier))
+
+
+@pytest.fixture(scope="module")
+def database_url() -> Iterator[str]:
+    with ledger_database(fill) as url:
+        yield url
+
+
+def fill_seeds(conn: psycopg.Connection) -> None:
+    for seed in SEEDS:
+        conn.execute(seed.read_bytes())
+
+
+@pytest.fixture(scope="module")
+def seeded_url() -> Iterator[str]:
+    with ledger_database(fill_seeds) as url:
+        yield url
 
 
 def fill(conn: psycopg.Connection) -> None:
@@ -134,7 +163,13 @@ class Server:
             self.process = subprocess.Popen(
                 [sys.executable, "-m", "expense_ledger", "--port", str(self.port), *args],
                 cwd=directory,
-                env={"PATH": os.environ["PATH"], "LEDGER_DATABASE_URL": database_url, **env},
+                env={
+                    "PATH": os.environ["PATH"],
+                    "LEDGER_DATABASE_URL": database_url,
+                    "CONTEXT_PACKAGES_DIR": str(PACKAGES),
+                    "CONTEXT_PACKAGE": PACKAGE.id,
+                    **env,
+                },
                 stdout=output,
                 stderr=subprocess.STDOUT,
             )
@@ -209,6 +244,7 @@ async def test_tools_match_the_contract(shared: Server) -> None:
 
 
 async def test_budget_status(shared: Server) -> None:
+    # 값은 M1 그대로다(PRD M2의 Q8). 무엇으로 계산했는지가 더해졌다.
     assert await read(shared, STATUS, TEAM1) == {
         "found": True,
         "allocated": 6_000_000,
@@ -216,6 +252,11 @@ async def test_budget_status(shared: Server) -> None:
         "committed": 300_000,
         "available": -750_000,
         "overspent": 450_000,
+        "definitions": [
+            PACKAGE.stamp(f"metric.{key}")
+            for key in ("allocated", "spent", "committed", "available_balance", "overspent")
+        ],
+        "context": CONTEXT,
     }
     assert (await read(shared, STATUS, TEAM2))["available"] == 3_900_000
 
@@ -310,6 +351,12 @@ async def test_every_call_is_counted_before_validation(
         (POLICY, {**TEAM1, "quarter": "2026년 4분기"}),
         (STATUS, {**TEAM1, "department": "SECRET\0"}),
         (TRANSFER, {**REQUEST, "amount": 0}),
+        (METRIC, {"metric": "잔액", **Q1, "sql": "SECRET"}),
+        (METRIC, {"metric": "잔액", **Q1, "year": "SECRET"}),
+        (METRIC, {"metric": "잔액", **Q1, "group_by": "SECRET"}),
+        (METRIC, {"metric": "SECRET" * 9, **Q1}),
+        (METRIC, {"metric": "잔액", **Q1, "period": ""}),
+        (METRIC, {"metric": "SECRET", "organization": "영업본부"}),
         (STATUS, None),
     ]
     with Server(tmp_path, database_url) as server:
@@ -367,14 +414,27 @@ async def test_database_failure_reveals_nothing(
     url = make_conninfo(database_url, **changes[broken])
     role = conninfo_to_dict(url)["user"]
     with Server(tmp_path, url) as server:
-        result = await call(server, STATUS, TEAM1)
-        assert result.is_error and result.structured_content is None
-        assert result.content[0].text == ("지출 원장을 조회하지 못했다. 자료가 없다는 뜻이 아니다.")
-        [failed] = [line for line in server.lines() if line["event"] == "tool.failed"]
-        assert (failed["level"], failed["tool"]) == ("error", STATUS)
-        assert failed["error_type"] and failed["error_at"]
+        for tool, arguments in ((STATUS, TEAM1), (METRIC, {"metric": "잔액", **Q1})):
+            result = await call(server, tool, arguments)
+            assert result.is_error and result.structured_content is None
+            assert result.content[0].text == (
+                "지출 원장을 조회하지 못했다. 자료가 없다는 뜻이 아니다."
+            )
+        failed = [line for line in server.lines() if line["event"] == "tool.failed"]
+        assert [(line["level"], line["tool"]) for line in failed] == [
+            ("error", STATUS),
+            ("error", METRIC),
+        ]
+        assert all(line["error_type"] and line["error_at"] for line in failed)
         output = server.output.read_text("utf-8")
-        for secret in ("SECRET-PASSWORD", str(role), "127.0.0.1:1", "SELECT", "영업1팀"):
+        for secret in (
+            "SECRET-PASSWORD",
+            str(role),
+            "127.0.0.1:1",
+            "SELECT",
+            "영업1팀",
+            "영업본부",
+        ):
             assert secret not in output
 
 
@@ -409,16 +469,393 @@ def test_start_and_stop(database_url: str, tmp_path: Path) -> None:
         assert "startup.failed" in [line["event"] for line in taken.lines()]
         server.process.send_signal(signal.SIGTERM)
         assert server.process.wait(10) == 0
-        assert [line["event"] for line in server.lines()] == ["service.started", "service.stopped"]
+        events = [line["event"] for line in server.lines()]
+        assert events == ["context.loaded", "service.started", "service.stopped"]
+        loaded = server.lines()[0]
+        assert (loaded["level"], loaded["package"], loaded["version"]) == (
+            "info",
+            PACKAGE.id,
+            PACKAGE.version,
+        )
         for line in server.lines():
             assert line["service"] == "expense-ledger" and line["time"].endswith("Z")
 
-    invalid = Server(tmp_path, "SECRET", TEST_DELAY_TOOL="SECRET")
+    invalid = Server(tmp_path, "SECRET", TEST_DELAY_TOOL="SECRET", CONTEXT_PACKAGE="")
     assert invalid.process.wait(20) != 0
     names = [(line["event"], line["variable"]) for line in invalid.lines()]
     assert names == [
         ("config.invalid", "LEDGER_DATABASE_URL"),
+        ("config.invalid", "CONTEXT_PACKAGE"),
         ("config.invalid", "TEST_DELAY_TOOL"),
         ("config.invalid", "TEST_DELAY_SECONDS"),
     ]
     assert "SECRET" not in invalid.output.read_text("utf-8")
+
+
+# 여기부터 M2: 시맨틱 조회와 컨텍스트 패키지 (docs/prd/prd-m2.md 4.7절의 값)
+
+
+@pytest.fixture(scope="module")
+def seeded(seeded_url: str, tmp_path_factory: pytest.TempPathFactory) -> Iterator[Server]:
+    with Server(tmp_path_factory.mktemp("seeded"), seeded_url) as server:
+        yield server
+
+
+def packages_with(directory: Path, change: Callable[[dict[str, Any]], None]) -> str:
+    """저장소의 패키지를 고쳐 임시 디렉터리에 쓴다. 코드는 그대로 두고 이것만 바꿔 띄운다."""
+    doc = copy.deepcopy(yaml.safe_load((PACKAGES / PACKAGE.id / "package.yaml").read_bytes()))
+    change(doc)
+    target = directory / "packages" / PACKAGE.id
+    target.mkdir(parents=True)
+    (target / "package.yaml").write_text(yaml.safe_dump(doc, allow_unicode=True), "utf-8")
+    return str(directory / "packages")
+
+
+async def test_ac_m2_05_one_call_answers_the_scope(seeded_url: str, tmp_path: Path) -> None:
+    with Server(tmp_path, seeded_url) as server:
+        result = await read(server, METRIC, {"metric": "가용 잔액", "group_by": "department", **Q1})
+        assert server.received() == [METRIC]  # MCP 서버가 받은 호출은 1건이다
+    assert result == {
+        "status": "ok",
+        "value": 19_150_000,
+        "base": {"allocated": 61_500_000, "spent": 38_750_000, "committed": 3_600_000},
+        "metric": {"ref": "metric.available_balance", "label": "가용 잔액", "unit": "krw"},
+        "scope": {
+            "departments": ["영업1팀", "영업2팀", "영업3팀"],
+            "expense_items": ["국내출장비", "해외출장비"],
+            "quarters": ["2026-Q3", "2026-Q4"],
+            "missing": [],
+        },
+        "definitions": [
+            PACKAGE.stamp(ref)
+            for ref in (
+                "metric.available_balance",
+                "metric.allocated",
+                "metric.spent",
+                "metric.committed",
+                "group.sales_division",
+                "group.travel",
+                "period.second_half",
+            )
+        ],
+        "context": CONTEXT,
+        "breakdown": {
+            "by": "department",
+            "rows": [
+                {
+                    "key": "영업1팀",
+                    "value": 11_700_000,
+                    "base": {"allocated": 26_000_000, "spent": 13_800_000, "committed": 500_000},
+                },
+                {
+                    "key": "영업2팀",
+                    "value": 7_950_000,
+                    "base": {"allocated": 17_500_000, "spent": 9_550_000, "committed": 0},
+                },
+                {
+                    "key": "영업3팀",
+                    "value": -500_000,
+                    "base": {"allocated": 18_000_000, "spent": 15_400_000, "committed": 3_100_000},
+                },
+            ],
+        },
+    }
+
+
+async def test_ac_m2_06_rates(seeded: Server) -> None:
+    sales = await read(seeded, METRIC, {"metric": "집행률", **Q1})
+    assert (sales["value"], sales["metric"]["unit"]) == (63.0, "percent")
+    q4 = {"organization": "기술본부", "expense_scope": "교육훈련비", "year": 2026, "period": "Q4"}
+    tech = await read(seeded, METRIC, {"metric": "집행률", **q4})
+    assert tech["value"] == 82.7
+    assert tech["base"] == {"spent": 9_100_000, "allocated": 11_000_000}
+
+
+async def test_scope_conditions_are_all_applied(seeded: Server) -> None:
+    """PRD 4.7절의 틀린 값은 범위 하나를 무시하면 나온다. 범위를 넓혀 물으면 그 값이 나와야 한다."""
+    for change, balance in [
+        ({}, 19_150_000),
+        ({"period": "Q4"}, 11_850_000),
+        ({"expense_scope": "국내출장비"}, 7_600_000),
+        ({"organization": "영업3팀", "expense_scope": "해외출장비"}, -100_000),
+        ({"organization": "영업2팀", "expense_scope": "국내출장비", "period": "Q4"}, 3_900_000),
+        ({"organization": "영업3팀", "expense_scope": "해외출장비", "period": "Q4"}, -400_000),
+    ]:
+        result = await read(seeded, METRIC, {"metric": "잔액", **Q1, **change})
+        assert (result["value"], result["metric"]["via"]) == (balance, "term.balance"), change
+    # 정수 값의 실수로 온 연도도 같은 해다. 원장에는 2026-Q3의 꼴로만 간다.
+    as_float = await read(seeded, METRIC, {"metric": "잔액", **Q1, "year": 2026.0})
+    assert (as_float["value"], as_float["scope"]["quarters"]) == (
+        19_150_000,
+        ["2026-Q3", "2026-Q4"],
+    )
+    whole = {"organization": "영업본부", "expense_scope": "출장비", "year": 2026}
+    assert (await read(seeded, METRIC, {"metric": "잔액", **whole}))["value"] == 21_550_000
+    by_quarter = await read(
+        seeded,
+        METRIC,
+        {
+            "metric": "잔액",
+            "organization": "영업1팀",
+            "expense_scope": "국내출장비",
+            "year": 2026,
+            "group_by": "quarter",
+        },
+    )
+    assert [(row["key"], row["value"]) for row in by_quarter["breakdown"]["rows"]] == [
+        ("2026-Q1", 100_000),
+        ("2026-Q2", -200_000),
+        ("2026-Q3", 4_150_000),
+        ("2026-Q4", -750_000),
+    ]
+    other_year = {**Q1, "organization": "영업1팀", "year": 2025, "period": "Q4"}
+    last = await read(seeded, METRIC, {"metric": "편성", **other_year})
+    assert (last["value"], len(last["scope"]["missing"])) == (4_500_000, 1)
+
+
+async def test_ac_m2_09_undefined_not_found_and_missing_cells(seeded: Server) -> None:
+    unknown_metric = await read(seeded, METRIC, {"metric": "불용액", **Q1})
+    assert (unknown_metric["status"], unknown_metric["undefined"]) == (
+        "undefined",
+        [{"kind": "metric", "name": "불용액"}],
+    )
+    unknown_division = await read(
+        seeded, METRIC, {"metric": "잔액", **Q1, "organization": "해외사업본부"}
+    )
+    assert unknown_division["undefined"] == [{"kind": "organization", "name": "해외사업본부"}]
+    for result in (unknown_metric, unknown_division):
+        assert set(result) == {"status", "message", "undefined", "context"}
+
+    next_year = await read(
+        seeded, METRIC, {"metric": "잔액", **Q1, "year": 2027, "period": "상반기"}
+    )
+    assert next_year["status"] == "not_found"
+    assert "value" not in next_year and "base" not in next_year
+    assert len(next_year["scope"]["missing"]) == 12
+
+    q6 = await read(seeded, METRIC, {"metric": "잔액", **Q1, "organization": "기술본부"})
+    assert (q6["status"], q6["value"]) == ("ok", 5_950_000)
+    assert q6["scope"]["missing"] == [
+        {"department": "개발2팀", "expense_item": "해외출장비", "quarter": "2026-Q3"},
+        {"department": "개발2팀", "expense_item": "해외출장비", "quarter": "2026-Q4"},
+    ]
+
+
+async def test_ac_m2_07_08_values_follow_the_package_without_code_changes(
+    seeded_url: str, tmp_path: Path
+) -> None:
+    def execution_balance(doc: dict[str, Any]) -> None:
+        doc["terms"]["balance"]["metric"] = "execution_balance"
+
+    def domestic_only(doc: dict[str, Any]) -> None:
+        doc["groups"]["travel"]["members"] = ["국내출장비"]
+
+    asked = {"metric": "잔액", "group_by": "department", **Q1}
+    changed = packages_with(tmp_path / "term", execution_balance)
+    with Server(tmp_path, seeded_url, CONTEXT_PACKAGES_DIR=changed) as server:
+        result = await read(server, METRIC, asked)
+        assert result["value"] == 22_750_000
+        assert (result["metric"]["ref"], result["metric"]["label"]) == (
+            "metric.execution_balance",
+            "집행 잔액",
+        )
+        assert [row["value"] for row in result["breakdown"]["rows"]] == [
+            12_200_000,
+            7_950_000,
+            2_600_000,
+        ]
+        assert result["context"]["version"] != PACKAGE.version
+        [loaded] = [line for line in server.lines() if line["event"] == "context.loaded"]
+        assert loaded["version"] == result["context"]["version"]
+        # 말의 뜻을 바꿔도 M1의 도구가 돌려주는 값은 그대로다(지표에 묶여 있다).
+        assert (await read(server, STATUS, TEAM1))["available"] == -750_000
+
+    changed = packages_with(tmp_path / "group", domestic_only)
+    with Server(tmp_path, seeded_url, CONTEXT_PACKAGES_DIR=changed) as server:
+        result = await read(server, METRIC, asked)
+        assert (result["value"], result["scope"]["expense_items"]) == (7_600_000, ["국내출장비"])
+
+
+async def test_ac_m2_09_division_by_zero(seeded_url: str, tmp_path: Path) -> None:
+    def spent_ratio(doc: dict[str, Any]) -> None:
+        doc["metrics"]["execution_rate"]["formula"] = "committed / spent"
+
+    changed = packages_with(tmp_path / "ratio", spent_ratio)
+    cell = {"organization": "영업2팀", "expense_scope": "해외출장비", "year": 2026, "period": "Q4"}
+    with Server(tmp_path, seeded_url, CONTEXT_PACKAGES_DIR=changed) as server:
+        result = await read(server, METRIC, {"metric": "집행률", **cell})
+    assert result["status"] == "not_computable"
+    assert result["base"] == {"committed": 0, "spent": 0}
+    assert "value" not in result
+
+
+async def test_m1_budget_status_values_on_the_seed(seeded: Server) -> None:
+    """PRD M2의 Q8. 패키지의 식으로 계산해도 M1의 칸은 M1의 값이다."""
+    status = await read(seeded, STATUS, TEAM1)
+    amounts = (6_000_000, 6_450_000, 300_000, -750_000, 450_000)
+    assert tuple(status[key] for key in list(status)[1:6]) == amounts
+    assert status["context"] == CONTEXT
+    assert (await read(seeded, STATUS, TEAM2))["available"] == 3_900_000
+    no_cell = {"department": "개발2팀", "expense_item": "해외출장비", "quarter": "2026-Q4"}
+    assert await read(seeded, STATUS, no_cell) == {"found": False, "message": MISSING}
+    # 묶음의 이름은 M1의 도구에서 풀리지 않는다. 입력은 M1 그대로 칸 하나다.
+    assert not (await read(seeded, STATUS, {**TEAM1, "department": "영업본부"}))["found"]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "영업본부' OR '1'='1",
+        "영업1팀'; DROP TABLE ledger.budgets; --",
+        "%",
+        "{영업1팀,영업2팀}",
+        "a\0b",
+    ],
+)
+async def test_names_never_reach_sql(seeded: Server, tmp_path: Path, name: str) -> None:
+    """모델이 보낸 이름은 정의의 이름과 글자를 견줄 뿐이다. 정의에 없으면 원장을 읽지 않는다."""
+    for kind in ("metric", "organization", "expense_scope", "period"):
+        result = await read(seeded, METRIC, {"metric": "잔액", **Q1, kind: name})
+        assert (result["status"], result["undefined"]) == (
+            "undefined",
+            [{"kind": kind, "name": name}],
+        )
+    assert (await read(seeded, METRIC, {"metric": "잔액", **Q1}))["value"] == 19_150_000
+    # 원장에 닿지 못하는 서버도 같은 답을 한다. 이름으로는 문장을 만들지도 보내지도 않았다.
+    with Server(tmp_path, "postgresql://nobody@127.0.0.1:1/none") as offline:
+        result = await read(offline, METRIC, {"metric": "잔액", **Q1, "organization": name})
+        assert result["status"] == "undefined"
+        assert "tool.failed" not in [line["event"] for line in offline.lines()]
+        assert name not in offline.output.read_text("utf-8")
+
+
+def test_duplicate_json_keys_take_the_last_value(seeded: Server) -> None:
+    """같은 키가 두 번 든 입력은 뒤의 값으로 읽는다. 검사 서비스(T-044)도 그래야 한다."""
+    arguments = (
+        '{"metric": "잔액", "organization": "영업1팀", "organization": "영업2팀",'
+        ' "expense_scope": "국내출장비", "year": 2026, "period": "Q3", "period": "Q4"}'
+    )
+    params = '{"name": "ignored", "name": "' + METRIC + '", "arguments": {"metric": "x"}'
+    body = (
+        '{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": '
+        + params
+        + ', "arguments": '
+        + arguments
+        + "}}"
+    )
+    response = httpx.post(
+        seeded.url,
+        content=body.encode(),
+        headers={
+            "Accept": "application/json, text/event-stream",
+            "Content-Type": "application/json",
+        },
+        trust_env=False,
+    )
+    [data] = [line[5:] for line in response.text.splitlines() if line.startswith("data:")]
+    content = json.loads(data)["result"]["structuredContent"]
+    assert (content["status"], content["value"]) == ("ok", 3_900_000)
+    assert content["scope"]["departments"] == ["영업2팀"]
+    assert content["scope"]["quarters"] == ["2026-Q4"]
+
+
+def lines_of_failed_start(directory: Path, **env: str) -> list[dict[str, Any]]:
+    server = Server(directory, "postgresql://nobody@127.0.0.1:1/none", **env)
+    assert server.process.wait(20) != 0
+    lines = server.lines()
+    assert "service.started" not in [line["event"] for line in lines]
+    assert all(line["level"] == "error" for line in lines)
+    return lines
+
+
+def test_does_not_start_without_a_valid_package(tmp_path: Path) -> None:
+    def variables(**env: str) -> list[tuple[str, str]]:
+        return [
+            (line["event"], line["variable"]) for line in lines_of_failed_start(tmp_path, **env)
+        ]
+
+    # 변수가 없다, 그 id의 패키지가 없다, 디렉터리가 없다, 디렉터리에 패키지가 하나도 없다
+    (tmp_path / "empty").mkdir()
+    assert variables(CONTEXT_PACKAGE="") == [("config.invalid", "CONTEXT_PACKAGE")]
+    assert variables(CONTEXT_PACKAGE="SECRET") == [("config.invalid", "CONTEXT_PACKAGE")]
+    for directory in ("none", "empty"):
+        assert variables(CONTEXT_PACKAGES_DIR=str(tmp_path / directory)) == [
+            ("config.invalid", "CONTEXT_PACKAGES_DIR")
+        ]
+
+    def invalid(change: Callable[[dict[str, Any]], None], name: str) -> list[dict[str, Any]]:
+        changed = packages_with(tmp_path / name, change)
+        return lines_of_failed_start(tmp_path, CONTEXT_PACKAGES_DIR=changed)
+
+    def bad_formula(doc: dict[str, Any]) -> None:
+        doc["metrics"]["execution_rate"]["formula"] = "__import__('os').system('SECRET')"
+
+    def bad_source(doc: dict[str, Any]) -> None:
+        doc["metrics"]["spent"]["source"] = "SECRET FROM ledger.policies"
+
+    def no_tool_metric(doc: dict[str, Any]) -> None:
+        doc["metrics"] = {"plan": {**doc["metrics"]["allocated"], "label": "계획"}}
+        doc["terms"] = {}
+        del doc["contracts"]
+
+    for number, change in enumerate((bad_formula, bad_source, no_tool_metric)):
+        [line] = invalid(change, f"invalid-{number}")
+        assert (line["event"], line["package"]) == ("context.invalid", PACKAGE.id)
+        assert line["problems"] >= 1 and "SECRET" not in json.dumps(line)
+
+    # 쓰는 패키지가 맞아도 디렉터리의 다른 패키지가 틀리면 뜨지 않는다.
+    both = Path(packages_with(tmp_path / "both", lambda doc: None))
+    (both / "other").mkdir()
+    (both / "other" / "package.yaml").write_text("id: other\nSECRET", "utf-8")
+    [line] = lines_of_failed_start(tmp_path, CONTEXT_PACKAGES_DIR=str(both))
+    assert (line["event"], line["package"], line["problems"]) == ("context.invalid", "other", 1)
+
+
+async def test_package_is_read_once_at_start(seeded_url: str, tmp_path: Path) -> None:
+    """도는 동안에는 다시 읽지 않는다. 파일을 바꾸거나 지워도 읽어 둔 판으로 답한다."""
+    directory = Path(packages_with(tmp_path, lambda doc: None))
+    with Server(tmp_path, seeded_url, CONTEXT_PACKAGES_DIR=str(directory)) as server:
+        (directory / PACKAGE.id / "package.yaml").unlink()
+        result = await read(server, METRIC, {"metric": "잔액", **Q1})
+        assert (result["value"], result["context"]) == (19_150_000, CONTEXT)
+
+
+async def test_result_outside_the_contract_is_not_returned(seeded_url: str, tmp_path: Path) -> None:
+    """패키지의 식이 도구의 약속 밖의 값(음수인 편성)을 내면 그 값을 돌려주지 않는다."""
+
+    def negative(doc: dict[str, Any]) -> None:
+        allocated = doc["metrics"]["allocated"]
+        doc["metrics"]["budget"] = {**allocated, "label": "배정"}
+        doc["metrics"]["allocated"] = {
+            "label": "편성",
+            "description": allocated["description"],
+            "kind": "derived",
+            "formula": "0 - budget",
+        }
+        for key in ("available_balance", "execution_balance", "execution_rate", "overspent"):
+            formula = doc["metrics"][key]["formula"]
+            doc["metrics"][key]["formula"] = formula.replace("allocated", "budget")
+
+    changed = packages_with(tmp_path / "negative", negative)
+    with Server(tmp_path, seeded_url, CONTEXT_PACKAGES_DIR=changed) as server:
+        result = await call(server, STATUS, TEAM1)
+        assert result.is_error and result.structured_content is None
+        assert "6" not in result.content[0].text
+        [failed] = [line for line in server.lines() if line["event"] == "tool.failed"]
+        assert (failed["tool"], failed["error_type"]) == (STATUS, "OutputMismatch")
+        # 같은 패키지로도 시맨틱 조회는 약속 안이다.
+        assert (await read(server, METRIC, {"metric": "편성", **Q1}))["value"] == -61_500_000
+
+
+async def test_budget_status_division_by_zero_is_an_error(seeded_url: str, tmp_path: Path) -> None:
+    """get_budget_status의 출력에는 값이 없는 자리가 없다. 0으로 나누면 값 없이 오류로 끝난다."""
+
+    def divide(doc: dict[str, Any]) -> None:
+        doc["metrics"]["overspent"]["formula"] = "spent / (allocated - allocated)"
+
+    changed = packages_with(tmp_path / "divide", divide)
+    with Server(tmp_path, seeded_url, CONTEXT_PACKAGES_DIR=changed) as server:
+        result = await call(server, STATUS, TEAM1)
+        assert result.is_error and result.structured_content is None
+        [failed] = [line for line in server.lines() if line["event"] == "tool.failed"]
+        assert (failed["tool"], failed["error_type"]) == (STATUS, "NotComputable")

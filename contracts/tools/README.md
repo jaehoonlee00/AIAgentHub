@@ -19,7 +19,7 @@ MCP 서버 하나가 파일 하나다. `tools`의 각 항목은 MCP의 도구 �
 
 ## 컨텍스트 패키지를 쓰는 도구
 
-M2에서 더한다. 아래는 `contracts/pending/tools/expense-ledger.json`이 이 디렉터리로 옮겨진 뒤의 약속이다. 패키지의 형식과 이름을 푸는 규칙, 식의 계산은 `contracts/context/README.md`에 있다.
+M2에서 더했다(T-042). 패키지의 형식과 이름을 푸는 규칙, 식의 계산은 `contracts/context/README.md`에 있다.
 
 - 패키지의 정의로 값을 계산한 도구는 결과의 맨 위에 `context`(패키지의 id와 판)와 `definitions`(쓴 정의의 `id@해시`)를 돌려준다. 하네스는 `context.version`을 자기가 읽은 판과 견주고, 다르면 그 결과를 모델에게 주지 않는다(`contracts/harness/README.md`). 하네스는 이 두 항목을 스팬에 옮겨 적는다(`contracts/telemetry/`).
 - 서버는 시작할 때 패키지를 읽는다(`CONTEXT_PACKAGES_DIR`, `CONTEXT_PACKAGE`). 읽지 못하거나 검사에 실패하면 뜨지 않는다. 도는 동안에는 다시 읽지 않는다.
