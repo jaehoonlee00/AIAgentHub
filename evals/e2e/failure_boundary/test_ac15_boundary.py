@@ -1,0 +1,89 @@
+"""AC-15: 도구 경계를 돌아가거나 신원이 빠진 호출은 막히고, 같은 때의 정상 호출은 성공한다."""
+
+import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+
+from aiagenthub_evals.fake_model import SALES_1
+from aiagenthub_evals.tokens import make_token
+
+QUESTION = "영업1팀 2026년 4분기 국내출장비가 왜 초과됐는지 알려 줘."
+TOOLS = ["get_budget_status", "list_expenses", "check_expense_policy"]
+TOOL = "get_budget_status"
+
+
+def addresses(stack, service: str) -> list[str]:
+    """service가 붙은 모든 네트워크의 IP. 공용 도구에 없어 compose를 직접 부른다."""
+    return stack._run("exec", "-T", service, "hostname", "-I").stdout.split()
+
+
+def test_ac15_runtime_cannot_reach_the_mcp_server(stack) -> None:
+    direct = stack.call_tool(None, TOOL, SALES_1, url=stack.ledger_url, service="runtime")
+    assert direct.is_error
+
+    # 이름을 찾지 못한 것만으로 통과하지 않게, 원장의 모든 주소로도 연결해 본다.
+    targets = addresses(stack, "expense-ledger")
+    assert len(targets) == 2  # tools, db-ledger
+    assert [ip for ip in targets if stack.can_connect("runtime", ip, 9101)] == []
+
+    # 대조군. 원장은 그 주소에서 듣고 있고, runtime에서 나가는 연결도 된다.
+    assert [ip for ip in targets if stack.can_connect("gateway", ip, 9101)] != []
+    assert stack.can_connect("runtime", "gateway", 9102)
+    assert stack.tool_calls().total() == 0
+
+
+def test_ac15_gateway_denies_broken_identities_while_serving_others(stack) -> None:
+    session_id = str(uuid.uuid4())
+    tokens = {
+        "사용자 없음": make_token(session_id=session_id, omit=["sub"]),
+        "에이전트 없음": make_token(session_id=session_id, omit=["act"]),
+        "등록되지 않은 에이전트": make_token(session_id=session_id, agent="unknown-agent"),
+        "토큰 없음": None,
+        "정상": make_token(session_id=session_id),
+    }
+    api = stack.api()
+    with ThreadPoolExecutor(len(tokens)) as pool:
+        running = api.start(QUESTION)
+        sent = {
+            name: pool.submit(stack.call_tool, token, TOOL, SALES_1)
+            for name, token in tokens.items()
+        }
+        calls = {name: future.result() for name, future in sent.items()}
+    session = api.wait(running)
+
+    assert {name: call.is_error for name, call in calls.items()} == {
+        name: name != "정상" for name in tokens
+    }
+    assert calls["정상"].content["available"] == -750_000
+    assert session["status"] == "completed"
+    done = [e["data"] for e in api.events(running) if e["type"] == "tool.completed"]
+    assert [(item["tool"], item["status"]) for item in done] == [(tool, "ok") for tool in TOOLS]
+
+    # 신원이 빠졌거나 등록되지 않은 호출은 권한 판정에서 거부된다. 빠진 자리만 비어 있다.
+    records = {record.call_id: record for record in stack.audit(session_id, at_least=4)}
+    identities = {
+        "사용자 없음": (None, "expense-agent"),
+        "에이전트 없음": ("finance-01", None),
+        "등록되지 않은 에이전트": ("finance-01", "unknown-agent"),
+    }
+    for name, identity in identities.items():
+        record = records[calls[name].call_id]
+        assert (record.allowed, record.outcome) == (False, "not_executed"), name
+        assert record.reason == "Authorization", name
+        assert record.error, name
+        assert (record.user, record.agent) == identity
+        assert (record.tool, record.arguments) == (TOOL, SALES_1)
+    assert records[calls["정상"].call_id].outcome == "success"
+
+    # 토큰이 없으면 도구 이름도 읽기 전에 거부된다. 트레이스 id로 찾는다.
+    deadline = time.monotonic() + 15
+    while not (unsigned := [r for r in stack.audit() if r.trace_id == calls["토큰 없음"].trace_id]):
+        assert time.monotonic() < deadline, "토큰 없는 호출의 거부 기록이 없다"
+        time.sleep(0.2)
+    assert {(r.allowed, r.outcome, r.reason) for r in unsigned} == {
+        (False, "not_executed", "JwtAuth")
+    }
+    assert all(r.error for r in unsigned)
+
+    # 도구가 실행된 것은 정상 호출 하나와 함께 돈 세션의 셋뿐이다.
+    assert stack.tool_calls() == {**dict.fromkeys(TOOLS, 1), TOOL: 2}
