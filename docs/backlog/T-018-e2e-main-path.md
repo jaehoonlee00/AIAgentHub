@@ -2,7 +2,7 @@
 id: T-018
 title: 정상 경로의 종단 시험
 role: qa-engineer
-status: todo
+status: doing
 phase: 5
 milestone: M1
 depends_on: [T-017]
