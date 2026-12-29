@@ -6,6 +6,8 @@ from pathlib import Path
 from types import ModuleType
 from urllib.parse import unquote
 
+import pytest
+
 LANGFUSE_DIR = Path(__file__).resolve().parents[1]
 SPAN_SCHEMA = LANGFUSE_DIR.parents[1] / "contracts/telemetry/span-attributes.schema.json"
 
@@ -47,7 +49,7 @@ def test_otlp_header_carries_the_project_keys():
     assert base64.b64decode(encoded).decode() == keys
 
 
-def test_each_service_gets_only_its_own_secrets():
+def test_harness_file_has_only_otlp_settings_and_no_license_key():
     files = make_secrets.build_files()
 
     # 하네스에 넘길 파일에는 전송에 필요한 둘만 있다.
@@ -71,7 +73,9 @@ def test_verify_spans_follow_the_telemetry_contract():
         assert set(attributes) <= set(schema["properties"]) | set(variant["properties"])
 
 
-def test_find_problems_reports_a_span_that_lost_its_output():
+@pytest.mark.parametrize("lost", [0, 1, 2])
+@pytest.mark.parametrize("field", ["input", "output"])
+def test_find_problems_reports_any_span_that_lost_its_text(lost: int, field: str):
     spans = verify.build_spans("5f0c7a52-6b0e-4a55-9a0a-6d0f7f1c2b11")
     received = [
         {
@@ -85,7 +89,5 @@ def test_find_problems_reports_a_span_that_lost_its_output():
     ]
     assert verify.find_problems(spans, received, "t") == []
 
-    received[2]["output"] = None
-    assert verify.find_problems(spans, received, "t") == [
-        "입력이나 출력이 없다: execute_tool verify_tool"
-    ]
+    received[lost][field] = None
+    assert verify.find_problems(spans, received, "t") == [f"입력이나 출력이 없다: {spans[lost][0]}"]

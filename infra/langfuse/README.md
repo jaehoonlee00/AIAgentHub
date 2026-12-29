@@ -55,8 +55,10 @@ rm -r infra/langfuse/.local
 |---|---|---|
 | `observe` | `langfuse-web`, 트레이스를 보내는 `runtime` | 없음 (`internal`) |
 | `langfuse-backend` | 여섯 서비스 모두 | 없음 (`internal`) |
-| `langfuse-ui` | `langfuse-web` | 루프백 포트만. 주소 변환을 꺼서 바깥으로 나가지 못한다 |
+| `langfuse-ui` | `langfuse-web` | 루프백 포트만. 주소 변환을 꺼서 바깥과 TCP 연결을 맺지 못한다 |
 
+- `langfuse-ui`는 완전한 차단이 아니다. `langfuse-web`의 DNS 조회와 응답이 필요 없는 패킷은 막지 않는다. 폐쇄망에서는 호스트 방화벽으로도 막는다. Linux의 Docker에서만 확인했고 Docker Desktop에서는 확인하지 않았다.
+- `otlp.env`의 키는 보내기 전용이 아니다. 같은 키로 프로젝트의 트레이스를 모두 읽을 수 있다. `runtime` 밖으로 넘기지 않는다.
 - 바깥으로 보내는 집계는 설정으로도 끈다. Langfuse는 `TELEMETRY_ENABLED=false`, SeaweedFS는 `-master.telemetry=false`다. 둘 다 기본값은 켜짐이다.
 - `LANGFUSE_EE_LICENSE_KEY`를 넣지 않는다. 넣으면 `TELEMETRY_ENABLED=false`가 무시되고 상용 기능이 켜진다.
 - `langfuse-web`이 새 버전을 확인하려다 실패했다는 오류(`checkUpdate`)가 로그에 남는다. 바깥이 막혀 있어서이고 동작에는 영향이 없다.

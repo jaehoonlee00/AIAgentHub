@@ -54,7 +54,7 @@ owns: [infra/langfuse/]
 - `verify.py`: 스팬 셋의 입력과 출력을 세션 ID로 다시 읽었다. 하네스가 쓸 OpenTelemetry SDK 1.46.2(protobuf)로 보낸 것도 같았다. 시험 스팬은 JSON 스키마 검사를 통과했다.
 - 만든 비밀번호로 화면에 로그인해 세션과 스팬 셋이 나오는 것을 보았다.
 - `infra/compose.yaml`과 합쳐서도 뜬다. 내렸다 다시 띄워도 앞서 보낸 트레이스가 남아 있다.
-- `langfuse-web`에서 바깥으로 연결되지 않는다. `observe`에만 붙은 컨테이너는 `langfuse-web`에 닿고 저장소들에는 닿지 않는다.
+- `langfuse-web`에서 바깥으로 TCP 연결이 맺어지지 않는다(DNS 조회는 남는다. README의 네트워크 절). `observe`에만 붙은 컨테이너는 `langfuse-web`에 닿고 저장소들에는 닿지 않는다.
 
 **쓴 이미지의 라이선스**
 
@@ -72,6 +72,8 @@ owns: [infra/langfuse/]
 
 - Compose가 비밀 파일을 읽으므로 띄우기 전에 `python3 infra/langfuse/make_secrets.py`를 부른다. 파일이 없으면 `config`와 `down`도 실패한다.
 - `runtime`에는 `infra/langfuse/.local/otlp.env`의 두 변수만 준다. 헤더 값은 URL 인코딩되어 있고 OpenTelemetry SDK가 푼다.
+- `otlp.env`의 키로 트레이스를 읽을 수도 있다. `runtime` 말고는 주지 않는다.
+- 이미지를 다이제스트로 고정할지는 플랫폼의 이미지와 함께 정한다. 지금은 태그만 쓴다.
 - 네트워크 `observe`는 두 Compose 파일에 똑같이 `internal: true`로 적는다.
 
 **확인하지 못한 것**

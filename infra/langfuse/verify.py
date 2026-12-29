@@ -22,16 +22,21 @@ TIMEOUT_SECONDS = 60
 type Attributes = dict[str, str | bool | int]
 
 
+def message(role: str, content: str) -> str:
+    return json.dumps([{"role": role, "content": content}], ensure_ascii=False)
+
+
 def build_spans(session_id: str) -> list[tuple[str, Attributes]]:
-    """contracts/telemetry/span-attributes.schema.json을 따르는 스팬 셋. 첫째가 뿌리다."""
+    """contracts/telemetry/span-attributes.schema.json을 따르는 스팬 셋. 첫째가 뿌리다.
+
+    글을 스팬마다 다르게 둔다. 같으면 하나가 비어도 다른 것과 맞아 보인다.
+    """
     common: Attributes = {
         "session.id": session_id,
         "user.id": "langfuse-verify",
         "aiagenthub.run_id": str(uuid.uuid4()),
         "gen_ai.agent.name": "langfuse-verify",
     }
-    question = json.dumps([{"role": "user", "content": "시험 질문입니다"}], ensure_ascii=False)
-    answer = json.dumps([{"role": "assistant", "content": "시험 답입니다"}], ensure_ascii=False)
     return [
         (
             "invoke_agent langfuse-verify",
@@ -40,8 +45,8 @@ def build_spans(session_id: str) -> list[tuple[str, Attributes]]:
                 "gen_ai.operation.name": "invoke_agent",
                 "aiagenthub.resumed": False,
                 "aiagenthub.agent_definition_sha256": "0" * 64,
-                "gen_ai.input.messages": question,
-                "gen_ai.output.messages": answer,
+                "gen_ai.input.messages": message("user", "실행의 시험 질문"),
+                "gen_ai.output.messages": message("assistant", "실행의 시험 답"),
             },
         ),
         (
@@ -50,8 +55,8 @@ def build_spans(session_id: str) -> list[tuple[str, Attributes]]:
             | {
                 "gen_ai.operation.name": "chat",
                 "gen_ai.request.model": "verify-model",
-                "gen_ai.input.messages": question,
-                "gen_ai.output.messages": answer,
+                "gen_ai.input.messages": message("user", "모델 호출의 시험 질문"),
+                "gen_ai.output.messages": message("assistant", "모델 호출의 시험 답"),
                 "gen_ai.usage.input_tokens": 11,
                 "gen_ai.usage.output_tokens": 7,
             },
