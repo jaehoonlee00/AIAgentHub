@@ -2,7 +2,7 @@
 id: T-024
 title: 구현에서 정해진 것을 계약에 적기
 role: architect
-status: todo
+status: doing
 phase: 4
 milestone: M1
 depends_on: [T-010, T-013]
