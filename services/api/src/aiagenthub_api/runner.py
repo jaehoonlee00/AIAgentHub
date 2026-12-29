@@ -15,6 +15,9 @@ from aiagenthub_api.tokens import TokenSigner
 
 logger = logging.getLogger("aiagenthub_api.runner")
 
+# DB가 응답하지 않아도 종료가 끝없이 기다리지 않게 한다.
+FINISH_SECONDS = 10
+
 ERROR_CODES = {
     "model_auth_failed",
     "model_unavailable",
@@ -69,7 +72,9 @@ class Runner:
         try:
             status, error_code = await self._consume(run, live, ids)
             # 끝을 기록하는 도중에 취소돼도 기록은 마친다.
-            finishing = asyncio.create_task(self._store.finish(run, status, error_code))
+            finishing = asyncio.create_task(
+                asyncio.wait_for(self._store.finish(run, status, error_code), FINISH_SECONDS)
+            )
             with suppress(asyncio.CancelledError):
                 await asyncio.shield(finishing)
             await finishing

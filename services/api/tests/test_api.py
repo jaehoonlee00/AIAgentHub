@@ -343,7 +343,13 @@ def test_termination_signal_records_the_interruption(server: Server) -> None:
             server.client.get, f"/v1/sessions/{session_id}/events", headers={"X-User-Id": "x"}
         )
         time.sleep(0.3)
-        assert server.stop(signal.SIGTERM) == 0
+        server.process.send_signal(signal.SIGTERM)
+        time.sleep(1)
+        # 끝날 때까지 포트를 쥐고 있어, 새 프로세스가 끼어들어 도는 실행을 바꾸지 못한다.
+        assert server.process.poll() is None
+        with pytest.raises(OSError):
+            socket.create_server(("127.0.0.1", server.port))
+        assert server.process.wait(timeout=15) == 0
     with psycopg.connect(server.admin_url) as conn:
         row = conn.execute("SELECT status, finished_at IS NOT NULL FROM app.runs").fetchone()
         last = conn.execute("SELECT type FROM app.events ORDER BY seq DESC LIMIT 1").fetchone()

@@ -42,7 +42,8 @@ async def open_app(settings: Settings, open_harness: OpenHarness) -> AsyncGenera
 async def serve(settings: Settings, open_harness: OpenHarness, host: str, port: int) -> None:
     # 포트를 먼저 연다. 이미 도는 프로세스가 있으면 여기서 끝나, 그쪽의 실행을 건드리지 않는다.
     family = socket.AF_INET6 if ":" in host else socket.AF_INET
-    with socket.create_server((host, port), family=family) as listener:
+    # uvicorn은 멈추기 시작할 때 소켓을 닫는다. 사본을 쥐어, 실행을 다 기록할 때까지 포트를 지킨다.
+    with socket.create_server((host, port), family=family) as listener, listener.dup():
         await _serve(settings, open_harness, listener)
     logger.info("service.stopped")
 
