@@ -71,7 +71,10 @@ start_relay() {
   # 묶을 주소와 넘길 목적지는 runtime이 실제로 쓰는 값에서 읽는다.
   host=$(docker exec "$container" python -c \
     'import socket; print(socket.gethostbyname("model-relay.host"))') ||
-    fail "runtime이 cloud.sh로 띄운 것이 아니다. infra/tools/cloud.sh up을 부른다."
+    fail "runtime이 멈춰 있거나 cloud.sh로 띄운 것이 아니다. infra/tools/cloud.sh up을 부른다."
+  # 컨테이너가 알려 준 주소를 그대로 믿지 않는다. 기본 브리지의 게이트웨이여야 한다.
+  [ "$host" = "$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')" ] ||
+    fail "model-relay.host가 기본 브리지의 게이트웨이가 아니다."
   allow=$(docker exec "$container" python -c '
 import os, urllib.parse
 url = urllib.parse.urlsplit(os.environ["MODEL_BASE_URL"])
@@ -93,7 +96,10 @@ print(f"{url.hostname}:{url.port or 443}")') ||
       fail "넘기는 프로그램이 시작하지 못했다."
     fi
     if (exec 3<>"/dev/tcp/$host/$CLOUD_RELAY_PORT") 2>/dev/null; then
-      echo "넘기는 프로그램을 띄웠다(pid $pid). runtime만, 모델의 호스트로만 넘긴다."
+      # 포트를 연 것이 방금 띄운 것인지 본다. 포트를 잡지 못한 프로그램은 곧 끝난다.
+      sleep 0.3
+      kill -0 "$pid" 2>/dev/null || continue
+      echo "넘기는 프로그램을 띄웠다(pid $pid). runtime에서 모델의 호스트로 여는 터널만 넘긴다."
       return
     fi
     sleep 0.1
@@ -134,7 +140,8 @@ case "$command" in
     [ $# -eq 0 ] || fail "모르는 인자: $*"
     stop_relay
     make --no-print-directory down
-    if left=$(pgrep -f "$relay"); then
+    # 이 포트의 것만 본다. 시험이 띄운 것은 다른 포트를 쓴다.
+    if left=$(pgrep -f "$relay --listen-host [^ ]* --listen-port $CLOUD_RELAY_PORT "); then
       fail "넘기는 프로그램이 남아 있다(pid $left). 직접 끝낸다."
     fi
     echo "내렸다. 넘기는 프로그램은 남아 있지 않다."

@@ -52,8 +52,7 @@ def test_overlay_changes_only_runtime() -> None:
     before = base["services"].pop("runtime")
     assert cloud == base
 
-    added = {k: v for k, v in runtime["environment"].items() if k not in before["environment"]}
-    assert added == {
+    assert runtime["environment"] == before["environment"] | {
         "HTTPS_PROXY": "http://model-relay.host:18443",
         "NO_PROXY": "gateway,postgres,langfuse-web,localhost,127.0.0.1",
         "SSL_CERT_FILE": "/run/ca/ca-bundle.crt",
@@ -139,7 +138,8 @@ def test_only_the_named_container_reaches_the_proxy(stage: dict[str, Any]) -> No
     assert stage["proxy"].heads == []
 
     assert ask(stage, "allowed") == "HTTP/1.1 200 Connection Established"
-    assert stage["proxy"].heads == [b"CONNECT model.example:443 HTTP/1.1\r\n\r\n"]
+    request = b"CONNECT model.example:443 HTTP/1.1\r\nHost: model.example:443\r\n\r\n"
+    assert stage["proxy"].heads == [request]
 
 
 def test_relay_ends_when_the_container_is_removed(stage: dict[str, Any]) -> None:

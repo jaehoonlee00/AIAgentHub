@@ -1,6 +1,7 @@
 """넘기는 프로그램이 출발지와 목적지를 좁히는지 본다. Docker 없이 돈다."""
 
 import asyncio
+import contextlib
 import importlib.util
 import os
 import subprocess
@@ -14,6 +15,7 @@ import pytest
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
 ALLOW = "model.example:443"
 HEAD = b"CONNECT model.example:443 HTTP/1.1\r\nHost: model.example:443\r\n\r\n"
+OK = b"HTTP/1.1 200 Connection Established\r\n\r\n"
 
 
 def load() -> ModuleType:
@@ -28,20 +30,29 @@ relay_module = load()
 
 
 class Upstream:
-    """세션의 프록시 자리. 받은 것을 적고, 요청을 받으면 200을 준 뒤 그대로 되돌려 준다."""
+    """세션의 프록시 자리. 요청마다 answer를 준다. 200을 준 뒤에는 받은 것을 되돌려 준다.
+
+    200이 아닌 답을 준 뒤에도 연결을 닫지 않고 다음 요청을 기다린다.
+    """
 
     def __init__(self) -> None:
+        self.answer = OK
+        self.requests: list[bytes] = []
         self.received = b""
-        self.connections = 0
         self.port = 0
 
     async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        self.connections += 1
-        self.received += await reader.readuntil(b"\r\n\r\n")
-        writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
-        while data := await reader.read(1024):
-            self.received += data
-            writer.write(b"echo:" + data)
+        try:
+            while True:
+                self.requests.append(await reader.readuntil(b"\r\n\r\n"))
+                writer.write(self.answer)
+                if self.answer == OK:
+                    break
+            while data := await reader.read(1024):
+                self.received += data
+                writer.write(b"echo:" + data)
+        except (asyncio.IncompleteReadError, ConnectionError):
+            pass
         writer.close()
 
 
@@ -85,8 +96,56 @@ async def test_forwards_allowed_source_and_target(upstream: Upstream) -> None:
     server, port = await start(upstream.port, "127.0.0.1")
     async with server:
         answer = await ask(port, HEAD, b"hello")
-    assert answer == b"HTTP/1.1 200 Connection Established\r\n\r\necho:hello"
-    assert upstream.received == HEAD + b"hello"
+    assert answer == OK + b"echo:hello"
+    assert upstream.requests == [HEAD]
+    assert upstream.received == b"hello"
+
+
+async def test_request_is_rewritten_not_passed_on(upstream: Upstream) -> None:
+    head = HEAD[:-2] + b"Proxy-Authorization: Basic eDp5\r\nContent-Length: 5\r\n\r\n"
+    server, port = await start(upstream.port, "127.0.0.1")
+    async with server:
+        answer = await ask(port, head.replace(b"Host: model", b"Host: other"), b"x")
+    assert answer == OK + b"echo:x"
+    assert upstream.requests == [HEAD]
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n",
+        b"HTTP/1.1 403 Forbidden\r\n\r\n",
+        b"HTTP/1.1 2000 OK\r\n\r\n",
+        b"HTTP/1.1 20 OK\r\n\r\n",
+        b"HTTP/2 200\r\n\r\n",
+        b"200 OK\r\n\r\n",
+    ],
+)
+async def test_second_request_never_reaches_proxy_after_refusal(
+    upstream: Upstream, refusal: bytes
+) -> None:
+    """프록시가 터널을 열지 않고 연결을 열어 두어도, 같은 연결의 다음 요청은 넘어가지 않는다."""
+    upstream.answer = refusal
+    server, port = await start(upstream.port, "127.0.0.1")
+    async with server:
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write(HEAD)
+        first = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5)
+        for request in (
+            b"CONNECT other.example:443 HTTP/1.1\r\n\r\n",
+            b"GET http://o/ HTTP/1.1\r\n\r\n",
+        ):
+            with contextlib.suppress(ConnectionError):
+                writer.write(request)
+                await writer.drain()
+        rest = b""
+        with contextlib.suppress(ConnectionError):
+            rest = await asyncio.wait_for(reader.read(), 5)
+        writer.close()
+        await asyncio.sleep(0.1)
+    assert first.startswith(b"HTTP/1.1 502 ")
+    assert rest == b""
+    assert upstream.requests == [HEAD]
 
 
 @pytest.mark.parametrize("source", ["127.0.0.2", None, relay_module.GONE])
@@ -95,7 +154,7 @@ async def test_closes_other_source_without_reading(upstream: Upstream, source: o
     async with server:
         answer = await ask(port, HEAD)
     assert answer == b""
-    assert upstream.connections == 0
+    assert upstream.requests == []
 
 
 @pytest.mark.parametrize(
@@ -106,6 +165,10 @@ async def test_closes_other_source_without_reading(upstream: Upstream, source: o
         b"CONNECT model.example:443.other.example:443 HTTP/1.1\r\n\r\n",
         b"GET http://model.example:443/ HTTP/1.1\r\nHost: model.example:443\r\n\r\n",
         b"CONNECT model.example:443\r\n\r\n",
+        b"CONNECT model.example:443 HTTP/1.9\r\n\r\n",
+        b"CONNECT model.example:443 HTTP/1.1junk\r\n\r\n",
+        b"CONNECT model.example.:443 HTTP/1.1\r\n\r\n",
+        b"connect model.example:443 HTTP/1.1\r\n\r\n",
         b"CONNECT  model.example:443 HTTP/1.1\r\n\r\n",
         b"\xff\xfe\r\n\r\n",
     ],
@@ -115,7 +178,7 @@ async def test_refuses_other_target(upstream: Upstream, head: bytes) -> None:
     async with server:
         answer = await ask(port, head)
     assert answer.startswith(b"HTTP/1.1 403 ")
-    assert upstream.connections == 0
+    assert upstream.requests == []
 
 
 async def test_target_is_compared_without_case(upstream: Upstream) -> None:
@@ -130,7 +193,7 @@ async def test_oversized_head_is_dropped(upstream: Upstream) -> None:
     async with server:
         answer = await ask(port, HEAD[:-2] + b"X-Pad: " + b"a" * 20000 + b"\r\n\r\n")
     assert answer == b""
-    assert upstream.connections == 0
+    assert upstream.requests == []
 
 
 async def test_answers_502_when_proxy_is_gone() -> None:
@@ -162,13 +225,25 @@ async def test_watch_follows_address_and_returns_when_container_is_gone(
     assert relay.source is relay_module.GONE
 
 
-@pytest.mark.parametrize("host", ["0.0.0.0", "::", ""])
-def test_refuses_to_listen_on_every_address(host: str) -> None:
+@pytest.mark.parametrize(
+    ("host", "reason"),
+    [
+        ("0.0.0.0", "모든 주소에 묶지 않는다"),
+        ("::", "모든 주소에 묶지 않는다"),
+        ("::0", "모든 주소에 묶지 않는다"),
+        ("0:0:0:0:0:0:0:0", "모든 주소에 묶지 않는다"),
+        ("", "IP 주소 하나로 준다"),
+        ("0", "IP 주소 하나로 준다"),
+        ("0.0.0", "IP 주소 하나로 준다"),
+        ("localhost", "IP 주소 하나로 준다"),
+    ],
+)
+def test_refuses_to_listen_on_every_address(host: str, reason: str) -> None:
     command = [sys.executable, TOOLS / "model_relay.py", "--listen-port", "1", "--upstream-port"]
     command += ["1", "--allow", ALLOW, "--container", "c", "--network", "n", "--listen-host", host]
     done = subprocess.run(command, capture_output=True, text=True)
     assert done.returncode == 2
-    assert "모든 주소에 묶지 않는다" in done.stderr
+    assert reason in done.stderr
 
 
 @pytest.mark.parametrize("proxy", ["", "http://proxy.example:3128", "http://127.0.0.1:x"])
