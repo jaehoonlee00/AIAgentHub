@@ -1,0 +1,26 @@
+# 로컬 실행 구성. make up / make down으로 띄우고 내린다.
+# 값은 저장소 루트의 .env에서 바꾼다(.env.example 참고).
+name: aiagenthub
+
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres:18.7}
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-aiagenthub}
+      # 로컬 전용 기본 비밀번호다. 로컬 밖의 환경에서 쓰지 않는다.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-only}
+      POSTGRES_DB: ${POSTGRES_DB:-aiagenthub}
+    ports:
+      # 이 컴퓨터에서만 접속할 수 있게 루프백에만 연다.
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      # 초기화 중의 임시 서버는 소켓만 연다. TCP로 확인해야 준비 완료를 잘못 알리지 않는다.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  postgres-data:
