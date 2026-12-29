@@ -2,7 +2,7 @@
 id: T-004
 title: M1 아키텍처와 계약 v0
 role: architect
-status: todo
+status: done
 phase: 2
 milestone: M1
 depends_on: [T-002, T-003]
@@ -33,3 +33,8 @@ M1을 여러 개발 에이전트가 동시에 만들 수 있게 모듈 경계와
 
 ## 결과
 
+- 아키텍처는 `docs/architecture/m1.md`, 계약은 `contracts/`, 결정은 `ADR-T004-01`~`04`에 있다. 수용 기준 대응표는 `m1.md` 6절이다.
+- 핵심 가정은 임시 코드로 실제 구성요소를 이어 돌려 확인했다. 확인한 것과 못한 것은 `m1.md` 9절에 있다.
+- `packages/context/`는 M1에 필요 없어 만들지 않았다.
+- `docs/backlog/inbox/T-003-gateway-open-points.md`의 다섯 항목을 모두 정해 파일을 지웠다.
+- T-005에 넘기는 것: `m1.md` 8절의 준비 작업을 병렬 작업보다 먼저 두어야 한다.
