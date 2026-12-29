@@ -103,7 +103,7 @@ def expected_received(
     허용된 감사 기록에, 검사 서비스가 원장에 물은 수를 더한다. 원장이 떠 있고 끊긴 물음이
     없을 때만 맞는다(contracts/gateway/README.md의 "조항을 보는 방법").
     게이트웨이를 거치지 않은 호출은 드러나지만, 계약의 검사를 건너뛰고 허용된 호출은 드러나지
-    않는다. 그것은 허용된 기록마다 decisions_of로 판정 기록이 있는지 본다.
+    않는다. 그것은 계약이 걸린 도구의 허용된 기록마다 decisions_of로 판정 기록이 있는지 본다.
     """
     counts = Counter(record.tool for record in records if record.allowed and record.tool)
     if asked := sum(decision.lookups for decision in decisions):

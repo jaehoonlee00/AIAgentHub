@@ -373,6 +373,7 @@ class Stack:
         """멈춘 서비스를 다시 띄운다. 준비될 때까지 기다린다.
 
         postgres면 DB를 쓰는 expense-ledger와 runtime도 다시 띄운다. 돌던 실행은 중단된다.
+        일부러 멈춰 둔 둘도 뜨고, 그때 있는 패키지를 새로 읽는다.
         """
         if service == "postgres":
             self._start_database()
