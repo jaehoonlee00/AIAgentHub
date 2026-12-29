@@ -1,0 +1,158 @@
+"""행동 계약의 검사에서 설계가 확인하지 못하고 넘긴 것을 전체를 띄워 본다.
+
+검사 서비스가 내려간 동안의 질문, 같은 키가 두 번 든 입력, 계약이 걸린 도구의 목록, 판정에 걸리는
+시간이다. AC-M2-10의 경우들은 test_ac_m2_10_transfer_contract.py에 있다.
+"""
+
+import json
+import statistics
+from typing import Any
+
+from aiagenthub_evals.audit import LOOKUP_TOOL
+from aiagenthub_evals.logs import log_events
+from aiagenthub_evals.scenarios import QUESTIONS, TRANSFER, TRANSFER_TOOL
+from aiagenthub_evals.tokens import make_token
+
+STATUS_TOOL = "get_budget_status"
+# 계약이 걸려 있어야 하는 도구. 패키지에서 계약을 지우면 검사 서비스의 목록이 이것과 달라진다.
+CONTRACTED_TOOLS = [TRANSFER_TOOL]
+# 검사 서비스가 원장에 값을 묻고 기다리는 시간(contracts/common.md의 "시간 제한")
+LOOKUP_LIMIT_SECONDS = 4.0
+
+
+def arguments_with(key: str, *values: Any, base: dict[str, Any]) -> str:
+    """key를 values의 순서대로 여러 번 적은 JSON 객체의 글. 나머지 항목은 base의 것이다."""
+    rest = {name: value for name, value in base.items() if name != key}
+    repeated = ", ".join(f"{json.dumps(key)}: {json.dumps(value)}" for value in values)
+    return "{" + repeated + ", " + json.dumps(rest, ensure_ascii=False)[1:]
+
+
+def loaded_tools(stack) -> list[str]:
+    """검사 서비스가 마지막으로 뜰 때 남긴 계약이 걸린 도구의 목록."""
+    [*_, loaded] = log_events(stack.logs("contract-check"), "contract.loaded")
+    return loaded["tools"]
+
+
+def test_question_goes_on_while_the_check_is_down(stack) -> None:
+    """검사 서비스가 내려가도 하네스를 거친 실행은 도구의 실패를 받고 끝까지 간다."""
+    stack.stop_service("contract-check")
+    api = stack.api()
+    session_id = api.start(QUESTIONS["Q8"])
+    session = api.wait(session_id)
+    assert session["status"] == "completed" and session["runs"][0]["answer"]
+
+    done = [e["data"] for e in api.events(session_id) if e["type"] == "tool.completed"]
+    assert [(call["status"], call["error_kind"]) for call in done] == [("error", "call_failed")] * 3
+    records = stack.audit(session_id, at_least=3)
+    assert len(records) == 3
+    assert {(r.allowed, r.outcome) for r in records} == {(False, "not_executed")}
+    assert {r.refusal.kind for r in records} == {"guardrail check failed"}
+    assert {r.tool for r in records} == {call["tool"] for call in done}
+    assert stack.decisions() == [] and stack.tool_calls().total() == 0
+
+    # 다시 띄우면 게이트웨이를 건드리지 않아도 이어진다.
+    stack.start_service("contract-check")
+    assert not stack.request_transfer().is_error
+
+
+def test_repeated_amount_is_judged_by_the_value_that_would_run(stack, judged) -> None:
+    """같은 키가 두 번 든 전용 신청. 검사 서비스는 게이트웨이가 넘긴 뒤의 값 하나로 판정한다."""
+    version = stack.package_version()
+    token = make_token(agent="expense-tester")
+
+    # 앞의 값이면 통과하고 뒤의 값이면 위반이다.
+    sent = stack.send_arguments(
+        token, TRANSFER_TOOL, arguments_with("amount", 1, 900_000_000, base=TRANSFER)
+    )
+    assert sent.status == 200 and sent.result["isError"] is True
+    found = judged(sent)
+    found.violated("sufficient_balance", "below", version)
+    assert found.record.arguments["amount"] == 900_000_000
+    assert TRANSFER_TOOL not in stack.tool_calls()
+
+    # 순서를 뒤집으면 통과한다. 앞의 값을 보고 막는 것도 아니다.
+    sent = stack.send_arguments(
+        token, TRANSFER_TOOL, arguments_with("amount", 900_000_000, 1, base=TRANSFER)
+    )
+    assert sent.status == 200 and sent.result.get("isError") is not True
+    found = judged(sent)
+    found.passed(version)
+    assert found.record.arguments["amount"] == 1
+    assert stack.tool_calls() == {TRANSFER_TOOL: 1, LOOKUP_TOOL: 2}
+
+    # 보내는 부서가 겹쳐도 같다. 뒤의 부서(영업3팀)의 잔액으로 본다.
+    repeated = arguments_with(
+        "from_department", "영업2팀", "영업3팀", base=TRANSFER | {"expense_item": "해외출장비"}
+    )
+    found = judged(stack.send_arguments(token, TRANSFER_TOOL, repeated))
+    found.violated("sufficient_balance", "below", version)
+    assert found.record.arguments["from_department"] == "영업3팀"
+    assert stack.tool_calls()[TRANSFER_TOOL] == 1
+
+
+def test_repeated_department_runs_with_the_value_in_the_audit_record(stack, judged) -> None:
+    """원장 MCP 서버가 실행한 값. 결과에 값이 드러나는 조회 도구에 부서를 겹쳐 보낸다.
+
+    검사 서비스가 본 값은 감사 기록의 입력과 같다. 서버가 실행한 값이 그것과 다르면
+    ADR-T059-01을 다시 연다.
+    """
+    token = make_token(agent="expense-tester")
+    cell = {"department": "영업1팀", "expense_item": "국내출장비", "quarter": "2026-Q4"}
+    available = {"영업1팀": -750_000, "영업2팀": 3_900_000}
+    for department, expected in available.items():
+        single = json.dumps(cell | {"department": department}, ensure_ascii=False)
+        answer = stack.send_arguments(token, STATUS_TOOL, single)
+        assert answer.result["structuredContent"]["available"] == expected
+
+    for first, last in (("영업1팀", "영업2팀"), ("영업2팀", "영업1팀")):
+        sent = stack.send_arguments(
+            token, STATUS_TOOL, arguments_with("department", first, last, base=cell)
+        )
+        assert sent.status == 200
+        content = sent.result["structuredContent"]
+        assert (content["found"], content["available"]) == (True, available[last])
+        found = judged(sent)
+        assert (found.record.allowed, found.record.outcome) == (True, "success")
+        assert found.record.arguments["department"] == last
+        assert found.decision is None  # 계약이 없는 도구다
+    assert stack.tool_calls() == {STATUS_TOOL: 4}
+
+
+def test_check_reports_the_tools_under_contract(stack, judged) -> None:
+    """검사 서비스가 뜰 때 남긴 목록이 계약이 걸려 있어야 하는 도구와 같다."""
+    assert loaded_tools(stack) == CONTRACTED_TOOLS
+
+    # 계약을 지운 패키지로도 검사 서비스는 뜨고 모두 통과시킨다. 드러내는 것은 위의 목록뿐이다.
+    def without_contracts(package: dict[str, Any]) -> None:
+        del package["contracts"]
+
+    stack.edit_package(without_contracts, "contract-check")
+    assert loaded_tools(stack) == []
+    reached = stack.request_transfer(amount=3_900_001)  # 원본 패키지에서는 (다)로 막힌다
+    assert not reached.is_error
+    found = judged(reached)
+    assert (found.record.allowed, found.record.outcome, found.decision) == (True, "success", None)
+    assert stack.tool_calls() == {TRANSFER_TOOL: 1}
+
+
+def test_one_decision_is_far_inside_the_time_limits(stack, capsys) -> None:
+    """전체를 띄운 상태에서 판정 하나에 걸리는 시간. 부른 쪽에서 잰 값이라 판정보다 조금 길다.
+
+    거부된 호출은 MCP 서버로 넘어가지 않으므로 걸린 시간이 게이트웨이와 검사 서비스의 몫이다.
+    잰 값은 -s를 붙여 돌리면 보인다.
+    """
+    rounds = 10
+    asked = [stack.request_transfer(amount=3_900_001) for _ in range(rounds)]  # 원장에 묻는다
+    unasked = [stack.request_transfer(to_department="영업2팀") for _ in range(rounds)]
+    assert all(call.is_error and call.seconds is not None for call in asked + unasked)
+    assert stack.tool_calls() == {LOOKUP_TOOL: rounds}
+    decisions = stack.decisions()
+    assert [d.outcome for d in decisions] == ["violation"] * (2 * rounds)
+    assert sum(d.lookups for d in decisions) == rounds
+
+    for name, calls in (("원장에 묻는 판정", asked), ("묻지 않는 판정", unasked)):
+        seconds = sorted(call.seconds for call in calls)
+        middle, longest = statistics.median(seconds), seconds[-1]
+        with capsys.disabled():
+            print(f"\n{name} {rounds}번: 중앙값 {middle * 1000:.0f}ms, 최대 {longest * 1000:.0f}ms")
+        assert longest < LOOKUP_LIMIT_SECONDS
