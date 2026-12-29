@@ -3,7 +3,9 @@
 
 - M2 구성과 기준선 구성은 한 스택에서 에이전트만 다르다(expense-agent, expense-baseline).
 - 바꾼 판의 구성은 컨텍스트 패키지의 사본에서 "잔액"이 가리키는 지표를 바꾸고, 패키지를 읽는 세
-  서비스를 다시 띄운 것이다. 저장소의 packages/context/는 고치지 않는다.
+  서비스와 gateway를 함께 새로 만든 것이다. 저장소의 packages/context/는 고치지 않는다.
+- gateway와 contract-check는 늘 함께 새로 만들고 둘이 보는 설정을 견준다(ADR-T045-01). 중간에
+  실패해도 견주고, 다르거나 읽지 못하면 gateway를 멈춘다.
 
 평가가 끝나도 평가 구성으로 떠 있다. 개발용 구성으로 되돌리려면 띄울 때 쓴 명령을 다시 부른다.
 """
@@ -35,6 +37,7 @@ GATEWAY_CONFIG = ROOT / "services/gateway/config.test.yaml"
 CONFIG_IN_CONTAINER = "/etc/agentgateway/config.yaml"
 # 컨텍스트 패키지를 시작할 때 한 번 읽는 서비스
 READERS = ("expense-ledger", "contract-check", "runtime")
+TRACES = "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"
 RELAY = re.compile(r"http://model-relay\.host:(\d{1,5})")
 
 
@@ -100,6 +103,8 @@ class EvalStack:
         }
         self._cloud = False
         self._changed = False
+        # 띄워 둔 구성을 건드리기 시작했는지. 그 뒤에는 어떻게 끝나든 평가 구성일 수 있다.
+        self.touched = False
 
     def start(self) -> None:
         """떠 있는 구성에 평가 구성을 덧붙인다. runtime은 새로 만들어지므로 돌던 실행은 끊긴다."""
@@ -109,16 +114,20 @@ class EvalStack:
                 f"모델 설정이 없다: {', '.join(missing)}. 띄울 때 쓴 값을 셸이나 .env에 넣는다"
             )
         self._find_cloud()
+        if compose("exec", "-T", "runtime", "printenv", TRACES).stdout.strip():
+            raise CannotRun(
+                "runtime이 트레이스를 보내도록 떠 있다(Langfuse). 새로 만들면 그 설정을 잃는다. "
+                "make up이나 infra/tools/cloud.sh up으로 띄운 구성에서 돌린다"
+            )
+        ours = {path.name for path in (ROOT / "packages/agent-defs").iterdir()}
+        if same := sorted(ours & {path.name for path in (ROOT / "evals/agent-defs").iterdir()}):
+            # 사본에서는 뒤에 옮긴 것이 덮는다. M2 구성은 운영 정의 그대로여야 한다.
+            raise CannotRun(f"운영 에이전트와 이름이 같은 시험용 정의가 있다: {', '.join(same)}")
         refill(AGENT_DEFS, ROOT / "packages/agent-defs", ROOT / "evals/agent-defs")
         refill(CONTEXT_PACKAGES, ROOT / "packages/context")
         self._files = [*(["-f", CLOUD_OVERLAY] if self._cloud else []), "-f", OVERLAY]
-        # infra/tools/up.sh와 같은 순서다. 옛 규칙의 gateway가 새 규칙의 contract-check에 묻지 않게
-        # gateway를 먼저 멈추고, 둘을 함께 새로 만든다.
-        self._run("stop", "gateway")
-        self._run("rm", "--stop", "--force", "gateway", "contract-check")
-        # 앞선 평가가 바꾼 판에서 끊겼을 수 있다. 패키지를 읽는 서비스는 늘 새로 만든다.
-        self._up("--force-recreate", "contract-check", "gateway", "expense-ledger", "runtime")
-        self._check()
+        self.touched = True
+        self._recreate()
 
     def use(self, configuration: str) -> str:
         """구성에 맞는 패키지를 서비스가 읽게 하고 그 판을 돌려준다."""
@@ -131,10 +140,45 @@ class EvalStack:
                 text = yaml.dump(content, Dumper=_PlainDumper, allow_unicode=True, sort_keys=False)
                 path.write_text(text, encoding="utf-8")
             self._changed = configuration == CHANGED
-            self._run("restart", "--no-deps", *READERS)
-            self._up(*READERS)
-            self._check()
+            # 패키지는 contract-check도 읽는다. 그것만 다시 시작하면 gateway와 규칙이 갈릴 수 있어
+            # (ADR-T045-01) 처음과 같이 둘을 함께 새로 만든다.
+            self._recreate()
         return self.package_version()
+
+    def _recreate(self) -> None:
+        """gateway와 contract-check를 함께, 패키지를 읽는 서비스를 모두 새로 만들고 확인한다.
+
+        infra/tools/up.sh와 같은 순서다. 옛 규칙의 gateway가 새 규칙의 contract-check에 묻지 않게
+        gateway를 먼저 멈춘다. 어디서 실패하든 둘이 시험 설정을 보는지 견주고, 다르거나 읽지 못하면
+        gateway를 멈춘다. 갈린 규칙으로 떠 있는 채 끝나지 않는다.
+        """
+        try:
+            self._run("stop", "gateway")
+            self._run("rm", "--stop", "--force", "gateway", "contract-check")
+            # 앞선 평가가 바꾼 판에서 끊겼을 수 있다. 패키지를 읽는 서비스는 늘 새로 만든다.
+            self._up("--force-recreate", "contract-check", "gateway", "expense-ledger", "runtime")
+        finally:
+            if not self._same_config():
+                compose(*self._files, "stop", "gateway", env=self._env)
+                raise CannotRun(
+                    "gateway와 contract-check가 "
+                    f"{GATEWAY_CONFIG.name}을 보는지 확인하지 못했다. gateway를 "
+                    "멈췄다. 띄울 때 쓴 명령을 다시 부른 뒤 평가를 다시 돌린다"
+                )
+        self._check()
+
+    def _same_config(self) -> bool:
+        """두 컨테이너가 보는 설정이 지금의 시험 설정과 같은지. 읽지 못하면 다르다고 본다."""
+        try:
+            expected = hashlib.sha256(GATEWAY_CONFIG.read_bytes()).hexdigest()
+        except OSError:
+            return False
+        for service in ("gateway", "contract-check"):
+            command = ("exec", "-T", service, "sha256sum", CONFIG_IN_CONTAINER)
+            seen = compose(*self._files, *command, env=self._env)
+            if seen.returncode != 0 or seen.stdout.split()[:1] != [expected]:
+                return False
+        return True
 
     def restore(self) -> None:
         """바꾼 판으로 떠 있으면 원본의 판으로 되돌린다. 평가 구성은 그대로 둔다."""
@@ -153,16 +197,7 @@ class EvalStack:
             self._env |= {"CLOUD_RELAY_PORT": relay[1], "CLOUD_CA_FILE": f"{state}/ca-bundle.crt"}
 
     def _check(self) -> None:
-        """게이트웨이와 검사 서비스가 시험 설정을 보는지, 세 서비스가 사본의 판을 읽었는지."""
-        expected = hashlib.sha256(GATEWAY_CONFIG.read_bytes()).hexdigest()
-        for service in ("gateway", "contract-check"):
-            seen = self._run("exec", "-T", service, "sha256sum", CONFIG_IN_CONTAINER).stdout
-            if seen.split()[:1] != [expected]:
-                self._run("stop", "gateway")
-                raise CannotRun(
-                    f"{service}가 보는 설정이 {GATEWAY_CONFIG.relative_to(ROOT)}와 다르다. "
-                    "gateway를 멈췄다. 띄울 때 쓴 명령을 다시 부른 뒤 평가를 다시 돌린다"
-                )
+        """세 서비스가 사본의 판을 읽었는지 본다. 클라우드 세션이면 모델 길도 다시 잇는다."""
         version = self.package_version()
         for service in READERS:
             logs = self._run("logs", "--no-log-prefix", "--no-color", service).stdout

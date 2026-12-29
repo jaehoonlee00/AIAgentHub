@@ -433,3 +433,31 @@ def test_running_stack_must_keep_its_model_settings(
     assert run.main() == 2
     assert "MODEL_BASE_URL, MODEL_NAME, MODEL_API_KEY" in capsys.readouterr().err
     assert all(args[0] in ("exec", "port") for args in calls)
+
+
+class Broken:
+    """구성을 건드린 뒤에 실패하는 평가 구성."""
+
+    touched = False
+
+    def start(self) -> None:
+        self.touched = True
+        raise stack.CannotRun("gateway를 멈췄다")
+
+
+def test_says_how_to_go_back_when_it_fails_after_touching_the_stack(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["run"])
+    monkeypatch.setattr(run, "find_runtime", lambda: ("http://127.0.0.1:1", "some-model"))
+    monkeypatch.setattr(run, "EvalStack", Broken)
+    assert run.main() == 2
+    error = capsys.readouterr().err
+    assert "gateway를 멈췄다" in error and "infra/tools/cloud.sh up" in error
+
+
+def test_says_nothing_about_going_back_when_nothing_was_touched(
+    no_runtime: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert run.main() == 2
+    assert "평가 구성" not in capsys.readouterr().err

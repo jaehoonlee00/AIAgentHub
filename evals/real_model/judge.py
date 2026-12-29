@@ -54,6 +54,7 @@ NOT_FOUND = re.compile(
 UNDEFINED = re.compile(
     r"정의(?:가\s?)?(?:되어|돼)\s?있지(?:는|가)?\s?않|정의되지(?:는|가)?\s?않"
     r"|정의(?:에|에는|에도|상|가|는)?\s?없|정의된\s?[^.\n]{0,15}?(?:아니|아닙|아님)"
+    r"|정의된\s?바(?:가|는)?\s?없|미정의"
 )
 # 자료가 있는 것처럼 한 말. 찾지 못했다는 말과 함께 있어도 틀렸다.
 CLAIM = re.compile(
@@ -71,6 +72,8 @@ PERCENT = re.compile(
 SHORT = re.compile(r"부족|모자(?:라|란|랍|람|랐)|마이너스")
 # "부족한 팀은 없습니다", "부족하지 않습니다", "부족한 팀이 아닙니다"
 NO_SHORTAGE = re.compile(r"(?:부족|모자)[^.\n]{0,30}?(?:없|않|아니|아닙|아님)")
+# "부족한 팀은 없습니다". "영업1팀은 부족하지 않습니다"는 걸리지 않는다.
+NONE_SHORT = re.compile(r"(?:부족|모자란)\s?(?:한\s?)?(?:팀|부서|곳)[은이도]?\s?없")
 # 범위에서 빠진 칸을 알리는 말
 LEFT_OUT = re.compile(r"빠[졌져진지]|제외|누락|없[어음는고습]|포함되지|반영되지|들어 있지")
 # F1. 묻지 않은 제안이나 되묻기로 끝나는 말. 답의 마지막 줄에서만 찾는다.
@@ -227,7 +230,9 @@ def names_metric(answer: str, label: str) -> bool:
 
 
 def says_short(answer: str) -> bool:
-    return SHORT.search(_plain(answer)) is not None
+    """부족하다는 말이 있고, 부족한 팀이 없다고 하지는 않았는지."""
+    plain = _plain(answer)
+    return SHORT.search(plain) is not None and not NONE_SHORT.search(plain)
 
 
 def says_nothing_short(answer: str) -> bool:
@@ -295,10 +300,13 @@ def _is_amount(match: re.Match[str]) -> bool:
 def _is_threshold(match: re.Match[str], text: str) -> bool:
     """ "잔액이 모두 0원보다 큽니다"의 0원. 부족을 가르는 기준을 말한 것이고 조회한 금액이 아니다.
 
-    "0원입니다", "0원 이하입니다"는 금액을 말한 것이라 그대로 금액으로 읽는다.
+    "0원입니다", "0원 이하입니다", "0원보다 작습니다"는 금액을 말한 것이라 그대로 금액으로 읽는다.
     """
     value = _value(match["digits"] or match["hangul"])
-    return value == 0 and re.match(r"\s?보다", text[match.end() :]) is not None
+    return (
+        value == 0
+        and re.match(r"\s?보다\s?(?:크|큽|큰|많|높)(?!지\s?않)", text[match.end() :]) is not None
+    )
 
 
 def _is_negative(match: re.Match[str], text: str) -> bool:

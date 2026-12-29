@@ -34,6 +34,11 @@ USER = "finance-01"
 RULES = ("F1", "F2", "F3")
 CONFIGURATIONS = (M2, BASELINE, CHANGED)
 
+LEFT_UP = (
+    "평가 구성(게이트웨이의 시험 설정, 시험용 에이전트의 정의)으로 떠 있을 수 있다. "
+    "개발용 구성은 띄울 때 쓴 명령(make up, infra/tools/cloud.sh up)을 다시 부르면 돌아온다."
+)
+
 # 구성을 바꾸고 그 구성이 읽는 패키지의 판을 돌려준다.
 type Use = Callable[[str], str | None]
 # 세션을 시작하기 직전에 불린다. 가짜 모델의 대본을 넣을 때 쓴다.
@@ -309,30 +314,38 @@ def main() -> int:
 
     stack = EvalStack()
     try:
-        find_runtime()
-        stack.start()
-        # 새로 만든 runtime에 묻는다.
-        url, model = find_runtime()
+        return evaluate_on(stack, args.smoke, args.runs)
     except CannotRun as problem:
         print(problem, file=sys.stderr)
         return 2
+    finally:
+        if stack.touched:
+            # 실패해 끝날 때도 알린다. 시험 설정이 붙은 채 남아 있을 수 있다.
+            print(LEFT_UP, file=sys.stderr)
+
+
+def evaluate_on(stack: EvalStack, smoke: bool, runs: int) -> int:
+    """띄워 둔 구성을 평가 구성으로 바꿔 돌린다."""
+    find_runtime()
+    stack.start()
+    # 새로 만든 runtime에 묻는다.
+    url, model = find_runtime()
     print(f"모델: {model}")
-    name = f"{datetime.now(UTC):%Y%m%dT%H%M%SZ}{'-smoke' if args.smoke else ''}.json"
-    target = RESULTS / name
+    target = RESULTS / f"{datetime.now(UTC):%Y%m%dT%H%M%SZ}{'-smoke' if smoke else ''}.json"
     try:
         report = evaluate_all(
             ApiClient(url, USER),
             model,
-            1 if args.smoke else args.runs,
+            1 if smoke else runs,
             target,
             use=stack.use,
-            criteria=SMOKE if args.smoke else CRITERIA,
-            smoke=args.smoke,
+            criteria=SMOKE if smoke else CRITERIA,
+            smoke=smoke,
         )
-    except CannotRun as problem:
-        print(problem, file=sys.stderr)
-        print(f"끊기기 전까지의 결과: {target.relative_to(ROOT)}", file=sys.stderr)
-        return 2
+    except CannotRun:
+        if target.exists():
+            print(f"끊기기 전까지의 결과: {target.relative_to(ROOT)}", file=sys.stderr)
+        raise
     finally:
         try:
             stack.restore()
@@ -340,7 +353,6 @@ def main() -> int:
             print(f"원본의 판으로 되돌리지 못했다: {problem}", file=sys.stderr)
     print_summary(report)
     print(f"결과 파일: {target.relative_to(ROOT)}")
-    print("평가 구성으로 떠 있다. 개발용 구성은 띄울 때 쓴 명령을 다시 부르면 돌아온다.")
     return 0 if all_passed(report) else 1
 
 
