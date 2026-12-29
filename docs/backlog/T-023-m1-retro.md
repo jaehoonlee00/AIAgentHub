@@ -2,7 +2,7 @@
 id: T-023
 title: M1 회고와 다음 마일스톤 제안
 role: product-planner
-status: todo
+status: doing
 phase: 6
 milestone: M1
 depends_on: [T-021, T-024, T-025, T-026]
