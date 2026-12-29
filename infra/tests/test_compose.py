@@ -109,9 +109,9 @@ class Project:
         command = [str(COMPOSE), "-p", self.name, *args]
         return subprocess.run(command, env=self.env | env, capture_output=True, text=True)
 
-    def up(self, **env: str) -> subprocess.CompletedProcess[str]:
+    def up(self, *options: str, **env: str) -> subprocess.CompletedProcess[str]:
         """make up이 비밀을 만든 뒤에 하는 일."""
-        command = [str(ROOT / "infra/tools/up.sh"), "-p", self.name]
+        command = [str(ROOT / "infra/tools/up.sh"), "-p", self.name, *options]
         return subprocess.run(command, env=self.env | env, capture_output=True, text=True)
 
     def config(self, kind: str) -> dict[str, Any]:
@@ -633,3 +633,60 @@ def test_other_users_cannot_read_the_private_key(running: Project) -> None:
     assert result.returncode != 0
     assert "Permission denied" in result.stderr
     assert "PRIVATE KEY" not in result.stdout
+
+
+# 맨 끝에 둔다. 두 컨테이너를 여러 번 새로 만들고, 끝나면 저장소의 설정으로 되돌린다.
+PAIR_CONFIG = """
+services:
+  gateway:
+    volumes: &config
+      - type: bind
+        source: {source}
+        target: /etc/agentgateway/config.yaml
+        read_only: true
+        bind: {{ create_host_path: false }}
+  contract-check:
+    volumes: *config
+    labels: {{ test.changed: "{changed}" }}
+"""
+
+
+@pytest.mark.parametrize("check_changes", [False, True], ids=["config-only", "with-check-service"])
+def test_up_shows_a_replaced_config_to_both_services(
+    running: Project, tmp_path: Path, check_changes: bool
+) -> None:
+    # 저장소의 설정 파일을 건드리지 않으려고 사본을 같은 자리에 붙인다.
+    config = tmp_path / "config.yaml"
+    original = (ROOT / "services/gateway/config.yaml").read_text(encoding="utf-8")
+    config.write_text(original, encoding="utf-8")
+    override = tmp_path / "override.yaml"
+    override.write_text(PAIR_CONFIG.format(source=config, changed="no"), encoding="utf-8")
+    options = ["-f", str(override)]
+
+    def seen(service: str) -> str:
+        return running.run(*options, "exec", "-T", service, "cat", "/etc/agentgateway/config.yaml")
+
+    try:
+        result = running.up(*options)
+        assert result.returncode == 0, result.stderr[-3000:]
+        assert seen("gateway") == seen("contract-check") == original
+
+        # git checkout, git pull처럼 새 파일을 만들어 이름을 옮긴다.
+        # 떠 있는 컨테이너에는 보이지 않는다.
+        replaced = original + "# 바꿔치기한 뒤의 설정\n"
+        new = tmp_path / "config.new"
+        new.write_text(replaced, encoding="utf-8")
+        new.replace(config)
+        assert seen("gateway") == seen("contract-check") == original
+        if check_changes:
+            # 이미지가 바뀐 때처럼 docker compose가 contract-check만 다시 만들 까닭을 준다.
+            override.write_text(PAIR_CONFIG.format(source=config, changed="yes"), encoding="utf-8")
+
+        result = running.up(*options)
+        assert result.returncode == 0, result.stderr[-3000:]
+        assert seen("gateway") == replaced
+        assert seen("contract-check") == replaced
+        logs = running.run(*options, "logs", "--no-log-prefix", "contract-check")
+        assert "service.started" in logs and "config.changed" not in logs
+    finally:
+        assert running.up().returncode == 0
