@@ -5,7 +5,7 @@ role: product-planner
 status: todo
 phase: 6
 milestone: M1
-depends_on: [T-021]
+depends_on: [T-021, T-024, T-025, T-026]
 owns: [docs/prd/m1-retro.md, docs/prd/m2-proposal.md, docs/backlog/]
 ---
 
