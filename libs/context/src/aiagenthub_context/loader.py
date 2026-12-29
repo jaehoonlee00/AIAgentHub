@@ -128,9 +128,10 @@ def _check_one(
         return found, None
     package = Package(id=name, doc=doc)
     # 도구 하나에 계약이 하나다. 패키지가 여럿이어도 같다(규칙 7의 나).
-    owners = dict(contract_owner)
+    # 겹쳐서 틀린 패키지도 자기의 다른 도구는 차지한다. 그래야 뒤의 패키지와 겹치는 것이
+    # 앞의 것을 고친 뒤가 아니라 한 번에 드러난다. 틀린 패키지가 느는 쪽으로만 간다.
     for contract_key, contract in (doc.get("contracts") or {}).items():
-        owner = owners.setdefault(contract["tool"], name)
+        owner = contract_owner.setdefault(contract["tool"], name)
         if owner != name:
             found.append(
                 Problem(
@@ -140,7 +141,6 @@ def _check_one(
             )
     if found:
         return found, None
-    contract_owner.update(owners)
     return [], package
 
 

@@ -5,6 +5,7 @@ tools를 주었을 때(검사 명령) 본다.
 """
 
 import json
+import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cache
@@ -18,7 +19,7 @@ from jsonschema.protocols import Validator
 from . import formula as formula_mod
 from .names import QUARTER_NAMES, normalize
 from .package import DIMENSIONS, names_of
-from .yamlio import bad_characters
+from .yamlio import BAD_CHARACTERS_NOTE, bad_characters
 
 type Tools = Mapping[str, frozenset[str]]
 """도구의 이름마다 그 inputSchema에 있는 항목의 이름."""
@@ -96,6 +97,10 @@ def _branch_errors(error: ValidationError) -> list[ValidationError]:
 
 
 def _schema_problems(doc: Any) -> list[Problem]:
+    if not isinstance(doc, dict):
+        # 값을 싣지 않는다. package.yaml이 다른 파일을 가리키는 심볼릭 링크이고 그 파일이
+        # 객체가 아닌 글로 읽히면, 오류의 글에 그 파일의 앞부분이 실려 CI의 로그에 나온다.
+        return [Problem("맨 위", "형식에 맞지 않는다: 맨 위의 값이 객체가 아니다")]
     problems = []
     errors = sorted(_validator().iter_errors(doc), key=lambda e: list(map(str, e.absolute_path)))
     for error in errors:
@@ -104,21 +109,32 @@ def _schema_problems(doc: Any) -> list[Problem]:
     return problems
 
 
-def _text_problems(value: Any, where: str, out: list[Problem]) -> None:
-    """규칙 1의 글자. yamlio가 읽을 때도 보지만, 읽은 값을 직접 받은 때에도 막는다."""
-    if isinstance(value, str):
-        bad = bad_characters(value)
-        if bad:
-            out.append(
-                Problem(
-                    where, f"글에 보이지 않는 글자가 있다(제어, 서식, 줄 나눔): {', '.join(bad)}"
-                )
+def _one_text(value: str, where: str, what: str, out: list[Problem]) -> None:
+    bad = bad_characters(value)
+    if bad:
+        out.append(
+            Problem(
+                where, f"{what}에 보이지 않는 글자가 있다({BAD_CHARACTERS_NOTE}): {', '.join(bad)}"
             )
+        )
+    if not unicodedata.is_normalized("NFC", value):
+        out.append(Problem(where, f"{what}이 유니코드 NFC가 아니다"))
+
+
+def _text_problems(value: Any, where: str, out: list[Problem]) -> None:
+    """규칙 1의 글자와 NFC. yamlio가 읽을 때도 보지만, 읽은 값을 직접 받은 때에도 막는다."""
+    if isinstance(value, str):
+        _one_text(value, where or "맨 위", "글", out)
     elif isinstance(value, list):
         for index, item in enumerate(value):
             _text_problems(item, f"{where}[{index}]", out)
     elif isinstance(value, dict):
         for key, item in value.items():
+            if isinstance(key, str):
+                found = len(out)
+                _one_text(key, f"{where or '맨 위'}의 키", "키", out)
+                if len(out) > found:
+                    continue  # 틀린 키는 자리의 이름으로 쓰지 않는다
             _text_problems(item, f"{where}.{key}" if where else str(key), out)
 
 
@@ -332,13 +348,18 @@ def validate_document(
 ) -> list[Problem]:
     """package.yaml을 읽은 값을 검사해 틀린 곳을 모두 돌려준다. 없으면 빈 목록이다.
 
-    형식(스키마)이 틀리면 거기서 멈춘다. 나머지 규칙은 형식이 맞는 값에서만 뜻이 있다.
-    doc에는 yamlio로 읽은 값을 준다. NFC, 키의 글자, 겹친 키, 정수의 꼴은 읽을 때만 본다.
+    글자(규칙 1)가 틀리면 거기서, 형식(스키마)이 틀리면 거기서 멈춘다.
+    나머지 규칙은 형식이 맞는 값에서만 뜻이 있다.
+    doc에는 yamlio로 읽은 값을 준다. 겹친 키와 정수의 꼴은 읽을 때만 본다.
     파일을 검사하려면 check_packages나 load_packages를 쓴다.
     """
     bindings = default_bindings() if bindings is None else bindings
     problems: list[Problem] = []
+    # 계약의 순서대로 글자, 형식, 나머지 규칙을 보고 앞에서 틀리면 뒤를 보지 않는다.
+    # 글자에서 틀린 값의 형식을 보면 형식 오류의 글에 틀린 키와 값이 실린다.
     _text_problems(doc, "", problems)
+    if problems:
+        return problems
     problems.extend(_schema_problems(doc))
     if problems:
         return problems
