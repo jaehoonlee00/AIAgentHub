@@ -7,7 +7,7 @@ dependencies = [
     "aiagenthub-context",
     "deepagents==0.7.58",
     "fastmcp==4.2.12",
-    "httpx==0.29.0",
+    "httpx2==2.18.4",
     "jsonschema==4.26.0",
     "langchain[mcp]==1.7.1",
     "langchain-openai==1.8.11",
