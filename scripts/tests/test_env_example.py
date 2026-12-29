@@ -1,11 +1,33 @@
+"""`.env.example`이 계약과 Compose 구성의 변수를 빠뜨리지 않는지 확인한다."""
+
+import re
 from pathlib import Path
 
-ENV_EXAMPLE = Path(__file__).resolve().parents[2] / ".env.example"
+ROOT = Path(__file__).resolve().parents[2]
+TEXT = (ROOT / ".env.example").read_text(encoding="utf-8")
+SETTINGS = dict(re.findall(r"^([A-Z][A-Z0-9_]*)=(.*)$", TEXT, re.M))
+COMMENTED = dict(re.findall(r"^# ([A-Z][A-Z0-9_]*)=(.*)$", TEXT, re.M))
 
 
-def test_model_settings_are_declared_without_values():
-    lines = ENV_EXAMPLE.read_text(encoding="utf-8").splitlines()
-    settings = dict(line.split("=", 1) for line in lines if line and not line.startswith("#"))
+def test_settings_have_no_values() -> None:
+    assert {"MODEL_BASE_URL", "MODEL_NAME", "MODEL_API_KEY"} <= SETTINGS.keys()
+    assert not any(SETTINGS.values())
 
-    for name in ("MODEL_BASE_URL", "MODEL_NAME", "MODEL_API_KEY"):
-        assert settings[name] == ""
+
+def test_every_variable_in_the_contract_is_listed() -> None:
+    contract = (ROOT / "contracts/common.md").read_text(encoding="utf-8")
+    table = contract.split("| 변수 | 쓰는 곳 |")[1].split("\n\n")[0]
+    names = {
+        name for row in table.splitlines()[2:] for name in re.findall(r"`(\w+)`", row.split("|")[1])
+    }
+    assert len(names) > 20
+    assert names <= SETTINGS.keys() | COMMENTED.keys()
+
+
+def test_every_variable_compose_reads_is_listed() -> None:
+    compose = (ROOT / "infra/compose.yaml").read_text(encoding="utf-8")
+    pinned = (ROOT / "scripts/agentgateway.env").read_text(encoding="utf-8")
+    # 사람이 바꾸는 값이 아니다. 버전과 해시는 고정돼 있고 LOCAL_DIR는 compose.sh가 준다.
+    internal = {*re.findall(r"^(\w+)=", pinned, re.M), "LOCAL_DIR"}
+    names = set(re.findall(r"(?<!\$)\$\{(\w+)", compose))
+    assert names - internal == names & SETTINGS.keys()
