@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 
 OTLP_ENDPOINT = "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"
 OTLP_HEADERS = "OTEL_EXPORTER_OTLP_TRACES_HEADERS"
+CONTEXT_PACKAGES_DIR = "CONTEXT_PACKAGES_DIR"
 
 
 @dataclass(frozen=True)
@@ -29,6 +30,7 @@ class Settings:
     max_model_calls: int
     agent_defs_dir: Path
     tool_contracts_dir: Path
+    context_packages_dir: Path
     gateway_url: str
     tool_timeout: float
     otlp_endpoint: str | None  # 없으면 트레이스를 보내지 않는다
@@ -79,6 +81,7 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         max_model_calls=number("AGENT_MAX_MODEL_CALLS", int, 20),
         agent_defs_dir=directory("AGENT_DEFS_DIR", "packages/agent-defs"),
         tool_contracts_dir=directory("TOOL_CONTRACTS_DIR", "contracts/tools"),
+        context_packages_dir=directory(CONTEXT_PACKAGES_DIR, "packages/context"),
         gateway_url=url("MCP_GATEWAY_URL"),
         tool_timeout=number("TOOL_TIMEOUT_SECONDS", float, 60.0),
         otlp_endpoint=url(OTLP_ENDPOINT) if env.get(OTLP_ENDPOINT) else None,
