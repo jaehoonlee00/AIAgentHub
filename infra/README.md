@@ -1,6 +1,6 @@
 # 로컬 실행 구성
 
-`compose.yaml`이 플랫폼의 컨테이너와 네트워크를 띄운다. 명령은 모두 저장소 루트에서 실행한다. Docker와 uv가 필요하다. Langfuse의 구성은 `infra/langfuse/`에, 종단 시험이 덧붙이는 구성은 `compose.e2e.yaml`에 있다.
+`compose.yaml`이 플랫폼의 컨테이너와 네트워크를 띄운다. 명령은 모두 저장소 루트에서 실행한다. Docker와 uv가 필요하다. Langfuse의 구성은 `infra/langfuse/`에, 종단 시험이 덧붙이는 구성은 `compose.e2e.yaml`에, 클라우드 세션에서 덧붙이는 구성은 `compose.cloud.yaml`에 있다.
 
 ## 띄우고 내리기
 
@@ -86,7 +86,43 @@ Langfuse를 합치면 `langfuse-backend`와 `langfuse-ui`가 더해진다(`infra
 
 폐쇄망에서는 `.env`의 `PYTHON_IMAGE`, `GATEWAY_BASE_IMAGE`, `POSTGRES_IMAGE`, `PACKAGE_INDEX_URL`, `AGENTGATEWAY_DOWNLOAD_BASE`를 내부 주소로 바꾼다. 내부 저장소가 사설 인증서를 쓰면 `BUILD_CA_FILE`에 인증서 묶음의 경로를 준다. 패키지를 받을 때만 쓰고 이미지에 남지 않는다. Docker가 저장소 밖의 파일이라 읽기를 거부하면(`additional privileges requested`) `infra/.local/`에 복사해 그 경로를 준다. 이미지와 agentgateway는 Docker 데몬이 받으므로 데몬이 그 인증서를 믿어야 한다.
 
-클라우드 세션에서는 root로 `dockerd`를 먼저 띄우고 `BUILD_CA_FILE=/root/.ccr/ca-bundle.crt`를 준다. `make check-integration`에도 필요하다.
+클라우드 세션에서는 root로 `dockerd`를 먼저 띄우고 `BUILD_CA_FILE=/root/.ccr/ca-bundle.crt`를 준다. `make check-integration`에도 필요하다. 띄울 때는 아래 "클라우드 세션에서"의 명령이 이 값을 대신 준다.
+
+## 클라우드 세션에서
+
+Claude Code의 클라우드 세션에서는 `make up`만으로 `runtime`이 실제 모델에 닿지 못한다. 바깥으로 나가는 길이 세션의 프록시(`$HTTPS_PROXY`, `127.0.0.1`) 하나이고 모델의 키도 그 프록시가 요청에 붙이는데, 컨테이너에서 `127.0.0.1`은 컨테이너 자신이다. 그래서 `make up`, `make up-langfuse`, `make down` 대신 아래를 쓴다. root로 `dockerd`를 먼저 띄운다.
+
+```
+infra/tools/cloud.sh up              # make up 자리. Langfuse까지 띄우려면 up --langfuse
+infra/tools/cloud.sh sync            # 세션의 프록시 포트나 인증서가 바뀌었을 때
+infra/tools/cloud.sh down            # make down 자리
+```
+
+- `MODEL_BASE_URL`, `MODEL_NAME`, `MODEL_API_KEY`는 `make up`처럼 셸이나 `.env`에서 읽는다. 키는 프록시가 붙이므로 `MODEL_API_KEY`에는 가짜 값을 준다. 비우면 `runtime`이 시작하지 않는다.
+- `up`은 `make up`이 하는 일에 더해 `compose.cloud.yaml`을 덧붙이고, 연결을 넘기는 프로그램(`tools/model_relay.py`)을 이 컴퓨터에서 띄운다. `runtime`에만 `HTTPS_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`이 더해지고, 세션의 인증서 묶음을 복사한 `infra/.local/cloud/ca-bundle.crt`가 읽기 전용으로 붙는다. 이미지를 만들 때의 `BUILD_CA_FILE`도 이 파일로 준다.
+- 세션의 프록시 포트는 세션 중에도 바뀐다. 모델 호출이 `502`로 실패하거나 한동안 쉬었다가 다시 쓸 때는 `sync`를 부른다. 지금 셸의 `$HTTPS_PROXY`를 읽어 프로그램을 다시 띄우고 인증서 묶음을 다시 복사한다. 컨테이너는 건드리지 않는다.
+- `up`을 다시 부를 때는 처음과 같은 옵션을 준다. `up --langfuse`로 띄운 뒤 `up`만 부르면 `runtime`이 Langfuse로 보내는 설정을 잃는다.
+- `down`은 프로그램을 끝내고, 남아 있지 않은지 확인한 뒤 `make down`을 부른다. `make down`만 불러도 프로그램은 `runtime` 컨테이너가 없어진 것을 보고 1~2초 안에 스스로 끝난다. `runtime`을 다시 만들었을 때(`compose.sh up runtime` 등)도 끝나므로 `sync`를 부른다.
+- 클라우드 세션이 아닌 곳(`$HTTPS_PROXY`가 `http://127.0.0.1:포트`가 아닌 곳)에서는 아무것도 하지 않고 멈춘다.
+
+### 넘기는 것과 막는 것
+
+프로그램은 세션의 프록시로 가는 길이라서, 닿으면 모델 API로 가는 요청에 진짜 키가 붙는다. 그래서 셋으로 좁힌다.
+
+| 좁히는 것 | 값 | 그 밖의 것 |
+|---|---|---|
+| 듣는 주소 | `runtime`이 `model-relay.host`로 보는 이 컴퓨터의 주소 하나(기본 브리지의 게이트웨이), 포트 `CLOUD_RELAY_PORT`(기본 18443) | 루프백과 다른 주소에서는 듣지 않는다. IP 주소가 아닌 값과 모든 주소(`0.0.0.0`, `::`)는 시작할 때 거절한다 |
+| 출발지 | 그 `runtime` 컨테이너가 `edge`에서 받은 주소. 1초마다 Docker에 다시 묻고, Docker가 답하지 않으면 아무 주소도 받지 않는다 | 요청을 읽지 않고 닫는다. 프록시에 연결하지 않는다 |
+| 목적지 | `runtime`의 `MODEL_BASE_URL`에 있는 호스트와 포트로 가는 `CONNECT`(HTTP/1.0, 1.1). 받은 요청을 넘기지 않고 그 목적지의 `CONNECT`를 새로 써서 프록시에 보낸다. 프록시가 2xx로 답했을 때만 양쪽을 잇는다 | `403`으로 닫는다. 프록시에 연결하지 않는다. 프록시가 2xx가 아닌 답을 주면 `502`로 닫고 프록시 쪽 연결도 닫는다 |
+| 넘기는 곳 | 루프백의, 띄울 때 읽은 세션 프록시의 포트 하나 | |
+
+- 이 컴퓨터의 주소는 `internal`이 아닌 네트워크의 컨테이너라면 어느 네트워크에서든 닿는다. `postgres`, `langfuse-web`, 기본 브리지에 띄운 컨테이너에서 그 주소로 TCP 연결이 맺어지는 것을 확인했다(T-030). 네트워크를 나누는 것으로는 막히지 않으므로 출발지 검사가 막는다. 그 컨테이너들의 연결은 맺어지자마자 닫히고 한 바이트도 넘어가지 않는다. `internal` 네트워크에만 붙은 `gateway`와 `expense-ledger`는 주소에 닿지도 못한다(`Network is unreachable`).
+- 목적지는 터널을 열 때만 본다. 열린 뒤의 터널 안은 TLS라서 프로그램이 보지 못한다. `runtime`이 터널 안에서 다른 호스트 이름(SNI, `Host`)을 내면 어디로 가는지는 TLS를 푸는 세션의 프록시가 정한다. 프록시가 터널을 `CONNECT`의 호스트에 묶는지는 확인하지 않았다.
+- `runtime`은 `internal`이 아닌 네트워크 가운데 `edge`로 이 컴퓨터에 나온다고 전제한다. Langfuse를 합쳐 띄운 구성에서 그런 것을 확인했다. 네트워크를 바꿔 다른 주소로 나오게 되면 `runtime`의 연결도 거절된다(열리는 쪽이 아니라 닫히는 쪽으로 어긋난다).
+- 출발지는 주소로 본다. `edge`에 다른 컨테이너를 붙이고 `runtime`이 멈춘 직후(Docker에 다시 묻기 전의 1초 안) 그 주소를 받게 하거나, 같은 브리지에서 주소를 속일 권한(`NET_RAW`)이 있는 컨테이너는 막지 못한다. 개발용 구성에서 `edge`에 붙는 것은 `runtime`뿐이고, 가짜 모델을 `edge`에 띄우는 시연 구성(`evals/demo/fake-model.yaml`)은 이 명령과 함께 쓰지 않는다.
+- `runtime` 안에서는 모델의 호스트로 가는 요청이면 어느 코드가 보내든 키가 붙는다. 지금 코드에서 `HTTPS_PROXY`를 읽는 것은 모델 호출뿐이다. 게이트웨이와 Langfuse로 가는 연결은 읽지 않고, 읽더라도 `NO_PROXY`에 있다.
+- 키의 값은 프록시가 바깥에서 붙이므로 컨테이너와 이 프로그램에 들어오지 않는다. 세션의 프록시는 TLS를 풀어 모델에 보내는 요청과 응답을 본다. 합성 데이터일 때만 쓴다.
+- 프로그램의 기록은 `infra/.local/cloud/relay.log`에 남는다. 거절한 출발지와 목적지가 적힌다. 번호는 `relay.pid`에 있다.
 
 ## 종단 시험
 
@@ -113,4 +149,4 @@ scripts/e2e.sh evals/e2e/smoke -x    # 일부만. 인자는 pytest로 간다
 
 ## 시험
 
-`infra/tests/test_make_secrets.py`는 `make check`에서, `infra/tests/test_compose.py`는 `make check-integration`에서 돈다. 뒤의 것은 변수, 포트, 네트워크, 붙는 파일을 세 구성(플랫폼만, Langfuse를 합친 것, 종단 시험) 모두에서 보고, 네트워크 분리는 Langfuse를 합친 전체를 띄워 본다. 프로젝트 이름, 비밀, 포트를 따로 써서 띄워 둔 개발용 구성을 건드리지 않는다. 이미지 이름은 함께 쓴다.
+`infra/tests/test_make_secrets.py`와 `test_model_relay.py`는 `make check`에서, `infra/tests/test_compose.py`와 `test_cloud.py`는 `make check-integration`에서 돈다. `test_cloud.py`는 `compose.cloud.yaml`이 `runtime`만 바꾸는지 보고, 넘기는 프로그램을 띄워 다른 네트워크와 기본 브리지의 컨테이너가 프록시 자리에 닿지 못하는지 본다. `test_compose.py`는 변수, 포트, 네트워크, 붙는 파일을 세 구성(플랫폼만, Langfuse를 합친 것, 종단 시험) 모두에서 보고, 네트워크 분리는 Langfuse를 합친 전체를 띄워 본다. 프로젝트 이름, 비밀, 포트를 따로 써서 띄워 둔 개발용 구성을 건드리지 않는다. 이미지 이름은 함께 쓴다.

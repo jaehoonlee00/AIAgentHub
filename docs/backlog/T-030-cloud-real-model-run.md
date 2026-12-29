@@ -2,7 +2,7 @@
 id: T-030
 title: 클라우드 세션에서 실제 모델로 띄우는 명령
 role: platform-dev
-status: todo
+status: done
 phase: 6
 milestone: M1
 depends_on: [T-022, T-028]
@@ -37,4 +37,33 @@ owns: [infra/, docs/prd/m1-demo.md, evals/real_model/README.md]
 
 ## 결과
 
-(끝낼 때 채운다)
+**한 일**
+
+- `infra/tools/cloud.sh`를 만들었다. `up [--langfuse]`가 `make up`(또는 `make up-langfuse`)이 하는 일에 `infra/compose.cloud.yaml`을 덧붙이고, 연결을 넘기는 프로그램 `infra/tools/model_relay.py`를 띄운다. `sync`는 세션의 프록시 포트와 인증서가 바뀌었을 때 프로그램만 다시 띄운다. `down`은 프로그램을 끝내고 남아 있지 않은지 확인한 뒤 `make down`을 부른다.
+- 프로그램은 넘기는 것을 좁힌다. 출발지는 `runtime` 컨테이너가 `edge`에서 받은 주소 하나, 목적지는 `runtime`의 `MODEL_BASE_URL`에 있는 호스트로 가는 `CONNECT` 하나, 넘기는 곳은 루프백의 세션 프록시 포트 하나다. 받은 요청은 넘기지 않고 그 목적지의 `CONNECT`를 새로 써서 보내며, 프록시가 2xx로 답했을 때만 양쪽을 잇는다(보안 검토의 지적을 반영했다). 목적지를 좁히는 것은 작업 파일에 없던 것을 더한 것이다. `runtime` 컨테이너가 없어지면 스스로 끝난다.
+- 듣는 주소를 `edge`의 게이트웨이에서 기본 브리지의 게이트웨이(`host-gateway`)로 바꿨다. 네트워크를 만들기 전에 주소가 정해져 `runtime`을 두 번 만들지 않아도 된다. 어느 쪽이든 이 컴퓨터의 주소라서 닿는 범위는 같다.
+- `infra/README.md`에 "클라우드 세션에서"를 넣고, `evals/real_model/README.md`와 `docs/prd/m1-demo.md`의 절차를 새 명령으로 바꿨다.
+
+**검증** (클라우드 세션, `gpt-5.4-mini`)
+
+- `infra/tools/cloud.sh up --langfuse`로 띄워 `evals/real_model/run.py`를 한 번 돌렸다. AC-05, AC-11, AC-14 모두 3번 가운데 3번 통과했다. 결과 파일은 이 작업의 경로가 아니라 커밋하지 않았다.
+- 프로그램이 떠 있는 동안 그 주소로 `CONNECT`를 보냈다. `runtime`은 모델의 호스트에 `200`, 다른 호스트와 다른 포트에 `403`을 받았다. `postgres`, `langfuse-web`, 기본 브리지에 띄운 컨테이너는 TCP 연결은 맺어지고 응답 없이 닫혔다(받은 바이트 0, 프로그램의 기록에 "거절: 출발지"). `gateway`와 `expense-ledger`는 `Network is unreachable`이었다. 루프백에서는 연결이 거절됐다.
+- 위의 TCP 연결이 맺어진 것은 T-022 때의 추정을 확인한 것이다. 출발지를 보지 않던 그때의 프로그램은 `postgres`와 `langfuse-web`, 기본 브리지의 컨테이너에서 쓸 수 있었다.
+- 프록시 포트를 틀린 값으로 주고 `sync`를 부르면 `runtime`이 `502`를 받고, 맞는 값으로 다시 부르면 `200`을 받는다. `runtime`을 SIGKILL로 죽이고 `start`로 살려도(시연 2절) 프로그램은 남아 다시 넘긴다.
+- `down` 뒤와 `make down`만 부른 뒤 모두 프로그램이 남지 않았다(`pgrep`으로 확인).
+- `make check`와 `make check-integration`의 결과는 PR 설명에 적는다.
+
+**가정한 것, 확인하지 못한 것**
+
+- **키를 `.env`에 넣고 클라우드 세션 밖에서 `make up`만으로 실제 모델에 닿는지는 확인하지 못했다.** 클라우드 세션에는 키의 값이 없고(프록시가 바깥에서 붙인다) 프록시를 거치지 않고 나가는 길도 없다. 키를 가진 사람의 컴퓨터가 필요하다. 흉내 내지 않고 제안으로 남겼다.
+- 목적지는 터널을 열 때만 본다. 열린 터널 안에서 다른 호스트 이름을 냈을 때 세션의 프록시가 어디로 보내는지는 확인하지 않았다.
+- 출발지는 주소로만 본다. `edge`에 붙어 `runtime`의 주소를 받거나 속일 수 있는 컨테이너는 막지 못한다. 개발용 구성에서 `edge`에 붙는 것은 `runtime`뿐이다.
+- 연결이 맺어진 뒤 닫는 것이라 다른 컨테이너에서 포트가 열려 있는 것은 보인다. 방화벽 규칙으로 맺어지지도 않게 하는 것은 하지 않았다. 내릴 때 지울 것이 프로그램 하나로 끝나게 하려는 것이다.
+- 프록시 포트가 바뀐 것을 프로그램이 스스로 알아내지는 못한다. 포트는 새 셸의 `$HTTPS_PROXY`에만 있어서, `sync`를 불러야 따라간다.
+- 실제 모델은 모델 하나로 평가 한 번(기준마다 세 번)만 불렀다. 시연 절차 전체를 새 명령으로 다시 따라 하지는 않았다.
+
+**새로 생긴 일**
+
+- `docs/backlog/inbox/T-030-env-key-make-up-unverified.md`
+
+**사람 결정이 필요한 것**: 없다.

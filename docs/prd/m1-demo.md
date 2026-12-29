@@ -14,7 +14,7 @@
 export MODEL_BASE_URL=http://fake-model:9201/v1 MODEL_NAME=fake-model MODEL_API_KEY=demo-key
 ```
 
-실제 모델이면 위의 명령 대신 세 변수에 그 모델의 주소(`/v1`까지), 이름, 키를 넣는다. 키가 셸의 기록에 남지 않게 하려면 `.env`에 적는다(`.env.example`). 다음 블록의 `fake-model` 줄은 건너뛴다. 사내망이나 클라우드 세션처럼 인증서가 따로 필요한 곳에서는 `BUILD_CA_FILE`도 준다(`infra/README.md`의 "이미지"). 클라우드 세션에서는 이것만으로 실제 모델에 닿지 못한다. `runtime` 컨테이너가 세션의 프록시에 닿게 구성을 하나 덧붙인다(`evals/real_model/README.md`의 "클라우드 세션에서").
+실제 모델이면 위의 명령 대신 세 변수에 그 모델의 주소(`/v1`까지), 이름, 키를 넣는다. 키가 셸의 기록에 남지 않게 하려면 `.env`에 적는다(`.env.example`). 다음 블록의 `fake-model` 줄은 건너뛴다. 사내망이나 클라우드 세션처럼 인증서가 따로 필요한 곳에서는 `BUILD_CA_FILE`도 준다(`infra/README.md`의 "이미지"). 클라우드 세션에서는 이것만으로 실제 모델에 닿지 못한다. 키는 가짜 값으로 두고, 다음 블록의 `make up-langfuse` 자리에 `infra/tools/cloud.sh up --langfuse`를, 7절의 `make down` 자리에 `infra/tools/cloud.sh down`을 쓴다(`infra/README.md`의 "클라우드 세션에서"). 이 명령이 `BUILD_CA_FILE`도 준다.
 
 플랫폼과 Langfuse를 띄운다. 가짜 모델은 그 위에 하나 더 띄운다.
 

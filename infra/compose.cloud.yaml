@@ -1,0 +1,19 @@
+# 클라우드 세션에서 runtime의 모델 호출을 세션의 프록시로 보낸다. infra/tools/cloud.sh가 덧붙인다.
+# 손으로 덧붙이지 않는다. 넘기는 프로그램(infra/tools/model_relay.py)이 떠 있어야 닿는다.
+services:
+  runtime:
+    environment:
+      # 지금 코드에서 이 값을 읽는 것은 모델 호출뿐이다. 프로그램은 모델의 호스트로 가는 것만 넘긴다.
+      HTTPS_PROXY: http://model-relay.host:${CLOUD_RELAY_PORT:?infra/tools/cloud.sh로 부른다}
+      NO_PROXY: gateway,postgres,langfuse-web,localhost,127.0.0.1
+      # 세션의 프록시는 TLS를 다시 맺는다. 그 인증서를 믿어야 한다.
+      SSL_CERT_FILE: /run/ca/ca-bundle.crt
+    extra_hosts:
+      # 이 컴퓨터의 주소(기본 브리지의 게이트웨이). 넘기는 프로그램이 이 주소에만 묶인다.
+      - "model-relay.host:host-gateway"
+    volumes:
+      - type: bind
+        source: ${CLOUD_CA_FILE:?infra/tools/cloud.sh로 부른다}
+        target: /run/ca/ca-bundle.crt
+        read_only: true
+        bind: { create_host_path: false }
