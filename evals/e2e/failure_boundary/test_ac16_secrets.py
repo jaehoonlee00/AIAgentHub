@@ -244,9 +244,11 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
         f"심은 글: {name}"
         for name in ("트레이스", "감사 기록", "DB", "모델 요청 본문", "gateway 로그")
     }
-    # 패키지에 심은 글은 패키지의 내용을 남기는 곳에서만 나온다. 심기 전의 판에는 없다.
+    # 패키지에 심은 글은 패키지의 내용을 남기는 곳에서만 나온다. 되찾은 것 가운데서는 심은 뒤의
+    # 두 판에만 있다. 심기 전의 판과 앞선 시험이 남긴 판(표는 시험마다 비우지 않는다)에는 없다.
     with_definition = [name for name, content in recalled.items() if DEFINED in content]
-    assert len(with_definition) == len(recalled) - 1 and f"되찾은 패키지 {first[:12]}" in recalled
+    assert set(with_definition) == {f"되찾은 패키지 {version[:12]}" for version in (second, third)}
+    assert f"되찾은 패키지 {first[:12]}" in recalled
     assert set(find_secrets({"정의에 심은 글": DEFINED}, sources)) == {
         f"정의에 심은 글: {name}"
         for name in ("트레이스", "DB", "모델 요청 본문", "app.context_packages", *with_definition)
