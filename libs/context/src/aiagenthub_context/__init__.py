@@ -1,1 +1,61 @@
-"""컨텍스트 패키지의 라이브러리. 약속은 contracts/context/에 있다. 내용은 T-041이 채운다."""
+"""컨텍스트 패키지의 라이브러리. 약속은 contracts/context/에 있다.
+
+하네스, 원장 MCP 서버, 검사 서비스, 검사 명령이 함께 쓴다. 파일만 읽는다.
+DB, 네트워크, 모델을 부르지 않는다.
+"""
+
+from .canonical import canonical_json, definition_hash, package_version
+from .formula import Formula, FormulaError
+from .formula import parse as parse_formula
+from .loader import (
+    CheckReport,
+    ContextDirectoryError,
+    InvalidPackagesError,
+    PackageProblem,
+    check_packages,
+    load_packages,
+    load_tools,
+)
+from .names import normalize
+from .package import MetricMatch, MetricValue, Package, PeriodMatch, ScopeMatch
+from .select import Selection, UnknownDefinitionError, render, render_line, select, select_refs
+from .validate import (
+    Problem,
+    default_bindings,
+    package_schema,
+    tool_output_metrics,
+    validate_document,
+)
+
+__all__ = [
+    "CheckReport",
+    "ContextDirectoryError",
+    "Formula",
+    "FormulaError",
+    "InvalidPackagesError",
+    "MetricMatch",
+    "MetricValue",
+    "Package",
+    "PackageProblem",
+    "PeriodMatch",
+    "Problem",
+    "ScopeMatch",
+    "Selection",
+    "UnknownDefinitionError",
+    "canonical_json",
+    "check_packages",
+    "default_bindings",
+    "definition_hash",
+    "load_packages",
+    "load_tools",
+    "normalize",
+    "package_schema",
+    "package_version",
+    "parse_formula",
+    "render",
+    "render_line",
+    "select",
+    "select_refs",
+    "tool_output_metrics",
+    "validate_document",
+]
