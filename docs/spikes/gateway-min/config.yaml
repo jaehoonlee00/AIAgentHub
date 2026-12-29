@@ -19,7 +19,10 @@ mcp:
     mcpAuthorization:
       rules:
       # 사용자(sub)와 에이전트(act.sub)가 모두 있어야 한다.
-      - require: 'jwt.sub != "" && jwt.act.sub != ""'
+      # 빈 값, 공백, 문자열이 아닌 값도 신원이 없는 것으로 본다.
+      - require: >-
+          type(jwt.sub) == string && jwt.sub.trim() != "" &&
+          type(jwt.act.sub) == string && jwt.act.sub.trim() != ""
       # 허용은 에이전트로 판정한다. 맞지 않는 도구는 거부되고 목록에서도 빠진다.
       - allow: 'jwt.act.sub == "budget-agent" && mcp.tool.name == "lookup_budget"'
   targets:

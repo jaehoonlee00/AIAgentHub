@@ -169,12 +169,13 @@ AGENTGATEWAY=/경로/agentgateway uv run --locked python verify.py
 [통과] other-agent: 도구가 보이지 않고 호출도 막힌다: MCPError: unknown resource
 [통과] no-agent: 도구가 보이지 않고 호출도 막힌다: MCPError: unknown resource
 [통과] no-user: 도구가 보이지 않고 호출도 막힌다: MCPError: unknown resource
+[통과] blank-user: 도구가 보이지 않고 호출도 막힌다: MCPError: unknown resource
 [통과] 토큰이 없으면 연결되지 않는다: MCPError: Server returned an error response
 [통과] MCP 서버에서 실제로 실행된 도구: ['lookup_budget']
 [통과] 관리 포트로 설정을 바꾸려 하면 막힌다: HTTP 403
 [통과] 도구가 낸 오류와 성공이 기록에서 구분된다
 [통과] 거부 기록에 사용자, 에이전트, 도구, 입력, 이유, 트레이스 ID가 남는다:
-2026-12-29T02:15:58.637230Z	error	request gateway=default/default listener=mcp route=internal/default src.addr=127.0.0.1:51328 http.method=POST http.host=127.0.0.1 http.path=/mcp http.version=HTTP/1.1 http.status=400 trace.id=0af7651916cd43dd8448eb211c80319c span.id=cf06e2aedc76d25e jwt.sub=user-1 protocol=mcp mcp.method.name=tools/call mcp.target=budget mcp.resource.type=tool gen_ai.tool.name=transfer_budget error="mcp: authorization denied for tool: transfer_budget" reason=Authorization duration=0ms agentgateway.user="user-1" agent="budget-agent" tool.args={"department": "기획팀", "amount": 1}
+2026-12-29T02:18:19.261317Z	error	request gateway=default/default listener=mcp route=internal/default src.addr=127.0.0.1:41640 http.method=POST http.host=127.0.0.1 http.path=/mcp http.version=HTTP/1.1 http.status=400 trace.id=0af7651916cd43dd8448eb211c80319c span.id=c2c057fc1aacd6a2 jwt.sub=user-1 protocol=mcp mcp.method.name=tools/call mcp.target=budget mcp.resource.type=tool gen_ai.tool.name=transfer_budget error="mcp: authorization denied for tool: transfer_budget" reason=Authorization duration=0ms agentgateway.user="user-1" agent="budget-agent" tool.args={"department": "기획팀", "amount": 1}
 ```
 
 클라우드 세션에는 IPv6가 없어 `IPV6_ENABLED=false`로 띄웠다. 이 설정이 없으면 시작하다가 끝난다. ContextForge는 PyPI 패키지를 SQLite로 띄워(`mcpgateway --host 127.0.0.1 --port 9103`) 같은 MCP 서버를 `POST /gateways`로 등록하고, 조회 도구만 묶은 가상 서버를 `POST /servers`로 만들어 같은 클라이언트로 불렀다. 관리자 토큰만 썼다. 한 번 한 비교라 스크립트는 남기지 않았다.

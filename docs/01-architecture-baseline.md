@@ -83,7 +83,7 @@
 
 근거와 확인 범위는 `docs/spikes/stack-check.md`에 있다.
 
-- 기준 스택은 그대로 쓸 수 있다. 허용 목록 밖의 라이선스는 ADR-0007~0010으로 정리했다.
+- 기준 스택은 그대로 쓸 수 있다. 허용 목록 밖의 라이선스는 ADR-0007~0010에서 다룬다.
 - LangGraph의 서버 제품(Agent Server)은 상용 라이선스 키가 필요하다. 진입 API를 FastAPI로 직접 만든다.
 - Aegra는 Apache-2.0이다.
 - Kubernetes Agent Sandbox는 1.0을 넘겼고, Deep Agents에 붙이는 연결 모듈은 아직 이르다. 돌려 보지 않았다.

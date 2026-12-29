@@ -55,7 +55,7 @@ async def check(tokens: dict[str, str], tool_log: Path) -> None:
         print("[통과] 허용되지 않은 도구를 직접 불러도 막힌다:", reason)
         failed = await mcp.client.call_tool("lookup_budget", {}, raise_on_error=False)
         assert failed.is_error
-    for name in ("other-agent", "no-agent", "no-user"):
+    for name in ("other-agent", "no-agent", "no-user", "blank-user"):
         async with adapter(tokens[name]) as mcp:
             assert await mcp.list_tools() == []
             reason = await denied(mcp.client.call_tool("lookup_budget", args))
@@ -110,6 +110,7 @@ def main() -> None:
         "other-agent": {"sub": "user-1", "act": {"sub": "other-agent"}},
         "no-agent": {"sub": "user-1"},
         "no-user": {"act": {"sub": "budget-agent"}},
+        "blank-user": {"sub": " ", "act": {"sub": "budget-agent"}},
     }
     tokens = {
         name: jwt.encode(
