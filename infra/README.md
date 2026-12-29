@@ -26,6 +26,14 @@ Langfuse의 서비스를 다룰 때는 `Makefile`의 `LANGFUSE`에 있는 옵션
 
 설정은 `.env.example`을 `.env`로 복사해 바꾼다.
 
+## 컨텍스트 패키지
+
+`packages/context`가 `runtime`과 `expense-ledger`의 `/app/packages/context`에 읽기 전용으로 붙는다. 두 컨테이너는 `CONTEXT_PACKAGES_DIR=/app/packages/context`를, `expense-ledger`는 `CONTEXT_PACKAGE=finance-budget`도 받는다(`contracts/common.md`).
+
+- 다른 디렉터리를 붙이려면 `.env`나 셸의 `CONTEXT_PACKAGES_DIR`에 경로를 준다. 저장소 루트에서 본 경로나 절대 경로다. 이 값은 붙일 원본을 고를 뿐이고 컨테이너 안의 경로는 그대로다. 없는 디렉터리를 주면 Docker가 만들지 않고 멈춘다.
+- 서비스는 패키지를 시작할 때 한 번 읽는다. 파일을 고쳤으면 읽는 서비스를 다시 띄운다(`docs/architecture/m2.md` 4절).
+- 검사 서비스(`contract-check`)는 같은 이미지(`aiagenthub-python:local`)에 들어 있다. 컨테이너와 그 붙이기는 T-045가 넣는다.
+
 ## 비밀
 
 `tools/make_secrets.py`가 `infra/.local/`에 만든다. 커밋하지 않는다. 이미 있는 파일은 덮어쓰지 않는다.
@@ -141,6 +149,7 @@ scripts/e2e.sh evals/e2e/smoke -x    # 일부만. 인자는 pytest로 간다
 | `gateway`의 설정 | `services/gateway/config.test.yaml` (`expense-tester` 허용) |
 | `runtime`의 정의 | `packages/agent-defs/`와 `evals/agent-defs/`를 `infra/.local/e2e-agent-defs/`에 모은 것 |
 | `expense-ledger`의 지연 | `TEST_DELAY_TOOL`, `TEST_DELAY_SECONDS` |
+| 컨텍스트 패키지(바꿀 때만) | 시험이 `CONTEXT_PACKAGES_DIR`에 고친 패키지의 디렉터리를 주고 다시 띄우면 그것이 붙는다. 주지 않으면 `packages/context`다 |
 
 - 가짜 서버의 포트(19201, 19211, 19202)와 진입 API(18000), PostgreSQL(15432)을 루프백에 연다. 가짜 서버에는 인증이 없다. 게이트웨이와 MCP 서버의 포트는 열지 않는다.
 - 시험은 픽스처 `stack`으로 서비스를 죽이고, 멈추고, 설정을 바꾼다. 시험이 끝나면 처음 상태로 되돌아간다. 쓰는 법은 `evals/e2e/smoke/test_controls.py`에 있다.

@@ -1,0 +1,21 @@
+[project]
+name = "aiagenthub-contract-check"
+version = "0.0.0"
+description = "행동 계약의 검사 서비스"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "aiagenthub-context",
+    "grpcio==1.86.1",
+    "httpx==0.29.0",
+    "jsonschema==4.26.0",
+    "mcp==2.4.1",
+    "protobuf==7.37.1",
+    "pyyaml==6.0.5",
+]
+
+[tool.uv.sources]
+aiagenthub-context = { workspace = true }
+
+[build-system]
+requires = ["uv_build>=0.11.32,<0.12"]
+build-backend = "uv_build"

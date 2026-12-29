@@ -166,8 +166,10 @@ def test_each_secret_reaches_only_its_users(
 
 def test_services_get_only_the_variables_in_the_contract(kind: str, config: dict[str, Any]) -> None:
     contract = (ROOT / "contracts/common.md").read_text(encoding="utf-8")
-    table = contract.split("| 변수 | 쓰는 곳 |")[1].split("\n\n")[0]
-    rows = [row.split("|")[1:3] for row in table.splitlines()[2:]]
+    # M1의 표와 M2에서 더한 표
+    tables = [part.split("\n\n")[0] for part in contract.split("| 변수 | 쓰는 곳 |")[1:]]
+    assert len(tables) == 2
+    rows = [row.split("|")[1:3] for table in tables for row in table.splitlines()[2:]]
     for service, users in USERS.items():
         allowed = {
             name
@@ -231,7 +233,31 @@ def test_mounts_and_privileges(project: Project, kind: str, config: dict[str, An
         project.env["E2E_AGENT_DEFS_DIR"] if e2e else str(ROOT / "packages/agent-defs")
     )
     assert mounts["runtime", "/app/contracts"] == str(ROOT / "contracts")
-    assert len(mounts) == 6
+    # 컨텍스트 패키지는 읽는 서비스에만 붙는다(위에서 읽기 전용임을 봤다).
+    for name in ("runtime", "expense-ledger"):
+        assert mounts[name, "/app/packages/context"] == str(ROOT / "packages/context")
+        environment = config["services"][name]["environment"]
+        assert environment["CONTEXT_PACKAGES_DIR"] == "/app/packages/context"
+    assert (
+        config["services"]["expense-ledger"]["environment"]["CONTEXT_PACKAGE"] == "finance-budget"
+    )
+    assert len(mounts) == 8
+
+
+def test_context_packages_come_from_the_named_directory(project: Project, tmp_path: Path) -> None:
+    # 종단 시험이 고친 패키지로 다시 띄울 때 쓰는 길이다. 컨테이너 안의 경로는 바뀌지 않는다.
+    given = {"CONTEXT_PACKAGES_DIR": str(tmp_path)}
+    result = project.compose(*project.options["e2e"], "config", "--format", "json", **given)
+    assert result.returncode == 0, result.stderr[-3000:]
+    services = json.loads(result.stdout)["services"]
+    for name in ("runtime", "expense-ledger"):
+        sources = {v["target"]: (v["source"], v["read_only"]) for v in services[name]["volumes"]}
+        assert sources["/app/packages/context"] == (str(tmp_path), True)
+        assert services[name]["environment"]["CONTEXT_PACKAGES_DIR"] == "/app/packages/context"
+    # 디렉터리가 없으면 Docker가 빈 디렉터리를 만들어 붙이지 않고 멈춘다.
+    for name in ("runtime", "expense-ledger"):
+        mount = next(v for v in services[name]["volumes"] if v["target"] == "/app/packages/context")
+        assert mount["bind"]["create_host_path"] is False
 
 
 @pytest.mark.parametrize("name", ["SESSION_KEY", "POSTGRES_PASSWORD", "RUNTIME_UID"])
@@ -432,6 +458,44 @@ def test_runtime_image_reads_its_key_and_definitions(running: Project) -> None:
         .read_text(encoding="utf-8")
         .strip()
     )
+
+
+@pytest.mark.parametrize("service", ["runtime", "expense-ledger"])
+def test_context_packages_are_readable_and_not_writable(running: Project, service: str) -> None:
+    script = (
+        "import os, pathlib, aiagenthub_context;"
+        "base = pathlib.Path(os.environ['CONTEXT_PACKAGES_DIR']);"
+        "print(os.environ.get('CONTEXT_PACKAGE'));"
+        "print((base / 'finance-budget/package.yaml').read_text(encoding='utf-8'))"
+    )
+    output = running.run("exec", "-T", service, "python", "-c", script)
+    package, text = output.split("\n", 1)
+    assert package == ("finance-budget" if service == "expense-ledger" else "None")
+    source = ROOT / "packages/context/finance-budget/package.yaml"
+    assert text.strip() == source.read_text(encoding="utf-8").strip()
+    for write in (
+        "open('/app/packages/context/finance-budget/package.yaml', 'a')",
+        "open('/app/packages/context/new.yaml', 'w')",
+        "os.unlink('/app/packages/context/finance-budget/package.yaml')",
+    ):
+        script = f"import os\ntry:\n    {write}\nexcept OSError as error:\n    print(error.errno)"
+        # 30은 EROFS(읽기 전용 파일 시스템), 13은 EACCES다. 파일의 주인이 다르면 13이 먼저 난다.
+        assert running.run("exec", "-T", service, "python", "-c", script).strip() in {"13", "30"}
+    # 파일의 주인과 같은 사용자로 돌아도 막히는지는 붙인 방식으로 본다.
+    mounts = running.run("exec", "-T", service, "cat", "/proc/self/mounts").splitlines()
+    (options,) = [line.split()[3] for line in mounts if line.split()[1] == "/app/packages/context"]
+    assert "ro" in options.split(",")
+
+
+def test_image_has_the_check_service_and_its_grpc_code(running: Project) -> None:
+    # 검사 서비스는 같은 이미지로 띄운다(컨테이너는 T-045가 넣는다).
+    script = (
+        "import grpc, yaml, mcp, aiagenthub_context, aiagenthub_contract_check;"
+        "from aiagenthub_contract_check import ext_mcp_pb2, ext_mcp_pb2_grpc;"
+        "print(ext_mcp_pb2.DESCRIPTOR.services_by_name['ExtMcp'].full_name)"
+    )
+    command = ["run", "--rm", "--no-deps", "-T", "migrate", "python", "-c", script]
+    assert running.run(*command).strip() == "agentgateway.dev.ext_mcp.ExtMcp"
 
 
 def test_database_is_prepared_with_the_generated_passwords(running: Project) -> None:

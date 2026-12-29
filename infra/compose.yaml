@@ -102,7 +102,16 @@ services:
     command: [python, -m, expense_ledger, --host, 0.0.0.0]
     environment:
       LEDGER_DATABASE_URL: postgresql://ledger_reader:${LEDGER_READER_DB_PASSWORD:?make up이 만든다}@postgres:5432/${POSTGRES_DB:-aiagenthub}
+      CONTEXT_PACKAGES_DIR: /app/packages/context
+      CONTEXT_PACKAGE: finance-budget
     networks: [tools, db-ledger]
+    volumes:
+      # 컨텍스트 패키지. 시작할 때 한 번 읽으므로 고치면 다시 띄운다(contracts/context/README.md).
+      - type: bind
+        source: ${CONTEXT_PACKAGES_DIR:-packages/context}
+        target: /app/packages/context
+        read_only: true
+        bind: { create_host_path: false }
     depends_on:
       migrate: { condition: service_completed_successfully }
     healthcheck:
@@ -131,6 +140,7 @@ services:
       AGENT_MAX_MODEL_CALLS: ${AGENT_MAX_MODEL_CALLS:-20}
       AGENT_DEFS_DIR: /app/packages/agent-defs
       TOOL_CONTRACTS_DIR: /app/contracts/tools
+      CONTEXT_PACKAGES_DIR: /app/packages/context
       MCP_GATEWAY_URL: http://gateway:9102/mcp
       TOOL_TIMEOUT_SECONDS: ${TOOL_TIMEOUT_SECONDS:-60}
       OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:-}
@@ -151,6 +161,12 @@ services:
       - type: bind
         source: contracts
         target: /app/contracts
+        read_only: true
+        bind: { create_host_path: false }
+      # 컨텍스트 패키지. 시작할 때 한 번 읽으므로 고치면 다시 띄운다(contracts/context/README.md).
+      - type: bind
+        source: ${CONTEXT_PACKAGES_DIR:-packages/context}
+        target: /app/packages/context
         read_only: true
         bind: { create_host_path: false }
       - type: bind
