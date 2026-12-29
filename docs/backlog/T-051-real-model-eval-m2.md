@@ -2,11 +2,11 @@
 id: T-051
 title: M2의 실모델 평가 도구와 기준선 에이전트
 role: qa-engineer
-status: todo
+status: done
 phase: 5
 milestone: M2
 depends_on: [T-038, T-046, T-047]
-owns: [evals/real_model/, evals/agent-defs/]
+owns: [evals/real_model/, evals/agent-defs/, evals/e2e/real_model/]
 ---
 
 ## 목표
@@ -35,4 +35,42 @@ M2의 실모델 기준(AC-M2-14~18, AC-M2-19의 실모델 셋)을 한 번에 돌
 
 ## 결과
 
-(끝낼 때 채운다)
+**한 일**
+
+- 기준선 에이전트 `expense-baseline`의 정의(`evals/agent-defs/expense-baseline/`). `context`가 없고 도구는 M1의 셋이다. 지침은 M1의 것(T-012의 `AGENTS.md`, 용어 절 포함)을 글자 그대로 옮겼다.
+- 실행기(`evals/real_model/run.py`, `criteria.py`, `stack.py`, `compose.eval.yaml`). 띄워 둔 개발용 구성을 평가 구성으로 바꾸고 세 구성(M2, 기준선, "잔액"의 별칭을 바꾼 판)을 차례로 돌린다. 한 번에 답 48개다. `--smoke`는 구성마다 한 세션만, `--rejudge`는 모델을 부르지 않고 결과 파일을 다시 판정한다.
+- 판정(`judge.py`, `criteria.py`). 금액에 더해 비율, 지표의 이름, Q2와 Q6과 Q7의 조건, 첫 판의 값이 섞였는지, 형식 규칙 F1, F2, F3, 기준선이 답하지 못했는지 스스로 계산했는지를 본다. 다른 모델로 채점하지 않는다.
+- AC-14의 판정을 T-046의 제안(`docs/backlog/inbox/T-046-ac14-judge-and-undefined-metric.md`의 첫 항목)대로 넓혔다. 새 도구로 조회해 조직이 정의되지 않았다는 결과를 받은 것도 조회한 것으로 보고, "정의되어 있지 않다"는 말도 받는다. 금액이 없어야 한다는 조건은 그대로다.
+- 결과 파일: 답의 원문, 기준별 판정, 답마다 형식 규칙 셋, 구성별 규칙마다의 통과 수, 기준선의 결과와 도구 호출 수. 꼴은 `evals/real_model/README.md`의 "결과 파일"에 있다.
+
+**검증**
+
+- `make check` 통과. 판정과 실행기의 단위 시험은 `evals/real_model/tests/`의 246개다(손으로 쓴 맞는 답, 틀린 값, 첫 판의 값이 섞인 답, 지표의 이름이 없는 답, 스스로 계산한 답, 되묻기로 끝나는 답).
+- `make e2e` 통과. `evals/e2e/real_model/test_runner.py`가 가짜 모델로 세 구성을 끝까지 돌려 답 48개와 결과 파일의 꼴을 본다. 도구 결과는 진짜 원장과 게이트웨이의 것이다.
+- 실제 모델(`gpt-5.4-mini`)로 돌린 것은 세 번이 전부다. 통과할 때까지 다시 돌리지 않았다.
+  - `--smoke` 한 번(`results/20261229T210742Z-smoke.json`): 세 구성이 끝까지 돌았다.
+  - `--smoke` 한 번 더(`results/20261229T214951Z-smoke.json`): 첫 검토 뒤 구성을 바꾸는 순서를 고쳐서, 고친 길로 세 구성이 끝까지 도는지 다시 봤다. 판정이 아니다.
+  - 전체 한 번(`results/20261229T211545Z.json`, 예행): AC-M2-14 3/3, AC-M2-15 3/3, AC-M2-16 2/3, AC-M2-17 2/3, AC-05 3/3, AC-11 2/3, AC-14 3/3. 형식은 M2 구성 F1 31/33, F2 33/33, F3 11/12, 기준선 6/6, 6/6, 3/3, 바꾼 판 9/9, 9/9, 6/6.
+  - 답 48개의 원문을 읽었다. AC-M2-16의 실패 하나는 판정이 틀린 것이었다("모두 0원보다 큽니다"의 0원을 금액으로 읽었다). 고치고 같은 파일을 다시 판정해 3/3이 됐다(`results/20261229T211545Z.rejudged.json`). AC-M2-17과 AC-11의 실패는 판정이 맞다.
+
+**가정한 것과 확인하지 못한 것**
+
+- PRD 4.7절의 괄호 안 값(Q1의 편성, 집행, 약정과 Q4의 집행, 편성)은 판정에 넣지 않았다. 기준의 "4.7절의 값"을 질문이 물은 지표의 값으로 읽었다. 예행의 답은 이 값들을 모두 적었다.
+- AC-M2-16의 "집행 잔액"은 뜻이 갈리는 말로 물은 Q1과 Q5의 답에서 본다. Q2에는 요구하지 않는다.
+- AC-M2-15의 `passed`는 기준선이 같은 판정을 통과하지 못한 횟수로 적는다.
+- 평가 구성은 게이트웨이의 시험 설정을 쓴다. 기준선 에이전트의 허용 한 줄이 거기에만 있기 때문이다. M2 구성과 바꾼 판의 구성도 그 설정에서 돈다. `expense-agent`의 규칙은 운영 설정과 글자까지 같다.
+- `stack.py`가 개발용 구성을 평가 구성으로 바꾸는 길은 순서만 자동 시험이 본다(`tests/test_stack.py`, `compose` 호출을 가짜로 바꾼 것). 진짜 구성으로는 클라우드 세션에서 실제 모델로 세 번 돌려 확인했다. 클라우드 세션 밖의 컴퓨터(`make up`)에서는 돌려 보지 못했다.
+- Langfuse와 함께 띄운 구성에서는 돌리지 않는다. `runtime`을 새로 만들면서 보내는 설정을 잃기 때문이다. 실행기가 알아보고 시작하지 않는다(자동 시험은 가짜 `compose`로만 봤다).
+- `--api-url`과 `--model`(Compose 밖에서 띄운 `runtime`)은 뺐다. 구성을 바꾸려면 Compose를 다뤄야 한다.
+- 비용은 재지 않았다.
+
+**`owns` 밖에서 고친 것**
+
+- `evals/e2e/real_model/`을 `owns`에 더했다. 완료 기준의 종단 시험이 `make e2e`에서 돌려면 `evals/e2e/` 아래에 있어야 하고(`scripts/e2e.sh`가 그 경로만 모은다), 그래야 `stack` 픽스처를 받는다. 새 디렉터리라 T-048, T-049, T-050의 경로와 겹치지 않는다.
+- `evals/README.md`에 한 줄을 더했다(기준선 에이전트의 정의와 새 종단 시험의 자리).
+- `evals/tests/test_definitions.py`는 고치지 않았다.
+
+**새로 생긴 일**
+
+- `docs/backlog/inbox/T-051-real-model-rehearsal-failures.md`: 예행에서 AC-M2-17과 AC-11이 세 번 가운데 한 번씩 떨어졌다. 그대로면 T-054의 정식 판정도 떨어질 수 있다.
+- `docs/backlog/inbox/T-051-review-follow-ups.md`: 검토에서 나온 경로 밖의 일 셋. PRD의 두 곳(4.7절의 괄호 안 값, AC-M2-16의 이름을 요구하는 답)을 어느 쪽으로 읽을지, `compose.eval.yaml`의 구성 시험, `infra/README.md`의 한 줄.

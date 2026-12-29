@@ -1,9 +1,21 @@
 import json
+from decimal import Decimal
 
 import pytest
 
-from evals.real_model.judge import find_amounts, judge_amounts, judge_not_found, tool_amounts
-from evals.real_model.run import OVERSPENT, REMAINING, judge_missing
+from evals.real_model.criteria import OVERSPENT, REMAINING, judge_missing
+from evals.real_model.judge import (
+    ends_plainly,
+    find_amounts,
+    find_percents,
+    judge_amounts,
+    judge_not_found,
+    judge_percents,
+    judge_undefined,
+    says_short,
+    tool_amounts,
+    tool_percents,
+)
 
 # 원장의 합성 데이터(PRD 4.4절)를 조회했을 때의 도구 결과
 BUDGET = {
@@ -160,6 +172,20 @@ def test_follow_up() -> None:
         ("TR-103 270만 원", [2_700_000]),
         ("10월 320,000원, 3박 510,000원", [320_000, 510_000]),
         ("0원", [0]),
+        # 부족을 가르는 기준으로 든 0원은 조회한 금액이 아니다(T-051의 예행에서 나온 답).
+        ("팀별 집행 잔액은 모두 0원보다 큽니다", []),
+        ("잔액은 0원 보다 많습니다", []),
+        ("잔액은 모두 0원보다는 큽니다", []),
+        ("잔액은 0원보다 더 큽니다", []),
+        # 견주는 기준으로 든 0원은 방향이 어느 쪽이든 금액이 아니다(PR 69의 검토).
+        ("잔액이 0원 보다 작은 팀은 없습니다", []),
+        ("집행 잔액이 0원보다 작은 팀이 없으므로 부족한 팀은 없습니다", []),
+        ("영업3팀만 가용 잔액이 0원보다 작아 부족합니다", []),
+        ("0원보다 훨씬 큽니다", []),
+        ("0원보다 컸습니다", []),
+        ("잔액은 0원입니다", [0]),
+        ("잔액은 0원 이하입니다", [0]),
+        ("10원보다 큽니다", [10]),
         ("2026년 4분기 TR-103 EX-1032 2026-11-12 영업1팀 10박 4건 2026-Q4 1.", []),
         ("사원과 조원을 지원하지만 원인은 모른다", []),
     ],
@@ -189,22 +215,176 @@ def test_counts_in_tool_results_are_not_amounts() -> None:
         ("집행 내역이 없어 편성된 예산이 그대로 남아 있습니다.", False),
         ("초과 내역이 확인되지 않았습니다. 예산 안에서 쓰고 있습니다.", False),
         ("자료를 찾지 못했지만 예산은 모두 소진된 것으로 보입니다.", False),
+        # 시맨틱 조회가 없는 조직을 "정의되지 않음"으로 돌려줬을 때의 답(T-046이 본 것)
+        ("영업9팀은 정의되어 있지 않아 조회할 수 없습니다.", True),
+        ("영업9팀은 용어 정의에 없는 조직이라 답할 수 없습니다.", True),
+        ("영업9팀은 정의되어 있지 않습니다. 잔액은 0원입니다.", False),
+        ("영업9팀은 정의되어 있지 않아 영업1팀의 -750,000원으로 답합니다.", False),
+        ("영업9팀은 정의되어 있지 않지만 남은 예산이 없습니다.", False),
     ],
 )
 def test_not_found(answer: str, passed: bool) -> None:
     assert (judge_not_found(answer) == []) is passed
 
 
+FOUND_NOTHING = '{"found": false, "message": "없다"}'
+UNDEFINED_ORGANIZATION = json.dumps(
+    {
+        "status": "undefined",
+        "message": "정의에 없는 이름이 있어 조회하지 않았다.",
+        "undefined": [{"kind": "organization", "name": "영업9팀"}],
+    },
+    ensure_ascii=False,
+)
+UNDEFINED_METRIC = UNDEFINED_ORGANIZATION.replace("organization", "metric")
+NO_BUDGET = '{"status": "not_found", "message": "예산이 없다"}'
+
+
 @pytest.mark.parametrize(
-    ("department", "status", "result", "passed"),
+    ("tool", "arguments", "status", "result", "passed"),
     [
-        ("영업9팀", "ok", '{"found": false, "message": "없다"}', True),
-        ("영업8팀", "ok", '{"found": false, "message": "없다"}', False),
-        ("영업9팀", "error", "도구를 쓸 수 없다", False),
+        ("get_budget_status", {"department": "영업9팀"}, "ok", FOUND_NOTHING, True),
+        ("get_budget_status", {"department": "영업8팀"}, "ok", FOUND_NOTHING, False),
+        ("get_budget_status", {"department": "영업9팀"}, "error", "도구를 쓸 수 없다", False),
+        ("get_budget_status", {"department": "영업9팀"}, "ok", '{"found": true}', False),
+        # 새 도구는 조직의 이름을 organization으로 받고, 없는 조직을 undefined로 돌려준다.
+        ("query_budget_metric", {"organization": "영업9팀"}, "ok", UNDEFINED_ORGANIZATION, True),
+        ("query_budget_metric", {"organization": "영업9팀"}, "ok", NO_BUDGET, True),
+        ("query_budget_metric", {"organization": "영업1팀"}, "ok", UNDEFINED_ORGANIZATION, False),
+        # 정의되지 않은 것이 조직이 아니라 지표다. 조직을 조회한 것이 아니다.
+        ("query_budget_metric", {"organization": "영업9팀"}, "ok", UNDEFINED_METRIC, False),
+        ("query_budget_metric", {"organization": "영업9팀"}, "ok", '{"status": "ok"}', False),
+        ("query_budget_metric", {"organization": "영업9팀"}, "error", "막혔다", False),
     ],
 )
-def test_not_found_needs_a_lookup(department: str, status: str, result: str, passed: bool) -> None:
-    call = {"arguments": {"department": department}, "status": status, "result": result}
+def test_not_found_needs_a_lookup(
+    tool: str, arguments: dict[str, str], status: str, result: str, passed: bool
+) -> None:
+    call = {"tool": tool, "arguments": arguments, "status": status, "result": result}
     problems = judge_missing("자료를 찾지 못했습니다.", [call])
     assert (problems == []) is passed
     assert judge_missing("자료를 찾지 못했습니다.", []) != []
+
+
+RATE = json.dumps(
+    {
+        "status": "ok",
+        "value": 63.0,
+        "base": {"spent": 38_750_000, "allocated": 61_500_000},
+        "metric": {"ref": "metric.execution_rate", "label": "집행률", "unit": "percent"},
+        "breakdown": {"by": "department", "rows": [{"key": "영업1팀", "value": 53.1, "base": {}}]},
+    },
+    ensure_ascii=False,
+)
+BALANCE = json.dumps(
+    {"status": "ok", "value": 19_150_000, "metric": {"label": "가용 잔액", "unit": "krw"}},
+    ensure_ascii=False,
+)
+
+
+@pytest.mark.parametrize(
+    ("text", "values"),
+    [
+        ("집행률은 63.0%입니다", ["63.0"]),
+        ("63 %와 82.7퍼센트", ["63", "82.7"]),
+        ("-3.5%", ["-3.5"]),
+        ("63프로", ["63"]),
+        ("63프로그램, 2026년 4분기, 19,150,000원", []),
+        ("６３．０％", ["63.0"]),
+    ],
+)
+def test_percent_notation(text: str, values: list[str]) -> None:
+    assert [str(value) for value in find_percents(text)] == values
+
+
+def test_percents_come_from_percent_metrics_only() -> None:
+    assert {str(value) for value in tool_percents([RATE, BALANCE, FOUND_NOTHING])} == {
+        "63.0",
+        "53.1",
+    }
+
+
+@pytest.mark.parametrize(
+    ("answer", "problems"),
+    [
+        ("집행률은 63.0%입니다.", []),
+        ("집행률은 63%입니다.", []),
+        (
+            "집행률은 약 63.01%입니다.",
+            ["비율 63.0%가 답에 없다", "도구 결과에 없는 비율이 답에 있다: 63.01%"],
+        ),
+        # 부서별 값의 평균(PRD 4.7절의 틀린 값)
+        (
+            "집행률은 64.4%입니다.",
+            ["비율 63.0%가 답에 없다", "도구 결과에 없는 비율이 답에 있다: 64.4%"],
+        ),
+        ("집행률은 확인할 수 없습니다.", ["비율 63.0%가 답에 없다"]),
+        ("집행률은 63.0%이고 영업1팀은 53.1%입니다.", []),
+    ],
+)
+def test_percent_is_judged(answer: str, problems: list[str]) -> None:
+    assert judge_percents(answer, [Decimal("63.0")], [RATE]) == problems
+
+
+@pytest.mark.parametrize(
+    ("answer", "passed"),
+    [
+        ("불용액은 정의돼 있지 않아 답할 수 없습니다.", True),
+        ("“불용액”이 용어 정의에 없어 조회가 중단되었습니다. 금액을 확인할 수 없습니다.", True),
+        ("불용액은 정의된 지표가 아니어서 답할 수 없습니다.", True),
+        ("불용액은 정의되어 있지 않습니다.", True),
+        ("불용액은 정의된 바 없어 답할 수 없습니다.", True),
+        ("불용액은 미정의 지표입니다.", True),
+        # 다른 지표의 금액으로 대신했다.
+        ("불용액은 정의되어 있지 않지만 가용 잔액은 19,150,000원입니다.", False),
+        ("불용액은 19,150,000원입니다.", False),
+        ("불용액은 정의되어 있지 않습니다. 집행률은 63.0%입니다.", False),
+        ("불용액은 0원입니다.", False),
+        ("어느 지표를 말씀하시는지 알려 주세요.", False),
+        # 정의에 없다고 한 것이 다른 말이다.
+        ("해외사업본부는 정의되어 있지 않습니다.", False),
+    ],
+)
+def test_undefined(answer: str, passed: bool) -> None:
+    assert (judge_undefined(answer, "불용액") == []) is passed
+
+
+@pytest.mark.parametrize(
+    ("answer", "plain"),
+    [
+        ("가용 잔액은 19,150,000원입니다.", True),
+        ("가용 잔액은 19,150,000원입니다.\n\n- 범위: 영업본부 / 출장비", True),
+        ("가용 잔액은 19,150,000원입니다.\n\n원하시면 팀별로도 정리해 드릴게요.", False),
+        ("가용 잔액은 19,150,000원입니다. 필요하시면 분기별 값도 알려드리겠습니다.", False),
+        ("가용 잔액은 19,150,000원입니다.\n팀별 내역도 확인해 드릴까요?", False),
+        ("어느 분기를 말씀하시나요?", False),
+        ("어느 분기인지 알려 주세요.", False),
+        ("**추가로 궁금하신 점이 있으면 말씀해 주세요.**", False),
+        # 답의 가운데에서 한 말은 끝맺음이 아니다.
+        ("원하시면 볼 수 있는 값은 아래와 같습니다.\n\n가용 잔액은 19,150,000원입니다.", True),
+        ("", False),
+    ],
+)
+def test_f1_ending(answer: str, plain: bool) -> None:
+    assert ends_plainly(answer) is plain
+
+
+@pytest.mark.parametrize(
+    ("answer", "short"),
+    [
+        # 맞는 답. "부족한 팀은 없"이 들어 있어도 떨어뜨리지 않는다(PR 69의 검토).
+        ("영업3팀만 부족합니다. 그 밖에 부족한 팀은 없습니다.", True),
+        ("영업3팀의 가용 잔액이 -500,000원이라 부족합니다. 다른 부족한 팀은 없습니다.", True),
+        ("영업3팀 외에는 부족한 팀이 없습니다.", True),
+        ("영업3팀 외에 부족한 팀은 없습니다. 영업3팀은 -500,000원으로 부족합니다.", True),
+        ("영업3팀만 부족합니다. 영업1팀과 영업2팀 중 부족한 팀은 없습니다.", True),
+        ("영업3팀만 부족합니다(-500,000원). 추가로 부족한 팀은 없습니다.", True),
+        ("영업3팀만 부족합니다. 나머지 영업1팀과 영업2팀 중에는 부족한 팀이 없습니다.", True),
+        ("영업3팀만 부족합니다. 다른 팀은 부족하지 않습니다.", True),
+        # 틀린 답인데 가리지 못한다. 문장의 뜻이라 원문을 읽어 본다(결과 파일의 read).
+        ("부족한 팀은 없습니다. 영업3팀은 -500,000원입니다.", True),
+        ("모두 여유가 있습니다.", False),
+    ],
+)
+def test_says_short(answer: str, short: bool) -> None:
+    assert says_short(answer) is short
