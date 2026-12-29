@@ -10,7 +10,7 @@ from pathlib import Path
 import psycopg
 from psycopg.conninfo import conninfo_to_dict
 
-from aiagenthub_db.prepare import prepare
+from aiagenthub_db.prepare import MigrationError, prepare
 
 ROLE_VARIABLES = {
     "runtime": "RUNTIME_DB_PASSWORD",
@@ -34,8 +34,10 @@ def read_config() -> tuple[str, dict[str, str]] | None:
         problems["DATABASE_ADMIN_URL"] = "missing"
     else:
         try:
-            admin_password = conninfo_to_dict(admin_url).get("password")
-        except psycopg.Error:
+            admin_password = conninfo_to_dict(admin_url).get("password") or os.environ.get(
+                "PGPASSWORD"
+            )
+        except (psycopg.Error, UnicodeError):
             problems["DATABASE_ADMIN_URL"] = "malformed"
     # 비밀번호가 같으면 runtime이 다른 역할로 접속해 도구 경계를 거치지 않고 원장을 읽을 수 있다.
     used = {admin_password}
@@ -60,12 +62,16 @@ def main() -> int:
             applied = prepare(conn, passwords)
     except Exception as error:
         # 예외의 글에는 접속 정보나 SQL이 섞일 수 있어 종류와 위치만 남긴다.
+        fields = {}
+        if isinstance(error, MigrationError):
+            fields = {"migration": error.migration, "reason": error.reason}
+            error = error.__cause__ or error
         frame = [
             f
             for f in traceback.extract_tb(error.__traceback__)
             if Path(f.filename).parent.name == "aiagenthub_db"
         ][-1]
-        fields = {"error_type": type(error).__name__}
+        fields["error_type"] = type(error).__name__
         fields["error_at"] = f"aiagenthub_db/{Path(frame.filename).name}:{frame.lineno}"
         if isinstance(error, psycopg.Error) and error.sqlstate:
             fields["sqlstate"] = error.sqlstate

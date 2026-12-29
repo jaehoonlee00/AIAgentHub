@@ -35,9 +35,10 @@ TABLES = [
 
 @dataclass
 class Database:
-    admin_url: str
+    admin_url: str = field(repr=False)
     passwords: dict[str, str] = field(
-        default_factory=lambda: {r: secrets.token_hex(16) for r in ("runtime", "ledger_reader")}
+        default_factory=lambda: {r: secrets.token_hex(16) for r in ("runtime", "ledger_reader")},
+        repr=False,
     )
 
     def run(self, **changes: str) -> subprocess.CompletedProcess[str]:
@@ -95,9 +96,9 @@ def shape(database: Database) -> dict[str, list[tuple[Any, ...]]]:
     schemas = "('app', 'checkpoint', 'ledger')"
     return {
         "columns": database.rows(
-            "SELECT table_schema, table_name, ordinal_position, column_name, data_type,"
+            "SELECT table_schema, table_name, column_name, data_type,"
             " is_nullable, column_default FROM information_schema.columns"
-            f" WHERE table_schema IN {schemas} ORDER BY 1, 2, 3"
+            f" WHERE table_schema IN {schemas} ORDER BY 1, 2, ordinal_position"
         ),
         "constraints": database.rows(
             "SELECT conrelid::regclass::text, conname, pg_get_constraintdef(oid)"
@@ -141,10 +142,12 @@ def test_running_again_restores_seed_grants_and_password(ready: Database) -> Non
         conn.execute("GRANT USAGE ON SCHEMA ledger TO runtime")
         conn.execute("GRANT SELECT ON ledger.budgets TO runtime")
         conn.execute("ALTER ROLE runtime SUPERUSER")
+        conn.execute("GRANT ledger_reader, pg_read_all_data TO runtime")
     ready.passwords["runtime"] = secrets.token_hex(16)
     assert ready.run().returncode == 0
     assert ready.rows("SELECT count(*) FROM ledger.budgets WHERE allocated = 1") == [(0,)]
     assert ready.denied("runtime", "SELECT * FROM ledger.budgets")
+    assert ready.denied("runtime", "SET ROLE ledger_reader")
 
 
 def test_roles_have_no_special_powers(ready: Database) -> None:
@@ -172,8 +175,16 @@ def test_table_privileges(ready: Database) -> None:
     assert granted == [
         *[("ledger_reader", name, "SELECT") for name in TABLES if name.startswith("ledger.")],
         ("runtime", "app.events", "INSERT SELECT"),
-        ("runtime", "app.runs", "INSERT SELECT UPDATE"),
-        ("runtime", "app.sessions", "INSERT SELECT UPDATE"),
+        ("runtime", "app.runs", "INSERT SELECT"),
+        ("runtime", "app.sessions", "INSERT SELECT"),
+    ]
+    columns = ready.rows(
+        "SELECT table_name, column_name FROM information_schema.column_privileges"
+        " WHERE grantee = 'runtime' AND privilege_type = 'UPDATE'"
+        " AND table_schema IN ('app', 'ledger') ORDER BY 2"
+    )
+    assert columns == [
+        ("runs", name) for name in ("error_code", "finished_at", "status", "trace_id")
     ]
 
 
@@ -195,6 +206,8 @@ def test_runtime_stays_out_of_the_ledger(ready: Database) -> None:
             (session, run),
         )
         conn.execute("UPDATE app.runs SET status = 'completed', finished_at = now()")
+    assert ready.denied("runtime", "UPDATE app.runs SET subject = 'x'")
+    assert ready.denied("runtime", "UPDATE app.sessions SET agent_id = 'x'")
     assert ready.denied("runtime", "UPDATE app.events SET type = 'x'")
     assert ready.denied("runtime", "DELETE FROM app.events")
     assert ready.denied("runtime", "CREATE TABLE app.extra (id int)")
@@ -335,6 +348,9 @@ def test_bad_settings_are_named_without_values(empty: Database) -> None:
     assert problems(DATABASE_ADMIN_URL=f"{empty.passwords['runtime']} nonsense") == [
         ("config.invalid", "DATABASE_ADMIN_URL", "malformed")
     ]
+    assert problems(DATABASE_ADMIN_URL="postgresql://a:secret\udcff@h/d") == [
+        ("config.invalid", "DATABASE_ADMIN_URL", "malformed")
+    ]
     assert problems(LEDGER_READER_DB_PASSWORD=empty.passwords["runtime"]) == [
         ("config.invalid", "LEDGER_READER_DB_PASSWORD", "reused")
     ]
@@ -346,16 +362,27 @@ def test_failures_do_not_show_secrets(ready: Database) -> None:
     (line,) = assert_failed_quietly(ready, ready.run(DATABASE_ADMIN_URL=wrong), "wrong-password")
     assert (line["event"], line["error_type"]) == ("migrate.failed", "OperationalError")
 
-    with psycopg.connect(ready.admin_url) as conn:
-        conn.execute("UPDATE public.schema_migrations SET sha256 = 'x' WHERE name LIKE '0001%'")
-    (line,) = assert_failed_quietly(ready, ready.run())
-    assert line["error_type"] == "MigrationChanged"
+
+def test_history_that_does_not_match_the_files_stops(ready: Database) -> None:
+    for change, migration, reason in (
+        ("UPDATE public.schema_migrations SET sha256 = 'x'", "0001_t010_app.sql", "changed"),
+        (
+            "INSERT INTO public.schema_migrations VALUES ('9999_new.sql', 'x')",
+            "9999_new.sql",
+            "unknown",
+        ),
+    ):
+        with psycopg.connect(ready.admin_url) as conn:
+            conn.execute(sql.SQL(change))
+        (line,) = assert_failed_quietly(ready, ready.run())
+        assert (line["migration"], line["reason"]) == (migration, reason)
 
 
 def test_failure_leaves_nothing_behind(empty: Database) -> None:
     with psycopg.connect(empty.admin_url) as conn:
         conn.execute("CREATE SCHEMA ledger")
     (line,) = assert_failed_quietly(empty, empty.run())
+    assert (line["migration"], line["reason"]) == ("0002_t010_ledger.sql", "failed")
     assert (line["error_type"], line["sqlstate"]) == ("DuplicateSchema", "42P06")
     assert (
         empty.rows("SELECT nspname FROM pg_namespace WHERE nspname IN ('app', 'checkpoint')") == []
