@@ -13,7 +13,7 @@
 
 LangChain 본체의 `langchain.mcp`(`langchain[mcp]`)를 쓰고, MCP SDK는 2.x로 맞춘다. MCP 서버도 SDK 2.x의 `MCPServer`로 만든다.
 
-`langchain[mcp]`은 Unlicense 패키지(`email-validator`)를 요구한다. ADR-0010이 허용하지 않는 쪽으로 정해지면 이 결정을 다시 본다.
+`langchain[mcp]`은 Unlicense 패키지(`email-validator`)를 요구한다. ADR-0010으로 허용됐다.
 
 ## 버린 대안
 

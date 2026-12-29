@@ -85,7 +85,7 @@ deepagents와 FastAPI는 아직 0.x다. 버전을 정확히 고정하고 올릴 
 | LGPL-3.0-only | psycopg, psycopg-binary, psycopg-pool | psycopg만 허용 (ADR-0007) |
 | MIT-0 | cffi | 허용 (ADR-0008) |
 | CNRI-Python | regex | 허용 (ADR-0008) |
-| Unlicense | email-validator (`langchain[mcp]`의 fastmcp가 요구) | 임시로 허용 (ADR-0010) |
+| Unlicense | email-validator (`langchain[mcp]`의 fastmcp가 요구) | 허용 (ADR-0010) |
 
 **따로 띄우는 서비스** (판단 기준은 ADR-0009)
 
