@@ -164,6 +164,8 @@ async def check(model: Any, collector: Any, package: Path) -> None:
                 [event async for event in harness.run(failed)]
             except HarnessError as error:
                 assert error.code == "model_unavailable"
+            else:
+                raise AssertionError("실패해야 할 실행이 끝났다")
             model.requests.clear()
             model.reply = lambda body: fakes.answers()
             [event async for event in harness.run(ask(failed.message, after=failed, resume=True))]

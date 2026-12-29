@@ -6,7 +6,7 @@
         uv run --no-sync python docs/spikes/context-min/c_gateway.py
 
 설정은 services/gateway/config.test.yaml에 규칙만 더한 사본이다. 포트 9102를 쓴다.
-두 방법을 차례로 띄운다. authorization은 mcpAuthorization의 require 규칙, guardrails는 mcpGuardrails의
+세 설정을 차례로 띄운다. control은 인자를 보지 않는 require 규칙(대조군), authorization은 mcpAuthorization의 require 규칙, guardrails는 mcpGuardrails의
 expression 처리기다. 전제 조건(가용 잔액)은 게이트웨이가 원장을 볼 수 없어 MCP 서버가 검사하게 했다.
 """
 
@@ -67,6 +67,9 @@ def rules_for(variant: str) -> dict[str, Any]:
     def cel(rule: str, prefix: str) -> str:
         return re.sub(r"\b[a-z_]+\b", lambda m: prefix + m.group(), rule)
 
+    if variant == "control":
+        # 대조군. 같은 자리의 require 규칙이지만 인자를 건드리지 않는다.
+        return {"require": f'mcp.tool.name != "{TOOL}" || true'}
     if variant == "authorization":
         together = " && ".join(f"({cel(c['rule'], 'mcp.tool.arguments.')})" for c in checks)
         return {"require": f'mcp.tool.name != "{TOOL}" || ({together})'}
@@ -88,7 +91,7 @@ def write_config(directory: Path, variant: str, target: str) -> None:
     text = (ROOT / "services/gateway/config.test.yaml").read_text(encoding="utf-8")
     config = yaml.safe_load(text.replace("http://expense-ledger:9101/mcp", target))
     policies = config["mcp"]["policies"]
-    if variant == "authorization":
+    if variant in ("control", "authorization"):
         policies["mcpAuthorization"]["rules"].insert(1, rules_for(variant))
     else:
         policies["mcpGuardrails"] = rules_for(variant)
@@ -192,7 +195,7 @@ def main() -> None:
     logging.disable(logging.CRITICAL)
     runs: list[int] = []
     serving, thread, target = ledger(runs)
-    for variant in ("authorization", "guardrails"):
+    for variant in ("control", "authorization", "guardrails"):
         work = Path(tempfile.mkdtemp())
         write_config(work, variant, target)
         process = subprocess.Popen(

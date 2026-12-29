@@ -1,8 +1,9 @@
 # 컨텍스트 계층을 붙일 자리 확인 (T-033)
 
 - 확인한 날: 2026-12-29
-- 확인한 곳: 이 저장소의 클라우드 세션. M1의 구성(`main`의 daf5202)에 버릴 코드 `docs/spikes/context-min/`을 얹어 돌렸다
+- 확인한 곳: 이 저장소의 클라우드 세션. M1의 구성에 버릴 코드 `docs/spikes/context-min/`을 얹어 돌렸다
 - 버전: deepagents 0.7.58, langchain 1.7.1, agentgateway 1.8.1, mcp 2.4.1, PostgreSQL 18.7, Langfuse 4.106.0 (모두 M1과 같다)
+- 처음에는 `main`의 daf5202에서 돌렸고, T-027(게이트웨이의 시간 제한, 5cb48e7)이 들어온 뒤 다시 맞춰 네 스크립트를 한 번 더 돌렸다. 결과는 같다
 - "돌려 봄"은 아래 "돌리는 법"의 명령을 실행해 본 것이고, "코드만 읽음"은 설치된 패키지나 배포된 소스를 읽은 것이다
 
 부착 지점 다섯(`docs/01-architecture-baseline.md` 5절) 가운데 B, C, D, E를 보았다. A(원본)는 Git에 두는 파일이라 확인할 것이 없다. 시연 시나리오가 정해지기 전이라 용어 넷(편성, 집행, 약정, 가용 잔액)과 초과 집행액, 모의 도구 `request_budget_transfer`로 확인했다. 어떻게 만들지는 T-034가 정한다. 여기의 "후보"는 권고이고 결정이 아니다.
@@ -76,11 +77,12 @@ uv run --no-sync python docs/spikes/context-min/e_record.py
 
 **물음.** 도구 호출의 입력과 전제 조건을 도구 경계에서 검사할 수 있는가. agentgateway의 규칙으로 되는 범위와 직접 만들어야 하는 범위.
 
-**돌려 본 것**(`c_gateway.py`). `context.yaml`의 행동 계약에서 입력 규칙 둘(보내는 부서와 받는 부서가 다르다, 금액이 5,000,000원 이하다)을 CEL로 옮겨 `services/gateway/config.test.yaml`의 사본에 더하고 실제 agentgateway 1.8.1을 띄웠다. 옮기는 일은 인자 이름 앞에 경로를 붙이는 것뿐이다. 두 자리에 넣어 보았다.
+**돌려 본 것**(`c_gateway.py`). `context.yaml`의 행동 계약에서 입력 규칙 둘(보내는 부서와 받는 부서가 다르다, 금액이 5,000,000원 이하다)을 CEL로 옮겨 `services/gateway/config.test.yaml`의 사본에 더하고 실제 agentgateway 1.8.1을 띄웠다. 옮기는 일은 인자 이름 앞에 경로를 붙이는 것뿐이다. 두 자리에 넣어 보았고, 대조군으로 인자를 건드리지 않는 `require` 규칙도 띄웠다.
 
 | 넣은 자리 | 결과 |
 |---|---|
 | `mcpAuthorization`의 `require` 규칙 (`mcp.tool.arguments.amount <= 5000000`) | **쓸 수 없다.** 계약에 맞는 호출까지 모두 거부되고, 도구가 목록에서도 사라진다 |
+| 대조군: 같은 자리의 `require` 규칙 (`mcp.tool.name != "request_budget_transfer" \|\| true`) | 도구가 목록에 나오고 호출이 MCP 서버까지 간다. 위의 거부는 규칙의 자리 탓이 아니라 인자를 읽지 못해서다 |
 | `mcpGuardrails`의 `expression` 처리기 (`mcp.params.arguments.amount`) | 된다. 아래 표 |
 
 `mcpAuthorization`이 안 되는 이유는 소스에서 확인했다(코드만 읽음). 권한 판정에 넘기는 값에 도구의 대상과 이름만 있고 인자가 없다(`crates/agentgateway/src/mcp/mod.rs`의 `impl From<&ResourceType> for MCPInfo`). `mcp.tool.arguments`는 감사 기록(`accessLog`)에서만 값이 있다. 문서(`schema/cel.md`)만 보면 쓸 수 있는 것처럼 보인다.
@@ -180,7 +182,7 @@ uv run --no-sync python docs/spikes/context-min/e_record.py
 | 3. `langfuse.observation.metadata.context_<용어>` = 버전 | "같음"으로 찾아진다 | `metadata.context_available_balance:36b3b42e`로 앞 트레이스의 스팬 셋만 나온다 |
 | 4. `langfuse.trace.tags` | 태그를 넣은 스팬(뿌리)만 나온다 | 보지 않음 |
 
-화면에서 3번으로 찾은 모습은 프로젝트 파일 `t-033/langfuse-definition-search.png`에 있다. 관측의 Metadata 열에 `context_available_balance`가 맨 위 키로 나온다.
+화면에서 3번으로 찾은 모습을 찍은 그림은 저장소에 넣지 않았다. Claude 프로젝트의 파일 `t-033/langfuse-definition-search.png`에 있고 저장소만 보는 세션은 볼 수 없다. 다시 보려면 `e_record.py`가 마지막에 찍는 글을 Tracing 화면의 검색창에 넣는다. 관측의 Metadata 열에 `context_available_balance`가 맨 위 키로 나온다.
 
 **알게 된 것.**
 
@@ -194,7 +196,7 @@ uv run --no-sync python docs/spikes/context-min/e_record.py
 
 ## 새 의존성과 라이선스
 
-새 구성요소가 없다. 확인용 코드가 쓴 패키지(`pyyaml`, `psycopg`, `pyjwt`, `fastmcp`, `mcp`, `uvicorn`, `langchain`)는 모두 저장소의 `uv.lock`에 이미 있고 T-003에서 훑었다(`docs/spikes/stack-check.md`). 서비스도 M1의 것(agentgateway, PostgreSQL, Langfuse) 그대로다. 사람에게 물을 것이 없다.
+새 구성요소가 없다. 확인용 코드가 쓴 패키지(`pyyaml`, `psycopg`, `pyjwt`, `cryptography`, `fastmcp`, `mcp`, `uvicorn`, `langchain`과 이 저장소의 `aiagenthub_harness`, `aiagenthub_db`, `expense_ledger`)는 모두 저장소의 `uv.lock`에 이미 있고 T-003에서 훑었다(`docs/spikes/stack-check.md`). 서비스도 M1의 것(agentgateway, PostgreSQL, Langfuse) 그대로다. 사람에게 물을 것이 없다.
 
 나중에 필요해질 수 있는 것은 아래다. 지금은 들이지 않았고, 들이는 작업에서 훑는다.
 

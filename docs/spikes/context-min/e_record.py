@@ -102,8 +102,9 @@ def main() -> None:
     assert found(checks["2. 메타데이터 키 하나에 이은 값, 포함"]) == all_three
     assert found(checks["2. 메타데이터 키 하나에 이은 값, 같음"]) == []
     shared = found(metadata("context_committed", "=", old[1].partition("@")[2]))
-    assert len(shared) >= 6, shared
-    print("[통과] 바뀌지 않은 약정의 참조로는 두 트레이스가 모두 나온다:", len(shared))
+    # 앞서 돌린 트레이스도 같은 참조를 가지므로 이번 것만 센다.
+    assert len([item for item in shared if not item.startswith("다른 세션")]) == 6, shared
+    print("[통과] 바뀌지 않은 약정의 참조로는 이번 두 트레이스의 스팬 여섯이 모두 나온다")
     print("[통과] 가용 잔액의 앞 정의로 찾으면 앞 트레이스의 스팬 셋만 나온다")
     for session_id, name in sessions.items():
         print(f"화면({name}): http://localhost:3000/project/aiagenthub/sessions/{session_id}")
