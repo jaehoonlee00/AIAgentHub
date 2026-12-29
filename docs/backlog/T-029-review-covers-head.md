@@ -2,7 +2,7 @@
 id: T-029
 title: 병합 조건에 검토 뒤의 변경을 다루는 규칙 넣기
 role: architect
-status: todo
+status: doing
 phase: 6
 milestone: M1
 depends_on: []
