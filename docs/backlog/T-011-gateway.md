@@ -2,7 +2,7 @@
 id: T-011
 title: 도구 경계의 설정과 검사
 role: backend-dev
-status: todo
+status: doing
 phase: 4
 milestone: M1
 depends_on: [T-006]
