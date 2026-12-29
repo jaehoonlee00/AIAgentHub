@@ -22,6 +22,7 @@
   - 관리, 상태, 준비 확인 포트가 `off`다. 설정 파일에 `session.key`가 없다.
   - `packages/agent-defs/`의 모든 에이전트에 규칙이 있고, 정의의 `tools`가 허용 목록 안에 있다.
   - 운영 설정의 어떤 규칙에도 `request_budget_transfer`가 없다.
+  - `mcp.policies.timeout`의 `backendRequestTimeout`과 `responseIdleTimeout`이 `30s`다(아래 "시간 제한").
   - 설정 파일에 `$` 글자가 없다. 기준 설정에 있는 정규식의 끝(`$"`)만 예외다. agentgateway는 YAML을 읽기 전에 주석까지 포함해 `$이름`과 `${이름}`을 환경 변수로 바꾸므로, `"request_${X:-budget}_transfer"`처럼 다른 검사를 지나칠 수 있다.
   - `allow` 규칙 말고는 기준 설정과 값이 같다. 주석은 달라도 된다. 대상 주소와 공개 키의 경로도 바꾸지 않는다. `integration` 시험이 만드는 임시 사본만 예외이고, `config.test.yaml`은 예외가 아니다.
 - 시험용 에이전트 `expense-tester`의 규칙은 시험 설정에만 둔다. 시험 설정은 운영 설정에 아래 `allow` 한 줄을 더한 것이다. `expense-tester`의 정의도 이 네 도구를 쓴다.
@@ -29,6 +30,28 @@
 ```yaml
 - allow: 'jwt.act.sub == "expense-tester" && mcp.tool.name in ["get_budget_status", "list_expenses", "check_expense_policy", "request_budget_transfer"]'
 ```
+
+## 시간 제한
+
+게이트웨이는 MCP 서버가 아무것도 보내지 않는 시간을 30초까지 기다린다. 세 제한의 값과 순서(도구 < 게이트웨이 < 하네스)는 `common.md`의 "시간 제한"에 있다. 기준 설정의 `mcp.policies.timeout`에 두 값으로 건다. 아래는 agentgateway 1.8.1을 띄워 확인했다.
+
+| 설정 | 재는 것 | 이 값이 없으면 |
+|---|---|---|
+| `backendRequestTimeout: 30s` | MCP 서버에 요청을 보내고 응답 헤더를 받기까지 | 10초에 끊는다 |
+| `responseIdleTimeout: 30s` | 헤더를 받은 뒤 본문의 조각과 조각 사이 | 끝없이 기다린다 |
+
+- 두 값은 요청마다 따로 걸린다. 연결을 여는 요청(`initialize` 등)에도 걸린다.
+- 호출 전체의 시간에는 제한이 없다. 조각이 30초 안쪽 간격으로 계속 오면 끊지 않는다. 파이썬 `mcp` SDK 2.4.1의 서버는 도구가 도는 동안 15초마다 핑을 보낸다. 그래서 살아 있는 서버의 오래 걸리는 도구는 게이트웨이가 아니라 하네스의 `TOOL_TIMEOUT_SECONDS`가 끊는다. 33초 걸리는 도구가 성공하는 것을 `integration` 시험이 확인한다.
+- SDK의 서버가 헤더를 보내는 때는 연결 방식에 따라 다르다. 새 방식(프로토콜 `2026-07-28`, 하네스가 쓴다)에서는 첫 핑(15초)이나 결과와 함께 보내고, 옛 방식에서는 바로 보낸다. agentgateway의 기본값(10초)에서는 새 방식의 호출이 10초에 끊겼고, 원장의 조회 제한(15초)도 그보다 길어 듣지 않았다.
+- `timeout.requestTimeout`과 대상마다 두는 `targets[].policies`는 쓰지 않는다. `requestTimeout`만으로는 10초를 늘리지 못한다(15초로 두어도 10초에 끊겼다). 대상의 `http.requestTimeout`은 `backendRequestTimeout`과 같은 일을 한다. 기준 설정에 없는 키라서 넣으면 `make check`가 실패한다.
+- 제한을 넘긴 호출은 아래처럼 남는다. 하네스는 둘 다 `call_failed`로 모델에게 고정 문구를 돌려주고 `tool.failed` 로그를 남긴다(`harness/README.md`).
+
+| 끊긴 때 | 하네스가 받는 것 | 감사 기록 | 아래 "읽기" 표로 |
+|---|---|---|---|
+| 응답 헤더를 기다리다 | HTTP 500 | `reason: MCP`, `error`가 `upstream call timeout`으로 끝난다, `http.status: 500`, `duration`이 30초, `audit.is_error` 없음 | 허용, 실패 |
+| 본문을 기다리다 | HTTP 200 뒤에 끊긴 본문 | `reason` 없음, `error`가 `response idle timeout`으로 끝난다, `http.status: 200`, `audit.is_error` 없음 | 허용, 알 수 없음 |
+
+- 어느 쪽이든 호출은 MCP 서버에 닿았다. "실패"는 하네스가 결과를 받지 못했다는 뜻이지 도구가 실행되지 않았다는 뜻이 아니다. 게이트웨이가 연결을 끊으면 SDK의 서버는 돌던 도구를 취소한다(제한을 4초로 낮춘 사본에서 확인했다). 어디까지 했는지는 기록에 남지 않는다.
 
 ## 게이트웨이 컨테이너
 
