@@ -1,0 +1,228 @@
+"""진입 API의 경로(contracts/api/openapi.yaml)."""
+
+import asyncio
+import json
+import logging
+import re
+from collections.abc import AsyncIterator
+from typing import Annotated, Any
+from uuid import UUID
+
+from aiagenthub_harness import Harness
+from fastapi import Depends, FastAPI, Header, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, StreamingResponse
+from psycopg.rows import DictRow
+from pydantic import AfterValidator, BaseModel, ConfigDict, StringConstraints
+from starlette.exceptions import HTTPException
+
+from aiagenthub_api.config import IDENTIFIER
+from aiagenthub_api.logs import utc
+from aiagenthub_api.problems import Problem
+from aiagenthub_api.runner import Runner
+from aiagenthub_api.store import Run, Store
+
+logger = logging.getLogger("aiagenthub_api.app")
+
+KEEP_ALIVE_SECONDS: float = 15
+FIELDS = {"message", "agent_id", "session_id", "Last-Event-ID"}
+
+
+def _no_nul(text: str) -> str:
+    if "\0" in text:  # PostgreSQL의 text에 저장할 수 없다
+        raise ValueError("NUL 문자는 쓸 수 없다")
+    return text
+
+
+MessageText = Annotated[
+    str, StringConstraints(min_length=1, max_length=8000), AfterValidator(_no_nul)
+]
+
+
+class NewMessage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    message: MessageText
+
+
+class NewSession(NewMessage):
+    # 빈 문자열은 "보내지 않음"이다. 보낸 값은 형식을 검사하므로 빈 문자열이 될 수 없다.
+    agent_id: Annotated[str, StringConstraints(pattern=IDENTIFIER)] = ""
+
+
+def identity(request: Request) -> str:
+    """시험용 신원. 인증이 아니다(docs/architecture/m1.md 4절)."""
+    values = request.headers.getlist("X-User-Id")
+    if len(values) != 1 or not re.fullmatch(IDENTIFIER, values[0]):
+        raise Problem("missing_identity")
+    return values[0]
+
+
+User = Annotated[str, Depends(identity)]
+
+
+def create_app(
+    harness: Harness,
+    store: Store,
+    runner: Runner,
+    default_agent_id: str,
+) -> FastAPI:
+    # 자동 문서는 화면을 외부 CDN에서 받고, 명세의 원본은 contracts/이므로 끈다.
+    app = FastAPI(openapi_url=None, redirect_slashes=False)
+    app.add_exception_handler(Problem, _on_problem)
+    app.add_exception_handler(RequestValidationError, _on_invalid)
+    app.add_exception_handler(HTTPException, _on_http_error)
+    app.add_exception_handler(Exception, _on_crash)
+
+    def accept(run: Run) -> dict[str, str]:
+        runner.start(run)
+        return {
+            "session_id": str(run.session_id),
+            "run_id": str(run.run_id),
+            "status": "running",
+        }
+
+    @app.post("/v1/sessions", status_code=202)
+    async def create_session(user: User, body: NewSession) -> dict[str, str]:
+        agent_id = body.agent_id or default_agent_id
+        if not harness.has_agent(agent_id):
+            raise Problem("agent_not_found")
+        return accept(await store.create_session(agent_id, user, body.message))
+
+    @app.get("/v1/sessions/{session_id}")
+    async def get_session(user: User, session_id: UUID) -> dict[str, Any]:
+        return _session_view(*await store.session(session_id))
+
+    @app.post("/v1/sessions/{session_id}/messages", status_code=202)
+    async def send_message(user: User, session_id: UUID, body: NewMessage) -> dict[str, str]:
+        return accept(await store.add_message(session_id, user, body.message))
+
+    @app.post("/v1/sessions/{session_id}/resume", status_code=202)
+    async def resume_session(user: User, session_id: UUID) -> dict[str, str]:
+        return accept(await store.resume(session_id, user))
+
+    @app.get("/v1/sessions/{session_id}/events")
+    async def stream_events(
+        user: User,
+        session_id: UUID,
+        last_event_id: Annotated[int, Header(alias="Last-Event-ID", ge=0)] = 0,
+    ) -> StreamingResponse:
+        await store.require_session(session_id)
+        return StreamingResponse(
+            _stream(store, runner, session_id, last_event_id),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache"},
+        )
+
+    @app.get("/healthz")
+    async def health() -> Response:
+        try:
+            async with asyncio.timeout(3):
+                await store.ping()
+        except Exception:
+            logger.warning("health.failed", exc_info=True)
+            return Response(status_code=503)
+        return Response()
+
+    return app
+
+
+async def _stream(
+    store: Store, runner: Runner, session_id: UUID, seq: int
+) -> AsyncIterator[str]:
+    while True:
+        changed = runner.changed(session_id)  # 읽기 전에 얻는다
+        events = await store.events_after(session_id, seq)
+        for event in events:
+            seq = event["seq"]
+            yield _sse(event)
+        if events:
+            continue
+        if changed is None:
+            return
+        try:
+            async with asyncio.timeout(KEEP_ALIVE_SECONDS):
+                await changed.wait()
+        except TimeoutError:
+            yield ": keep-alive\n\n"
+
+
+def _sse(event: DictRow) -> str:
+    body = {
+        "seq": event["seq"],
+        "run_id": str(event["run_id"]),
+        "type": event["type"],
+        "at": utc(event["at"]),
+        "data": event["data"],
+    }
+    line = json.dumps(body, ensure_ascii=False)
+    # SSE의 줄바꿈은 아니지만 줄바꿈으로 보고 자르는 클라이언트가 있다(httpx).
+    for char in "\x85\u2028\u2029":
+        line = line.replace(char, f"\\u{ord(char):04x}")
+    return f"id: {event['seq']}\nevent: {event['type']}\ndata: {line}\n\n"
+
+
+def _session_view(session: DictRow, runs: list[DictRow]) -> dict[str, Any]:
+    return {
+        "session_id": str(session["session_id"]),
+        "agent_id": session["agent_id"],
+        "created_by": session["created_by"],
+        "status": runs[-1]["status"],
+        "created_at": utc(session["created_at"]),
+        "runs": [
+            {
+                "run_id": str(run["run_id"]),
+                "resumes_run_id": run["resumes_run_id"] and str(run["resumes_run_id"]),
+                "message": run["message"],
+                "subject": run["subject"],
+                "requested_by": run["requested_by"],
+                "status": run["status"],
+                "error_code": run["error_code"],
+                "answer": run["answer"],
+                "trace_id": run["trace_id"],
+                "started_at": utc(run["started_at"]),
+                "finished_at": run["finished_at"] and utc(run["finished_at"]),
+            }
+            for run in runs
+        ],
+    }
+
+
+async def _on_problem(request: Request, error: Exception) -> JSONResponse:
+    assert isinstance(error, Problem)
+    return error.response()
+
+
+async def _on_invalid(request: Request, error: Exception) -> JSONResponse:
+    assert isinstance(error, RequestValidationError)
+    if (missing := _missing_identity(request)) is not None:
+        return missing
+    # 받은 값은 되돌려주지 않는다. 필드 이름도 약속에 있는 것만 적는다.
+    names = {str(part) for item in error.errors() for part in item["loc"]} & FIELDS
+    detail = f"형식이 틀린 곳: {', '.join(sorted(names))}" if names else "본문의 형식이 틀렸다"
+    return Problem("invalid_request", detail).response()
+
+
+async def _on_http_error(request: Request, error: Exception) -> JSONResponse:
+    """프레임워크가 만드는 오류. 없는 경로와 메서드, 읽을 수 없는 본문이 여기로 온다."""
+    assert isinstance(error, HTTPException)
+    if error.status_code == 404:
+        return Problem("not_found").response()
+    if error.status_code == 405:
+        return Problem("method_not_allowed").response(error.headers)
+    if error.status_code < 500:
+        return _missing_identity(request) or Problem("invalid_request").response()
+    return Problem("internal_error").response()
+
+
+async def _on_crash(request: Request, error: Exception) -> JSONResponse:
+    # 응답을 보낸 뒤 프레임워크가 예외를 다시 올리고, uvicorn이 남긴 로그에 종류와 위치가 남는다.
+    return Problem("internal_error").response()
+
+
+def _missing_identity(request: Request) -> JSONResponse | None:
+    """본문은 신원보다 먼저 읽히므로, 본문이 틀렸어도 신원 오류를 앞세운다."""
+    try:
+        identity(request)
+    except Problem as problem:
+        return problem.response()
+    return None

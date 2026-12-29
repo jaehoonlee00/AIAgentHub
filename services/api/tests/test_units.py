@@ -1,0 +1,142 @@
+"""DB 없이 확인하는 것: 토큰, 설정, 로그, 하네스에서 불러오는 이름."""
+
+import ast
+import json
+import logging
+import subprocess
+import sys
+import time
+from pathlib import Path
+from uuid import uuid4
+
+import jwt
+import pytest
+from aiagenthub_api import logs
+from aiagenthub_api.config import ConfigError, load
+from aiagenthub_api.tokens import TokenSigner
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
+from cryptography.hazmat.primitives.serialization import (
+    Encoding,
+    NoEncryption,
+    PrivateFormat,
+)
+from jsonschema import Draft202012Validator
+
+ROOT = Path(__file__).resolve().parents[3]
+SOURCE = ROOT / "services/api/src/aiagenthub_api"
+CONTRACT_NAMES = {"Harness", "HarnessError", "HarnessEvent", "RunRequest", "open_harness"}
+
+
+def pem(key: ec.EllipticCurvePrivateKey | rsa.RSAPrivateKey) -> bytes:
+    return key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption())
+
+
+def test_token_matches_the_contract() -> None:
+    key = ec.generate_private_key(ec.SECP256R1())
+    session_id, run_id = str(uuid4()), str(uuid4())
+    token = TokenSigner(pem(key), "k9").sign(
+        subject="finance-01", agent_id="expense-agent", session_id=session_id, run_id=run_id
+    )
+
+    assert jwt.get_unverified_header(token) == {"alg": "ES256", "kid": "k9", "typ": "JWT"}
+    claims = jwt.decode(token, key.public_key(), algorithms=["ES256"], audience="mcp-gateway")
+    schema = json.loads((ROOT / "contracts/gateway/token.schema.json").read_text("utf-8"))
+    checker = Draft202012Validator.FORMAT_CHECKER
+    Draft202012Validator(schema, format_checker=checker).validate(claims)
+    assert (claims["sub"], claims["act"]["sub"]) == ("finance-01", "expense-agent")
+    assert (claims["sid"], claims["run_id"]) == (session_id, run_id)
+    assert claims["exp"] - claims["iat"] == 300
+    assert abs(claims["iat"] - time.time()) < 5
+
+
+@pytest.fixture
+def env(tmp_path: Path) -> dict[str, str]:
+    path = tmp_path / "key.pem"
+    path.write_bytes(pem(ec.generate_private_key(ec.SECP256R1())))
+    return {"DATABASE_URL": "postgresql://u:pw@h/d", "TOOL_TOKEN_PRIVATE_KEY_FILE": str(path)}
+
+
+def test_defaults_and_hidden_secret(env: dict[str, str]) -> None:
+    settings = load(env)
+    assert settings.default_agent_id == "expense-agent"
+    assert "pw" not in repr(settings)
+
+
+def test_every_missing_variable_is_named() -> None:
+    with pytest.raises(ConfigError) as error:
+        load({})
+    assert error.value.variables == ["DATABASE_URL", "TOOL_TOKEN_PRIVATE_KEY_FILE"]
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [("DEFAULT_AGENT_ID", "Bad Agent"), ("DATABASE_URL", "secret value"), ("KEY", "rsa")],
+)
+def test_wrong_value_is_named_but_not_shown(
+    env: dict[str, str], tmp_path: Path, name: str, value: str
+) -> None:
+    if name == "KEY":
+        name, value = "TOOL_TOKEN_PRIVATE_KEY_FILE", str(tmp_path / "rsa.pem")
+        Path(value).write_bytes(pem(rsa.generate_private_key(65537, 2048)))
+    with pytest.raises(ConfigError) as error:
+        load({**env, name: value})
+    assert str(error.value) == name
+
+
+def test_command_names_missing_variables_and_fails() -> None:
+    result = subprocess.run(
+        [sys.executable, "-m", "aiagenthub_api"], env={}, capture_output=True, text=True
+    )
+    assert result.returncode == 1
+    lines = [json.loads(line) for line in result.stdout.splitlines()]
+    assert [(line["event"], line["level"], line["variable"]) for line in lines] == [
+        ("config.invalid", "error", "DATABASE_URL"),
+        ("config.invalid", "error", "TOOL_TOKEN_PRIVATE_KEY_FILE"),
+    ]
+    assert result.stderr == ""
+
+
+def record(name: str, message: str, *args: object, **extra: object) -> dict[str, str]:
+    logger = logging.getLogger(name)
+    try:
+        raise ValueError("SECRET")
+    except ValueError:
+        made = logger.makeRecord(
+            name, logging.ERROR, __file__, 7, message, args, sys.exc_info(), extra=extra
+        )
+    return json.loads(logs.JsonFormatter().format(made))
+
+
+def test_own_log_keeps_fields_and_drops_exception_text() -> None:
+    line = record("aiagenthub_harness.model", "model.failed", run_id="r1", status_code=401)
+    assert line.pop("time").endswith("Z")
+    assert line.pop("error_at").startswith("tests/test_units.py:")
+    assert line == {
+        "level": "error",
+        "service": "runtime",
+        "event": "model.failed",
+        "run_id": "r1",
+        "status_code": 401,
+        "error_type": "ValueError",
+    }
+
+
+def test_library_log_drops_its_text() -> None:
+    line = record("psycopg.pool", "error: %s SECRET", "SECRET")
+    assert (line["event"], line["logger"]) == ("library.log", "psycopg.pool")
+    assert line["at"] == "tests/test_units.py:7"
+    assert "SECRET" not in json.dumps(line)
+
+
+def test_only_contract_names_are_imported_from_the_harness() -> None:
+    found = set()
+    for path in SOURCE.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text("utf-8"))):
+            if isinstance(node, ast.Import):
+                assert not any(a.name.startswith("aiagenthub_harness") for a in node.names), path
+            elif isinstance(node, ast.ImportFrom) and (node.module or "").startswith(
+                "aiagenthub_harness"
+            ):
+                assert node.module == "aiagenthub_harness", path
+                found |= {alias.name for alias in node.names}
+    assert found and found <= CONTRACT_NAMES

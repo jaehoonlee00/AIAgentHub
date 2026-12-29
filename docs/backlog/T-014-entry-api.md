@@ -2,7 +2,7 @@
 id: T-014
 title: 진입 API
 role: backend-dev
-status: todo
+status: doing
 phase: 4
 milestone: M1
 depends_on: [T-006]
