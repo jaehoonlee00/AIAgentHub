@@ -51,7 +51,7 @@ HTTP 오류는 RFC 9457(`application/problem+json`)에 `code`를 더한 형식�
 
 ### DB 준비
 
-`db/`는 마이그레이션, 역할 만들기, 합성 데이터 넣기를 명령 하나로 제공한다. 여러 번 돌려도 결과가 같다. `infra/`는 이 명령을 일회성 컨테이너 `migrate`로 돌리고, 끝난 뒤에 `runtime`과 `expense-ledger`를 띄운다. 역할의 비밀번호는 `migrate`가 위 변수로 받아 정하고, `infra/`가 같은 값으로 `DATABASE_URL`과 `LEDGER_DATABASE_URL`을 만든다.
+`db/`는 마이그레이션, 역할 만들기, 합성 데이터 넣기를 명령 하나 `python -m aiagenthub_db`로 제공한다. 이미지는 `runtime`과 같은 파이썬 이미지를 쓴다. 여러 번 돌려도 결과가 같다. `infra/`는 이 명령을 일회성 컨테이너 `migrate`로 돌리고, 끝난 뒤에 `runtime`과 `expense-ledger`를 띄운다. 역할의 비밀번호는 `migrate`가 위 변수로 받아 정하고, `infra/`가 같은 값으로 `DATABASE_URL`과 `LEDGER_DATABASE_URL`을 만든다.
 
 ### 서명 키
 
@@ -62,7 +62,7 @@ HTTP 오류는 RFC 9457(`application/problem+json`)에 `code`를 더한 형식�
 | `tool-token.pem` | ES256 개인 키 (PKCS#8 PEM) | `runtime` |
 | `jwks.json` | 공개 키. `kid`는 `TOOL_TOKEN_KEY_ID`와 같다 | `gateway`의 설정 파일과 같은 디렉터리 |
 
-종단 시험은 시험 구성에서 새로 만든 키 쌍을 쓴다. `evals/`는 그 개인 키로 게이트웨이를 직접 부르는 토큰(클레임이 빠진 것, `expense-tester`의 것)을 만든다. 배포한 환경의 키로 시험하지 않는다.
+종단 시험은 시험 구성에서 새로 만든 키 쌍을 쓴다. 같은 명령에 디렉터리를 `infra/.local/test-keys/`로 주어 만들고, `evals/`는 `TEST_TOOL_TOKEN_PRIVATE_KEY_FILE`로 그 경로를 받는다. `evals/`는 그 개인 키로 게이트웨이를 직접 부르는 토큰(클레임이 빠진 것, `expense-tester`의 것)을 만든다. 배포한 환경의 키로 시험하지 않는다.
 
 ## 로깅
 

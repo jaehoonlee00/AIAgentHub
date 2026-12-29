@@ -26,7 +26,7 @@
   "anyOf": [
     {
       "title": "도구 호출. 신원이 빠져 거부된 호출에는 빠진 값의 필드가 없다",
-      "required": ["trace.id", "audit.method", "audit.tool", "audit.arguments"],
+      "required": ["audit.method", "audit.tool", "audit.arguments"],
       "properties": { "audit.method": { "const": "tools/call" } },
       "if": { "not": { "properties": { "reason": { "const": "Authorization" } }, "required": ["reason"] } },
       "then": { "required": ["audit.user", "audit.agent", "audit.session_id", "audit.run_id", "audit.call_id"] }
