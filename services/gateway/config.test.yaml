@@ -25,6 +25,12 @@ frontendPolicies:
 mcp:
   port: 9102
   policies:
+    # MCP 서버를 기다리는 시간. 값과 순서는 contracts/common.md의 "시간 제한"에 있다.
+    # backendRequestTimeout은 응답 헤더까지, responseIdleTimeout은 그 뒤 MCP 메시지 사이를 잰다.
+    # 값이 없으면 agentgateway는 헤더를 10초까지만 기다리고 그 뒤로는 끝없이 기다린다.
+    timeout:
+      backendRequestTimeout: 25s
+      responseIdleTimeout: 25s
     jwtAuth:
       mode: strict
       issuer: aiagenthub-api

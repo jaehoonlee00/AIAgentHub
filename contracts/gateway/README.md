@@ -22,6 +22,7 @@
   - 관리, 상태, 준비 확인 포트가 `off`다. 설정 파일에 `session.key`가 없다.
   - `packages/agent-defs/`의 모든 에이전트에 규칙이 있고, 정의의 `tools`가 허용 목록 안에 있다.
   - 운영 설정의 어떤 규칙에도 `request_budget_transfer`가 없다.
+  - `mcp.policies.timeout`의 `backendRequestTimeout`과 `responseIdleTimeout`이 `25s`다(아래 "시간 제한").
   - 설정 파일에 `$` 글자가 없다. 기준 설정에 있는 정규식의 끝(`$"`)만 예외다. agentgateway는 YAML을 읽기 전에 주석까지 포함해 `$이름`과 `${이름}`을 환경 변수로 바꾸므로, `"request_${X:-budget}_transfer"`처럼 다른 검사를 지나칠 수 있다.
   - `allow` 규칙 말고는 기준 설정과 값이 같다. 주석은 달라도 된다. 대상 주소와 공개 키의 경로도 바꾸지 않는다. `integration` 시험이 만드는 임시 사본만 예외이고, `config.test.yaml`은 예외가 아니다.
 - 시험용 에이전트 `expense-tester`의 규칙은 시험 설정에만 둔다. 시험 설정은 운영 설정에 아래 `allow` 한 줄을 더한 것이다. `expense-tester`의 정의도 이 네 도구를 쓴다.
@@ -29,6 +30,37 @@
 ```yaml
 - allow: 'jwt.act.sub == "expense-tester" && mcp.tool.name in ["get_budget_status", "list_expenses", "check_expense_policy", "request_budget_transfer"]'
 ```
+
+## 시간 제한
+
+게이트웨이는 MCP 서버를 두 구간으로 나눠 25초씩 기다린다. 세 제한의 값과 순서(도구 < 게이트웨이 < 하네스)는 `common.md`의 "시간 제한"에 있다. 기준 설정의 `mcp.policies.timeout`에 건다. 이 절의 동작은 agentgateway 1.8.1을 띄워 확인했다. 값을 4초로 낮춘 사본으로만 본 것은 그렇게 적었다.
+
+| 설정 | 재는 것 | 이 값이 없으면 |
+|---|---|---|
+| `backendRequestTimeout: 25s` | MCP 서버에 요청을 보내고 응답 헤더를 받기까지 | 10초에 끊는다 |
+| `responseIdleTimeout: 25s` | 헤더를 받은 때부터 첫 MCP 메시지까지, 그 뒤로는 메시지와 메시지 사이 | 끝없이 기다린다 |
+
+- 도구 호출의 응답에는 MCP 메시지가 보통 결과 하나뿐이다. 그래서 호출 하나는 헤더까지 25초, 헤더부터 결과까지 25초, 합쳐 50초 안에 끝나거나 끊긴다.
+- SSE의 핑(`: ping` 주석)은 MCP 메시지가 아니다. 둘째 구간을 다시 시작시키지 못한다. 진행 알림 같은 MCP 메시지는 다시 시작시킨다(4초 사본에서 확인). 메시지를 계속 보내는 서버의 상한은 하네스의 `TOOL_TIMEOUT_SECONDS`다.
+- 파이썬 `mcp` SDK 2.4.1의 서버가 헤더를 보내는 때는 연결 방식에 따라 다르다. 핑은 SDK가 쓰는 `sse-starlette` 5.0.0의 기본값(15초)으로 나간다. 이 패키지는 `uv.lock`으로만 고정돼 있다. 그래서 오래 걸리는 도구가 끊기는 때도 다르다. `integration` 시험이 두 경우를 모두 확인한다.
+
+| 연결 방식 | SDK의 서버가 헤더를 보내는 때 | 오래 걸리는 도구가 끊기는 때 |
+|---|---|---|
+| 새 방식 (프로토콜 `2026-07-28`, `server/discover`). 하네스가 쓴다 | 첫 핑(15초)이나 결과 가운데 먼저 오는 것과 함께 | 40초 (15초 + 25초) |
+| 옛 방식 (`initialize`로 세션을 연다) | 바로 | 25초 |
+
+- agentgateway의 기본값(헤더까지 10초)에서는 새 방식의 호출이 첫 핑보다 먼저 10초에 끊겼다. 원장의 조회 제한(15초)도, 하네스의 제한(60초)도 듣지 않았다.
+- 연결을 여는 요청(`server/discover`, `initialize`)에도 같은 설정이 요청마다 걸린다. 이것은 agentgateway의 소스에서 읽은 것이고 따로 시험하지 않았다.
+- `timeout.requestTimeout`과 대상마다 두는 `targets[].policies`는 쓰지 않는다. `requestTimeout`만으로는 10초를 늘리지 못한다(15초로 두어도 10초에 끊겼다). 대상의 `http.requestTimeout`은 `backendRequestTimeout`과 같은 일을 한다(4초 사본에서 확인). 둘 다 기준 설정에 없는 키라서 넣으면 `make check`가 실패한다.
+- 제한을 넘긴 호출은 아래처럼 남는다. 하네스는 둘 다 `call_failed`로 다룬다. 모델에게 고정 문구를 돌려주고(`harness/README.md`) `tool.failed` 로그를 남긴다.
+
+| 끊긴 구간 | 하네스가 받는 것 | 감사 기록 | 아래 "읽기" 표로 |
+|---|---|---|---|
+| 헤더를 기다리다 | HTTP 500 | `reason: MCP`, `error`가 `upstream call timeout`으로 끝난다, `http.status: 500`, `audit.is_error` 없음 | 허용, 실패 |
+| 헤더를 받은 뒤 결과를 기다리다 | HTTP 200 뒤에 끊긴 본문 | `reason` 없음, `error`가 `response idle timeout`으로 끝난다, `http.status: 200`, `audit.is_error` 없음 | 허용, 알 수 없음 |
+
+- 지금의 서버와 하네스에서는 오래 걸리는 도구가 둘째 줄로 남는다. 첫째 줄은 서버가 25초 동안 헤더조차 보내지 못할 때다.
+- 어느 쪽이든 호출은 MCP 서버에 닿았다. "실패"는 하네스가 결과를 받지 못했다는 뜻이지 도구가 실행되지 않았다는 뜻이 아니다. 게이트웨이가 연결을 끊으면 SDK의 서버는 돌던 도구를 취소한다(4초 사본에서 확인). 어디까지 했는지는 기록에 남지 않는다.
 
 ## 게이트웨이 컨테이너
 
@@ -68,6 +100,7 @@
 | `audit.is_error`가 `false` | 허용 | 성공 |
 | 그 밖 | 허용 | 알 수 없음 |
 
+- 게이트웨이가 MCP 서버를 기다리다 끊은 호출은 끊긴 구간에 따라 "그 밖의 `reason`"(실패)이나 "그 밖"(알 수 없음)으로 읽힌다. 둘 다 도구가 실행됐을 수 있다. `error`의 글로 가려낸다(위의 "시간 제한").
 - 트레이스의 도구 호출과는 `audit.call_id` = `aiagenthub.call_id`로 잇는다. 호출마다 새 값이라 한 건만 나온다. 재개 뒤에 다시 부른 호출은 값이 다르다.
 - 도구 이름이 허용되지 않아도, 신원이 빠져도 거부 기록에 도구와 입력이 남는다. 토큰이 아예 없거나 만료됐거나 서명이 틀리면 사유만 남고 도구와 신원은 남지 않는다.
 - 하네스가 `not_available`로 막은 호출은 게이트웨이에 닿지 않는다. 이 시도는 이벤트와 트레이스에만 남는다.

@@ -1,9 +1,10 @@
-"""실제 agentgateway로 토큰 확인, 허용 규칙, 감사 기록을 확인한다.
+"""실제 agentgateway로 토큰 확인, 허용 규칙, 시간 제한, 감사 기록을 확인한다.
 
 게이트웨이는 entrypoint.sh로 띄운다. 설정은 저장소의 것에서 대상 주소만 바꾼 사본이다.
 듣는 포트는 설정에 적힌 9102를 그대로 쓴다.
 """
 
+import asyncio
 import json
 import os
 import secrets
@@ -12,7 +13,7 @@ import subprocess
 import threading
 import time
 import uuid
-from collections.abc import AsyncGenerator, Iterator
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator, MutableMapping
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -38,6 +39,18 @@ TARGET = "http://expense-ledger:9101/mcp"
 PORT = 9102
 READ_TOOLS = ["get_budget_status", "list_expenses", "check_expense_policy"]
 TRANSFER = "request_budget_transfer"
+# 게이트웨이가 MCP 서버를 기다리는 시간(초). 응답 헤더까지, 그 뒤로는 MCP 메시지 사이마다 걸린다.
+# contracts/common.md의 "시간 제한"
+UPSTREAM_SECONDS = 25
+# 파이썬 mcp SDK의 서버가 핑을 보내는 간격(초). 새 연결 방식에서는 첫 핑과 함께 응답 헤더가 온다.
+SDK_PING_SECONDS = 15
+# 부서 이름이 아래 글로 시작하면 뒤에 적힌 초만큼 미룬다.
+SLOW = "느린 도구 "  # SDK의 서버 안에서 도구가 오래 걸린다. 원장의 조회가 느릴 때와 같다
+SILENT = "말 없는 서버 "  # 응답 헤더도 보내지 않고 미룬다
+STALLED = "멈춘 본문 "  # 헤더와 첫 조각을 보낸 뒤에 미룬다
+Scope = MutableMapping[str, Any]
+Receive = Callable[[], Awaitable[MutableMapping[str, Any]]]
+Send = Callable[[MutableMapping[str, Any]], Awaitable[None]]
 AUDIT_SCHEMA = Draft202012Validator(
     json.loads((ROOT / "contracts/gateway/audit-record.schema.json").read_text(encoding="utf-8")),
     format_checker=Draft202012Validator.FORMAT_CHECKER,
@@ -59,18 +72,72 @@ class Ledger:
             server.add_tool(self.tool(name), name=name, description=name)
         self.socket = socket.create_server(("127.0.0.1", 0))
         self.url = f"http://127.0.0.1:{self.socket.getsockname()[1]}/mcp"
-        config = uvicorn.Config(server.streamable_http_app(), log_level="warning")
+        config = uvicorn.Config(self.quiet(server.streamable_http_app()), log_level="warning")
         self.server = uvicorn.Server(config)
         self.thread = threading.Thread(target=self.server.run, args=([self.socket],))
 
     def tool(self, name: str) -> Any:
-        def run(department: str) -> str:
+        async def run(department: str) -> str:
             self.runs.append((name, department))
             if department == "오류":
                 raise ToolError("시험용 오류")
+            if department.startswith(SLOW):
+                await asyncio.sleep(float(department.removeprefix(SLOW)))
             return f"{name}: {department}"
 
         return run
+
+    def quiet(self, app: Any) -> Any:
+        """응답 헤더를 보내는 때를 정할 수 있는 MCP 서버. SDK의 서버는 그때를 고를 수 없다.
+
+        부서 이름이 SILENT나 STALLED로 시작하는 도구 호출에만 끼어든다. 나머지는 SDK가 받는다.
+        """
+
+        async def wrapped(scope: Scope, receive: Receive, send: Send) -> None:
+            if scope["type"] != "http" or scope["method"] != "POST":
+                await app(scope, receive, send)
+                return
+            body, more = b"", True
+            while more:
+                message = await receive()
+                if message["type"] != "http.request":
+                    return
+                body += message.get("body", b"")
+                more = message.get("more_body", False)
+            name, department = called(body)
+            kind = next((kind for kind in (SILENT, STALLED) if department.startswith(kind)), None)
+            if kind is None:
+                replayed = False
+
+                async def replay() -> MutableMapping[str, Any]:
+                    nonlocal replayed
+                    if replayed:
+                        return await receive()
+                    replayed = True
+                    return {"type": "http.request", "body": body, "more_body": False}
+
+                await app(scope, replay, send)
+                return
+
+            self.runs.append((name, department))
+            content = [{"type": "text", "text": f"{name}: {department}"}]
+            result = {"content": content, "isError": False}
+            reply = {"jsonrpc": "2.0", "id": json.loads(body)["id"], "result": result}
+            answer = json.dumps(reply).encode()
+            delay = float(department.removeprefix(kind))
+            if kind == SILENT:
+                await asyncio.sleep(delay)
+                headers = [(b"content-type", b"application/json")]
+                await send({"type": "http.response.start", "status": 200, "headers": headers})
+                await send({"type": "http.response.body", "body": answer})
+                return
+            headers = [(b"content-type", b"text/event-stream"), (b"cache-control", b"no-cache")]
+            await send({"type": "http.response.start", "status": 200, "headers": headers})
+            await send({"type": "http.response.body", "body": b": start\n\n", "more_body": True})
+            await asyncio.sleep(delay)
+            await send({"type": "http.response.body", "body": b"data: " + answer + b"\n\n"})
+
+        return wrapped
 
     def __enter__(self) -> "Ledger":
         self.thread.start()
@@ -145,6 +212,19 @@ class Gateway:
         [found] = find()
         AUDIT_SCHEMA.validate(found)
         return found
+
+
+def called(body: bytes) -> tuple[str, str]:
+    """요청 본문이 도구 호출이면 (도구, 부서), 아니면 빈 글 둘."""
+    request = json.loads(body) if body else None
+    if not isinstance(request, dict) or request.get("method") != "tools/call":
+        return "", ""
+    params = request.get("params")
+    arguments = params.get("arguments") if isinstance(params, dict) else None
+    department = arguments.get("department") if isinstance(arguments, dict) else None
+    if not isinstance(params, dict) or not isinstance(department, str):
+        return "", ""
+    return str(params.get("name")), department
 
 
 def is_open(port: int) -> bool:
@@ -321,6 +401,69 @@ async def test_tool_error_is_recorded(production: Gateway, ledger: Ledger) -> No
     assert done.error is None and done.result.is_error and done.call_id is not None
     assert read(production.record(done.call_id)) == ("허용", "실패")
     assert ledger.runs == [(READ_TOOLS[0], "오류")]
+
+
+async def test_upstream_wait_is_limited(production: Gateway, ledger: Ledger) -> None:
+    """제한 바로 아래의 지연은 성공하고 위의 지연은 게이트웨이가 끊는다. 호출을 함께 보낸다."""
+    limit, sdk_limit = UPSTREAM_SECONDS, SDK_PING_SECONDS + UPSTREAM_SECONDS
+    # (연결 방식, 부서, 끊기는 때). 끊기는 때가 없으면 성공해야 한다.
+    cases: list[tuple[str, str, int | None]] = [
+        ("auto", f"{SILENT}{limit - 3}", None),
+        ("auto", f"{SILENT}{limit + 3}", limit),
+        ("auto", f"{STALLED}{limit - 3}", None),
+        ("auto", f"{STALLED}{limit + 3}", limit),
+        # SDK의 서버는 새 방식에서 첫 핑(15초)과 함께 헤더를 보낸다. 그때부터 다시 잰다.
+        # 핑은 MCP 메시지가 아니라서 그 뒤의 핑은 시간을 늘리지 못한다.
+        ("auto", f"{SLOW}{sdk_limit - 3}", None),
+        ("auto", f"{SLOW}{sdk_limit + 3}", sdk_limit),
+        # 옛 방식에서는 헤더를 바로 보낸다.
+        ("legacy", f"{SLOW}{limit - 3}", None),
+        ("legacy", f"{SLOW}{limit + 3}", limit),
+    ]
+    started = time.monotonic()
+    calls = await asyncio.gather(
+        *(
+            Call(sign(claims()), str(uuid.uuid4()), mode=mode).send(READ_TOOLS[1], department)
+            for mode, department, _ in cases
+        )
+    )
+    # 가장 오래 걸린 호출도 하네스의 기본 제한(60초)보다 먼저 끝난다.
+    assert sdk_limit <= time.monotonic() - started < sdk_limit + 10
+
+    for (_, department, cut), done in zip(cases, calls, strict=True):
+        assert done.call_id is not None, department
+        record = production.record(done.call_id)
+        assert record["audit.tool"] == READ_TOOLS[1], department
+        assert record["trace.id"] == done.trace_id, department
+        if cut is None:
+            assert done.error is None and not done.result.is_error, department
+            assert read(record) == ("허용", "성공"), department
+            assert record["http.status"] == 200, department
+            continue
+        assert done.error is not None, department
+        assert "audit.is_error" not in record, department
+        # 위쪽은 넉넉히 둔다. 다음으로 가까운 끊기는 때와는 15초 떨어져 있다.
+        assert cut <= seconds(record) < cut + 5, department
+        if department.startswith(SILENT):
+            # 응답 헤더를 기다리다 끊었다. 실패로 읽힌다.
+            assert read(record) == ("허용", "실패"), department
+            assert record["reason"] == "MCP" and record["http.status"] == 500, department
+            assert record["error"].endswith("upstream call timeout"), department
+        else:
+            # 헤더를 받은 뒤 결과를 기다리다 끊었다. 사유 없이 오류만 남아 알 수 없음으로 읽힌다.
+            assert read(record) == ("허용", "알 수 없음"), department
+            assert "reason" not in record and record["http.status"] == 200, department
+            assert record["error"].endswith("response idle timeout"), department
+
+    # 끊긴 호출도 MCP 서버에는 닿았다. 실패로 전해져도 도구는 실행됐을 수 있다.
+    assert sorted(ledger.runs) == sorted((READ_TOOLS[1], department) for _, department, _ in cases)
+
+
+def seconds(record: dict[str, Any]) -> float:
+    """감사 기록의 `duration`. "30002ms" 꼴이다."""
+    duration = record["duration"]
+    assert duration.endswith("ms")
+    return int(duration.removesuffix("ms")) / 1000
 
 
 async def test_line_separators_in_input_stay_in_one_record(production: Gateway) -> None:

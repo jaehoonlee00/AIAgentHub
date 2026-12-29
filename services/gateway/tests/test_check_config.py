@@ -72,6 +72,12 @@ def test_passes_without_agent_definitions(root: Path) -> None:
         ('statsAddr: "off"', 'statsAddr: "0.0.0.0:15020"', "config.statsAddr"),
         ('readinessAddr: "off"', 'readinessAddr: "0.0.0.0:15021"', "config.readinessAddr"),
         ("  logging:\n", '  session:\n    key: "00"\n  logging:\n', "config.session이 있다"),
+        ("backendRequestTimeout: 25s", "backendRequestTimeout: 60s", "backendRequestTimeout가 25s"),
+        ("      backendRequestTimeout: 25s\n", "", "backendRequestTimeout가 25s"),
+        # 단위 없는 25는 agentgateway가 받지 않는 숫자다.
+        ("backendRequestTimeout: 25s", "backendRequestTimeout: 25", "backendRequestTimeout가 25s"),
+        ("responseIdleTimeout: 25s", "responseIdleTimeout: 0s", "responseIdleTimeout가 25s"),
+        ("      responseIdleTimeout: 25s\n", "", "responseIdleTimeout가 25s"),
         ("- require: >-", "- allow: >-", "require 규칙은 하나여야 한다. 지금 0개다"),
         (AGENT_RULE, "      - require: 'true'\n" + AGENT_RULE, "지금 2개다"),
         (AGENT_RULE, "      - deny: 'false'\n" + AGENT_RULE, "deny 규칙은 쓰지 않는다"),
@@ -101,6 +107,18 @@ def test_passes_without_agent_definitions(root: Path) -> None:
         ("format: json", "format: text", "config.logging.format의 값이 다르다"),
         ("      audit.user: jwt.sub\n", "", "accessLog.add.audit.user가 없다"),
         ("mcp:\n  port: 9102", "binds: []\nmcp:\n  port: 9102", "binds는 기준 설정에 없다"),
+        # 다른 자리의 제한을 더해 계약의 값을 바꾸지 못한다.
+        (
+            "      responseIdleTimeout: 25s\n",
+            "      responseIdleTimeout: 25s\n      requestTimeout: 5s\n",
+            "timeout.requestTimeout는 기준 설정에 없다",
+        ),
+        (
+            "      host: http://expense-ledger:9101/mcp\n",
+            "      host: http://expense-ledger:9101/mcp\n"
+            "    policies:\n      http:\n        requestTimeout: 300s\n",
+            "mcp.targets[0].policies는 기준 설정에 없다",
+        ),
     ],
 )
 def test_broken_config_fails(root: Path, old: str, new: str, message: str) -> None:
@@ -108,6 +126,61 @@ def test_broken_config_fails(root: Path, old: str, new: str, message: str) -> No
     code, output = check(root)
     assert code == 1, output
     assert message in output
+
+
+@pytest.mark.parametrize("key", ["backendRequestTimeout", "responseIdleTimeout"])
+def test_timeout_must_match_the_contract_even_if_reference_changes(root: Path, key: str) -> None:
+    """기준 설정과 두 설정을 함께 바꿔도 계약의 값(contracts/common.md)에서 벗어나면 실패한다."""
+    for name in (
+        "contracts/gateway/reference-config.yaml",
+        "services/gateway/config.yaml",
+        "services/gateway/config.test.yaml",
+    ):
+        path = root / name
+        text = path.read_text(encoding="utf-8")
+        assert text.count(f"{key}: 25s") == 1, name
+        path.write_text(text.replace(f"{key}: 25s", f"{key}: 300s"), encoding="utf-8")
+    code, output = check(root)
+    assert code == 1, output
+    assert f"config.yaml: mcp.policies.timeout.{key}가 25s가 아니다" in output
+    assert f"config.test.yaml: mcp.policies.timeout.{key}가 25s가 아니다" in output
+    assert "기준 설정과 다른 곳" not in output
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        (
+            "      responseIdleTimeout: 25s\n",
+            "      responseIdleTimeout: 25s\n      requestTimeout: 5s\n",
+            "mcp.policies.timeout에 다른 제한이 있다: requestTimeout",
+        ),
+        (
+            "      host: http://expense-ledger:9101/mcp\n",
+            "      host: http://expense-ledger:9101/mcp\n"
+            "    policies:\n      http:\n        requestTimeout: 300s\n",
+            "mcp.targets[0].policies가 있다",
+        ),
+    ],
+)
+def test_other_timeouts_fail_even_if_reference_changes(
+    root: Path, old: str, new: str, message: str
+) -> None:
+    """두 값은 그대로 두고 그 값을 덮는 설정을 세 파일에 함께 넣어도 실패한다."""
+    for name in (
+        "contracts/gateway/reference-config.yaml",
+        "services/gateway/config.yaml",
+        "services/gateway/config.test.yaml",
+    ):
+        path = root / name
+        text = path.read_text(encoding="utf-8")
+        assert text.count(old) == 1, name
+        path.write_text(text.replace(old, new), encoding="utf-8")
+    code, output = check(root)
+    assert code == 1, output
+    assert f"config.yaml: {message}" in output
+    assert f"config.test.yaml: {message}" in output
+    assert "기준 설정과 다른 곳" not in output
 
 
 def test_missing_allow_rule_fails(root: Path) -> None:

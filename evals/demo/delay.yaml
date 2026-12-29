@@ -1,5 +1,5 @@
 # 시연에서 강제 종료할 틈을 만든다. 지출 내역 조회의 응답을 9초 미룬다.
-# 게이트웨이가 10초를 넘긴 호출을 끊으므로 그보다 짧게 둔다.
+# 40초를 넘기면 게이트웨이가 호출을 끊는다(contracts/common.md의 "시간 제한").
 # infra/compose.yaml에 덧붙여 expense-ledger만 다시 만든다. 쓰는 법은 docs/prd/m1-demo.md에 있다.
 services:
   expense-ledger:

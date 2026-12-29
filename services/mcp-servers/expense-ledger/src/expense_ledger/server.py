@@ -27,7 +27,7 @@ from expense_ledger.contract import TOOLS, input_problems
 
 logger = logging.getLogger("expense_ledger.server")
 
-# 하네스가 기다리는 시간(TOOL_TIMEOUT_SECONDS, 기본 60초)보다 먼저 끝낸다.
+# 게이트웨이(25초)와 하네스(기본 60초)보다 먼저 끝낸다. contracts/common.md의 "시간 제한"
 READ_SECONDS = 15
 SHUTDOWN_SECONDS = 3
 
