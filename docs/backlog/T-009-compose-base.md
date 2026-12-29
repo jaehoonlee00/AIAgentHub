@@ -35,6 +35,7 @@ owns: [infra/compose.yaml, infra/images/, infra/tools/, infra/tests/, infra/READ
 
 ## 참고
 
+- `MODEL_*`가 없다고 Compose의 `${이름:?}`로 막지 않는다. 꺼진 프로필의 서비스여도 `config`와 `down`까지 실패한다. `runtime`이 시작할 때 검사한다. `SESSION_KEY`는 계약대로 막되 `make down`도 만들어 둔 값을 읽게 한다.
 - 채우는 수용 기준: AC-15, AC-16의 바탕.
 - 이미 만들어진 `postgres-data` 볼륨은 예전 비밀번호를 쓴다. 볼륨을 스스로 지우지 말고 지우는 법을 `infra/README.md`에 적는다.
 - 클라우드 세션에서 `docker build` 안의 내려받기는 프록시 인증서가 필요하다. `~/.ccr/README.md`의 "docker build / docker run"을 본다. 그 설정을 저장소에 고정하지 않고 빌드 인자나 빌드 비밀로 받는다.
