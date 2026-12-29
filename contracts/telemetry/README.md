@@ -11,6 +11,6 @@
 - 하네스가 만든 스팬만 보낸다. `fastmcp` 같은 라이브러리가 만드는 스팬은 계측 범위(instrumentation scope)로 걸러 뺀다. 게이트웨이의 스팬은 M1에서 모으지 않는다.
 - 외부로 나가는 원격 측정을 끈다: `LANGSMITH_TRACING=false`와 `LANGSMITH_TRACING_V2=false`(`LANGCHAIN_TRACING_V2`보다 먼저 읽힌다), Langfuse 서버의 `TELEMETRY_ENABLED=false`, 그 저장소인 SeaweedFS의 `-master.telemetry=false`. 뒤의 둘은 기본값이 켜짐이다.
 
-Langfuse 4.106.0의 수신 코드에서 `session.id`, `user.id`, `gen_ai.input.messages`, `gen_ai.output.messages`, `gen_ai.tool.call.arguments`, `gen_ai.tool.call.result`를 읽는 것을 확인했다. T-008에서 서버를 띄워 이 약속의 속성을 넣은 시험 스팬 셋(실행, 모델 호출, 도구 호출)을 보냈다. 세션 ID로 찾아 화면에서 세션과 스팬 셋을, API에서 입력과 출력을 보았다. 시험 스팬의 메시지는 `role`과 `content`로 적은 것이었다. 스키마가 정한 `parts` 형식의 메시지와 하네스가 보낸 트레이스는 아직 Langfuse에서 보지 않았다. T-021이 확인한다.
+Langfuse 4.106.0의 수신 코드에서 `session.id`, `user.id`, `gen_ai.input.messages`, `gen_ai.output.messages`, `gen_ai.tool.call.arguments`, `gen_ai.tool.call.result`를 읽는 것을 확인했다. T-008에서 서버를 띄워 이 약속의 속성을 넣은 시험 스팬 셋(실행, 모델 호출, 도구 호출)을 보냈다. 세션 ID로 찾아 화면에서 세션과 스팬 셋을, API에서 입력과 출력을 보았다. 그때 시험 스팬의 메시지는 `role`과 `content`로 적은 것이었고, 지금은 스키마가 정한 `parts` 형식으로 보낸다(T-028). 하네스가 보낸 트레이스는 T-021에서 보았다. 세션 ID로 찾으면 강제 종료 전, 재개 뒤, 후속 질문의 실행이 한 세션에 나오고, `parts` 형식의 메시지는 지침, 질문, 도구 호출, 답으로 나뉘어 읽을 수 있게 나온다(`docs/prd/m1-verification.md`의 "Langfuse에서 본 것").
 
 API로 읽을 때는 `/api/public/v2/observations?sessionId=...&fields=core,basic,io`를 쓴다(입력과 출력을 읽는 것을 확인한 형태다). 4.106.0을 빈 볼륨에서 띄우면 예전 조회 API(`/api/public/traces`, `/api/public/sessions`)는 404로 답한다. 띄우고 확인하는 명령은 `infra/langfuse/README.md`에 있다.
