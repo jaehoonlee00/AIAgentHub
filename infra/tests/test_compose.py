@@ -339,6 +339,18 @@ def test_runtime_image_reads_its_key_and_definitions(running: Project) -> None:
     )
 
 
+def test_database_is_prepared_with_the_generated_passwords(running: Project) -> None:
+    running.run("run", "--rm", "-T", "migrate")
+    script = (
+        "import os, psycopg;"
+        "row = psycopg.connect(os.environ['DATABASE_URL']).execute("
+        "\"select current_user, has_schema_privilege('ledger', 'usage')\").fetchone();"
+        "print(row)"
+    )
+    output = running.run("run", "--rm", "--no-deps", "-T", "runtime", "python", "-c", script)
+    assert output.strip() == "('runtime', False)"
+
+
 def test_other_users_cannot_read_the_private_key(running: Project) -> None:
     command = ["run", "--rm", "--no-deps", "-T", "--user", "10099:10001", "runtime"]
     result = running.compose(*command, "cat", "/run/secrets/tool-token.pem")

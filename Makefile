@@ -11,11 +11,12 @@ check:
 check-integration:
 	@./scripts/check-integration.sh
 
-# 비밀이 없으면 만들고, 이미지를 모두 만들고, 로컬 실행 구성을 띄워 준비될 때까지 기다린다.
+# 비밀이 없으면 만들고, 이미지를 모두 만들고, 로컬 실행 구성을 띄워 DB까지 준비한다.
 up:
 	@uv run --locked --quiet python infra/tools/make_secrets.py
 	$(COMPOSE) --profile '*' build
 	$(COMPOSE) up --detach --wait
+	$(COMPOSE) run --rm migrate
 
 # 로컬 실행 구성을 내린다. 데이터 볼륨은 남는다.
 down:

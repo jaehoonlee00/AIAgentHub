@@ -9,7 +9,7 @@ make up
 make down
 ```
 
-`make up`은 차례로 비밀이 없으면 만들고, 이미지를 모두 만들고, 지금 뜰 수 있는 `postgres`와 `gateway`를 띄운다. `migrate`, `expense-ledger`, `runtime`은 구현이 끝날 때까지 Compose 프로필 `app`으로 나눠 두었다(T-017이 합친다). `make down`은 볼륨을 남긴다.
+`make up`은 비밀이 없으면 만들고, 이미지를 모두 만들고, `postgres`와 `gateway`를 띄운 뒤 `migrate`를 한 번 돌려 DB를 준비한다. `expense-ledger`와 `runtime`은 Compose 프로필 `app`으로 나눠 두었고 아직 띄우지 않는다(T-017이 합친다). `make down`은 볼륨을 남긴다.
 
 다른 Compose 명령은 `docker compose` 대신 `infra/tools/compose.sh`로 부른다. `.env`, `scripts/agentgateway.env`, 만들어 둔 비밀을 읽어 준다.
 
@@ -26,7 +26,7 @@ infra/tools/compose.sh exec gateway tail -f /var/log/agentgateway/audit.log
 
 | 파일 | 내용 |
 |---|---|
-| `secrets.env` | DB 비밀번호 셋, `SESSION_KEY`, `TOOL_TOKEN_KEY_ID`, `RUNTIME_UID` |
+| `secrets.env` | DB 비밀번호 셋(서로 달라야 한다. 같으면 `migrate`가 멈춘다), `SESSION_KEY`, `TOOL_TOKEN_KEY_ID`, `RUNTIME_UID` |
 | `keys/tool-token.pem` | 도구 토큰의 개인 키. `runtime`에만 붙는다 |
 | `keys/jwks.json` | 공개 키. `gateway`에만 붙는다 |
 
@@ -36,7 +36,7 @@ infra/tools/compose.sh exec gateway tail -f /var/log/agentgateway/audit.log
 
 ## 예전 볼륨이 있을 때
 
-DB의 관리 비밀번호는 볼륨을 처음 만들 때 정해진다. 예전 구성(`local-only`)으로 만든 볼륨이 있거나 `infra/.local/`을 지우고 다시 만들었으면, `postgres`는 뜨지만 접속이 거부된다. 데이터를 버려도 되면 볼륨을 지우고 다시 띄운다. 이 컴퓨터의 플랫폼 DB가 모두 사라진다.
+DB의 관리 비밀번호는 볼륨을 처음 만들 때 정해진다. 예전 구성(`local-only`)으로 만든 볼륨이 있거나 `infra/.local/`을 지우고 다시 만들었으면, `postgres`는 뜨지만 `make up`이 `migrate` 단계에서 접속하지 못하고 실패한다. 데이터를 버려도 되면 볼륨을 지우고 다시 띄운다. 이 컴퓨터의 플랫폼 DB가 모두 사라진다.
 
 ```
 make down
