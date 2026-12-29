@@ -479,8 +479,12 @@ def test_context_packages_are_readable_and_not_writable(running: Project, servic
         "os.unlink('/app/packages/context/finance-budget/package.yaml')",
     ):
         script = f"import os\ntry:\n    {write}\nexcept OSError as error:\n    print(error.errno)"
-        # 30은 EROFS(읽기 전용 파일 시스템)다.
-        assert running.run("exec", "-T", service, "python", "-c", script).strip() == "30"
+        # 30은 EROFS(읽기 전용 파일 시스템), 13은 EACCES다. 파일의 주인이 다르면 13이 먼저 난다.
+        assert running.run("exec", "-T", service, "python", "-c", script).strip() in {"13", "30"}
+    # 파일의 주인과 같은 사용자로 돌아도 막히는지는 붙인 방식으로 본다.
+    mounts = running.run("exec", "-T", service, "cat", "/proc/self/mounts").splitlines()
+    (options,) = [line.split()[3] for line in mounts if line.split()[1] == "/app/packages/context"]
+    assert "ro" in options.split(",")
 
 
 def test_image_has_the_check_service_and_its_grpc_code(running: Project) -> None:
