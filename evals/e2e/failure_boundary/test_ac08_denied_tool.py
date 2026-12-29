@@ -2,7 +2,7 @@
 
 import uuid
 
-from aiagenthub_evals.fake_model import call
+from aiagenthub_evals.fake_model import SALES_1, call
 from aiagenthub_evals.tokens import make_token
 
 TOOL = "request_budget_transfer"
@@ -29,7 +29,10 @@ def test_ac08_model_asks_for_a_tool_outside_the_list(stack) -> None:
 
     assert stack.tool_calls().total() == 0
     # 하네스가 먼저 막아 게이트웨이에는 닿지 않는다(contracts/gateway/README.md).
-    assert stack.audit(session_id) == []
+    # 기록은 응답 뒤에 쓰이므로, 나중에 보낸 정상 호출의 기록이 나타난 뒤에 본다.
+    later = stack.call_tool(make_token(), "get_budget_status", SALES_1)
+    [record] = stack.audit(at_least=1)
+    assert record.call_id == later.call_id
 
 
 def test_ac08_gateway_denies_by_the_agent_identity(stack) -> None:

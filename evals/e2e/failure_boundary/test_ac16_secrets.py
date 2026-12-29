@@ -11,6 +11,13 @@ PLANTED = "planted-marker-7f3a9c51"
 # 로그를 남기지 않는 시험용 컨테이너. 다른 서비스의 로그가 비어 있으면 find_secrets가 오류를 낸다.
 SILENT = {"fake-model", "fake-model-2", "fake-otlp", "boundary-client"}
 
+LOCAL_SECRETS = {
+    "POSTGRES_PASSWORD",
+    "RUNTIME_DB_PASSWORD",
+    "LEDGER_READER_DB_PASSWORD",
+    "SESSION_KEY",
+}
+
 
 def test_ac16_secrets_are_nowhere(stack) -> None:
     api = stack.api()
@@ -40,6 +47,16 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
         "감사 기록": stack.audit_text(),
         "DB": stack.database_dump(),
         "모델 요청 본문": json.dumps([r["body"] for r in requests], ensure_ascii=False),
+        "모델 요청의 주소와 헤더": json.dumps(
+            [
+                [
+                    r["path"],
+                    r["query"],
+                    {k: v for k, v in r["headers"].items() if k != "authorization"},
+                ]
+                for r in requests
+            ]
+        ),
     }
     assert SILENT <= set(stack.services())
     for service in stack.services():
@@ -51,7 +68,17 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
         for name in ("트레이스", "DB", "runtime 로그"):
             assert find_secrets({"세션": session_id}, {name: sources[name]}), name
 
+    # 오류 글이 섞이기 가장 쉬운, 실패한 모델 호출의 스팬도 들어 있다.
+    failed = [span for span in stack.otlp.spans(refused) if span["status"] == "ERROR"]
+    assert "chat" in {span["attributes"]["gen_ai.operation.name"] for span in failed}
+
+    # DB 비밀번호와 게이트웨이의 세션 키. 같은 파일의 짧은 값은 비밀이 아니다.
+    made = (stack.private_key_file.parents[1] / "secrets.env").read_text(encoding="utf-8")
+    settings = dict(line.split("=", 1) for line in made.splitlines() if "=" in line)
+    local = {name: value for name, value in settings.items() if name in LOCAL_SECRETS}
+    assert set(local) == LOCAL_SECRETS
     secrets = {
+        **local,
         "모델 키": stack.model_key,
         "도구 토큰": token_header(),
         "서명 키": stack.private_key_file.read_text(encoding="ascii"),

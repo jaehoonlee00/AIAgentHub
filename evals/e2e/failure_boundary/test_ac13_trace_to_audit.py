@@ -10,6 +10,7 @@ def test_ac13_every_tool_span_leads_to_one_audit_record(stack, interrupted) -> N
         if span["attributes"]["gen_ai.operation.name"] == "execute_tool"
         and "gen_ai.tool.call.result" in span["attributes"]
     ]
+    assert len(spans) == 3  # 죽기 전 하나, 재개 뒤 둘
     assert {span["attributes"]["aiagenthub.run_id"] for span in spans} == {
         interrupted.first_run,
         interrupted.resumed_run,

@@ -1,5 +1,6 @@
 """AC-15: 도구 경계를 돌아가거나 신원이 빠진 호출은 막히고, 같은 때의 정상 호출은 성공한다."""
 
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
@@ -75,8 +76,10 @@ def test_ac15_gateway_denies_broken_identities_while_serving_others(stack) -> No
     assert records[calls["정상"].call_id].outcome == "success"
 
     # 토큰이 없으면 도구 이름도 읽기 전에 거부된다. 트레이스 id로 찾는다.
-    unsigned = [r for r in stack.audit() if r.trace_id == calls["토큰 없음"].trace_id]
-    assert unsigned
+    deadline = time.monotonic() + 15
+    while not (unsigned := [r for r in stack.audit() if r.trace_id == calls["토큰 없음"].trace_id]):
+        assert time.monotonic() < deadline, "토큰 없는 호출의 거부 기록이 없다"
+        time.sleep(0.2)
     assert {(r.allowed, r.outcome, r.reason) for r in unsigned} == {
         (False, "not_executed", "JwtAuth")
     }
