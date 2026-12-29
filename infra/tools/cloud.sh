@@ -81,7 +81,8 @@ start_relay() {
   host=$(docker exec "$container" python -c \
     'import socket; print(socket.gethostbyname("model-relay.host"))') ||
     fail "runtime이 멈춰 있거나 cloud.sh로 띄운 것이 아니다. infra/tools/cloud.sh up을 부른다."
-  # 컨테이너가 알려 준 주소를 그대로 믿지 않는다. 기본 브리지의 게이트웨이여야 한다.
+  # 컨테이너가 알려 준 주소를 그대로 믿지 않는다. IPv4 주소 한 줄이고 기본 브리지의 게이트웨이여야 한다.
+  [[ $host =~ ^[0-9]+(\.[0-9]+){3}$ ]] || fail "model-relay.host가 IPv4 주소 하나가 아니다."
   # 브리지에 주소 범위가 여럿이면(IPv6가 먼저 오는 환경) 그 가운데 하나면 된다.
   docker network inspect bridge --format '{{range .IPAM.Config}}{{println .Gateway}}{{end}}' |
     grep -Fxq -- "$host" || fail "model-relay.host가 기본 브리지의 게이트웨이가 아니다."
@@ -93,8 +94,10 @@ values = [line[15:] for line in sys.stdin.read().split("\n") if line.startswith(
 if len(values) != 1:
     raise SystemExit(1)
 url = urllib.parse.urlsplit(values[0])
-target = f"{url.hostname}:{url.port or 443}"
-if url.scheme != "https" or not re.fullmatch(r"[a-z0-9]([a-z0-9.-]*[a-z0-9])?:[0-9]{1,5}", target):
+if url.scheme != "https" or not url.hostname:
+    raise SystemExit(1)
+target = f"{url.hostname}:{443 if url.port is None else url.port}"
+if not re.fullmatch(r"[a-z0-9]([a-z0-9.-]*[a-z0-9])?:[0-9]{1,5}", target):
     raise SystemExit(1)
 print(target)') ||
     fail "runtime의 MODEL_BASE_URL이 https://호스트[:포트] 꼴이 아니다. 세션의 프록시는 https만 넘긴다."
@@ -171,6 +174,9 @@ case "$command" in
         sleep 0.1
       done
       [ -z "$left" ] || fail "넘기는 프로그램이 남아 있다(pid $left). 직접 끝낸다."
+    else
+      echo "내렸다. runtime 컨테이너가 이미 없어서 넘기는 프로그램이 남았는지는 확인하지 않았다. 컨테이너가 없으면 스스로 끝난다."
+      exit 0
     fi
     echo "내렸다. 넘기는 프로그램은 남아 있지 않다."
     ;;

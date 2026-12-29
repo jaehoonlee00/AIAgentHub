@@ -47,7 +47,7 @@ PR 43의 재검토 댓글 둘이 남긴 제안 여덟을 모두 반영했다. �
 | 허용 목적지를 `runtime` 안에서 읽는다 | security-reviewer | 둘 다 했다. `cloud.sh`는 `docker inspect`의 `.Config.Env`에서 이 컴퓨터가 읽고(값이 하나가 아니면 거절), `model_relay.py`의 `--allow`는 `호스트:포트` 글자(영문 소문자, 숫자, `.`, `-`)만 받는다. 대문자와 IPv6 주소 꼴(`[::1]:443`)은 받지 않는다 |
 | README의 "1초 안" | security-reviewer | 출발지 행과 "막지 못하는 것"에 Docker의 답을 기다리는 최대 5초가 더해진다고 적었다 |
 | README의 "터널 안은 TLS라서" | security-reviewer | "보지 않는다. TLS인지도 확인하지 않는다"로 고쳤다 |
-| `up`과 `down` 사이에 `CLOUD_RELAY_PORT`가 바뀌고 pid 파일을 잃은 경우 | security-reviewer | 고쳤다. 포트가 아니라 `runtime` 컨테이너의 ID로 띄운 것을 찾아 끝내고, `make down` 뒤에 남았는지도 그렇게 본다. 그대로 두어도 1~2초 안에 스스로 끝나지만, 남은 것을 보지 못한 채 "남아 있지 않다"고 알리는 것이 틀린 말이라서 고쳤다. `runtime` 컨테이너가 이미 없으면 찾지 않는다(그때는 프로그램이 스스로 끝난다) |
+| `up`과 `down` 사이에 `CLOUD_RELAY_PORT`가 바뀌고 pid 파일을 잃은 경우 | security-reviewer | 고쳤다. 포트가 아니라 `runtime` 컨테이너의 ID로 띄운 것을 찾아 끝내고, `make down` 뒤에 남았는지도 그렇게 본다. 그대로 두어도 1~2초 안에 스스로 끝나지만, 남은 것을 보지 못한 채 "남아 있지 않다"고 알리는 것이 틀린 말이라서 고쳤다. `runtime` 컨테이너가 이미 없으면 찾지 않고(그때는 프로그램이 스스로 끝난다) 확인하지 않았다고 알린다 |
 
 - 묶을 주소(`model-relay.host`)는 여전히 `runtime` 안에서 읽는다. 그 값은 기본 브리지의 게이트웨이와 같을 때만 쓰므로 PR 43에서 받아들인 그대로다.
 - 시험이 `cloud.sh`를 부를 수 있게 기록을 둘 곳을 `CLOUD_STATE_DIR`로 바꿀 수 있게 했다. `infra/tests/test_model_relay.py`가 가짜 `docker`로 `sync`와 `down`을 부른다(Docker 없이 `make check`에서 돈다).
@@ -67,5 +67,7 @@ PR 43의 재검토 댓글 둘이 남긴 제안 여덟을 모두 반영했다. �
 
 - `sync` 뒤에도 `200`이었다. `relay.pid`를 지우고 `CLOUD_RELAY_PORT`를 바꿔 `down`을 불렀을 때 프로그램과 컨테이너가 남지 않았다.
 - 확인하지 못한 것: 파이썬 3.12보다 낮은 `python3`에서의 알림(이 세션은 3.13뿐이다), 기본 브리지에 IPv6 범위가 실제로 있는 Docker(가짜 `docker`로만 봤다).
+
+PR 63의 첫 검토가 낸 제안 가운데 셋을 반영했다: 컨테이너 안에서 받은 주소가 IPv4 주소 한 줄인지 대조 앞에서 본다(security-reviewer), `down`이 컨테이너가 없어 찾지 못한 때는 "확인하지 않았다"고 알린다(둘 다), 호스트가 없는 주소와 포트 0을 뜻대로 가린다(둘 다). 남긴 것은 PR 63의 댓글에 있다: `.Config.Env`를 JSON으로 읽기, pid 파일을 잃은 채 부른 `sync`, 파이썬 버전 알림과 "남아 있다" 갈래의 시험, `pipefail`과 `grep -q`.
 
 이 PR은 `owns` 밖인 `docs/backlog/T-065-make-up-recreates-gateway-pair.md`의 "참고"에 한 줄을 더했다. PR 61의 재검토 댓글 둘을 가리킨다.

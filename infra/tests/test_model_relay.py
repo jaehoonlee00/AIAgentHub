@@ -461,7 +461,7 @@ def test_sync_reads_target_on_the_host_and_waits_for_the_listening_line(cloud: C
 def test_sync_fails_when_something_else_holds_the_port(cloud: Cloud) -> None:
     """포트가 열려 있다는 것만으로 띄웠다고 하지 않는다. 방금 띄운 것이 적은 줄이 있어야 한다."""
     cloud.state.mkdir()
-    # 앞서 띄웠던 것이 남긴 줄은 세지 않는다.
+    # 앞서 띄웠던 것이 남긴 줄(번호가 다르다)은 세지 않는다.
     (cloud.state / "relay.log").write_text(f"듣는 중: 127.0.0.1:{cloud.port} (pid 1)\n")
     with socket.create_server(("127.0.0.1", cloud.port)):
         done = cloud.run("sync")
@@ -477,6 +477,23 @@ def test_sync_refuses_an_address_that_is_not_a_bridge_gateway(cloud: Cloud) -> N
     assert done.returncode == 1
     assert "기본 브리지의 게이트웨이가 아니다" in done.stderr
     assert cloud.relays() == []
+
+
+def test_sync_refuses_an_address_that_is_not_one_ipv4_address(cloud: Cloud) -> None:
+    """컨테이너 안에서 받은 답이 여러 줄이면 그 가운데 한 줄이 게이트웨이여도 받지 않는다."""
+    cloud.write("host", "127.0.0.1\n127.0.0.10")
+    done = cloud.run("sync")
+    assert done.returncode == 1
+    assert "IPv4 주소 하나가 아니다" in done.stderr
+    assert cloud.relays() == []
+
+
+def test_down_says_so_when_it_cannot_look_for_the_relay(cloud: Cloud) -> None:
+    (cloud.docker / "container").unlink()
+    done = cloud.run("down")
+    assert done.returncode == 0, done.stderr
+    assert "확인하지 않았다" in done.stdout
+    assert "남아 있지 않다" not in done.stdout
 
 
 @pytest.mark.parametrize(

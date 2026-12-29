@@ -133,7 +133,7 @@ infra/tools/cloud.sh down            # make down 자리
 - `up`은 `make up`이 하는 일에 더해 `compose.cloud.yaml`을 덧붙이고, 연결을 넘기는 프로그램(`tools/model_relay.py`)을 이 컴퓨터에서 띄운다. 프로그램은 이 컴퓨터의 `python3`로 돌고 파이썬 3.12 이상이 필요하다. `up`과 `sync`는 방금 띄운 프로그램이 포트를 잡고 `relay.log`에 "듣는 중" 줄을 적을 때까지 기다린다. 다른 것이 그 포트를 쥐고 있으면 띄웠다고 하지 않고 실패한다. `runtime`에만 `HTTPS_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`이 더해지고, 세션의 인증서 묶음을 복사한 `infra/.local/cloud/ca-bundle.crt`가 읽기 전용으로 붙는다. 이미지를 만들 때의 `BUILD_CA_FILE`도 이 파일로 준다.
 - 세션의 프록시 포트는 세션 중에도 바뀐다. 모델 호출이 `502`로 실패하거나 한동안 쉬었다가 다시 쓸 때는 `sync`를 부른다. 지금 셸의 `$HTTPS_PROXY`를 읽어 프로그램을 다시 띄우고 인증서 묶음을 다시 복사한다. 컨테이너는 건드리지 않는다.
 - `up`을 다시 부를 때는 처음과 같은 옵션을 준다. `up --langfuse`로 띄운 뒤 `up`만 부르면 `runtime`이 Langfuse로 보내는 설정을 잃는다.
-- `down`은 프로그램을 끝내고 `make down`을 부른 뒤 남아 있지 않은지 확인한다. 프로그램은 `relay.pid`의 번호로, 그리고 이 `runtime` 컨테이너의 ID로 띄운 것을 찾아 끝낸다. 그래서 번호 파일을 잃었거나 `up` 뒤에 `CLOUD_RELAY_PORT`를 바꿨어도 찾는다. 시험이나 다른 복제본이 띄운 것은 컨테이너가 달라 건드리지 않는다. `make down`만 불러도 프로그램은 `runtime` 컨테이너가 없어진 것을 보고 1~2초 안에 스스로 끝난다. `runtime`을 다시 만들었을 때(`compose.sh up runtime` 등)도 끝나므로 `sync`를 부른다.
+- `down`은 프로그램을 끝내고 `make down`을 부른 뒤 남아 있지 않은지 확인한다. 프로그램은 `relay.pid`의 번호로, 그리고 이 `runtime` 컨테이너의 ID로 띄운 것을 찾아 끝낸다. 그래서 번호 파일을 잃었거나 `up` 뒤에 `CLOUD_RELAY_PORT`를 바꿨어도 찾는다. 시험이나 다른 복제본이 띄운 것은 컨테이너가 달라 건드리지 않는다. `runtime` 컨테이너가 이미 없으면 번호 파일의 것만 끝내고, 남았는지는 확인하지 않았다고 알린다. `make down`만 불러도 프로그램은 `runtime` 컨테이너가 없어진 것을 보고 1~2초 안에 스스로 끝난다. `runtime`을 다시 만들었을 때(`compose.sh up runtime` 등)도 끝나므로 `sync`를 부른다.
 - 클라우드 세션이 아닌 곳(`$HTTPS_PROXY`가 `http://127.0.0.1:포트`가 아닌 곳)에서는 아무것도 하지 않고 멈춘다.
 
 ### 넘기는 것과 막는 것
