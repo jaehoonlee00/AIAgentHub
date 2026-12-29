@@ -2,7 +2,7 @@
 id: T-008
 title: Langfuse 구성
 role: platform-dev
-status: todo
+status: done
 phase: 4
 milestone: M1
 depends_on: [T-005]
@@ -42,4 +42,45 @@ owns: [infra/langfuse/]
 
 ## 결과
 
-(끝낼 때 채운다)
+**한 일**
+
+- `infra/langfuse/compose.yaml`: Langfuse 4.106.0을 Valkey와 SeaweedFS로 띄운다. 이 조합은 막히는 곳 없이 돈다.
+- `make_secrets.py`(비밀, 첫 사용자, 프로젝트 키, 하네스의 전송 설정)와 `verify.py`(스팬을 보내고 다시 읽기), 두 명령의 시험.
+- `infra/langfuse/README.md`
+
+**검증**
+
+- 빈 볼륨에서 여섯 컨테이너가 모두 준비될 때까지 약 41초, 띄운 직후 메모리 약 1.9GiB.
+- `verify.py`: 스팬 셋의 입력과 출력을 세션 ID로 다시 읽었다. 하네스가 쓸 OpenTelemetry SDK 1.46.2(protobuf)로 보낸 것도 같았다. 시험 스팬은 JSON 스키마 검사를 통과했다.
+- 만든 비밀번호로 화면에 로그인해 세션과 스팬 셋이 나오는 것을 보았다.
+- `infra/compose.yaml`과 합쳐서도 뜬다. 내렸다 다시 띄워도 앞서 보낸 트레이스가 남아 있다.
+- `langfuse-web`에서 바깥으로 TCP 연결이 맺어지지 않는다(DNS 조회는 남는다. README의 네트워크 절). `observe`에만 붙은 컨테이너는 `langfuse-web`에 닿고 저장소들에는 닿지 않는다.
+
+**쓴 이미지의 라이선스**
+
+| 이미지 | 라이선스 |
+|---|---|
+| `langfuse/langfuse`, `langfuse/langfuse-worker` 4.106.0 | MIT. 상용 코드(`ee/`)가 함께 들어 있다 (ADR-0011) |
+| `clickhouse/clickhouse-server` 26.12.10 | Apache-2.0 |
+| `valkey/valkey` 9.2.2 | BSD-3-Clause |
+| `chrislusf/seaweedfs` 4.59 | Apache-2.0 |
+| `postgres` 18.7 | PostgreSQL |
+
+이미지의 운영체제 패키지는 훑지 않았다. Langfuse 이미지의 바탕은 Red Hat UBI 9다.
+
+**T-017이 알아야 할 것**
+
+- Compose가 비밀 파일을 읽으므로 띄우기 전에 `python3 infra/langfuse/make_secrets.py`를 부른다. 파일이 없으면 `config`와 `down`도 실패한다.
+- `runtime`에는 `infra/langfuse/.local/otlp.env`의 두 변수만 준다. 헤더 값은 URL 인코딩되어 있고 OpenTelemetry SDK가 푼다.
+- `otlp.env`의 키로 트레이스를 읽을 수도 있다. `runtime` 말고는 주지 않는다.
+- 이미지를 다이제스트로 고정할지는 플랫폼의 이미지와 함께 정한다. 지금은 태그만 쓴다.
+- 네트워크 `observe`는 두 Compose 파일에 똑같이 `internal: true`로 적는다.
+
+**새로 생긴 일**
+
+- 설계 문서의 "띄워 보지 않았다"를 고치는 제안: `docs/backlog/inbox/T-008-langfuse-docs.md`
+
+**확인하지 못한 것**
+
+- Docker Desktop(macOS, Windows)에서는 띄워 보지 않았다.
+- 많은 트레이스가 쌓였을 때의 자원.
