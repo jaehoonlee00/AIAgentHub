@@ -8,4 +8,7 @@ __all__ = ["Harness", "HarnessError", "HarnessEvent", "RunRequest", "open_harnes
 
 
 def open_harness() -> AbstractAsyncContextManager[Harness]:
-    raise NotImplementedError("하네스는 T-013이 구현한다")
+    # 계약의 자료형만 쓰는 쪽이 Deep Agents까지 불러오지 않게 여기서 불러온다.
+    from aiagenthub_harness.runtime import open_runtime
+
+    return open_runtime()

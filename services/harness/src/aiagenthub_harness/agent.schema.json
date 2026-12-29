@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aiagenthub.invalid/contracts/agent-def/agent.schema.json",
+  "title": "에이전트 정의 agent.yaml",
+  "description": "정의 하나가 디렉터리 하나다: <AGENT_DEFS_DIR>/<id>/agent.yaml 과 같은 자리의 AGENTS.md. AGENTS.md 전체가 시스템 지침이다. 하네스는 실행을 시작할 때마다 두 파일을 새로 읽는다. 권한을 주는 파일이 아니다. 허용은 게이트웨이의 규칙이 정한다.",
+  "type": "object",
+  "required": ["id", "description", "tools"],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+      "description": "디렉터리 이름과 같아야 한다. 토큰의 act.sub가 된다."
+    },
+    "description": { "type": "string", "minLength": 1 },
+    "tools": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string" },
+      "description": "모델에게 보일 도구 이름. contracts/tools/*.json에 있는 이름만 쓴다. 이 목록 밖의 도구는 모델에게 보이지 않는다."
+    }
+  },
+  "examples": [
+    {
+      "id": "expense-agent",
+      "description": "부서의 예산과 지출을 조회해 설명한다",
+      "tools": ["get_budget_status", "list_expenses", "check_expense_policy"]
+    }
+  ]
+}
