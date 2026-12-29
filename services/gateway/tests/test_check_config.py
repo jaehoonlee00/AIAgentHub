@@ -134,7 +134,11 @@ def test_passes_without_agent_definitions(root: Path) -> None:
         (PROCESSOR, PROCESSOR.replace("remote", "expression") + PROCESSOR, "지금 2개다"),
         ("contract-check:9103", "elsewhere:9103", "processors[0].host의 값이 다르다"),
         ("          user: jwt.sub\n", "", "processors[0].metadata.user가 없다"),
-        ("    mcpGuardrails:\n      processors:\n", "    other:\n      processors:\n", "지금 0개다"),
+        (
+            "    mcpGuardrails:\n      processors:\n",
+            "    other:\n      processors:\n",
+            "지금 0개다",
+        ),
         # 다른 자리의 제한을 더해 계약의 값을 바꾸지 못한다.
         (
             "      responseIdleTimeout: 25s\n",

@@ -11,7 +11,7 @@
     "trace.id": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
     "http.status": { "type": "integer" },
     "duration": { "type": "string" },
-    "reason": { "type": "string", "description": "실패했을 때만 있다. Authorization, JwtAuth는 거부다" },
+    "reason": { "type": "string", "description": "실패했을 때만 있다. Authorization, JwtAuth는 거부다. 행동 계약의 검사가 막은 호출은 MCP이고 error의 글로 가린다" },
     "error": { "type": "string", "description": "거부나 실패의 사유" },
     "audit.user": { "type": "string" },
     "audit.agent": { "type": "string" },
@@ -25,10 +25,13 @@
   },
   "anyOf": [
     {
-      "title": "도구 호출. 신원이 빠져 거부된 호출에는 빠진 값의 필드가 없다",
+      "title": "도구 호출. 신원이 빠져 거부된 호출에는 빠진 값의 필드가 없다. 행동 계약의 검사는 신원을 보는 규칙보다 먼저 돌아서, 검사가 막은 호출(error가 mcp: mcpGuardrails rejected:로 시작)에도 빠진 값이 있을 수 있다",
       "required": ["audit.method", "audit.tool", "audit.arguments"],
       "properties": { "audit.method": { "const": "tools/call" } },
-      "if": { "not": { "properties": { "reason": { "const": "Authorization" } }, "required": ["reason"] } },
+      "if": { "not": { "anyOf": [
+        { "properties": { "reason": { "const": "Authorization" } }, "required": ["reason"] },
+        { "properties": { "error": { "type": "string", "pattern": "^mcp: mcpGuardrails rejected: " } }, "required": ["error"] }
+      ] } },
       "then": { "required": ["audit.user", "audit.agent", "audit.session_id", "audit.run_id", "audit.call_id"], "properties": { "audit.call_id": { "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" } } }
     },
     {

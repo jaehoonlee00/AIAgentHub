@@ -167,7 +167,9 @@ GOOD = """allow: 'jwt.act.sub == "a" && mcp.tool.name in ["t"]'"""
         rules(GOOD).replace("jwt.run_id.matches", "jwt.sid.matches"),
         # 정규식은 다섯 다 그대로인데 식이 다르다. 게이트웨이가 신원이 빠진 호출을 받게 된다.
         rules(GOOD).replace('{12}$")\n', '{12}$") || true\n'),
-        rules(GOOD).replace("- require: >-\n          type", "- require: >-\n          true || type"),
+        rules(GOOD).replace(
+            "- require: >-\n          type", "- require: >-\n          true || type"
+        ),
         rules(GOOD).replace("string && jwt.sid.matches", "string || jwt.sid.matches"),
         rules(GOOD).replace("&& jwt.sid.matches", "&& !jwt.sid.matches"),
         rules(GOOD).replace("type(jwt.sub) == string && ", ""),

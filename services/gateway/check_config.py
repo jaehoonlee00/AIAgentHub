@@ -36,7 +36,8 @@ TEST_RULES = {
     ),
 }
 # 행동 계약의 검사(mcpGuardrails). 기준 설정까지 함께 바꿔도 아래에서 벗어나면 잡는다.
-# 처리기가 하나이고, 검사 서비스에 묻고(remote), 답이 없으면 막고(failClosed), 도구 호출의 요청에 건다.
+# 처리기가 하나이고, 검사 서비스에 묻고(remote), 답이 없으면 막고(failClosed),
+# 도구 호출의 요청에 건다.
 GUARDRAIL_KIND = "remote"
 GUARDRAIL_FAILURE_MODE = "failClosed"
 GUARDRAIL_METHODS = {"tools/call": "request"}

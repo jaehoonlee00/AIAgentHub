@@ -348,4 +348,6 @@ def test_refuses_questions_over_the_size_limit(launch: Callable[..., Process]) -
         assert process.ask(raw=params(200 * 1024 // 6)) is None
         with pytest.raises(grpc.RpcError) as caught:
             process.ask(raw=params(300 * 1024 // 6))
-        assert caught.value.code() == grpc.StatusCode.RESOURCE_EXHAUSTED
+        error = caught.value
+        assert isinstance(error, grpc.Call)
+        assert error.code() == grpc.StatusCode.RESOURCE_EXHAUSTED
