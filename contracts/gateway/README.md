@@ -23,7 +23,7 @@
   - `packages/agent-defs/`의 모든 에이전트에 규칙이 있고, 정의의 `tools`가 허용 목록 안에 있다.
   - 운영 설정의 어떤 규칙에도 `request_budget_transfer`가 없다.
   - `mcp.policies.timeout`의 `backendRequestTimeout`과 `responseIdleTimeout`이 `25s`다(아래 "시간 제한"). `mcp.policies.timeout`에 다른 키가 없고 `mcp.targets[]`에 `policies`가 없다. 이 둘은 기준 설정까지 함께 바꿔도 막는다. 검사가 보는 자리는 이 둘뿐이다. `mcp.policies.http`나 최상위 `policies` 같은 다른 자리의 값은 기준 설정을 바꾸는 diff의 검토에서 본다.
-  - `config.dns.maxTtl`이 `0s`다. 게이트웨이가 MCP 서버와 검사 서비스의 이름을 MCP 서버나 검사 서비스로 보내는 요청마다 다시 푼다. 기준 설정까지 함께 바꿔도 막는다. 값이 없으면 agentgateway는 이름을 푼 주소를 DNS가 준 시간(Docker는 600초) 동안 쓰고, 그동안 주소가 바뀌면 그 주소를 새로 받은 다른 컨테이너로 요청을 보낸다(ADR-T069-01, 아래 "게이트웨이를 붙여 확인한 것").
+  - `config.dns.maxTtl`이 `0s`다. 게이트웨이가 MCP 서버와 검사 서비스의 이름을 그리로 보내는 요청마다 다시 푼다. 기준 설정까지 함께 바꿔도 막는다. 값이 없으면 agentgateway는 이름을 푼 주소를 DNS가 준 시간(Docker는 600초) 동안 쓰고, 그동안 주소가 바뀌면 그 주소를 새로 받은 다른 컨테이너로 요청을 보낸다(ADR-T069-01, 아래 "게이트웨이를 붙여 확인한 것").
   - 설정 파일에 `$` 글자가 없다. 기준 설정에 있는 정규식의 끝(`$"`)만 예외다. agentgateway는 YAML을 읽기 전에 주석까지 포함해 `$이름`과 `${이름}`을 환경 변수로 바꾸므로, `"request_${X:-budget}_transfer"`처럼 다른 검사를 지나칠 수 있다.
   - `allow` 규칙 말고는 기준 설정과 값이 같다. 주석은 달라도 된다. 대상 주소와 공개 키의 경로도 바꾸지 않는다. `integration` 시험이 만드는 임시 사본만 예외이고, `config.test.yaml`은 예외가 아니다.
 - 시험용 에이전트 `expense-tester`와 `expense-baseline`의 규칙은 시험 설정에만 둔다. 시험 설정은 운영 설정에 아래 `allow` 두 줄을 더한 것이고, 그 밖에는 글자까지 같다. `expense-tester`의 정의도 이 네 도구를 쓴다. `expense-baseline`은 M2 기준선 구성의 시험용 에이전트이고 정의는 `evals/agent-defs/`에만 둔다.
@@ -272,7 +272,7 @@ agentgateway 1.8.1에 저장소의 설정을 걸고 확인했다. `services/gate
 - 행동 계약의 검사가 막은 호출은 `reason`이 `MCP`라서, 위의 둘째 줄이 없으면 "허용, 실패"로 읽힌다. 실제로는 MCP 서버에 닿지 않았다. 허용 목록의 거부(`reason: Authorization`)와는 `reason`으로 구별된다. 계약을 어긴 것인지 검사하지 못한 것인지는 `error`의 나머지 글로 가린다(위 "행동 계약의 검사"의 "거부의 글").
 - 게이트웨이가 MCP 서버를 기다리다 끊은 호출은 끊긴 구간에 따라 "그 밖의 `reason`"(실패)이나 "그 밖"(알 수 없음)으로 읽힌다. 둘 다 도구가 실행됐을 수 있다. `error`의 글로 가려낸다(위의 "시간 제한").
 - 트레이스의 도구 호출과는 `audit.call_id` = `aiagenthub.call_id`로 잇는다. 호출마다 새 값이라 한 건만 나온다. 재개 뒤에 다시 부른 호출은 값이 다르다.
-- `X-Tool-Call-Id` 헤더를 둘 이상 보낸 호출의 `audit.call_id`는 글자열의 목록이다. `require`가 거부하므로(검사 서비스가 답하지 못하는 동안이면 `guardrail check failed`) MCP 서버에 닿지 않는다. 하네스는 이런 호출을 만들지 않는다. 읽는 쪽은 이 목록을 호출 id로 쓰지 않는다. 값이 없는 것으로 보고 원문만 남긴다. `evals/`의 코드는 T-063이 따라온다.
+- `X-Tool-Call-Id` 헤더를 둘 이상 보낸 호출의 `audit.call_id`는 글자열의 목록이다. `require`가 거부하므로(검사 서비스가 답하지 못하는 동안이면 `guardrail check failed`) MCP 서버에 닿지 않는다. 하네스는 이런 호출을 만들지 않는다. 읽는 쪽은 이 목록을 호출 id로 쓰지 않는다. 값이 없는 것으로 보고 원문만 남긴다.
 - 도구 이름이 허용되지 않아도, 신원이 빠져도 거부 기록에 도구와 입력이 남는다. 토큰이 아예 없거나 만료됐거나 서명이 틀리면 사유만 남고 도구와 신원은 남지 않는다.
 - 하네스가 `not_available`이나 `not_asked`로 막은 호출은 게이트웨이에 닿지 않는다. 이 시도는 이벤트와 트레이스에만 남는다.
 - 하네스를 거치지 않고 직접 부르는 시험도 `X-Tool-Call-Id`(UUID)와 `traceparent`를 보낸다. `X-Tool-Call-Id`가 없거나 형식이 틀리면 거부된다. `traceparent`가 없으면 기록에 `trace.id`가 없다. 하네스가 보낸 호출에는 반드시 있어야 한다.

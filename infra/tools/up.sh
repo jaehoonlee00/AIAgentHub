@@ -6,6 +6,9 @@
 # 둘은 같은 설정 파일에서 allow 규칙을 읽는데, docker compose up은 붙인 파일의 내용이 바뀐 것을 변경으로 보지
 # 않는다. 그대로 두면 바꿔치기된 설정 파일을 한쪽만 새로 보아 규칙이 갈린다(ADR-T045-01).
 # 새로 만드는 동안에는 도구 호출이 닿지 않는다.
+#
+# 컨텍스트 패키지도 붙인 파일이라, 고친 뒤 부르면 새로 만든 contract-check만 새 판을 읽는다. 띄운 뒤에
+# runtime과 expense-ledger가 읽은 판을 견줘 다른 것을 다시 시작한다.
 set -eu
 compose="$(dirname "$0")/compose.sh"
 config=/etc/agentgateway/config.yaml
@@ -35,3 +38,37 @@ if [ -z "$seen_by_check" ] || [ "$seen_by_check" != "$seen_by_gateway" ]; then
   exit 1
 fi
 [ -n "$started" ] || exit 1
+
+# 서비스가 마지막으로 시작할 때 읽은 패키지와 판. 서비스는 읽은 것마다 context.loaded를 적고
+# 그 뒤에 service.started를 적는다(contracts/context/README.md).
+loaded() {
+  "$compose" "$@" | awk '
+    /"event": *"context.loaded"/ {
+      match($0, /"package": *"[^"]*"/); name = substr($0, RSTART, RLENGTH)
+      match($0, /"version": *"[^"]*"/); seen = seen name " " substr($0, RSTART, RLENGTH) ";"
+    }
+    /"event": *"service.started"/ { last = seen; seen = "" }
+    END { print last }'
+}
+
+# contract-check는 방금 만들었으므로 지금의 파일을 읽었다. 그것과 다른 서비스의 이름을 적는다.
+outdated() {
+  current=$(loaded "$@" logs --no-log-prefix --no-color contract-check)
+  for service in expense-ledger runtime; do
+    seen=$(loaded "$@" logs --no-log-prefix --no-color "$service")
+    if [ -z "$current" ] || [ "$seen" != "$current" ]; then echo "$service"; fi
+  done
+}
+
+old=$(outdated "$@")
+if [ -n "$old" ]; then
+  echo "읽은 컨텍스트 패키지의 판이 contract-check와 다르거나 확인하지 못한 서비스를 다시 시작한다:" $old
+  # shellcheck disable=SC2086
+  if ! { "$compose" "$@" restart $old && "$compose" "$@" up --detach --wait --no-deps $old; } ||
+    [ -n "$(outdated "$@")" ]; then
+    # shellcheck disable=SC2086
+    "$compose" "$@" logs --tail 20 $old >&2 || true
+    echo "서비스들이 읽은 컨텍스트 패키지의 판이 같은지 확인하지 못했다. 같은 명령을 다시 부른다." >&2
+    exit 1
+  fi
+fi
