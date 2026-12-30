@@ -82,6 +82,8 @@ class Ledger:
 
     def __init__(self) -> None:
         self.runs: list[tuple[str, str]] = []
+        # 도구 호출마다 받은 Authorization 헤더의 값들
+        self.authorizations: list[list[str]] = []
         server = MCPServer("expense-ledger")
         for name in [*READ_TOOLS, METRIC, TRANSFER]:
             server.add_tool(self.tool(name), name=name, description=name)
@@ -120,6 +122,10 @@ class Ledger:
                 body += message.get("body", b"")
                 more = message.get("more_body", False)
             name, department = called(body)
+            if name:
+                self.authorizations.append(
+                    [v.decode() for k, v in scope["headers"] if k.lower() == b"authorization"]
+                )
             kind = next((kind for kind in (SILENT, STALLED) if department.startswith(kind)), None)
             if kind is None:
                 replayed = False
@@ -739,6 +745,40 @@ async def test_check_is_asked_before_every_tool_call(
     sent = b"".join([asked.params, *(value for _, value in asked.headers)])
     assert token not in sent and b"Bearer" not in sent
     assert token.decode() not in json.dumps(asked.metadata)
+
+
+@pytest.mark.parametrize(
+    ("config", "agent", "tool"),
+    [("production", "expense-agent", READ_TOOLS[0]), ("testing", "expense-tester", TRANSFER)],
+)
+async def test_tool_token_is_passed_to_the_ledger_only(
+    request: pytest.FixtureRequest, ledger: Ledger, check: Check, config: str, agent: str, tool: str
+) -> None:
+    """MCP 서버는 보낸 것과 같은 Authorization을 받는다. 검사 서비스에는 여전히 가지 않는다.
+
+    원장 MCP 서버가 그 토큰을 다시 검증해 신청한 사람을 읽는다(ADR-T083-02).
+    """
+    gateway: Gateway = request.getfixturevalue(config)
+    token = sign(claims(agent))
+    ledger.authorizations.clear()  # 가짜 원장은 시험들이 함께 쓴다
+    done = await Call(token, str(uuid.uuid4())).send(tool)
+    assert done.error is None and not done.result.is_error and done.call_id is not None
+    assert read(gateway.record(done.call_id)) == ("허용", "성공")
+    assert ledger.authorizations == [[f"Bearer {token}"]]
+    [asked] = check.asked
+    assert [key.lower() for key, _ in asked.headers] == ["traceparent"]
+    seen = b"".join([asked.params or b"", *(value for _, value in asked.headers)])
+    assert token.encode() not in seen and b"Bearer" not in seen
+    assert token not in json.dumps(asked.metadata)
+    # 감사 기록에도 토큰은 없다.
+    assert token not in json.dumps(gateway.records())
+
+    # 토큰이 없거나 틀린 호출은 게이트웨이에서 끝난다. MCP 서버는 아무것도 받지 않는다.
+    ledger.authorizations.clear()
+    for bad in (None, sign(claims(agent), OTHER_KEY)):
+        denied = await Call(bad, str(uuid.uuid4())).send(tool)
+        assert denied.error is not None
+    assert ledger.authorizations == []
 
 
 async def test_rejected_call_does_not_reach_the_ledger(

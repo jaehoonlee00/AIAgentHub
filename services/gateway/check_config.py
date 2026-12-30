@@ -2,7 +2,8 @@
 """도구 경계의 설정 검사.
 
 contracts/gateway/README.md의 "허용"과 "설정 검사가 검사에 관해 보는 것"의 항목을
-운영 설정과 시험 설정에서 확인한다.
+운영 설정과 시험 설정에서 확인한다. "설정 검사가 더 보는 것 (M3부터)"에서는 1번과 2번을 본다.
+나머지는 기준 설정의 나머지를 옮기는 작업이 넣는다.
 make check에서는 tests/test_check_config.py가 부른다.
 인자로 다른 뿌리 디렉터리를 줄 수 있다(시험에서 쓴다).
 """
@@ -43,6 +44,11 @@ GUARDRAIL_FAILURE_MODE = "failClosed"
 GUARDRAIL_METHODS = {"tools/call": "request"}
 # 검사 서비스에 넘기지 않는 헤더. 도구 토큰이 든다. HTTP의 헤더 이름은 대소문자를 가리지 않는다.
 SECRET_HEADER = "authorization"
+# 도구 토큰을 MCP 서버에 그대로 넘긴다(ADR-T083-02). 넘겨받는 대상은 이 하나여야 한다.
+# 토큰의 aud가 하나라, 대상이 늘면 한 서버가 받은 토큰이 다른 서버에도 통한다.
+# 기준 설정까지 함께 바꿔도 잡는다. 이 검사를 고치는 PR은 security-reviewer 검토를 받는다.
+BACKEND_AUTH = {"passthrough": {}}
+TOKEN_TARGET = "expense-ledger"
 # 허용 규칙은 이 모양만 받는다. 다른 모양은 누구에게 무엇을 여는지 검사할 수 없다.
 ALLOW = re.compile(
     r'jwt\.act\.sub == "(?P<agent>[a-z0-9][a-z0-9._-]{0,63})"'
@@ -192,6 +198,7 @@ class Checker:
                 self.err(name, f"mcp.targets[{index}].policies가 있다. 시간 제한을 덮을 수 있다")
 
         self.check_guardrail(name, config)
+        self.check_token_passthrough(name, config)
 
         rules = rules_of(config)
         requires = values_of(rules, "require")
@@ -250,6 +257,23 @@ class Checker:
             )
         elif any(header.strip().lower() == SECRET_HEADER for header in headers):
             self.err(name, f"{where}[0].requestHeaders.allowed에 {SECRET_HEADER}이 있다")
+
+    def check_token_passthrough(self, name: str, config: Any) -> None:
+        """도구 토큰이 MCP 서버 하나에만, 받은 그대로 넘어가는지 본다."""
+        if dig(config, "mcp", "policies", "backendAuth") != BACKEND_AUTH:
+            self.err(
+                name,
+                "mcp.policies.backendAuth가 passthrough가 아니다. "
+                "도구 토큰이 MCP 서버에 닿지 않아 신원을 읽는 도구가 모두 실패한다",
+            )
+        targets = dig(config, "mcp", "targets")
+        names = [dig(target, "name") for target in targets] if isinstance(targets, list) else []
+        if names != [TOKEN_TARGET]:
+            self.err(
+                name,
+                f"mcp.targets가 {TOKEN_TARGET} 하나가 아니다. "
+                "대상을 늘리면 도구 토큰이 그 서버에도 넘어간다",
+            )
 
     def check_agent_defs(self, allowed: dict[str, set[str]]) -> int:
         """에이전트 정의가 아직 없으면 볼 것도 없다."""

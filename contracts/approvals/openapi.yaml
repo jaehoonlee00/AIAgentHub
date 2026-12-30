@@ -71,7 +71,7 @@ paths:
       operationId: approveTransferRequest
       summary: 승인한다. 실행까지 간다
       description: |
-        본문은 없다. 답의 `status`는 `executed`(실행됨)나 `failed`(실행 실패)다.
+        본문은 없다. 보내도 읽지 않는다. 답의 `status`는 `executed`(실행됨)나 `failed`(실행 실패)다.
         승인은 적혔지만 실행을 마치지 못했으면 `approved`다. 승인은 받아들여졌고 실행 서비스가 곧 마친다.
         이미 승인된 신청을 다시 승인하면 실행을 한 번 더 하지 않고 지금의 상태를 200으로 돌려준다.
         승인됐지만 실행이 끝나지 않은 신청(`approved`)이면 남은 실행을 마친다.
@@ -94,7 +94,9 @@ paths:
     post:
       operationId: rejectTransferRequest
       summary: 사유를 적어 거절한다
-      description: 이미 거절된 신청을 다시 거절하면 처음의 사유를 그대로 둔 채 지금의 상태를 200으로 돌려준다.
+      description: |
+        이미 거절된 신청을 다시 거절하면 처음의 사유를 그대로 둔 채 지금의 상태를 200으로 돌려준다.
+        `reason`은 `RejectionReason`의 규칙에 더해 유니코드 일반 범주 Cf(방향 제어 글자, 폭 없는 글자)와 Cs의 글자가 있으면 400이다(README.md의 "거절 사유"). 본문은 8KiB까지다.
       requestBody:
         required: true
         content:
@@ -123,7 +125,7 @@ components:
       name: X-User-Id
       in: header
       required: true
-      description: 단계 1의 시험용 신원. 없거나 형식이 맞지 않으면 401 `missing_identity`다. 단계 2의 구성에서는 읽지 않는다.
+      description: 단계 1의 시험용 신원. 없거나, 둘 이상이거나, 형식이 맞지 않으면 401 `missing_identity`다. 단계 1에서는 `Authorization` 헤더가 있는 요청도 이 값이 있든 없든 401 `missing_identity`다. 받는 토큰이 없기 때문이다. 단계 2의 구성에서는 읽지 않는다.
       schema: { $ref: '#/components/schemas/Identifier' }
     RequestId:
       name: request_id
@@ -155,7 +157,7 @@ components:
       minLength: 1
       maxLength: 200
       pattern: '^[^\u0000-\u001f\u007f-\u009f\u2028\u2029]+$'
-      description: 거절 사유. 한 줄이고 200자까지다. 제어 문자와 줄바꿈은 받지 않는다. 모델에게 가는 글이 되므로 자료로만 다룬다.
+      description: 거절 사유. 한 줄이고 200자까지다. 제어 문자와 줄바꿈은 받지 않는다. 모델에게 가는 글이 되므로 자료로만 다룬다. 저장된 사유의 규칙이다. 승인 창구가 새로 받는 사유는 이보다 좁다(`rejectTransferRequest`).
     Department:
       type: string
       minLength: 1
@@ -209,7 +211,8 @@ components:
           description: 접수할 때 보내는 칸에서 읽은 계약의 기준 지표(지금의 패키지에서는 가용 잔액). 원. 지금의 값이 아니다.
         contract_package:
           type: string
-          description: 접수할 때 원장 MCP 서버가 읽고 있던 컨텍스트 패키지의 id
+          maxLength: 200
+          description: 접수할 때 원장 MCP 서버가 읽고 있던 컨텍스트 패키지의 id. 승인 창구는 200자를 넘는 값이 든 답을 형식에 맞지 않는 것으로 본다.
         contract_version:
           type: string
           pattern: '^[0-9a-f]{64}$'

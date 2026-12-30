@@ -131,7 +131,8 @@ services:
       DATABASE_ADMIN_URL: postgresql://${POSTGRES_USER:-aiagenthub}:${POSTGRES_PASSWORD:?make up이 만든다}@postgres:5432/${POSTGRES_DB:-aiagenthub}
       RUNTIME_DB_PASSWORD: ${RUNTIME_DB_PASSWORD:?make up이 만든다}
       LEDGER_READER_DB_PASSWORD: ${LEDGER_READER_DB_PASSWORD:?make up이 만든다}
-      # 전용 신청을 넣는 역할과 결정·실행을 적는 역할(M3). 역할만 만든다. 접속 주소는 그 서비스를 넣을 때 준다.
+      # 전용 신청을 넣는 역할과 결정·실행을 적는 역할(M3). 넣는 역할의 접속 주소는 expense-ledger에 준다.
+      # 결정·실행을 적는 역할은 여기서 만들기만 한다. 접속 주소는 실행 서비스를 넣을 때 그 서비스에만 준다.
       LEDGER_INTAKE_DB_PASSWORD: ${LEDGER_INTAKE_DB_PASSWORD:?make up이 만든다}
       LEDGER_WRITER_DB_PASSWORD: ${LEDGER_WRITER_DB_PASSWORD:?make up이 만든다}
     networks: [db-ledger]
@@ -143,10 +144,20 @@ services:
     command: [python, -m, expense_ledger, --host, 0.0.0.0]
     environment:
       LEDGER_DATABASE_URL: postgresql://ledger_reader:${LEDGER_READER_DB_PASSWORD:?make up이 만든다}@postgres:5432/${POSTGRES_DB:-aiagenthub}
+      # 전용 신청의 줄을 넣는 역할(M3). 접수 도구만 쓴다. 원장의 값은 이 역할로도 바꾸지 못한다.
+      LEDGER_INTAKE_DATABASE_URL: postgresql://ledger_intake:${LEDGER_INTAKE_DB_PASSWORD:?make up이 만든다}@postgres:5432/${POSTGRES_DB:-aiagenthub}
+      TOOL_TOKEN_JWKS_FILE: /etc/expense-ledger/jwks.json
       CONTEXT_PACKAGES_DIR: /app/packages/context
       CONTEXT_PACKAGE: finance-budget
     networks: [tools, db-ledger]
     volumes:
+      # 도구 토큰의 공개 키. 게이트웨이에 붙인 것과 같은 파일이다. 게이트웨이가 넘긴 토큰을 스스로 다시
+      # 검증해 신청한 사람을 읽는다(ADR-T083-02). 시작할 때 한 번 읽으므로 키를 다시 만들면 함께 다시 띄운다.
+      - type: bind
+        source: ${LOCAL_DIR:-infra/.local}/keys/jwks.json
+        target: /etc/expense-ledger/jwks.json
+        read_only: true
+        bind: { create_host_path: false }
       # 컨텍스트 패키지. 시작할 때 한 번 읽으므로 고치면 다시 띄운다(contracts/context/README.md).
       - type: bind
         source: ${CONTEXT_PACKAGES_DIR:-packages/context}

@@ -63,7 +63,7 @@ def test_ac_m2_10_cases(stack, judged, name: str) -> None:
     if case.stops_at is None:
         assert not call.is_error
         found.passed(version)
-        # 모의 도구에 닿아 호출 기록이 남는다. 검사 서비스가 잔액을 한 번 물었다.
+        # 접수 도구에 닿아 신청 하나가 접수된다(M3). 검사 서비스가 잔액을 한 번 물었다.
         assert stack.tool_calls() == {TRANSFER_TOOL: 1, LOOKUP_TOOL: 1}
     else:
         clause, reason = case.stops_at

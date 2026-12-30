@@ -43,6 +43,11 @@ mcp:
       audiences: [mcp-gateway]
       jwks:
         file: ./jwks.json
+    # 도구 토큰을 MCP 서버에 그대로 넘긴다(M3. ADR-T083-02). 값이 없으면 게이트웨이는 Authorization을 넘기지 않는다.
+    # MCP 서버는 넘겨받은 토큰을 스스로 다시 검증해 신청한 사람을 읽는다. 게이트웨이가 적어 주는 헤더는 믿지 않는다.
+    # 토큰의 aud는 mcp-gateway 하나다. 대상(targets)을 늘리면 이 토큰이 다른 MCP 서버에도 가므로 그때 다시 정한다.
+    backendAuth:
+      passthrough: {}
     # 행동 계약의 검사. 도구 호출마다 검사 서비스에 묻는다. 약속은 contracts/gateway/README.md의 "행동 계약의 검사"에 있다.
     # 이 검사는 아래 mcpAuthorization보다 먼저 돈다(1.8.1에서 확인). 그래서 검사 서비스가 허용 규칙을 스스로 읽어,
     # 허용되지 않은 호출은 계약을 계산하지 않고 넘긴다.

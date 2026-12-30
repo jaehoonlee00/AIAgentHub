@@ -319,6 +319,7 @@ class Stack:
         """agent의 신원으로 게이트웨이에 전용 신청을 직접 보낸다.
 
         바꾸지 않으면 AC-M2-10의 (가)다. 한두 항목만 바꿔 다른 경우를 만든다.
+        통과하면 신청 줄 하나가 접수된다(M3). 원장의 값은 바뀌지 않는다.
         """
         return self.call_tool(make_token(agent=agent), TRANSFER_TOOL, {**TRANSFER, **changes})
 
@@ -596,10 +597,15 @@ class Stack:
         return result.stdout, result.stderr
 
     def _call_headers(self, token: str | None) -> tuple[str, str, dict[str, str]]:
-        """직접 보내는 호출의 call_id, trace_id, 헤더"""
+        """직접 보내는 호출의 call_id, trace_id, 헤더
+
+        접수 키(X-Tool-Step-Id)는 호출마다 새로 만든다. 하네스라면 도구 단계마다 새 값이다.
+        그래서 직접 보낸 전용 신청은 입력이 같아도 하나하나가 새 신청이다.
+        """
         call_id, trace_id = str(uuid.uuid4()), secrets.token_hex(16)
         headers = {
             "X-Tool-Call-Id": call_id,
+            "X-Tool-Step-Id": str(uuid.uuid4()),
             "traceparent": f"00-{trace_id}-{secrets.token_hex(8)}-01",
         }
         if token is not None:

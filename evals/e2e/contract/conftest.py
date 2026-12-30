@@ -1,6 +1,7 @@
 """행동 계약의 종단 시험(AC-M2-10)이 함께 쓰는 것.
 
 호출 하나의 감사 기록과 판정 기록을 call_id로 찾아 견주고, 시험마다 원장의 자료가 그대로인지 본다.
+M3부터 통과한 신청은 신청 줄 하나로 접수된다. 원장의 값과 전용의 줄은 여전히 바뀌지 않는다.
 """
 
 import re
@@ -25,8 +26,12 @@ CLAUSES = (
     "sufficient_balance",
 )
 LEDGER_TABLES = {"ledger.budgets", "ledger.trips", "ledger.expenses", "ledger.policies"}
-# M3의 전용의 표(T-086). 신청도 전용도 없으면 비어 있다. 있으면 그 줄도 견준다.
-TRANSFER_TABLES = {"ledger.transfer_requests", "ledger.transfers"}
+# M3의 전용의 표(T-086). 신청도 전용도 없으면 덤프에 없다.
+REQUESTS, TRANSFERS = "ledger.transfer_requests", "ledger.transfers"
+TRANSFER_TABLES = {REQUESTS, TRANSFERS}
+# 신청 줄에서 접수한 뒤에 채워지는 열 일곱(status부터 finished_at까지)의 접수한 때의 값
+PENDING = ["pending", *[r"\N"] * 6]
+REQUEST_ID = re.compile(r"TRQ-[0-9A-HJKMNP-TV-Z]{8}")
 COPIED = re.compile(r"^COPY (ledger\.\w+) \([^\n]*\) FROM stdin;\n(.*?)^\\\.$", re.M | re.S)
 
 
@@ -41,12 +46,29 @@ def ledger_rows(dump: str) -> dict[str, str]:
     return found
 
 
+def request_lines(rows: dict[str, str]) -> list[str]:
+    """신청 줄. 덤프의 순서는 넣은 순서와 다를 수 있어 가지런히 한다."""
+    return sorted(line for line in rows.get(REQUESTS, "").split("\n") if line)
+
+
 @pytest.fixture(autouse=True)
 def ledger_is_untouched(stack) -> Iterator[None]:
-    """어느 경우에도 원장의 자료가 바뀌지 않는다. DB를 멈춘 시험은 끝나기 전에 다시 띄운다."""
+    """어느 경우에도 원장의 자료가 바뀌지 않는다. DB를 멈춘 시험은 끝나기 전에 다시 띄운다.
+
+    편성, 출장, 집행, 규정과 실행된 전용의 줄은 글자까지 그대로다. 늘어도 되는 것은 신청 줄뿐이고,
+    있던 줄은 그대로이며 새 줄은 모두 승인 대기다. 새 줄의 수는 원장 MCP 서버가 받은 전용 신청의
+    호출 수와 같다. 경계가 막은 신청은 줄을 남기지 않는다.
+    """
     before = ledger_rows(stack.database_dump())
     yield
-    assert ledger_rows(stack.database_dump()) == before, "원장의 자료가 바뀌었다"
+    after = ledger_rows(stack.database_dump())
+    for table in LEDGER_TABLES | {TRANSFERS}:
+        assert after.get(table) == before.get(table), f"원장의 자료가 바뀌었다: {table}"
+    old, new = request_lines(before), request_lines(after)
+    assert set(old) <= set(new), "있던 신청 줄이 바뀌었다"
+    added = [line.split("\t") for line in new if line not in set(old)]
+    assert all(line[-7:] == PENDING for line in added), "승인 대기가 아닌 신청 줄이 생겼다"
+    assert len(added) == stack.tool_calls()[TRANSFER_TOOL]
 
 
 @dataclass(frozen=True)
@@ -58,7 +80,10 @@ class Judged:
     decision: Decision | None
 
     def passed(self, version: str) -> None:
-        """다섯 조항을 모두 지나 모의 도구에 닿았다. 조항과 판은 판정 기록에 남는다."""
+        """다섯 조항을 모두 지나 접수 도구에 닿았다. 조항과 판은 판정 기록에 남는다.
+
+        MCP 클라이언트로 보낸 호출이면 접수된 신청 번호와 승인 대기를 돌려받았는지도 본다.
+        """
         record, decision = self.record, self.decision
         assert (record.allowed, record.outcome, record.refusal) == (True, "success", None)
         assert (record.tool, record.error) == (TRANSFER_TOOL, None)
@@ -70,6 +95,10 @@ class Judged:
         ]
         assert decision.lookups == 1
         self._joined()
+        content = getattr(self.call, "content", None)
+        if content is not None:
+            assert REQUEST_ID.fullmatch(content["request_id"]) and content["status"] == "pending"
+            assert content["amount"] == (record.arguments or {})["amount"]
 
     def violated(self, clause: str, reason: str, version: str) -> None:
         """계약 위반으로 실행되지 않았다. 어긴 조항과 판이 두 기록에 같은 값으로 남는다."""
