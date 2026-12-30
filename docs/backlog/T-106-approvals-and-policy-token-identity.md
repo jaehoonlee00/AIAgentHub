@@ -1,0 +1,37 @@
+---
+id: T-106
+title: 승인 창구의 토큰 검증, 정책이 역할과 부서를 토큰에서 읽기
+role: backend-dev
+status: todo
+phase: 4
+milestone: M3
+depends_on: [T-103, T-104]
+owns: [services/approvals/, packages/policy/, services/gateway/, contracts/gateway/reference-config.yaml, contracts/pending/]
+---
+
+## 목표
+
+승인 창구가 Keycloak의 토큰만 받고, 정책이 역할과 책임지는 부서를 자료가 아니라 토큰에서 온 값으로 읽는다(`identity_source: token`). 규칙은 그대로이고 읽는 곳만 바뀐다. 계약은 T-104가 굳힌 것이다.
+
+## 산출물
+
+- 승인 창구: 로그인 토큰의 검증, `oidc`에서는 `X-User-Id`를 읽지 않는다. 정책의 물음에 토큰의 역할과 부서를 넣는다. 도구 토큰은 여전히 받지 않는다.
+- 검사 서비스와 게이트웨이: 도구 토큰의 선택 클레임을 검사 서비스가 받아 정책의 물음(`subject.roles`, `subject.owns`)에 넣는다. 기준 설정을 바꿔야 하면 두 설정과 한 PR에서 바꾼다(`docs/03-workflow.md`의 "계약 먼저").
+- 정책의 자료: 단계 2의 구성이 쓰는 자료(`identity_source: token`, `users`는 비어 있다)를 단계 1의 자료와 따로 둔다. 단계 1의 시험은 그대로 돈다.
+
+## 완료 기준
+
+- `opa test`: `token`에서 물음에 실린 역할과 부서로 판정하고 자료의 사용자를 읽지 않는다. 역할이 실리지 않은 물음(운영자의 재개)의 신청은 `not_requester`다.
+- 승인 창구의 시험: AC-M3-23의 거부 넷. 토큰의 부서가 바뀌면 코드와 정책의 파일을 고치지 않고 판정이 바뀐다(AC-M3-26).
+- 검사 서비스의 시험: 클레임이 없는 도구 토큰의 전용 신청은 거부다. 도구의 입력에 역할을 끼워도 읽지 않는다.
+- `make check`, `make check-integration`, `make e2e`가 통과한다. `architect`(기준 설정을 바꿨으면), `security-reviewer`, `code-reviewer` 검토를 받았다.
+
+## 참고
+
+- 권하는 모델: Fable.
+- 채우는 수용 기준: AC-M3-23(승인 창구), 25, 26.
+- T-105, T-107과 함께 돈다. 진입 API가 클레임을 싣는 것(T-105)을 기다리지 않고, 시험이 만든 토큰으로 시험한다.
+
+## 결과
+
+(끝낼 때 채운다)
