@@ -36,6 +36,7 @@ from .validate import (
     metric_arguments,
     package_schema,
     tool_output_metrics,
+    tool_outputs,
     validate_document,
 )
 
@@ -80,5 +81,6 @@ __all__ = [
     "select_refs",
     "metric_arguments",
     "tool_output_metrics",
+    "tool_outputs",
     "validate_document",
 ]

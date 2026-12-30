@@ -6,7 +6,7 @@
 
 import json
 import logging
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -21,6 +21,7 @@ from aiagenthub_context import (
     load_packages,
     metric_arguments,
     select,
+    tool_outputs,
 )
 from psycopg import AsyncConnection
 from psycopg.rows import DictRow
@@ -44,9 +45,17 @@ NOT_ASKED = (
     "사용자가 쓴 말이 용어 정의에 없으면 다른 지표로 바꾸지 않고, "
     "그 말이 정의되어 있지 않다고 답한다."
 )
-# 지표의 이름을 받는 도구와 그 입력의 항목(contracts/context/bindings.json). 도구의 이름을
-# 코드에 적지 않는다.
+# 물은 지표를 주지 않는 도구의 호출을 막았을 때 모델에게 돌려주는 고정 문구(ADR-T079-01).
+# 도구와 지표의 이름은 넣지 않는다.
+NOT_PROVIDED = (
+    "이 도구는 사용자가 물은 지표를 주지 않아서 부르지 않았다. "
+    "지표의 이름을 받는 조회 도구에 사용자가 쓴 말 그대로 넘겨 조회한다. "
+    "이 도구가 주는 다른 지표의 값으로 대신 답하지 않는다."
+)
+# 지표의 이름을 받는 도구와 그 입력의 항목, 도구마다 주는 지표(contracts/context/bindings.json).
+# 도구의 이름을 코드에 적지 않는다.
 _METRIC_ARGUMENTS = metric_arguments()
+_TOOL_OUTPUTS = tool_outputs()
 
 # 스키마가 search_path에 없으므로(체크포인터의 접속이다) 표의 이름을 다 적는다.
 _RECORD = """
@@ -92,6 +101,18 @@ class AgentContext:
         if resolved is None:
             return True
         return resolved.ref in asked_metrics(self.package, user_messages)
+
+    def provides(self, tool: str, agent_tools: Collection[str], user_messages: list[str]) -> bool:
+        """이 도구가 사용자가 물은 지표를 모두 주는가(계약의 "컨텍스트 패키지" 8번).
+
+        주는 지표가 적혀 있지 않은 도구는 견주지 않는다. 물은 지표가 없어도, 에이전트의 도구
+        목록(agent_tools)에 지표의 이름을 받는 도구가 없어도 견주지 않는다. 막아도 갈 곳이
+        없다. 도구의 입력은 보지 않는다. 권한 통제가 아니다.
+        """
+        provided = _TOOL_OUTPUTS.get(tool)
+        if provided is None or not any(name in _METRIC_ARGUMENTS for name in agent_tools):
+            return True
+        return asked_metrics(self.package, user_messages) <= provided
 
     def attributes(self) -> dict[str, str]:
         """세 스팬 모두에 넣는 패키지의 id와 판."""

@@ -55,7 +55,7 @@
 
 시연에만 쓰는 것(가짜 모델을 띄우는 구성, 도구 지연, 이벤트와 감사 기록 보기)은 `evals/demo/`에 있다. 쓰는 법은 `docs/prd/m1-demo.md`와 `docs/prd/m2-demo.md`에 있다.
 
-기준 하나에 묶이지 않는 시험도 있다. `evals/e2e/context/test_answer_values.py`는 PRD 4.7절의 값을 두 판에서 모두 견준다.
+기준 하나에 묶이지 않는 시험도 있다. `evals/e2e/context/test_answer_values.py`는 PRD 4.7절의 값을 두 판에서 모두 견준다. `evals/e2e/context/test_not_provided_metric.py`는 물은 지표를 주지 않는 도구의 호출이 게이트웨이에 닿지 않는지 본다(ADR-T079-01).
 
 ## 도구
 
@@ -71,7 +71,7 @@
 | `audit` | `read_audit`. 감사 기록을 `contracts/gateway/README.md`의 표대로 읽는다. 행동 계약의 검사가 막은 기록에는 까닭(`refusal`)이 있다. `expected_received`는 기록대로라면 MCP 서버가 받았을 호출 수다 |
 | `decisions` | `read_decisions`는 행동 계약의 판정 기록을 읽고, `decisions_of`는 감사 기록의 `call_id`로 잇는다 |
 | `prompts` | `injected`는 모델이 받은 요청에 붙은 정의와 판을, `system_text`와 `tool_names`는 지침과 보인 도구를 준다 |
-| `scenarios` | M2의 질문(`QUESTIONS`)과 가짜 모델의 대본(`TURNS`, `conversation`, `query`), 엉뚱한 근거를 적는 대본(`misled`), 통과하는 전용 신청(`TRANSFER`) |
+| `scenarios` | M2의 질문(`QUESTIONS`)과 가짜 모델의 대본(`TURNS`, `CHANGED_TURNS`, `conversation`, `query`), 엉뚱한 근거를 적는 대본(`misled`), 통과하는 전용 신청(`TRANSFER`) |
 | `logs` | `log_events`는 이벤트 하나의 줄을 모으고, `count_tool_received`는 MCP 서버가 받은 호출을 세고, `find_secrets`는 비밀 문자열을 찾는다 |
 
 시험용 에이전트 `expense-tester`의 정의는 `evals/agent-defs/`에 있다. 운영 구성에는 싣지 않는다. M2 기준선 구성의 `expense-baseline`도 여기에 있다. 실모델 평가의 실행기를 가짜 모델로 돌리는 종단 시험은 `evals/e2e/real_model/`에 있다(T-051).
@@ -116,7 +116,7 @@ python -m aiagenthub_evals.fake_otlp --host 0.0.0.0    # 9202, OTEL_EXPORTER_OTL
 - 도구 호출의 결과가 빠진 대화에는 진짜 엔드포인트처럼 400을 낸다.
 - `script(error_status=401)`이면 모든 요청에 401을 내고 받은 키를 오류 글에 되돌려준다.
 
-- M2의 대본은 `write_script(conversation("Q1", "Q2", "Q3"))`처럼 넣고 같은 순서로 `QUESTIONS`의 글을 보낸다. 답은 첫 판의 값으로 정해 둔 글이라 정의를 바꿔도 그대로다.
+- M2의 대본은 `write_script(conversation("Q1", "Q2", "Q3"))`처럼 넣고 같은 순서로 `QUESTIONS`의 글을 보낸다. 답은 첫 판의 값으로 정해 둔 글이라 정의를 바꿔도 그대로다. 부르는 도구가 판에 따라 달라지는 질문은 Q8-2 하나다. "잔액"의 뜻을 바꾼 판에서는 `conversation(..., changed=True)`(종단 시험의 `ask(..., changed=True)`)로 `CHANGED_TURNS`의 대본을 넣는다(ADR-T079-01).
 
 ### 읽을 때 조심할 것
 

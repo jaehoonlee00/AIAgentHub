@@ -1,7 +1,7 @@
 """docs/prd/prd-m2.md 4.7절의 질문 여덟을 두 판에서 차례로 돌려 조회 값을 표와 견준다.
 
 AC-M2-04~09는 저마다 한두 질문만 본다. 여기서는 시연의 대화 그대로 하네스, 게이트웨이, 원장을 지나
-나온 값을 모두 본다. 정의를 바꿔도 바뀌지 않아야 하는 것(집행률, M1의 도구 셋)도 함께 본다.
+나온 값을 모두 본다. 정의를 바꿔도 바뀌지 않아야 하는 것(집행률, Q8의 도구 셋)도 함께 본다.
 """
 
 from typing import Any
@@ -31,9 +31,9 @@ def values(ask) -> dict[str, Any]:
     }
 
 
-def m1_answers(ask) -> list[dict[str, Any]]:
-    """Q8. M1의 대화에서 도구 넷의 결과. 판에 따라 달라지는 근거의 표시는 뺀다."""
-    results = ask("Q8", "Q8-2").results
+def m1_answers(ask, changed: bool = False) -> list[dict[str, Any]]:
+    """Q8과 Q8-2의 도구 결과. 판에 따라 달라지는 근거의 표시는 뺀다."""
+    results = ask("Q8", "Q8-2", changed=changed).results
     return [{k: v for k, v in r.items() if k not in ("definitions", "context")} for r in results]
 
 
@@ -63,5 +63,15 @@ def test_every_question_gives_the_table_value_in_both_versions(stack, ask, uncha
         "Q5": 2_100_000,
         "Q6": 6_550_000,
     }
-    # M1의 도구는 가용 잔액을 그 이름으로 돌려준다. "잔액"의 뜻을 바꿔도 같다.
-    assert m1_answers(ask) == before
+    # M1의 도구는 가용 잔액을 그 이름으로 돌려준다. "잔액"의 뜻을 바꿔도 같다. Q8의 도구 셋이다.
+    *m1_tools, follow_up = m1_answers(ask, changed=True)
+    assert m1_tools == before[:3]
+    # Q8-2의 "남았"은 바꾼 판에서 집행 잔액이다. M1의 도구는 그 지표를 주지 않으므로 시맨틱
+    # 조회로 답한다(ADR-T079-01, PRD 4.7절). 이 칸은 약정이 0이라 금액은 앞과 같다.
+    assert (follow_up["value"], follow_up["metric"]["ref"]) == (
+        3_900_000,
+        "metric.execution_balance",
+    )
+    assert follow_up["base"]["allocated"] - follow_up["base"]["spent"] == 3_900_000
+    assert "committed" not in follow_up["base"]
+    assert follow_up["scope"]["departments"] == ["영업2팀"]
