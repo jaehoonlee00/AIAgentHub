@@ -16,12 +16,12 @@
 위에서 아래로 옮긴다. 앞의 것이 `main`에 있어야 뒤의 것이 돈다. 작업으로 나눈 순서는 `docs/architecture/m3.md` 9절에 있다.
 
 1. `db/ledger.sql`과 `context/bindings.json`은 한 PR이 함께 옮긴다. 표가 생기고, 편성을 읽는 문장이 전용을 더하고 뺀다. 전용이 한 건도 없으면 값은 M2와 같다. 그래서 이 PR 뒤에도 M1과 M2의 기준은 그대로 통과한다.
-2. `tools/expense-ledger.json`은 접수 도구와 상태 도구를 구현하는 PR이 옮긴다. 이 PR이 병합된 때부터 다음 PR이 병합될 때까지 `request_budget_transfer`는 진짜 신청을 만들지만 시연 에이전트에는 허용되지 않고, 정책도 걸려 있지 않다. 이 사이에 부를 수 있는 것은 시험용 에이전트(`expense-tester`. 시험 설정에만 있다)뿐이다. 운영 설정의 허용 규칙은 3번이 바꾼다.
+2. `tools/expense-ledger.json`은 접수 도구와 상태 도구를 구현하는 PR이 옮긴다. **이 PR은 게이트웨이의 기준 설정과 두 설정에 `backendAuth: {passthrough: {}}`도 함께 넣는다**(`gateway/reference-config.yaml`에서 그 항목만. 이 파일은 지우지 않고 3번이 나머지를 옮기며 지운다). 접수 도구는 도구 토큰이 없으면 `isError`이고 게이트웨이는 이 설정이 있어야 토큰을 넘기므로, 빠지면 게이트웨이를 거친 전용 신청이 모두 실패하고 AC-M2-10의 종단 시험(`evals/e2e/contract/`)이 깨진다. 조회 도구는 토큰을 보지 않아 먼저 들어가도 달라지는 것이 없다. `X-Tool-Step-Id`는 하네스가 보내기 전이므로 그 종단 시험이 헤더로 더한다. 이 PR이 병합된 때부터 다음 PR이 병합될 때까지 `request_budget_transfer`는 진짜 신청을 만들지만 시연 에이전트에는 허용되지 않고, 정책도 걸려 있지 않다. 이 사이에 부를 수 있는 것은 시험용 에이전트(`expense-tester`. 시험 설정에만 있다)뿐이다. 운영 설정의 허용 규칙은 3번이 바꾼다. 이 PR은 `services/gateway/`의 설정을 고치므로 그 경로를 `owns`에 넣고 `security-reviewer` 검토를 받는다.
 3. `gateway/reference-config.yaml`은 검사 서비스에 정책과 통제 선언을 넣는 PR이 옮긴다. 정책이 걸리는 것과 시연 에이전트에 전용 신청이 허용되는 것이 **같은 PR에서** 일어나야 한다. 허용만 먼저 들어가면 누구나 신청할 수 있는 사이가 생긴다.
 
 ## 옮기는 방법
 
-- 파일을 통째로 옮긴다. 옮기면서 내용을 바꾸지 않는다. 바꿔야 하면 그 PR에서 `architect` 검토를 받고 이유를 PR 설명에 적는다.
+- 파일을 통째로 옮긴다(예외는 위 2번의 `passthrough` 한 항목이다). 옮기면서 내용을 바꾸지 않는다. 바꿔야 하면 그 PR에서 `architect` 검토를 받고 이유를 PR 설명에 적는다.
 - 옮긴 파일은 여기서 지운다. 넷을 다 옮기면 이 디렉터리를 지운다.
 - 넷 모두 인증, 권한, 도구 경계에 닿는다. 옮기는 PR은 `architect`와 `security-reviewer` 검토를 받는다(`docs/03-workflow.md`의 "계약 먼저").
 - 제자리의 글(`contracts/gateway/README.md`, `contracts/tools/README.md`, `contracts/db/README.md` 등)에는 M3의 약속이 이미 적혀 있고 "M3부터"라고 표시했다. 옮기는 PR은 그 글을 고치지 않아도 된다. 구현하다 글과 다르게 해야 하면 `architect` 검토를 받는다.

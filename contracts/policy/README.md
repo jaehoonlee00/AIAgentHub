@@ -64,7 +64,7 @@ packages/policy/
 ## OPA를 띄우는 방법
 
 - `opa run --server --addr :8181 --authorization=basic --log-format=json <정책 디렉터리>`로 띄운다. 정책 디렉터리는 읽기 전용으로 붙인다. `--watch`를 쓰지 않는다.
-- OPA의 REST API에는 기본으로 인증이 없고 정책과 자료를 고치는 API(`PUT /v1/policies`, `PUT /v1/data`)가 열려 있다. `--authorization=basic`과 `system.authz`로 **`POST /v1/data/aiagenthub/…`와 `GET /health`만** 허용한다. 자료와 정책을 읽거나 고치는 요청, `POST /v1/query`, `POST /v1/data`는 401이다(확인했다).
+- OPA의 REST API에는 기본으로 인증이 없고 정책과 자료를 고치는 API(`PUT /v1/policies`, `PUT /v1/data`)가 열려 있다. `--authorization=basic`과 `system.authz`로 **`POST /v1/data/aiagenthub/transfer/request`, `…/decide`, `…/list`와 `GET /health`만** 허용한다. `aiagenthub` 아래를 접두사로 열지 않는다(`POST /v1/data/aiagenthub/org`가 자료 전체를 돌려주지 않게). 자료와 정책을 읽거나 고치는 요청, `POST /v1/query`, `POST /v1/data`는 401이다(확인했다).
 - OPA는 네트워크 `policy`에만 붙이고 호스트에 포트를 열지 않는다. 그 네트워크에는 검사 서비스와 승인 창구만 붙는다. `runtime`, 게이트웨이, 원장 MCP 서버에서는 닿지 않는다.
 - 부른 쪽을 인증하지 않는다. 그 네트워크에 붙은 것은 누구나 물을 수 있다. 물어서 알 수 있는 것은 판정과 자료의 판이다.
 

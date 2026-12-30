@@ -72,6 +72,7 @@ paths:
       summary: 승인한다. 실행까지 간다
       description: |
         본문은 없다. 답의 `status`는 `executed`(실행됨)나 `failed`(실행 실패)다.
+        승인은 적혔지만 실행을 마치지 못했으면 `approved`다. 승인은 받아들여졌고 실행 서비스가 곧 마친다.
         이미 승인된 신청을 다시 승인하면 실행을 한 번 더 하지 않고 지금의 상태를 200으로 돌려준다.
         승인됐지만 실행이 끝나지 않은 신청(`approved`)이면 남은 실행을 마친다.
       responses:
@@ -131,7 +132,7 @@ components:
       schema: { $ref: '#/components/schemas/RequestId' }
   responses:
     Problem:
-      description: 오류. `code`는 README.md의 표에 있다
+      description: 오류. `code`는 `contracts/common.md`의 "M3에서 더하는 것"의 오류 코드 표에 있다
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }

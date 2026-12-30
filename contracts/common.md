@@ -191,6 +191,7 @@ M2에서 게이트웨이가 도구 호출을 MCP 서버로 넘기기 전에 검�
 | 변수 | 쓰는 곳 | 기본값 | 내용 |
 |---|---|---|---|
 | `AGENT_MAX_TOOL_CALLS_PER_RESPONSE` | 하네스 | `10` | 모델의 응답 하나에 든 도구 호출의 상한. 넘으면 그 응답의 호출을 하나도 보내지 않는다. 1 이상 50 이하 |
+| `AGENT_HUMAN_TEXT_TOOLS` | 하네스 | `get_transfer_requests` | 사람이 쓴 글을 결과에 싣는 도구의 이름. 쉼표로 나눈다. 이 도구의 결과를 모델에게 준 실행에서는 쓰기 도구를 부르지 않는다(`contracts/harness/README.md`). 빈 값을 주면 `config.invalid`로 뜨지 않는다. 끄는 길을 두지 않는다 |
 | `TOOL_TOKEN_JWKS_FILE` | 원장 MCP 서버 | 필수 | 도구 토큰의 공개 키(`jwks.json`). 게이트웨이가 읽는 것과 같은 파일을 읽기 전용으로 붙인다 |
 | `LEDGER_INTAKE_DATABASE_URL` | 원장 MCP 서버 | 필수 | `ledger_intake` 역할의 접속 주소 (비밀). 접수 도구만 쓴다 |
 | `LEDGER_WRITER_DATABASE_URL` | 실행 서비스 | 필수 | `ledger_writer` 역할의 접속 주소 (비밀). **이 변수를 받는 프로세스는 실행 서비스 하나다.** 읽기도 이 역할로 한다. 실행 서비스에는 다른 DB 접속 주소를 주지 않는다 |
@@ -202,7 +203,7 @@ M2에서 게이트웨이가 도구 호출을 MCP 서버로 넘기기 전에 검�
 | `LEDGER_WRITER_URL` | 승인 창구 | 필수 | 실행 서비스의 주소. 예: `http://expense-ledger-writer:9104` |
 
 - 승인 창구에는 DB의 접속 주소나 비밀번호, 서명 키, 모델 키를 주지 않는다. 검사 서비스도 그대로 주지 않는다. OPA에는 환경 변수로 주는 값이 없다.
-- `runtime`에는 위의 어느 변수도 주지 않는다(`AGENT_MAX_TOOL_CALLS_PER_RESPONSE`만 예외다). 특히 `POLICY_URL`, `LEDGER_WRITER_URL`을 주지 않고, 그 서비스들이 붙은 네트워크에 `runtime`을 붙이지 않는다.
+- `runtime`에는 위의 어느 변수도 주지 않는다(`AGENT_MAX_TOOL_CALLS_PER_RESPONSE`와 `AGENT_HUMAN_TEXT_TOOLS`만 예외다). 특히 `POLICY_URL`, `LEDGER_WRITER_URL`을 주지 않고, 그 서비스들이 붙은 네트워크에 `runtime`을 붙이지 않는다.
 - 원장 MCP 서버는 `LEDGER_INTAKE_DATABASE_URL`이나 `TOOL_TOKEN_JWKS_FILE`이 없으면 `config.invalid`로 뜨지 않는다. 접수 도구만 못 쓰는 채로 뜨지 않는다.
 - 단계 2에서는 원장의 세 접속 주소가 환경 변수에서 사라지고 금고에서 온다. 그 변수는 ADR-T083-08과 뒤따르는 계약이 정한다.
 
@@ -212,10 +213,11 @@ M2에서 게이트웨이가 도구 호출을 MCP 서버로 넘기기 전에 검�
 |---|---|---|---|---|
 | OPA | `opa run --server`(`contracts/policy/README.md`) | 8181 | `policy` | 없다 |
 | 승인 창구 | `python -m aiagenthub_approvals` | 8010 | `policy`, `approval` | 루프백의 8010 |
-| 실행 서비스 | `python -m expense_ledger.writer` | 9104 | `approval`, `db-ledger` | 없다 |
+| 실행 서비스 | `python -m expense_ledger.writer` | 9104 | `approval`, `ledger-write` | 없다 |
 | 검사 서비스 | 그대로 | 9103 | 그대로에 `policy`를 더한다 | 없다 |
 
-- `policy`와 `approval`은 새 네트워크이고 둘 다 `internal`이다. `runtime`과 게이트웨이는 어느 쪽에도 붙지 않는다. 그래서 에이전트의 프로세스에서 OPA, 승인 창구, 실행 서비스로 가는 길이 없다.
+- `policy`, `approval`, `ledger-write`는 새 네트워크이고 셋 다 `internal`이다. `runtime`과 게이트웨이는 어느 쪽에도 붙지 않는다. 그래서 에이전트의 프로세스에서 OPA, 승인 창구, 실행 서비스로 가는 길이 없다.
+- `ledger-write`에는 실행 서비스와 `postgres`만 붙는다. 실행 서비스를 `db-ledger`에 붙이지 않는다. 거기에는 모델의 호출을 받는 원장 MCP 서버가 있고, 실행 서비스의 API에는 인증이 없다. 붙이면 원장 MCP 서버를 장악한 쪽이 신청을 넣고(`ledger_intake`) 승인까지 부를 수 있다. 구성 시험이 원장 MCP 서버의 컨테이너에서 실행 서비스의 이름이 풀리지 않는 것을 본다.
 - 승인 창구와 실행 서비스의 실행 주소는 진입 API처럼 인자(`--host`, `--port`)로만 받는다. 시작 실패의 로그는 진입 API와 같다. `service`는 `approvals`와 `expense-ledger-writer`다.
 - 승인 창구는 시작할 때 기록 파일을 이어 쓰게 열 수 없으면 `APPROVAL_LOG_PATH`의 `config.invalid`로 뜨지 않는다. OPA나 실행 서비스에 닿지 못하는 것은 시작 실패가 아니다. 그동안의 요청은 503이다.
 - 실행 서비스는 DB에 닿지 못해도 뜬다(원장 MCP 서버와 같다). 패키지를 읽지 못하면 뜨지 않는다.
@@ -231,7 +233,7 @@ M2에서 게이트웨이가 도구 호출을 MCP 서버로 넘기기 전에 검�
 | `already_decided` | 409 | 이미 반대로 끝난 신청이다(거절된 것의 승인, 승인된 것의 거절) |
 | `policy_unavailable` | 503 | 정책의 판정을 받지 못했다. 아무것도 바뀌지 않았다 |
 | `record_failed` | 503 | 승인 창구의 기록을 쓰지 못했다. 아무것도 바뀌지 않았다 |
-| `ledger_unavailable` | 503 | 실행 서비스나 DB에 닿지 못했다. 아무것도 바뀌지 않았다 |
+| `ledger_unavailable` | 503 | 실행 서비스나 DB에 닿지 못했다. 아무것도 바뀌지 않았다. **승인을 적은 뒤에 실행을 마치지 못한 것은 이 코드가 아니다.** 그때는 200이고 `status`가 `approved`다(아래 "시간 제한") |
 | `execution_unknown` | 503 | 실행 서비스의 답을 받지 못했다. **반영됐을 수 있다.** 신청을 다시 읽으면 안다. 같은 승인을 다시 보내도 한 번만 실행된다 |
 | `invalid_token` | 401 | 단계 2. 토큰이 없거나 검증에 실패했다 |
 
@@ -250,8 +252,8 @@ M2에서 게이트웨이가 도구 호출을 MCP 서버로 넘기기 전에 검�
 | 거는 곳 | 값 | 재는 것 | 넘기면 |
 |---|---|---|---|
 | 승인 창구 | 1초 | OPA에 묻고 답을 받기까지 | 503 `policy_unavailable` |
-| 실행 서비스 | 5초 | 보내는 칸의 잠금을 기다리는 시간(`lock_timeout`) | 트랜잭션을 되돌리고 503 `ledger_unavailable`. 신청은 `approved`로 남고 다음 재실행이 마친다 |
-| 실행 서비스 | 10초 | 트랜잭션 하나(`statement_timeout`) | 위와 같다 |
+| 실행 서비스 | 5초 | 보내는 칸의 잠금을 기다리는 시간(`lock_timeout`) | 실행하는 트랜잭션을 되돌린다. 승인은 이미 적혔으므로 **200으로 지금의 신청(`approved`, `applied: false`)을 돌려준다.** 다음 재실행이 마친다. 승인을 적는 트랜잭션에서 걸렸으면 503 `ledger_unavailable`이고 신청은 그대로다 |
+| 실행 서비스 | 10초 | 문장 하나(`statement_timeout`). 트랜잭션 전체가 아니다. 문장이 여럿이라 한 요청이 승인 창구의 15초를 넘길 수 있고, 그때 승인 창구는 `execution_unknown`으로 답한다 | 위와 같다 |
 | 승인 창구 | 15초 | 실행 서비스의 답을 기다리는 시간 | 503 `execution_unknown` |
 | 승인 창구를 부르는 쪽(시험, 명령) | 20초 이상 | 요청 전체 | 부른 쪽이 끊는다. 승인 창구는 하던 일을 마친다 |
 
