@@ -4,15 +4,13 @@
 # 네트워크를 나눈 이유는 docs/architecture/m1.md 5절에 있다.
 name: aiagenthub
 
+# 네 서비스가 이미지 하나를 함께 쓴다. 만드는 곳은 runtime 하나다. Compose는 만든 이미지에 서비스의 이름을
+# 라벨로 넣는다. 서비스마다 build를 적으면 라벨만 다른 이미지 넷이 같은 태그를 두고 겨뤄, 바뀐 것이 없어도
+# 태그가 가리키는 이미지가 달라지고 make up이 서비스를 다시 만든다.
 x-python-service: &python-service
   image: aiagenthub-python:local
-  build:
-    context: .
-    dockerfile: infra/images/python.Dockerfile
-    args:
-      PYTHON_IMAGE: ${PYTHON_IMAGE:-python:3.13.18-slim-trixie}
-      PACKAGE_INDEX_URL: ${PACKAGE_INDEX_URL:-https://pypi.org/simple}
-    secrets: [build_ca]
+  # 이 이름의 이미지는 밖에 없다. 만들지 않고 띄우면 내려받으려 하지 않고 바로 실패한다.
+  pull_policy: never
   read_only: true
   tmpfs: [/tmp]
   cap_drop: [ALL]
@@ -164,6 +162,14 @@ services:
   # 그 값이 있으면 도구 경계를 거치지 않고 원장을 읽을 수 있다.
   runtime:
     <<: *python-service
+    # 파이썬 서비스 넷의 이미지를 여기서 만든다(맨 위의 설명).
+    build:
+      context: .
+      dockerfile: infra/images/python.Dockerfile
+      args:
+        PYTHON_IMAGE: ${PYTHON_IMAGE:-python:3.13.18-slim-trixie}
+        PACKAGE_INDEX_URL: ${PACKAGE_INDEX_URL:-https://pypi.org/simple}
+      secrets: [build_ca]
     command: [python, -m, aiagenthub_api, --host, 0.0.0.0]
     # 개인 키 파일의 주인과 같아야 읽을 수 있다. 값은 infra/tools/make_secrets.py가 정한다.
     user: "${RUNTIME_UID:?make up이 만든다}:10001"

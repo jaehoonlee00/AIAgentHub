@@ -19,7 +19,7 @@ FAKE = """#!/bin/sh
 echo "$*" >> "$CALLS"
 for word in "$@"; do
   case "$word" in
-    build|stop|rm|up|logs|exec) command=$word; break ;;
+    build|stop|rm|up|logs|exec|restart) command=$word; break ;;
   esac
 done
 case " $FAIL " in *" $command "*) exit 1 ;; esac
@@ -29,6 +29,18 @@ if [ "$command" = exec ]; then
     *) echo "$SEEN_BY_GATEWAY" ;;
   esac
 fi
+if [ "$command" = logs ]; then
+  case "$*" in
+    *" expense-ledger") version=$LEDGER; [ ! -f "$CALLS.restarted" ] || version=$AFTER ;;
+    *) version=new ;;
+  esac
+  # 앞선 시작의 줄이 남아 있다. 마지막으로 시작할 때의 것만 보아야 한다.
+  for v in older $version; do
+    echo '{"event": "context.loaded", "package": "p", "version": "'"$v"'"}'
+    echo '{"event": "service.started", "port": 1}'
+  done
+fi
+if [ "$command" = restart ]; then touch "$CALLS.restarted"; fi
 """
 
 
@@ -44,7 +56,8 @@ def tools(tmp_path: Path) -> Path:
 def up(tools: Path, **env: str) -> tuple[subprocess.CompletedProcess[str], list[str]]:
     calls = tools / "calls"
     calls.write_text("", encoding="utf-8")
-    settings = {"FAIL": "", "SEEN_BY_CHECK": "same", "SEEN_BY_GATEWAY": "same"} | env
+    settings = {"FAIL": "", "SEEN_BY_CHECK": "same", "SEEN_BY_GATEWAY": "same"}
+    settings |= {"LEDGER": "new", "AFTER": "new"} | env
     result = subprocess.run(
         [tools / "up.sh", "-p", "name"],
         env=os.environ | settings | {"CALLS": str(calls)},
@@ -66,7 +79,34 @@ def test_pair_is_removed_before_anything_is_started(tools: Path) -> None:
         "-p name up --detach --wait",
         f"-p name exec -T contract-check sha256sum {CONFIG}",
         f"-p name exec -T gateway sha256sum {CONFIG}",
+        *VERSIONS,
     ]
+
+
+VERSIONS = [
+    f"-p name logs --no-log-prefix --no-color {service}"
+    for service in ("contract-check", "expense-ledger", "runtime")
+]
+
+
+def test_service_with_an_old_package_is_restarted(tools: Path) -> None:
+    result, calls = up(tools, LEDGER="old")
+    assert result.returncode == 0, result.stderr
+    # 판이 같은 runtime은 건드리지 않는다.
+    assert calls[6:] == [
+        *VERSIONS,
+        "-p name restart expense-ledger",
+        "-p name up --detach --wait --no-deps expense-ledger",
+        *VERSIONS,
+    ]
+
+
+@pytest.mark.parametrize("env", [{"AFTER": "old"}, {"FAIL": "restart"}])
+def test_package_that_stays_old_is_a_failure(tools: Path, env: dict[str, str]) -> None:
+    result, calls = up(tools, LEDGER="old", **env)
+    assert result.returncode == 1
+    assert "확인하지 못했다. 같은 명령을 다시 부른다" in result.stderr
+    assert calls[-1] == "-p name logs --tail 20 expense-ledger"
 
 
 def test_failed_build_leaves_the_running_pair_alone(tools: Path) -> None:
