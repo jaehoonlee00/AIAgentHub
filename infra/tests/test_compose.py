@@ -275,6 +275,53 @@ def test_mounts_and_privileges(project: Project, kind: str, config: dict[str, An
     }
 
 
+def test_shared_image_is_built_once_and_without_a_timestamp(config: dict[str, Any]) -> None:
+    # 둘 가운데 하나라도 어긋나면 바뀐 것이 없어도 이미지 ID가 달라진다(infra/compose.yaml).
+    # 라벨이 겨루는 것은 여러 번 만들어야 드러나므로 구성에서 본다.
+    services = config["services"]
+    sharing = {name for name, service in services.items() if service.get("image") == IMAGE}
+    assert sharing == {"runtime", "expense-ledger", "contract-check", "migrate"}
+    assert {name for name in sharing if "build" in services[name]} == {"runtime"}
+    # 만들지 않은 이미지를 바깥에서 찾지 않는다.
+    assert {services[name]["pull_policy"] for name in sharing} == {"never"}
+    for name in ("runtime", "gateway"):
+        assert services[name]["build"]["provenance"] == "false"
+
+
+def test_evaluation_overlay_only_replaces_the_mounted_sources(
+    project: Project, tmp_path: Path
+) -> None:
+    # evals/real_model/stack.py가 덧붙이는 구성. 서비스의 이름이나 컨테이너 안의 경로가
+    # infra/compose.yaml과 어긋나면 바뀌는 대신 더해져 아래의 견줌이 다르다.
+    definitions, packages = tmp_path / "agent-defs", tmp_path / "packages"
+    given = {"EVAL_AGENT_DEFS_DIR": str(definitions), "CONTEXT_PACKAGES_DIR": str(packages)}
+    overlay = ["-f", "evals/real_model/compose.eval.yaml"]
+    result = project.compose(*overlay, "config", "--format", "json", **given)
+    assert result.returncode == 0, result.stderr[-3000:]
+
+    def mounts(services: dict[str, Any]) -> dict[tuple[str, str], dict[str, Any]]:
+        return {
+            (name, volume["target"]): volume
+            for name, service in services.items()
+            for volume in service.pop("volumes", [])
+        }
+
+    evaluation, base = json.loads(result.stdout), project.config("base")
+    seen, expected = mounts(evaluation["services"]), mounts(base["services"])
+    rules = str(ROOT / "services/gateway/config.test.yaml")
+    replaced = {
+        ("gateway", "/etc/agentgateway/config.yaml"): rules,
+        ("contract-check", "/etc/agentgateway/config.yaml"): rules,
+        ("runtime", "/app/packages/agent-defs"): str(definitions),
+    } | {(name, "/app/packages/context"): str(packages) for name in READERS}
+    for place, source in replaced.items():
+        assert expected[place]["read_only"] is True
+        expected[place]["source"] = source
+    assert seen == expected
+    # 붙이는 파일 말고는 개발용 구성과 같다.
+    assert evaluation == base
+
+
 def test_gateway_waits_for_the_check_service(config: dict[str, Any]) -> None:
     # 검사 서비스 없이 뜬 게이트웨이는 모든 도구 호출을 막는다. 띄우는 순서로 그 틈을 줄인다.
     assert config["services"]["gateway"]["depends_on"]["contract-check"]["condition"] == (
@@ -470,6 +517,21 @@ def test_everything_is_up(running: Project) -> None:
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     assert opener.open(f"http://{address}/healthz", timeout=5).status == 200
     assert "migrate.finished" in running.run("logs", "migrate")
+
+
+def test_up_again_keeps_the_unchanged_services(running: Project) -> None:
+    def containers() -> dict[str, str]:
+        names = ("postgres", "expense-ledger", "runtime", "contract-check", "gateway")
+        return {name: running.run("ps", "--quiet", name).strip() for name in names}
+
+    before = containers()
+    assert all(before.values())
+    result = running.up()
+    assert result.returncode == 0, result.stderr[-3000:]
+    after = containers()
+    # gateway와 contract-check는 부를 때마다 함께 새로 만든다(infra/tools/up.sh).
+    kept = {name for name in before if before[name] == after[name]}
+    assert kept == {"postgres", "expense-ledger", "runtime"}
 
 
 def test_missing_model_settings_are_named(running: Project) -> None:
