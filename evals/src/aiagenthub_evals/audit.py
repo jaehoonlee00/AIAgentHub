@@ -1,4 +1,7 @@
-"""도구 경계의 감사 기록을 contracts/gateway/README.md의 "감사 기록"대로 읽는다."""
+"""도구 경계의 감사 기록을 contracts/gateway/README.md의 "감사 기록"대로 읽는다.
+
+M3의 거부(통제 선언, 정책, 신청 수의 제한)는 같은 문서의 "감사 기록 읽기"를 따른다.
+"""
 
 import json
 import re
@@ -18,6 +21,16 @@ REJECTED = "mcp: mcpGuardrails rejected:"
 LOOKUP_TOOL = (
     "query_budget_metric"  # 검사 서비스가 원장에 묻는 도구(contracts/context/bindings.json)
 )
+# 게이트웨이에서 끝난 거부의 reason. 어느 것도 MCP 서버에 닿지 않았다.
+# RateLimit은 실행 하나의 전용 신청이 수를 넘은 것이다(M3). 그 줄에는 도구와 입력이 없다.
+DENIED = ("JwtAuth", "Authorization", "RateLimit")
+# 검사 서비스가 통제 선언에 든 도구를 스스로 거부한 글(M3). 뒤에 사유 하나가 온다.
+CONTROL = re.compile(r"(?P<kind>control_denied|policy_denied|policy_unchecked) (?P<reason>[a-z_]+)")
+CONTROL_REASONS = {
+    "control_denied": {"identity", "not_allowed"},
+    "policy_denied": {"not_requester", "over_limit", "not_permitted"},
+    "policy_unchecked": {"policy_unavailable", "policy_timeout", "policy_invalid"},
+}
 REFUSAL = re.compile(
     r"(?P<kind>contract_violation|contract_unchecked (?P<reason>[a-z_]+))"
     r" (?P<clause>contract\.[a-z0-9_]+\.[a-z0-9_]+@[0-9a-f]{12})"
@@ -27,11 +40,19 @@ REFUSAL = re.compile(
 
 @dataclass(frozen=True)
 class Refusal:
-    """행동 계약의 검사가 막은 까닭. contracts/gateway/README.md의 "거부의 글"."""
+    """검사 서비스가 막은 까닭. contracts/gateway/README.md의 "거부의 글"과 "감사 기록 읽기"."""
 
-    # 계약 위반, 검사하지 못함(검사 서비스가 답했다), 검사하지 못함(검사 서비스가 답하지 못했다)
-    kind: Literal["contract_violation", "contract_unchecked", "guardrail check failed"]
-    reason: str | None = None  # contract_unchecked에만 있다
+    # 계약 위반, 검사하지 못함(검사 서비스가 답했다), 검사하지 못함(검사 서비스가 답하지 못했다).
+    # M3부터: 허용 목록이나 신원의 거부, 정책의 거부, 정책의 판정을 받지 못함.
+    kind: Literal[
+        "contract_violation",
+        "contract_unchecked",
+        "guardrail check failed",
+        "control_denied",
+        "policy_denied",
+        "policy_unchecked",
+    ]
+    reason: str | None = None  # contract_violation과 guardrail check failed에는 없다
     clause: str | None = None  # 조항의 id@해시
     package: str | None = None
     version: str | None = None
@@ -51,6 +72,7 @@ class AuditRecord:
     session_id: str | None
     run_id: str | None
     call_id: str | None  # 헤더가 둘 이상이라 목록으로 남은 값도 None이다. 원문은 raw에 있다
+    step_id: str | None  # 접수 키(M3). 헤더가 없었거나 목록으로 남았으면 None이다
     tool: str | None
     arguments: dict[str, Any] | None
     refusal: Refusal | None  # 행동 계약의 검사가 막았을 때만
@@ -60,7 +82,7 @@ class AuditRecord:
 def judge(line: dict[str, Any]) -> tuple[bool, Outcome]:
     """계약의 "읽기" 표. 위에서부터 처음 맞는 줄을 따른다."""
     reason = line.get("reason")
-    if reason in ("JwtAuth", "Authorization"):
+    if reason in DENIED:
         return False, "not_executed"
     if (line.get("error") or "").startswith(REJECTED):
         return False, "not_executed"
@@ -74,15 +96,20 @@ def judge(line: dict[str, Any]) -> tuple[bool, Outcome]:
 
 
 def read_refusal(line: dict[str, Any]) -> Refusal | None:
-    """행동 계약의 검사가 막은 기록이면 그 까닭. 계약에 없는 글이면 ValueError다."""
+    """검사 서비스가 막은 기록이면 그 까닭. 계약에 없는 글이면 ValueError다."""
     error = line.get("error") or ""
-    if line.get("reason") in ("JwtAuth", "Authorization") or not error.startswith(REJECTED):
+    if line.get("reason") in DENIED or not error.startswith(REJECTED):
         return None
     text = error.removeprefix(REJECTED).removeprefix(" ")
     if text == "guardrail check failed":
         return Refusal("guardrail check failed")
     if text in ("contract_unchecked internal_error", "contract_unchecked record_failed"):
         return Refusal("contract_unchecked", text.split(" ")[1])
+    if control := CONTROL.fullmatch(text):
+        kind, reason = control["kind"], control["reason"]
+        if reason not in CONTROL_REASONS[kind]:
+            raise ValueError(f"거부의 글이 계약과 다르다: {text}")
+        return Refusal(kind, reason)
     if not (found := REFUSAL.fullmatch(text)):
         raise ValueError(f"거부의 글이 계약과 다르다: {text}")
     violated = found["kind"] == "contract_violation"
@@ -128,12 +155,15 @@ def read_audit(text: str) -> list[AuditRecord]:
         line = json.loads(content)
         if not isinstance(line, dict) or line.get("scope") != "request":
             continue
-        if line.get("audit.method") != "tools/call" and line.get("reason") != "JwtAuth":
+        if line.get("audit.method") != "tools/call" and line.get("reason") not in (
+            "JwtAuth",
+            "RateLimit",
+        ):
             continue
         if problem := best_match(schema.iter_errors(line)):
             raise ValueError(f"{number}번째 줄이 감사 기록의 계약과 다르다: {problem.message}")
         allowed, outcome = judge(line)
-        call_id = line.get("audit.call_id")
+        call_id, step_id = line.get("audit.call_id"), line.get("audit.step_id")
         records.append(
             AuditRecord(
                 time=line["time"],
@@ -147,6 +177,7 @@ def read_audit(text: str) -> list[AuditRecord]:
                 session_id=line.get("audit.session_id"),
                 run_id=line.get("audit.run_id"),
                 call_id=call_id if isinstance(call_id, str) else None,
+                step_id=step_id if isinstance(step_id, str) else None,
                 tool=line.get("audit.tool"),
                 arguments=line.get("audit.arguments"),
                 refusal=read_refusal(line),
