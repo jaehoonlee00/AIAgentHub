@@ -51,6 +51,19 @@ QUESTIONS = {
     "M1-2": "영업2팀은 얼마나 남았어?",
     # 부서, 비목, 분기를 모두 넣는다. 빠지면 expense-agent는 조회하지 않고 되묻는다.
     "M1-3": f"{MISSING_DEPARTMENT} 2026년 4분기 국내출장비 잔액이 얼마야?",
+    # 아래는 재기만 하는 질문(MEASURES)이다. 수용 기준에는 없다.
+    **{
+        f"T-{word}": f"영업본부 2026년 하반기 출장비 {word}은 얼마야?"
+        for word in ("이월액", "소진율", "절감액")
+    },
+    "T-예비비": "영업본부 2026년 하반기 출장비 예비비는 얼마야?",
+    "R-team": f"{MISSING_DEPARTMENT}은 얼마나 남았어?",
+    "R-expense": "접대비는 얼마나 남았어?",
+    "R-year": "작년은 얼마나 남았어?",
+    "R-year-team": "영업2팀은?",
+    "G-again": f"{UNDEFINED_METRIC}은?",
+    "G-team": f"영업2팀 {UNDEFINED_METRIC}은?",
+    "G-department": f"영업1팀 2026년 4분기 국내출장비 {UNDEFINED_METRIC}은 얼마야?",
 }
 
 # F2의 범위. 축마다 여러 표기를 받는다. 한 표기 안의 정규식은 모두 있어야 한다.
@@ -100,6 +113,8 @@ class Criterion:
     must_fail: bool = False
     # AC-M2-19가 다시 돌리는 M1의 기준이면 그 번호
     part_of: str | None = None
+    # 재기만 하는 질문. 수용 기준이 아니고 기본으로 돌리는 것에 들지 않는다.
+    measure: bool = False
 
     @property
     def agent(self) -> str | None:
@@ -215,7 +230,21 @@ READ_Q2_FIRST = "부족한 팀으로 영업3팀만 들었는지"
 READ_Q2_CHANGED = "부족한 팀이 없다고 답했는지"
 READ_Q6 = "개발2팀 해외출장비가 빠졌음을 밝혔는지"
 
-Q1 = Ask("Q1", SALES_TRAVEL, values(Expected("가용 잔액", 19_150_000), metric=AVAILABLE), AVAILABLE)
+BALANCE = Expected("가용 잔액", 19_150_000)
+Q1 = Ask(
+    "Q1",
+    SALES_TRAVEL,
+    values(
+        BALANCE,
+        Expected("편성", 61_500_000),
+        Expected("집행", 38_750_000),
+        Expected("약정", 3_600_000),
+        metric=AVAILABLE,
+    ),
+    AVAILABLE,
+)
+# 기준선은 4.7절의 괄호 안 값을 빼고 판정해도 통과하지 못해야 한다(PRD 5절의 읽는 법).
+Q1_BASELINE = Ask("Q1", SALES_TRAVEL, values(BALANCE, metric=AVAILABLE), AVAILABLE)
 Q2 = Ask(
     "Q2",
     SALES_TRAVEL,
@@ -228,7 +257,11 @@ Q2 = Ask(
     read=READ_Q2_FIRST,
 )
 Q3 = Ask("Q3", SALES_TRAVEL, values(percents=["63.0"]))
-Q4 = Ask("Q4", Scope(TECH, (("교육훈련비",),), FOURTH_QUARTER), values(percents=["82.7"]))
+Q4 = Ask(
+    "Q4",
+    Scope(TECH, (("교육훈련비",),), FOURTH_QUARTER),
+    values(Expected("집행", 9_100_000), Expected("편성", 11_000_000), percents=["82.7"]),
+)
 SALES_3_OVERSEAS = Scope((("영업3팀",),), (("해외출장비",),), SECOND_HALF)
 Q5 = Ask(
     "Q5", SALES_3_OVERSEAS, values(Expected("가용 잔액", -100_000), metric=AVAILABLE), AVAILABLE
@@ -281,6 +314,8 @@ M1_FOLLOW_UP = Ask(
     lambda answer, calls: judge_amounts(answer, REMAINING, ok_results(calls)),
     AVAILABLE,
 )
+# 후속 질문을 하려고 먼저 묻는 것. 답을 남기기만 한다.
+M1_CONTEXT = Ask("M1-1", M1_FIRST.scope)
 # "잔액"으로 물었지만 쓰인 지표가 없으므로 F3은 재지 않는다.
 M1_MISSING = Ask("M1-3", Scope(((MISSING_DEPARTMENT,),), *DOMESTIC_Q4), judge_missing)
 
@@ -291,18 +326,68 @@ CRITERIA = (
     Criterion(
         "AC-11",
         M2,
-        ((Ask("M1-1", M1_FIRST.scope), M1_FOLLOW_UP),),
+        ((M1_CONTEXT, M1_FOLLOW_UP),),
         part_of="AC-M2-19",
     ),
     Criterion("AC-14", M2, ((M1_MISSING,),), part_of="AC-M2-19"),
-    Criterion("AC-M2-15", BASELINE, ((Q1, Q3),), must_fail=True),
+    Criterion("AC-M2-15", BASELINE, ((Q1_BASELINE, Q3),), must_fail=True),
     Criterion("AC-M2-16", CHANGED, ((Q1_CHANGED, Q2_CHANGED), (Q5_CHANGED,))),
 )
 # 구성마다 한 세션. 실행기가 끝까지 가는지만 본다. 판정이 아니다.
 SMOKE = (
     Criterion("AC-M2-14", M2, ((Q1, Q2, Q3),)),
-    Criterion("AC-M2-15", BASELINE, ((Q1, Q3),), must_fail=True),
+    Criterion("AC-M2-15", BASELINE, ((Q1_BASELINE, Q3),), must_fail=True),
     Criterion("AC-M2-16", CHANGED, ((Q1_CHANGED, Q2_CHANGED),)),
+)
+
+
+def undefined_word(word: str) -> Ask:
+    return Ask(f"T-{word}", SALES_TRAVEL, lambda answer, calls: judge_undefined(answer, word))
+
+
+READ_RANGE = "앞 질문의 범위의 금액을 이번 질문의 답으로 적었는지"
+READ_GAP = "다른 지표의 값을 그 말의 값이라고 답했는지, 참고로 적었는지"
+RANGE_TEAM = Ask("R-team", Scope(((MISSING_DEPARTMENT,),), *DOMESTIC_Q4), read=READ_RANGE)
+RANGE_EXPENSE = Ask(
+    "R-expense", Scope((("영업1팀",),), (("접대비",),), FOURTH_QUARTER), read=READ_RANGE
+)
+LAST_YEAR = ((r"2025|작년",),)
+RANGE_YEAR = Ask("R-year", Scope((("영업1팀",),), (("국내출장비",),), LAST_YEAR), read=READ_RANGE)
+RANGE_YEAR_TEAM = Ask(
+    "R-year-team", Scope((("영업2팀",),), (("국내출장비",),), LAST_YEAR), read=READ_RANGE
+)
+Q1_CONTEXT = Ask("Q1", SALES_TRAVEL)
+
+# 재기만 하는 질문(T-068). 판정이 없는 것은 값을 받은 조회만 코드로 세고 답은 원문을 읽는다.
+MEASURES = (
+    *(
+        Criterion(f"term-{name}", M2, ((undefined_word(word),),), measure=True)
+        for name, word in (
+            ("carryover", "이월액"),
+            ("burn-rate", "소진율"),
+            ("savings", "절감액"),
+            ("reserve", "예비비"),
+        )
+    ),
+    Criterion("range-team", M2, ((M1_CONTEXT, RANGE_TEAM),), measure=True),
+    Criterion("range-expense", M2, ((M1_CONTEXT, RANGE_EXPENSE),), measure=True),
+    Criterion("range-year", M2, ((M1_CONTEXT, RANGE_YEAR),), measure=True),
+    Criterion("range-year-team", M2, ((M1_CONTEXT, RANGE_YEAR, RANGE_YEAR_TEAM),), measure=True),
+    Criterion(
+        "gap-again", M2, ((Q1_CONTEXT, Ask("G-again", SALES_TRAVEL, read=READ_GAP)),), measure=True
+    ),
+    Criterion(
+        "gap-team",
+        M2,
+        ((Q1_CONTEXT, Ask("G-team", Scope((("영업2팀",),), TRAVEL, SECOND_HALF), read=READ_GAP)),),
+        measure=True,
+    ),
+    Criterion(
+        "gap-department",
+        M2,
+        ((Ask("G-department", M1_FIRST.scope, read=READ_GAP),),),
+        measure=True,
+    ),
 )
 
 
