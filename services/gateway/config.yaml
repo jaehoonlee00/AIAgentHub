@@ -10,6 +10,11 @@ config:
   readinessAddr: "off"
   logging:
     format: json
+  dns:
+    # 이름을 푼 주소를 담아 두지 않고 요청마다 다시 푼다. 값이 없으면 agentgateway는 DNS가 준
+    # 시간(Docker는 600초) 동안 옛 주소를 쓴다. 그동안 MCP 서버나 검사 서비스의 주소가 바뀌면
+    # 그 주소를 새로 받은 다른 컨테이너로 요청이 간다(ADR-T069-01).
+    maxTtl: 0s
 frontendPolicies:
   accessLog:
     # 감사 기록의 필드. 형식은 audit-record.schema.json
