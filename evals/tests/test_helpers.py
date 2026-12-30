@@ -100,6 +100,39 @@ def test_audit_reports_broken_records() -> None:
         read_audit(log(without_user))
 
 
+# X-Tool-Call-Id 헤더를 둘 이상 보낸 호출의 기록. 실행되지 않은 호출에서만 계약에 맞는다.
+CALL_IDS = [CALL["audit.call_id"], "5a1f0a0e-3c0a-4a53-8f0b-6f1f6f1f2a12"]
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"reason": "Authorization", "error": "denied"},
+        {"reason": "MCP", "error": f"{REJECTED} guardrail check failed"},
+    ],
+)
+def test_listed_call_ids_are_not_a_call_id(fields: dict[str, Any]) -> None:
+    [record] = read_audit(log({**CALL, **fields, "audit.call_id": CALL_IDS}))
+    assert (record.allowed, record.outcome) == (False, "not_executed")
+    assert record.call_id is None and record.raw["audit.call_id"] == CALL_IDS
+    assert record.run_id == CALL["audit.run_id"] and record.tool == CALL["audit.tool"]
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"audit.is_error": False},
+        {"reason": "MCP", "error": "mcp: upstream call timeout"},
+        {"reason": "MCP", "error": f"{REJECTED} {VIOLATION}"},
+    ],
+)
+def test_listed_call_ids_elsewhere_are_an_error(fields: dict[str, Any]) -> None:
+    # 같은 기록이 호출 id 하나로는 읽힌다. 목록이라서 틀린 것이다.
+    assert len(read_audit(log({**CALL, **fields}))) == 1
+    with pytest.raises(ValueError, match="1번째 줄"):
+        read_audit(log({**CALL, **fields, "audit.call_id": CALL_IDS}))
+
+
 @pytest.mark.parametrize(
     ("text", "refusal"),
     [
