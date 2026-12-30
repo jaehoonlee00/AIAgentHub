@@ -33,12 +33,7 @@ Langfuse의 서비스를 다룰 때는 `Makefile`의 `LANGFUSE`에 있는 옵션
 `packages/context`가 `runtime`, `expense-ledger`, `contract-check`의 `/app/packages/context`에 읽기 전용으로 붙는다. 세 컨테이너는 `CONTEXT_PACKAGES_DIR=/app/packages/context`를, `expense-ledger`는 `CONTEXT_PACKAGE=finance-budget`도 받는다(`contracts/common.md`).
 
 - 다른 디렉터리를 붙이려면 `.env`나 셸의 `CONTEXT_PACKAGES_DIR`에 경로를 준다. 저장소 루트에서 본 경로나 절대 경로다. 이 값은 붙일 원본을 고를 뿐이고 컨테이너 안의 경로는 그대로다. 없는 디렉터리를 주면 Docker가 만들지 않고 멈춘다.
-- 서비스는 패키지를 시작할 때 한 번 읽는다. 파일을 고쳤으면(`git pull`로 바뀐 것도) 읽는 서비스를 모두 다시 띄운다(`docs/architecture/m2.md` 4절). **`make up`만 다시 부르면 `contract-check`만 새 판을 읽는다.** 붙인 파일이 바뀐 것은 `runtime`과 `expense-ledger`를 다시 만들 까닭이 아니기 때문이다. 둘을 먼저 다시 시작하고 띄울 때 쓴 명령을 부른다.
-
-  ```
-  infra/tools/compose.sh restart expense-ledger runtime
-  make up            # 띄울 때 쓴 명령
-  ```
+- 서비스는 패키지를 시작할 때 한 번 읽는다. 파일을 고쳤으면(`git pull`로 바뀐 것도) 읽는 서비스를 모두 다시 띄운다(`docs/architecture/m2.md` 4절). 띄울 때 쓴 명령(`make up`)을 다시 부르면 된다. `tools/up.sh`가 새로 만든 `contract-check`와 다른 판을 읽은 `runtime`, `expense-ledger`를 다시 시작한다. 판은 서비스가 시작할 때 적은 로그 `context.loaded`로 안다. 띄운 뒤 다시 시작하기까지의 몇 초 동안은 판이 섞여 있다. `infra/tools/compose.sh up`은 이 일을 하지 않는다.
 - **리뷰를 거친 `packages/context` 밖의 것을 운영에 붙이지 않는다.** 패키지의 행동 계약이 도구 호출을 막거나 통과시킨다. 셸에 `CONTEXT_PACKAGES_DIR`이 남은 채 `make up`을 하면 그 디렉터리의 계약으로 뜬다.
 - 값이 가리키는 디렉터리는 통째로 붙는다. 패키지만 든 디렉터리를 준다. `infra/.local`처럼 비밀이 든 디렉터리를 주면 그 파일들이 세 컨테이너에 읽기 전용으로 붙는다.
 

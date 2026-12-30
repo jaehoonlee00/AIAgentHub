@@ -10,6 +10,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
@@ -695,6 +696,42 @@ def test_other_users_cannot_read_the_private_key(running: Project) -> None:
     assert result.returncode != 0
     assert "Permission denied" in result.stderr
     assert "PRIVATE KEY" not in result.stdout
+
+
+def test_up_restarts_the_services_that_read_an_old_package(
+    running: Project, tmp_path: Path
+) -> None:
+    packages = tmp_path / "packages"
+    shutil.copytree(ROOT / "packages/context", packages)
+    # 컨테이너의 사용자가 읽을 수 있어야 한다.
+    for path in [tmp_path, packages, *packages.rglob("*")]:
+        path.chmod(0o755 if path.is_dir() else 0o644)
+    given = {"CONTEXT_PACKAGES_DIR": str(packages)}
+
+    def versions() -> set[str]:
+        found = set()
+        for service in READERS:
+            lines = running.run("logs", "--no-log-prefix", "--no-color", service).splitlines()
+            found.add(json.loads([li for li in lines if "context.loaded" in li][-1])["version"])
+        return found
+
+    try:
+        result = running.up(**given)
+        assert result.returncode == 0, result.stderr[-3000:]
+        before = versions()
+        assert len(before) == 1
+        package = packages / "finance-budget/package.yaml"
+        text = package.read_text(encoding="utf-8")
+        # "잔액"이 가리키는 지표. 주석만 바꾸면 판이 달라지지 않는다.
+        changed = text.replace("metric: available_balance", "metric: execution_balance", 1)
+        assert changed != text
+        package.write_text(changed, encoding="utf-8")
+        result = running.up(**given)
+        assert result.returncode == 0, result.stderr[-3000:]
+        after = versions()
+        assert len(after) == 1 and after != before
+    finally:
+        assert running.up().returncode == 0
 
 
 # 맨 끝에 둔다. 두 컨테이너를 여러 번 새로 만들고, 끝나면 저장소의 설정으로 되돌린다.

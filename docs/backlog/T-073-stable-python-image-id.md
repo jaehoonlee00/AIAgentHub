@@ -6,7 +6,7 @@ status: done
 phase: 4
 milestone: M2
 depends_on: [T-051, T-065]
-owns: [infra/compose.yaml, infra/tests/test_compose.py, infra/README.md, docs/decisions/ADR-T045-01-config-change-stops-tool-calls.md]
+owns: [infra/compose.yaml, infra/tools/up.sh, infra/tests/test_compose.py, infra/tests/test_up.py, infra/README.md, docs/decisions/ADR-T045-01-config-change-stops-tool-calls.md]
 ---
 
 ## 목표
@@ -43,11 +43,12 @@ owns: [infra/compose.yaml, infra/tests/test_compose.py, infra/README.md, docs/de
 - `infra/tests/test_compose.py`: 이미지를 만드는 서비스가 하나인지, 바꾼 것 없이 `up.sh`를 다시 불렀을 때 `runtime`, `expense-ledger`, `postgres`의 컨테이너가 그대로인지 본다. 평가 구성은 개발용 구성과 합쳐 붙이는 원본 여섯만 바뀌고 나머지가 같은지 본다.
 - `infra/README.md`: 이미지 ID가 그대로인 까닭, 평가 구성이 끝나도 남는다는 말, 아래의 절차. ADR-T045-01의 "까닭은 보지 않았다"를 고쳤다.
 
-### 달라진 것 (알고 받아들인 것)
+### 컨텍스트 패키지가 바뀐 때
 
-지금까지는 `make up`마다 파이썬 서비스가 모두 새로 떠서, 컨텍스트 패키지를 고친 뒤 `make up`만 불러도 세 서비스가 새 판을 읽었다. 이제는 `contract-check`만 새 판을 읽는다(사본의 "잔액"의 뜻을 바꿔 확인했다). `runtime`과 `expense-ledger`를 다시 시작한 뒤 띄우면 셋이 같은 판이 된다. 설계의 "세 서비스를 다시 띄운다"(`docs/architecture/m2.md` 4절)는 그대로이고, 명령을 `infra/README.md`에 적었다. `make up`이 스스로 알아채게 하는 일은 `docs/backlog/inbox/T-073-make-up-notices-changed-packages.md`로 남겼다.
+지금까지는 `make up`마다 파이썬 서비스가 모두 새로 떠서, 패키지를 고친 뒤 `make up`만 불러도 세 서비스가 새 판을 읽었다. 이미지 ID만 고치면 새로 만드는 `contract-check`만 새 판을 읽는다(사본의 "잔액"의 뜻을 바꿔 확인했다). `runtime`과 `expense-ledger`는 서로 같은 옛 판이라 어긋남을 알아채지 못하고 옛 정의로 답한다. 그래서 `infra/tools/up.sh`가 띄운 뒤 셋이 로그 `context.loaded`에 적은 판을 견줘, `contract-check`와 다른 서비스를 다시 시작한다(조정자의 요청). `test_compose.py`가 실제 구성으로, `test_up.py`가 가짜 명령으로 본다.
 
-도구 토큰의 키를 떠 있는 동안 다시 만든 때도 같다(PR 78의 `security-reviewer`). `runtime`을 다시 시작하는 절차를 `infra/README.md`에 적었다.
+- 띄운 뒤 다시 시작하기까지의 몇 초 동안은 판이 섞여 있다.
+- 도구 토큰의 키를 떠 있는 동안 다시 만든 때도 `runtime`이 모른다(PR 78의 `security-reviewer`). 로그에 남지 않아 같은 방법으로 알 수 없다. 다시 시작하는 절차를 `infra/README.md`에 적고 `docs/backlog/inbox/T-073-make-up-notices-remade-key.md`로 남겼다.
 
 ### 검증
 
