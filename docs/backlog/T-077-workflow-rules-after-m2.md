@@ -2,7 +2,7 @@
 id: T-077
 title: 작업 흐름 문서에 M2 회고의 규칙 셋 넣기 (실제 모델의 비용, 병합 차례, 계약 먼저의 예외)
 role: architect
-status: todo
+status: doing
 phase: 6
 milestone: M2
 depends_on: []
