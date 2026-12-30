@@ -138,6 +138,21 @@
         }
       }
     },
+    "relative_years": {
+      "type": "object",
+      "description": "앞에 말한 해에서 셈하는 말(\"작년\", \"올해\"). 정의가 아니다. id와 해시가 없고, 고르지 않고, 도구가 받지 않는다. 대화의 조회 조건의 연도에만 쓴다. 규칙은 README.md의 '앞에 말한 해에서 셈하는 말'에 있다.",
+      "propertyNames": { "$ref": "#/$defs/key" },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["label", "offset"],
+        "additionalProperties": false,
+        "properties": {
+          "label": { "$ref": "#/$defs/word" },
+          "aliases": { "$ref": "#/$defs/words" },
+          "offset": { "type": "integer", "minimum": -9, "maximum": 9, "description": "바탕이 되는 해에 더하는 수. 작년은 -1, 올해는 0, 내년은 1." }
+        }
+      }
+    },
     "contracts": {
       "type": "object",
       "description": "행동 계약. 도구 하나에 계약 하나다. 도구 경계의 검사 서비스만 읽고, 모델에게 가는 요청에는 넣지 않는다.",

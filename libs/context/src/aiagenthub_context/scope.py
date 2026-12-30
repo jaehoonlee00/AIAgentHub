@@ -1,6 +1,6 @@
 """대화의 조회 조건. 사용자의 메시지에서 코드가 읽은 조건을 축마다 모아 글로 적는다.
 
-규칙은 contracts/context/README.md의 "대화의 조회 조건"에 있다(ADR-T066-01).
+규칙은 contracts/context/README.md의 "대화의 조회 조건"에 있다(ADR-T066-01, ADR-T074-01).
 
 글에 들어가는 것은 패키지의 글과 연도, 분기의 숫자뿐이다. 사용자의 글을 옮기지 않는다.
 코드는 "말하지 않았다"와 "말했는데 정의에 없다"를 가리지 못한다. 그래서 이어받았다고
@@ -11,7 +11,7 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from .mentions import Mention, mentions
+from .mentions import Mention, mentions, year_words
 from .names import normalize
 from .package import DIMENSIONS, Package
 from .select import asked_words
@@ -33,6 +33,14 @@ _KEEPS_EARLIER = "지표를 말하지 않은 질문이면 앞 질문의 지표�
 _YEAR_AXIS, _PERIOD_AXIS = "year", "period"  # 축의 키. 패키지의 축 키와 겹치지 않게 따로 둔다
 _FIXED_LABELS = {_YEAR_AXIS: "연도", _PERIOD_AXIS: "기간"}
 _THIS, _EARLIER = "이번 질문", "앞 질문"
+# 셈한 연도의 까닭을 적는 줄. 문장은 계약에 적힌 그대로다. 실제 모델로 잰 것이 이 문장이라
+# 낱말과 두 숫자만 바뀐다. 조사 "은"도 바꾸지 않는다(ADR-T074-01).
+_YEAR_WORD = (
+    '- 연도의 말: 사용자가 말한 "{word}"은 앞에서 말한 {base}년에서 셈한 {year}년이다. '
+    "{base}년이 아니라 {year}년으로 조회하고, 어느 해인지 다시 묻지 않는다."
+)
+_YEARS = range(2000, 2100)  # 숫자로 읽는 연도와 같은 범위. 셈한 해가 밖이면 읽지 못한 말이다
+_QUERYABLE_KINDS = ("metric", "term")
 
 # 숫자는 ASCII만 본다. 맞추는 꼴에서는 Q가 소문자다.
 # 분기의 숫자 바로 앞에 다른 숫자나 "/"가 있으면 분기로 읽지 않는다("1/4분기"는 1분기다).
@@ -113,8 +121,48 @@ def _year_values(text: str, period_starts: set[int]) -> list[tuple[int, str]]:
     ]
 
 
-def _axes(package: Package, message: str) -> dict[str, list[str]]:
-    """메시지 하나에서 읽은 축마다의 값. 나온 순서이고 같은 것은 한 번만 든다."""
+@dataclass(frozen=True)
+class _YearNote:
+    """셈한 연도 하나의 까닭: 말(label), 바탕이 된 해, 셈한 해."""
+
+    word: str
+    base: int
+    year: int
+
+
+@dataclass(frozen=True)
+class _Read:
+    """메시지 하나에서 읽은 것.
+
+    axes는 축마다의 값이다. 나온 순서이고 같은 것은 한 번만 든다. stated_year는 숫자로 읽은
+    연도 가운데 마지막이고(뒤 메시지의 셈의 바탕이 된다) notes는 셈한 연도의 까닭이다.
+    """
+
+    axes: dict[str, list[str]]
+    stated_year: int | None
+    notes: tuple[_YearNote, ...]
+
+
+def _computed_years(
+    package: Package, message: str, base: int | None
+) -> tuple[list[tuple[int, str]], tuple[_YearNote, ...]]:
+    """연도의 말에서 셈한 (자리, 연도)와 그 까닭. 바탕이 없거나 범위 밖이면 읽지 못한 말이다."""
+    if base is None:
+        return [], ()
+    values: list[tuple[int, str]] = []
+    notes: list[_YearNote] = []
+    for one in year_words(package, message):
+        year = base + one.word.offset
+        if year not in _YEARS:
+            continue
+        values.append((one.start, str(year)))
+        if one.word.offset != 0:
+            notes.append(_YearNote(one.word.label, base, year))
+    return values, tuple(dict.fromkeys(notes))
+
+
+def _read(package: Package, message: str, earlier_year: int | None) -> _Read:
+    """메시지 하나를 읽는다. earlier_year는 앞 메시지들에서 숫자로 읽은 가장 나중 연도다."""
     text = normalize(message)
     found: dict[str, list[tuple[int, str]]] = {}
     period_starts: set[int] = set()
@@ -136,12 +184,21 @@ def _axes(package: Package, message: str) -> dict[str, list[str]]:
         found.setdefault(_PERIOD_AXIS, []).extend(quarters)
         period_starts.update(start for start, _ in quarters)
     years = _year_values(text, period_starts)
-    if years:
-        found[_YEAR_AXIS] = years
-    return {
+    # 바탕은 그 메시지에 숫자로 적은 연도 가운데 마지막(말보다 뒤에 있어도), 없으면 앞의 것이다.
+    stated_year = int(years[-1][1]) if years else None
+    base = stated_year if stated_year is not None else earlier_year
+    computed, notes = _computed_years(package, message, base)
+    if years or computed:
+        found[_YEAR_AXIS] = [*years, *computed]
+    axes = {
         axis: list(dict.fromkeys(value for _, value in sorted(values, key=lambda v: v[0])))
         for axis, values in found.items()
     }
+    # 바탕이 된 해가 연도의 줄에 값으로 함께 있으면 그 말의 까닭은 적지 않는다. 적으면
+    # 사용자가 물은 해를 조회하지 말라는 문장이 된다("2024년이랑 작년").
+    written = axes.get(_YEAR_AXIS, [])
+    kept = tuple(note for note in notes if str(note.base) not in written)
+    return _Read(axes, stated_year, kept)
 
 
 def _axis_labels(package: Package) -> dict[str, str]:
@@ -155,20 +212,52 @@ def _labels(package: Package, found: Iterable[Mention], kinds: tuple[str, ...]) 
     return list(dict.fromkeys(package.definition(ref)["label"] for ref in refs))
 
 
+def _queryable_words(package: Package, refs: Iterable[str]) -> list[str]:
+    """도구가 지표로 푸는 이름. 풀리지 않는 말은 그 말이 기대는 정의(uses)로 바꿔 적는다.
+
+    지표와 말(terms)만 본다. 그 label이 "이름 풀기"로 지표가 되면 그 label을 적고 그 아래로는
+    더 따라가지 않는다. 되지 않으면 uses에 적힌 순서로, 깊이 먼저 따라간다. 한 번 본 정의는
+    다시 따라가지 않는다(검사는 uses가 서로를 가리키는 것을 막지 않는다). 같은 이름은 한 번만
+    적는다. 모델이 이 말을 그대로 조회에 넘기므로 넘겨도 풀리는 것만 적는다(ADR-T074-01).
+    """
+    words: dict[str, None] = {}
+    seen: set[str] = set()
+    pending = list(refs)[::-1]  # 맨 끝이 다음에 볼 것이다. 겹쳐 부르지 않아 깊은 사슬에도 돈다
+    while pending:
+        ref = pending.pop()
+        if ref in seen or ref.partition(".")[0] not in _QUERYABLE_KINDS:
+            continue
+        seen.add(ref)
+        body = package.definition(ref)
+        if package.resolve_metric(body["label"]) is not None:
+            words.setdefault(body["label"])
+        else:
+            pending.extend(reversed(body.get("uses", [])))
+    return list(words)
+
+
 def conversation_scope(package: Package, user_messages: Iterable[str]) -> str:
     """지침과 용어 정의 뒤에 붙일 글. 붙이지 않을 때는 빈 글이다.
 
     붙이는 때는 둘이다. 앞 질문의 것으로 적은 축이 있거나, 축이 하나라도 있고 이번 질문에
-    지표의 말이 없다는 줄을 적을 때다. 같은 입력이면 늘 같은 글이 나온다.
+    지표의 말이 없다는 줄을 적을 때다. 셈한 연도의 까닭의 줄만으로는 붙이는 때가 늘지 않는다.
+    같은 입력이면 늘 같은 글이 나온다.
     """
     messages = list(user_messages)
     if not messages:
         return ""
     last = len(messages) - 1
     latest: dict[str, tuple[int, list[str]]] = {}
+    stated_year: int | None = None  # 숫자로 읽은 가장 나중 연도. 셈한 연도는 바탕이 되지 않는다
+    year_notes: tuple[_YearNote, ...] = ()  # 지금 연도의 줄을 만든 메시지의 것
     for index, message in enumerate(messages):
-        for axis, values in _axes(package, message).items():
+        read = _read(package, message, stated_year)
+        for axis, values in read.axes.items():
             latest[axis] = (index, values)
+        if _YEAR_AXIS in read.axes:
+            year_notes = read.notes
+        if read.stated_year is not None:
+            stated_year = read.stated_year
     lines = [
         f"- {label}: {', '.join(latest[axis][1])} "
         f"({_THIS if latest[axis][0] == last else _EARLIER})"
@@ -179,19 +268,25 @@ def conversation_scope(package: Package, user_messages: Iterable[str]) -> str:
         return ""
     carried = any(index != last for index, _ in latest.values())
     current = mentions(package, messages[last])
-    words = _labels(package, current, ("metric", "term"))
+    named = [
+        one.ref for one in current if one.ref and one.ref.partition(".")[0] in _QUERYABLE_KINDS
+    ]
+    words = _queryable_words(package, named)
     if words:
         if not carried:
             return ""
         lines.append(f"- 지표의 말: {', '.join(words)} ({_THIS})")
-    elif not _labels(package, current, ("concept",)):
-        # 뜻풀이만 물은 질문("규정 초과액은?")은 정의된 말을 물은 것이다. 줄을 적지 않는다.
+    elif not named and not _labels(package, current, ("concept",)):
         note = _NO_METRIC_WORD
-        earlier = asked_words(package, messages[:last])
+        earlier = _queryable_words(package, asked_words(package, messages[:last]))
         if earlier:
-            names = ", ".join(dict.fromkeys(package.definition(r)["label"] for r in earlier))
-            note = f"{note} {_KEEPS_EARLIER.format(words=names)}"
+            note = f"{note} {_KEEPS_EARLIER.format(words=', '.join(earlier))}"
         lines.append(f"- 지표의 말: {note}")
     elif not carried:
+        # 뜻풀이만 물은 질문("규정 초과액은?")은 정의된 말을 물은 것이다. 줄을 적지 않는다.
+        # 지표로 풀리는 이름에 닿지 못한 말만 있는 질문도 같다.
         return ""
+    lines += [
+        _YEAR_WORD.format(word=note.word, base=note.base, year=note.year) for note in year_notes
+    ]
     return "\n".join([SCOPE_HEADING, "", _INTRO, "", *lines])

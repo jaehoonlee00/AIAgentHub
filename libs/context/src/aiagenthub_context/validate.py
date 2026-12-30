@@ -313,6 +313,36 @@ def _check_contracts(doc: Mapping[str, Any], tools: Tools | None, out: list[Prob
                         )
 
 
+def _spoken_names(body: Mapping[str, Any]) -> list[str]:
+    """메시지에서 찾는 이름: label과 aliases. 맞추는 꼴이다. 키는 넣지 않는다."""
+    raw = [body["label"], *body.get("aliases", [])]
+    return list(dict.fromkeys(normalize(name) for name in raw))
+
+
+def _check_relative_years(doc: Mapping[str, Any], out: list[Problem]) -> None:
+    """규칙 9. 연도의 말의 이름이 서로 겹치지 않고 다른 것의 이름과도 같지 않다."""
+    relative_years = doc.get("relative_years") or {}
+    if not relative_years:
+        return
+    others: dict[str, str] = {}
+    for section in ("metrics", "terms", "concepts", "groups", "periods"):
+        for key, body in (doc.get(section) or {}).items():
+            for name in _spoken_names(body):
+                others.setdefault(name, f"{section}.{key}")
+    for dimension in DIMENSIONS:
+        for index, value in enumerate(doc["dimensions"][dimension]["values"]):
+            others.setdefault(normalize(value), f"dimensions.{dimension}.values[{index}]")
+    for name in QUARTER_NAMES:
+        others.setdefault(name, f"분기 {name.upper()}")
+    space = _NameSpace(out)
+    for key, body in relative_years.items():
+        owner = f"relative_years.{key}"
+        for name in _spoken_names(body):
+            if name in others:
+                out.append(Problem(owner, f"이름 '{name}'이(가) {others[name]}와(과) 겹친다"))
+            space.add(name, owner, owner)
+
+
 def metric_arguments(bindings: Mapping[str, Any] | None = None) -> dict[str, str]:
     """bindings.json의 metric_arguments. 지표의 이름을 받는 도구와 그 입력의 항목."""
     bindings = default_bindings() if bindings is None else bindings
@@ -377,4 +407,5 @@ def validate_document(
     _check_names(doc, problems)
     _check_contracts(doc, tools, problems)
     _check_tool_outputs(doc, bindings, problems)
+    _check_relative_years(doc, problems)
     return problems

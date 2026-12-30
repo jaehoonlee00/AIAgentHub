@@ -415,3 +415,78 @@ def test_rule_8_package_without_any_tool_output_metric_passes(doc: Doc) -> None:
         },
     }
     assert problems(minimal) == []
+
+
+# 앞에 말한 해에서 셈하는 말과 규칙 9
+
+
+def test_package_without_relative_years_passes(doc: Doc) -> None:
+    del doc["relative_years"]
+    assert problems(doc) == []
+
+
+@pytest.mark.parametrize(
+    ("body", "where"),
+    [
+        ({"label": "전년"}, "relative_years.previous"),  # offset이 없다
+        ({"label": "전년", "offset": -10}, "relative_years.previous.offset"),
+        ({"label": "전년", "offset": 10}, "relative_years.previous.offset"),
+        ({"label": "전년", "offset": "-1"}, "relative_years.previous.offset"),
+        ({"label": "전년", "offset": True}, "relative_years.previous.offset"),
+        ({"offset": -1}, "relative_years.previous"),  # label이 없다
+        ({"label": "전년", "offset": -1, "description": "지난 해"}, "relative_years.previous"),
+        ({"label": "전년", "offset": -1, "uses": ["term.balance"]}, "relative_years.previous"),
+    ],
+)
+def test_relative_year_must_follow_the_schema(doc: Doc, body: Doc, where: str) -> None:
+    doc["relative_years"]["previous"] = body
+    one(doc, where, "형식에 맞지 않는다")
+
+
+def test_relative_year_key_has_the_form_of_other_keys(doc: Doc) -> None:
+    doc["relative_years"]["작년"] = {"label": "전년", "offset": -1}
+    one(doc, "relative_years", "형식에 맞지 않는다")
+
+
+@pytest.mark.parametrize("offset", [-9, 0, 9])
+def test_relative_year_offsets_at_the_edges_pass(doc: Doc, offset: int) -> None:
+    doc["relative_years"]["previous"] = {"label": "전년", "aliases": ["전년도"], "offset": offset}
+    assert problems(doc) == []
+
+
+@pytest.mark.parametrize(
+    ("name", "other"),
+    [
+        ("가용 잔액", "metrics.available_balance"),
+        ("초과", "metrics.overspent"),  # 별칭
+        ("부족", "terms.shortage"),  # 지표가 없는 말도 견준다
+        ("남은  예산", "terms.balance"),  # 맞추는 꼴로 맞춘 뒤 견준다
+        ("규정", "concepts.policy_excess"),
+        ("영업본부", "groups.sales_division"),
+        ("하반기", "periods.second_half"),
+        ("영업1팀", "dimensions.department.values[0]"),
+        ("해외출장비", "dimensions.expense_item.values[1]"),
+        ("Q4", "분기 Q4"),
+    ],
+)
+def test_rule_9_name_equal_to_a_name_of_something_else(doc: Doc, name: str, other: str) -> None:
+    for place in ("label", "aliases"):
+        changed = copy.deepcopy(doc)
+        body = changed["relative_years"]["last_year"]
+        body[place] = name if place == "label" else [name]
+        found = problems(changed)
+        assert len(found) == 1 and found[0][0] == "relative_years.last_year", found
+        assert f"{other}와(과) 겹친다" in found[0][1], found
+
+
+def test_rule_9_names_of_two_year_words_overlap(doc: Doc) -> None:
+    doc["relative_years"]["next_year"]["aliases"] = ["지난해"]
+    one(doc, "relative_years.next_year", "relative_years.last_year와(과) 겹친다")
+    doc["relative_years"]["next_year"]["aliases"] = ["올 해"]
+    assert problems(doc) == []  # 일부만 맞는 것은 겹침이 아니다
+
+
+def test_rule_9_does_not_compare_keys_or_names_within_one_word(doc: Doc) -> None:
+    # 키로는 메시지에서 찾지 않는다. 다른 정의의 키와 같은 label도, 키가 같은 것도 된다.
+    doc["relative_years"]["balance"] = {"label": "shortage", "aliases": ["Shortage"], "offset": 2}
+    assert problems(doc) == []

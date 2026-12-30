@@ -93,6 +93,24 @@ terms:
     description: 잔액이 0보다 작다는 뜻이다. 0은 부족이 아니다.
     uses: [term.balance]
 
+# 앞에 말한 해에서 셈하는 말. 정의가 아니다(id와 해시가 없고 고르지 않는다).
+# 대화의 조회 조건이 연도로 셈해 적는다. 바탕은 오늘이 아니라 대화에서 숫자로 말한 해다.
+# "재작년"처럼 다른 말을 품는 말은 함께 적어야 한다. 빼면 그 안의 "작년"으로 읽는다.
+relative_years:
+  year_before_last:
+    label: 재작년
+    offset: -2
+  last_year:
+    label: 작년
+    aliases: [지난해]
+    offset: -1
+  this_year:
+    label: 올해
+    offset: 0
+  next_year:
+    label: 내년
+    offset: 1
+
 concepts:
   policy_excess:
     label: 규정 초과액

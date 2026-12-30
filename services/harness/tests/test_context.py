@@ -525,6 +525,11 @@ async def test_result_without_context_is_passed_on(
         ({"package": PACKAGE, "always": ["metric.no_such"]}, "unknown_context_definition"),
         ({"package": PACKAGE, "always": ["contract.budget_transfer.item_defined"]}, "schema"),
         ({"always": ["metric.spent"]}, "schema"),
+        # 연도의 말(relative_years)은 정의가 아니다. 늘 붙이는 정의로 적을 수 없다(ADR-T074-01).
+        ({"package": PACKAGE, "always": ["relative_years.last_year"]}, "schema"),
+        ({"package": PACKAGE, "always": ["relative_year.last_year"]}, "schema"),
+        ({"package": PACKAGE, "always": ["term.last_year"]}, "unknown_context_definition"),
+        ({"package": PACKAGE, "always": ["period.last_year"]}, "unknown_context_definition"),
     ],
 )
 async def test_definition_must_match_the_loaded_packages(
