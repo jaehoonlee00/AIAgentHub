@@ -110,6 +110,48 @@ def test_unchanged_contracts_pass(root: Path) -> None:
         pytest.param(
             "tools/expense-ledger.json", '"outputSchema"', '"output"', "항목은", id="도구 항목"
         ),
+        pytest.param(
+            "approvals/openapi.yaml",
+            "operationId: getTransferRequest",
+            "operationId: listTransferRequests",
+            "OpenAPI 문법 오류",
+            id="승인 창구 OpenAPI의 문법",
+        ),
+        pytest.param(
+            "approvals/openapi.yaml",
+            "'#/components/schemas/Status'",
+            "'#/components/schemas/State'",
+            "$ref를 풀 수 없다",
+            id="승인 창구 OpenAPI의 참조",
+        ),
+        pytest.param(
+            "approvals/writer.openapi.yaml",
+            "'openapi.yaml#/components/schemas/RequestId'",
+            "'openapi.yaml#/components/schemas/RequestNumber'",
+            "$ref를 풀 수 없다",
+            id="옆 파일을 가리키는 참조",
+        ),
+        pytest.param(
+            "approvals/writer.openapi.yaml",
+            "'openapi.yaml#/components/schemas/RequestId'",
+            "'missing.yaml#/components/schemas/RequestId'",
+            "$ref를 풀 수 없다",
+            id="없는 파일을 가리키는 참조",
+        ),
+        pytest.param(
+            "policy/result.schema.json",
+            '"reason": "over_limit",\n      "data_version"',
+            '"reason": "too_large",\n      "data_version"',
+            "examples/1: $.reason",
+            id="정책 스키마의 예시",
+        ),
+        pytest.param(
+            "policy/input.schema.json",
+            '"action": "approve"',
+            '"action": "execute"',
+            "examples/1",
+            id="정책 물음의 예시",
+        ),
     ],
 )
 def test_broken_contract_fails(root: Path, file: str, old: str, new: str, expected: str) -> None:
@@ -157,3 +199,28 @@ def test_agent_directory_without_definition_fails(root: Path) -> None:
     result = check(root)
     assert result.returncode == 1
     assert "agent.yaml: 파일이 없다" in result.stdout
+
+
+def test_reference_to_a_file_outside_contracts_fails(root: Path) -> None:
+    """contracts/ 밖의 파일은 있어도 읽지 않는다."""
+    (root / "outside.yaml").write_text(
+        "components: {schemas: {RequestId: {type: string}}}\n", encoding="utf-8"
+    )
+    path = root / "contracts/approvals/writer.openapi.yaml"
+    text = path.read_text(encoding="utf-8")
+    old = "'openapi.yaml#/components/schemas/RequestId'"
+    assert old in text
+    new = "'../../outside.yaml#/components/schemas/RequestId'"
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+    result = check(root)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "$ref를 풀 수 없다: ../../outside.yaml" in result.stdout
+
+
+@pytest.mark.parametrize("name", ["approvals/openapi.yaml", "approvals/writer.openapi.yaml"])
+def test_missing_openapi_fails(root: Path, name: str) -> None:
+    (root / "contracts" / name).unlink()
+    result = check(root)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "파일이 없다" in result.stdout or "$ref를 풀 수 없다" in result.stdout

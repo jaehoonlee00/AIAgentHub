@@ -1,0 +1,50 @@
+{
+  "identity_source": "policy_data",
+  "transfer": {
+    "per_request_limit": 3000000
+  },
+  "users": {
+    "fin-kim": {
+      "roles": [
+        "finance_officer"
+      ],
+      "owns": []
+    },
+    "lead-choi": {
+      "roles": [
+        "finance_officer"
+      ],
+      "owns": [
+        "영업1팀"
+      ]
+    },
+    "lead-park": {
+      "roles": [],
+      "owns": [
+        "영업2팀"
+      ]
+    },
+    "lead-yoon": {
+      "roles": [],
+      "owns": [
+        "영업3팀"
+      ]
+    },
+    "lead-seo": {
+      "roles": [],
+      "owns": [
+        "개발1팀"
+      ]
+    },
+    "lead-moon": {
+      "roles": [],
+      "owns": [
+        "개발2팀"
+      ]
+    },
+    "staff-jung": {
+      "roles": [],
+      "owns": []
+    }
+  }
+}

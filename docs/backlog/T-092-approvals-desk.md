@@ -34,6 +34,8 @@ owns: [services/approvals/, contracts/approvals/]
 - 채우는 수용 기준: AC-M3-02, 03, 06, 13(`execution_unknown`), 15(나), 16.
 - 승인 창구에는 DB의 접속 주소, 서명 키, 모델 키를 주지 않는다. 구성에 넣는 것은 T-095다.
 - 진짜 실행 서비스와 붙여 보는 것은 종단 시험(T-098, T-099)이다.
+- T-087이 알린 것: 정책의 자료에 없는 이름은 목록(`list`)과 승인(`decide`)에서 `not_budget_owner`가 아니라 `not_permitted`로 답한다. 자료에 있는데 책임지는 부서가 없는 사람만 `not_budget_owner`다(ADR-T087-01). 사유는 받은 대로 옮겨 적는다. 묻는 주소에 질의 인자를 붙이면 OPA가 401로 답한다.
+- T-087이 알린 것: `contracts/approvals/approval-record.schema.json`의 예 둘에 든 `data_version`(`303d21cf…`)이 진짜 자료의 판(`b17ab522…`. `contracts/policy/result.schema.json`의 예)과 다르다. 이 디렉터리를 고칠 때 맞춘다.
 
 ## 결과
 

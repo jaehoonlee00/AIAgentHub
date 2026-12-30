@@ -17,6 +17,7 @@ fi
 
 uv sync --locked --all-packages --quiet
 AGENTGATEWAY_BIN=$(./scripts/fetch-agentgateway.sh)
+OPA_BIN=$(./scripts/fetch-opa.sh)
 
 # 버전은 infra/compose.yaml의 postgres와 같게 둔다.
 image=${POSTGRES_IMAGE:-postgres:18.7}
@@ -52,7 +53,7 @@ fi
 
 address=$(docker port "$container" 5432/tcp | head -n 1)
 export TEST_DATABASE_ADMIN_URL="postgresql://postgres:$POSTGRES_PASSWORD@$address/postgres"
-export AGENTGATEWAY_BIN
+export AGENTGATEWAY_BIN OPA_BIN
 unset POSTGRES_PASSWORD
 
 uv run --no-sync pytest -q -m integration

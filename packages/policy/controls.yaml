@@ -1,0 +1,7 @@
+# 통제 선언. 통제를 거쳐야 하는 도구를 적는다. 형식은 contracts/policy/controls.schema.json.
+# 검사 서비스가 시작할 때 읽는다. 허용 규칙에 든 쓰기 도구는 모두 여기 있어야 한다(make check).
+tools:
+  request_budget_transfer:
+    policy: request
+    contract: required
+    intake_key: required
