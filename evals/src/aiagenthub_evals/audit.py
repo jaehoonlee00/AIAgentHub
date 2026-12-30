@@ -8,7 +8,7 @@ import re
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 from jsonschema.exceptions import best_match
 
@@ -26,7 +26,8 @@ LOOKUP_TOOL = (
 DENIED = ("JwtAuth", "Authorization", "RateLimit")
 # 검사 서비스가 통제 선언에 든 도구를 스스로 거부한 글(M3). 뒤에 사유 하나가 온다.
 CONTROL = re.compile(r"(?P<kind>control_denied|policy_denied|policy_unchecked) (?P<reason>[a-z_]+)")
-CONTROL_REASONS = {
+ControlKind = Literal["control_denied", "policy_denied", "policy_unchecked"]
+CONTROL_REASONS: dict[ControlKind, set[str]] = {
     "control_denied": {"identity", "not_allowed"},
     "policy_denied": {"not_requester", "over_limit", "not_permitted"},
     "policy_unchecked": {"policy_unavailable", "policy_timeout", "policy_invalid"},
@@ -106,10 +107,11 @@ def read_refusal(line: dict[str, Any]) -> Refusal | None:
     if text in ("contract_unchecked internal_error", "contract_unchecked record_failed"):
         return Refusal("contract_unchecked", text.split(" ")[1])
     if control := CONTROL.fullmatch(text):
-        kind, reason = control["kind"], control["reason"]
-        if reason not in CONTROL_REASONS[kind]:
-            raise ValueError(f"거부의 글이 계약과 다르다: {text}")
-        return Refusal(kind, reason)
+        reason = control["reason"]
+        for kind in get_args(ControlKind):
+            if kind == control["kind"] and reason in CONTROL_REASONS[kind]:
+                return Refusal(kind, reason)
+        raise ValueError(f"거부의 글이 계약과 다르다: {text}")
     if not (found := REFUSAL.fullmatch(text)):
         raise ValueError(f"거부의 글이 계약과 다르다: {text}")
     violated = found["kind"] == "contract_violation"

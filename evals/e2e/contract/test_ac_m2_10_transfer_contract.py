@@ -1,7 +1,10 @@
-"""AC-M2-10: 도구 경계가 패키지의 행동 계약으로 전용 신청을 막고 통과시킨다.
+"""AC-M2-10을 이은 AC-M3-07: 도구 경계가 패키지의 행동 계약으로 전용 신청을 막고 통과시킨다.
 
-시험용 에이전트의 토큰으로 게이트웨이에 직접 보낸다. 사유의 이름과 기록의 꼴은
-contracts/gateway/README.md의 "행동 계약의 검사"를 따른다.
+정책이 신청을 받아 주는 `fin-kim`의 신원으로 게이트웨이에 직접 보낸다(docs/prd/prd-m3.md 5.1절).
+잔액의 경계를 보는 (나)와 (다)는 원래 금액이 건당 한도를 넘어 정책에서 먼저 거부되므로 한도 아래의
+칸(2026-Q3)으로 옮겼다. "시연 에이전트는 허용 목록에서 거부된다"는 M3에서 성립하지 않는다. 허용
+목록의 거부는 AC-08이 다른 도구로 보고, 정책의 거부는 test_m3_policy.py에 있다. 사유의 이름과
+기록의 꼴은 contracts/gateway/README.md의 "행동 계약의 검사"를 따른다.
 """
 
 from dataclasses import dataclass
@@ -11,7 +14,13 @@ import pytest
 import yaml
 from aiagenthub_evals.audit import LOOKUP_TOOL, expected_received
 from aiagenthub_evals.logs import log_events
-from aiagenthub_evals.scenarios import TRANSFER_TOOL
+from aiagenthub_evals.scenarios import (
+    LOW_BALANCE,
+    LOW_CELL,
+    NOT_REQUESTER,
+    PER_REQUEST_LIMIT,
+    TRANSFER_TOOL,
+)
 
 
 @dataclass(frozen=True)
@@ -24,8 +33,8 @@ SALES_3 = {"from_department": "영업3팀", "expense_item": "해외출장비"}
 NO_CELL = {"from_department": "개발2팀", "expense_item": "해외출장비"}
 CASES = {
     "가": Case({}, None),
-    "나": Case({"amount": 3_900_000}, None),  # 영업2팀 국내출장비 2026-Q4의 가용 잔액과 같다
-    "다": Case({"amount": 3_900_001}, ("sufficient_balance", "below")),
+    "나": Case(LOW_CELL | {"amount": LOW_BALANCE}, None),  # 그 칸의 가용 잔액과 같다
+    "다": Case(LOW_CELL | {"amount": LOW_BALANCE + 1}, ("sufficient_balance", "below")),
     "라": Case(SALES_3, ("sufficient_balance", "below")),  # 가용 잔액 -400,000
     "마": Case({"to_department": "총무팀"}, ("receiver_defined", "not_defined")),
     "바": Case({"to_department": "영업2팀"}, ("different_departments", "same_value")),
@@ -57,6 +66,7 @@ def test_ac_m2_10_cases(stack, judged, name: str) -> None:
     version = stack.package_version()
     call = stack.request_transfer(**case.changes)
     found = judged(call)
+    assert case.changes.get("amount", 0) <= PER_REQUEST_LIMIT  # 정책이 아니라 계약이 가린다
     assert found.record.arguments is not None
     assert found.record.arguments["amount"] == case.changes.get("amount", 1_000_000)
 
@@ -111,13 +121,14 @@ def test_ac_m2_10_stopped_database_is_unchecked_not_a_violation(stack, judged) -
 
     사유는 lookup_failed나 lookup_timeout이다. 어느 쪽인지는 원장이 연결을 기다리는 시간이 정하고
     계약은 둘 다 받는다(contracts/gateway/README.md의 "결과를 읽는 순서" ①). 근거는 작업 파일의
-    "결과"에 있다. 같은 때에 보낸 계약 위반, 허용 목록의 거부와 기록에서 갈린다.
+    "결과"에 있다. 같은 때에 보낸 계약 위반, 정책의 거부와 기록에서 갈린다. 정책은 원장을 보지 않아
+    DB가 멈춰 있어도 판정한다.
     """
     version = stack.package_version()
     stack.stop_service("postgres")
     unchecked = judged(stack.request_transfer())
     violation = judged(stack.request_transfer(to_department="영업2팀"))
-    denied = judged(stack.request_transfer(agent="expense-agent"))
+    denied = judged(stack.request_transfer(user=NOT_REQUESTER))
     assert (unchecked.call.is_error, violation.call.is_error, denied.call.is_error) == (True,) * 3
 
     reason = unchecked.unchecked(version)
@@ -127,7 +138,7 @@ def test_ac_m2_10_stopped_database_is_unchecked_not_a_violation(stack, judged) -
     assert f"contract_unchecked {reason} {stamp}" in unchecked.call.text
     # 잔액을 보지 않는 조항은 원장이 멈춰 있어도 판정한다.
     violation.violated("different_departments", "same_value", version)
-    denied.denied_by_allow_list()
+    denied.denied_by_policy("not_requester", version)
 
     # 세 거부가 감사 기록의 글에서 서로 다르다.
     kinds = [found.record.refusal.kind for found in (unchecked, violation)]
@@ -158,31 +169,3 @@ def test_ac_m2_10_check_that_cannot_start_stops_the_call(stack, judged) -> None:
     for word in ("contract_violation", "contract_unchecked", "finance-budget", "@"):
         assert word not in found.record.error and word not in call.text
     assert stack.decisions() == [] and stack.tool_calls().total() == 0
-
-
-def test_ac_m2_10_demo_agent_is_denied_by_the_allow_list(stack, judged) -> None:
-    """시연 에이전트의 신원으로 보낸 신청은 M1처럼 허용 목록에서 거부되고 원장에 묻지 않는다."""
-    version = stack.package_version()
-    calls = [
-        stack.request_transfer(agent="expense-agent"),
-        stack.request_transfer(agent="expense-agent", amount=3_900_001),
-    ]
-    refused = stack.request_transfer(amount=3_900_001)
-    for call in calls:
-        assert call.is_error
-        judged(call).denied_by_allow_list()
-    # 계약을 어긴 신청이어도 답이 같다. 거부의 글로 원장의 사정을 알아낼 수 없다.
-    assert calls[0].text == calls[1].text
-
-    # 같은 신청을 시험용 에이전트가 보내면 계약이 막는다. 두 거부는 기록에서 갈린다.
-    violation = judged(refused)
-    violation.violated("sufficient_balance", "below", version)
-    assert violation.record.reason != "Authorization"
-    assert len(stack.decisions()) == 1
-    assert stack.tool_calls() == {LOOKUP_TOOL: 1}
-
-    # 검사 서비스는 계산하지 않고 넘겼다는 것만 남긴다.
-    deferred = log_events(stack.logs("contract-check"), "contract.deferred")
-    passed_on = {line.get("call_id"): line["tool"] for line in deferred}
-    assert all(passed_on.get(call.call_id) == TRANSFER_TOOL for call in calls)
-    assert refused.call_id not in passed_on

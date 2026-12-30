@@ -109,9 +109,11 @@ def test_identity_values_the_gateway_rejects(key: str, value: object) -> None:
 def test_reads_the_rules_of_the_repositorys_configs() -> None:
     production = load_allow_rules(ROOT / "services/gateway/config.yaml")
     assert set(production) == {"expense-agent"}
-    assert "request_budget_transfer" not in production["expense-agent"]
+    # M3부터 시연 에이전트가 전용 신청과 신청 조회를 부른다. 승인은 어디에도 열려 있지 않다.
+    assert {"request_budget_transfer", "get_transfer_requests"} <= production["expense-agent"]
     test = load_allow_rules(ROOT / "services/gateway/config.test.yaml")
     assert "request_budget_transfer" in test["expense-tester"]
+    assert not any("approve_transfer_request" in tools for tools in test.values())
     assert test["expense-agent"] == production["expense-agent"]
 
 

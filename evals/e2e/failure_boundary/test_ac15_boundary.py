@@ -33,9 +33,27 @@ def test_ac15_runtime_cannot_reach_the_mcp_server(stack) -> None:
     assert stack.tool_calls().total() == 0
     # 검사 서비스의 자리(tools)가 생겼어도 runtime에서는 닿지 않는다. 검사 서비스는 부르는 쪽을
     # 확인하지 않으므로 닿으면 도구 경계를 돌아가는 길이 된다.
-    [checker] = addresses(stack, "contract-check")
-    assert not stack.can_connect("runtime", checker, 9103)
-    assert stack.can_connect("gateway", checker, 9103)
+    checkers = addresses(stack, "contract-check")
+    assert len(checkers) == 2  # tools, policy
+    assert [ip for ip in checkers if stack.can_connect("runtime", ip, 9103)] == []
+    assert stack.can_connect("gateway", stack.address("contract-check"), 9103)
+
+
+def test_policy_engine_is_reached_only_by_the_check(stack) -> None:
+    """정책 엔진에는 검사 서비스만 닿는다. 하네스, 게이트웨이, 원장에서는 연결이 맺어지지 않는다.
+
+    정책 엔진은 부르는 쪽을 확인하지 않고 묻는 대로 답한다. 닿으면 누가 신청할 수 있는지와 한도를
+    알아낼 수 있다(docs/architecture/m3.md의 네트워크).
+    """
+    [engine] = addresses(stack, "opa")  # policy 하나에만 붙는다
+    outside = ("runtime", "gateway", "expense-ledger", "boundary-client")
+    assert [service for service in outside if stack.can_connect(service, engine, 8181)] == []
+    # 이름으로도 찾지 못한다.
+    assert [service for service in outside if stack.can_connect(service, "opa", 8181)] == []
+    # 대조군. 정책 엔진은 그 주소에서 듣고 있고 검사 서비스에서는 닿는다.
+    assert stack.can_connect("contract-check", engine, 8181)
+    assert stack.can_connect("contract-check", "opa", 8181)
+    assert stack.tool_calls().total() == 0
 
 
 def test_ac15_gateway_denies_broken_identities_while_serving_others(stack) -> None:

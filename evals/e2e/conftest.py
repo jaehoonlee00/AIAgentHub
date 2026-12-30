@@ -32,7 +32,7 @@ from aiagenthub_evals.decisions import Decision, read_decisions
 from aiagenthub_evals.fake_model import FakeModel
 from aiagenthub_evals.fake_otlp import FakeOtlp
 from aiagenthub_evals.logs import count_tool_received, log_events
-from aiagenthub_evals.scenarios import TRANSFER, TRANSFER_TOOL
+from aiagenthub_evals.scenarios import REQUESTER, TRANSFER, TRANSFER_TOOL
 from aiagenthub_evals.tokens import KEY_FILE_VARIABLE, make_token
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -47,7 +47,10 @@ PACKAGE = "finance-budget"
 # 컨텍스트 패키지를 시작할 때 한 번 읽는 서비스
 READERS = ("expense-ledger", "contract-check", "runtime")
 # 시험이 멈추거나 다시 띄울 수 있는 서비스. 먼저 떠야 하는 것부터 적는다.
-RESTORED = ("postgres", "expense-ledger", "contract-check", "gateway", "runtime")
+RESTORED = ("postgres", "expense-ledger", "opa", "contract-check", "gateway", "runtime")
+# 정책 엔진이 읽는 자료의 사본. 시험이 한도를 고칠 때 저장소의 것을 건드리지 않는다(AC-M3-05).
+POLICY_DATA = ROOT / "infra/.local/e2e-policy-data"
+POLICY_DATA_FILE = "aiagenthub/org/data.json"
 
 # 다시 띄워도 주소가 바뀌지 않게 정해 둔다. 운영체제가 임시로 나눠 주는 범위보다 낮다.
 API_PORT, POSTGRES_PORT, MODEL_PORT, MODEL_2_PORT, OTLP_PORT = 18000, 15432, 19201, 19211, 19202
@@ -64,6 +67,8 @@ DOWNLOADS = {
     "GATEWAY_BASE_IMAGE",
     "PACKAGE_INDEX_URL",
     "AGENTGATEWAY_DOWNLOAD_BASE",
+    "OPA_BASE_IMAGE",
+    "OPA_DOWNLOAD_BASE",
     "BUILD_CA_FILE",
 }
 
@@ -194,6 +199,7 @@ class Stack:
             "E2E_FAKE_OTLP_PORT": str(OTLP_PORT),
             "E2E_AGENT_DEFS_DIR": str(AGENT_DEFS),
             "CONTEXT_PACKAGES_DIR": str(CONTEXT_PACKAGES),
+            "E2E_POLICY_DATA_DIR": str(POLICY_DATA),
             "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "http://fake-otlp:9202/v1/traces",
             "MODEL_BASE_URL": MODEL_URL,
             "MODEL_NAME": "fake-model",
@@ -203,6 +209,7 @@ class Stack:
         self._old_logs: dict[str, str] = {}
         self._changed = False
         self._database_stopped = False
+        self._policy_changed = False
         self._calls_before: Counter[str] = Counter()
         self._audit_before = 0
         self._decisions_before = 0
@@ -315,13 +322,17 @@ class Stack:
         answer = json.loads(self._run(*command, stdin=json.dumps(sent)).stdout)
         return DirectCall(call_id, trace_id, **answer)
 
-    def request_transfer(self, agent: str = "expense-tester", **changes: Any) -> DirectCall:
-        """agent의 신원으로 게이트웨이에 전용 신청을 직접 보낸다.
+    def request_transfer(
+        self, agent: str = "expense-tester", user: str = REQUESTER, **changes: Any
+    ) -> DirectCall:
+        """agent와 user의 신원으로 게이트웨이에 전용 신청을 직접 보낸다.
 
         바꾸지 않으면 AC-M2-10의 (가)다. 한두 항목만 바꿔 다른 경우를 만든다.
-        통과하면 신청 줄 하나가 접수된다(M3). 원장의 값은 바뀌지 않는다.
+        user는 정책이 신청을 받아 주는 사람이다(packages/policy/data의 재무 담당). 다른 사람이면
+        정책이 거부한다. 통과하면 신청 줄 하나가 접수된다(M3). 원장의 값은 바뀌지 않는다.
         """
-        return self.call_tool(make_token(agent=agent), TRANSFER_TOOL, {**TRANSFER, **changes})
+        token = make_token(agent=agent, user=user)
+        return self.call_tool(token, TRANSFER_TOOL, {**TRANSFER, **changes})
 
     def send_arguments(self, token: str, tool: str, arguments: str) -> RawCall:
         """도구 입력을 JSON의 글 그대로 게이트웨이에 보낸다. 같은 키가 두 번 든 입력에 쓴다.
@@ -498,6 +509,19 @@ class Stack:
         read = self.context_versions()
         assert {read[service] for service in services} == {version}, "읽은 판이 파일과 다르다"
 
+    def edit_policy_data(self, change: Callable[[dict[str, Any]], None]) -> None:
+        """정책 엔진이 읽는 자료의 사본을 고치고 정책 엔진을 다시 띄운다. 시험 뒤에 되돌아간다.
+
+        정책 엔진은 자료를 시작할 때 한 번 읽는다. 검사 서비스는 물을 때마다 정책 엔진에 가므로
+        다시 띄우지 않는다. 정책의 글(.rego)과 서비스의 코드는 그대로다.
+        """
+        path = POLICY_DATA / POLICY_DATA_FILE
+        data = json.loads(path.read_text(encoding="utf-8"))
+        change(data)
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        self._policy_changed = True
+        self._restart_policy()
+
     def package_version(self) -> str:
         """지금 사본의 판. 서비스가 읽은 판은 context_versions()다."""
         return load_packages(CONTEXT_PACKAGES)[PACKAGE].version
@@ -515,6 +539,7 @@ class Stack:
         self.stop()  # 앞에서 끊긴 것이 남아 있으면 지운다. 볼륨은 늘 새것이다.
         self._copy_agent_defs()
         self._copy_context_packages()
+        self._copy_policy_data()
         self._run("build", "--quiet")
         self._run("up", "--detach", "--wait")
 
@@ -530,12 +555,18 @@ class Stack:
         try:
             # 아래에서 다시 띄우는 서비스가 원본을 읽게 먼저 되돌린다.
             self._copy_context_packages()
+            if self._policy_changed:
+                self._copy_policy_data()
+                self._changed = True
             if self._changed:
                 if self._database_stopped:
                     self._start_database()
                 for service in ("runtime", "expense-ledger"):
                     self._configure(service, **self._defaults_of(service))
                 self._up(*RESTORED)
+                if self._policy_changed:
+                    self._restart_policy()
+                    self._policy_changed = False
                 # 고친 패키지로 떠 있는 서비스. 시험이 직접 다시 띄운 것도 여기서 드러난다.
                 version = self.package_version()
                 read = self.context_versions()
@@ -623,6 +654,13 @@ class Stack:
     def _copy_agent_defs(self) -> None:
         """두 곳의 정의를 모은다."""
         _refill(AGENT_DEFS, ROOT / "packages/agent-defs", ROOT / "evals/agent-defs")
+
+    def _copy_policy_data(self) -> None:
+        _refill(POLICY_DATA, ROOT / "packages/policy/data")
+
+    def _restart_policy(self) -> None:
+        self._run("restart", "--no-deps", "opa")
+        self._up("opa")
 
     def _copy_context_packages(self) -> None:
         _refill(CONTEXT_PACKAGES, ROOT / "packages/context")

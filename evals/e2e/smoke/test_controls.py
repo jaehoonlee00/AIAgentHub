@@ -8,6 +8,7 @@ import time
 from aiagenthub_evals.audit import LOOKUP_TOOL, expected_received
 from aiagenthub_evals.decisions import decisions_of
 from aiagenthub_evals.fake_model import SALES_1, call
+from aiagenthub_evals.scenarios import APPROVE_TOOL, REQUESTER
 from aiagenthub_evals.tokens import make_token
 
 QUESTION = "영업1팀 2026년 4분기 국내출장비가 왜 초과됐는지 알려 줘."
@@ -78,10 +79,12 @@ def test_second_model_and_changed_definition(stack) -> None:
 def test_direct_calls_at_the_boundary(stack) -> None:
     allowed = stack.call_tool(make_token(), "get_budget_status", SALES_1)
     assert not allowed.is_error and allowed.content["available"] == -750_000
-    denied = stack.call_tool(make_token(), "request_budget_transfer", TRANSFER)
+    # 허용 규칙에 없는 도구. M2까지는 전용 신청이 그랬고 M3부터는 승인이 그렇다.
+    denied = stack.call_tool(make_token(), APPROVE_TOOL, {"request_id": "TRQ-00000000"})
     assert denied.is_error
+    # 전용 신청은 정책이 받아 주는 사람의 이름으로 보낸다.
     tester = stack.call_tool(
-        make_token(agent="expense-tester"), "request_budget_transfer", TRANSFER
+        make_token(agent="expense-tester", user=REQUESTER), "request_budget_transfer", TRANSFER
     )
     assert not tester.is_error
 
@@ -114,7 +117,7 @@ def test_direct_calls_at_the_boundary(stack) -> None:
 
 def test_test_agent_runs_through_the_api(stack) -> None:
     stack.model.script([[call("request_budget_transfer", TRANSFER)]])
-    api = stack.api()
+    api = stack.api(REQUESTER)
     session_id = api.start("예산을 옮겨 줘.", agent_id="expense-tester")
     assert api.wait(session_id)["status"] == "completed"
     [record] = stack.audit(session_id, at_least=1)

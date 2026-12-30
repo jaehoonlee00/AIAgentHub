@@ -708,12 +708,13 @@ print(urllib.request.urlopen(request, timeout=3).read().decode())
 
 
 def ask_policy(running: Project, user: str, amount: int) -> dict[str, Any]:
+    # 도구 호출의 입력 그대로다(contracts/tools/expense-ledger.json의 request_budget_transfer).
     arguments = {
-        "from_department": "영업1팀",
-        "to_department": "영업2팀",
-        "item": "출장비",
+        "from_department": "영업2팀",
+        "to_department": "영업1팀",
+        "expense_item": "국내출장비",
+        "quarter": "2026-Q4",
         "amount": amount,
-        "reason": "시험",
     }
     question = {
         "rule": "request",

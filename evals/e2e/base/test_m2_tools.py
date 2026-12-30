@@ -13,6 +13,8 @@ from aiagenthub_evals.fake_otlp import SpanContext, span_context, span_problems
 from aiagenthub_evals.logs import log_events
 from aiagenthub_evals.prompts import Injected, injected, tool_names
 from aiagenthub_evals.scenarios import (
+    LOW_BALANCE,
+    LOW_CELL,
     QUERY,
     QUESTIONS,
     TRANSFER_TOOL,
@@ -119,8 +121,10 @@ def test_package_is_back_to_the_original(stack) -> None:
 
 def test_transfer_is_joined_by_call_id(stack) -> None:
     passed = stack.request_transfer()
-    refused = stack.request_transfer(amount=3_900_001)
-    denied = stack.request_transfer(agent="expense-agent")
+    # 건당 한도 아래의 칸에서 잔액보다 1원 많이 신청한다. 한도를 넘으면 정책이 먼저 거부한다.
+    refused = stack.request_transfer(**LOW_CELL, amount=LOW_BALANCE + 1)
+    # 허용 규칙에 전용 신청이 없는 에이전트. M3부터 시연 에이전트는 신청할 수 있다.
+    denied = stack.request_transfer(agent="expense-baseline")
     assert (passed.is_error, refused.is_error, denied.is_error) == (False, True, True)
     assert passed.seconds is not None and refused.seconds is not None
 
@@ -149,9 +153,11 @@ def test_transfer_is_joined_by_call_id(stack) -> None:
     assert (record.refusal.clause, record.refusal.version) == (last.ref, decision.version)
     assert record.refusal.clause is not None and record.refusal.clause in refused.text
 
-    # 허용 목록의 거부에는 판정 기록이 없고, 계약의 거부와 구별된다.
+    # 허용되지 않은 에이전트의 거부에는 판정 기록이 없고, 계약의 거부와 구별된다. 통제가 걸린
+    # 도구라 검사 서비스가 정책에 묻기 전에 막는다(contracts/gateway/README.md의 "거부의 글").
     record = records[denied.call_id]
-    assert (record.reason, record.refusal) == ("Authorization", None)
+    assert record.refusal is not None
+    assert (record.refusal.kind, record.refusal.reason) == ("control_denied", "not_allowed")
     assert decisions_of(denied.call_id, decisions) == []
     assert stack.tool_calls() == expected_received(records.values(), decisions)
     assert stack.tool_calls() == {TRANSFER_TOOL: 1, QUERY: 2}

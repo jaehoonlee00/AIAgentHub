@@ -8,14 +8,25 @@ import json
 import statistics
 from typing import Any
 
+import yaml
 from aiagenthub_evals.audit import LOOKUP_TOOL
 from aiagenthub_evals.logs import log_events
-from aiagenthub_evals.scenarios import QUESTIONS, TRANSFER, TRANSFER_TOOL
+from aiagenthub_evals.scenarios import (
+    LOW_BALANCE,
+    LOW_CELL,
+    QUESTIONS,
+    REQUESTER,
+    TRANSFER,
+    TRANSFER_TOOL,
+)
 from aiagenthub_evals.tokens import make_token
 
 STATUS_TOOL = "get_budget_status"
-# 계약이 걸려 있어야 하는 도구. 패키지에서 계약을 지우면 검사 서비스의 목록이 이것과 달라진다.
+# 계약이 걸려 있어야 하는 도구. 통제 선언에 든 도구도 같다(packages/policy/controls.yaml).
 CONTRACTED_TOOLS = [TRANSFER_TOOL]
+# 잔액의 경계를 건당 한도 아래에서 보는 칸의 신청. 금액만 겹쳐 적는다.
+LOW = TRANSFER | LOW_CELL
+OVER = LOW_BALANCE + 1
 # 검사 서비스가 원장에 값을 묻고 기다리는 시간(contracts/common.md의 "시간 제한")
 LOOKUP_LIMIT_SECONDS = 4.0
 
@@ -27,10 +38,10 @@ def arguments_with(key: str, *values: Any, base: dict[str, Any]) -> str:
     return "{" + repeated + ", " + json.dumps(rest, ensure_ascii=False)[1:]
 
 
-def loaded_tools(stack) -> list[str]:
-    """검사 서비스가 마지막으로 뜰 때 남긴 계약이 걸린 도구의 목록."""
+def loaded_tools(stack) -> tuple[list[str], list[str]]:
+    """검사 서비스가 마지막으로 뜰 때 남긴, 계약이 걸린 도구와 통제가 걸린 도구의 목록."""
     [*_, loaded] = log_events(stack.logs("contract-check"), "contract.loaded")
-    return loaded["tools"]
+    return loaded["tools"], loaded["controlled"]
 
 
 def test_question_goes_on_while_the_check_is_down(stack) -> None:
@@ -63,22 +74,18 @@ def test_question_goes_on_while_the_check_is_down(stack) -> None:
 def test_repeated_amount_is_judged_by_the_value_that_would_run(stack, judged) -> None:
     """같은 키가 두 번 든 전용 신청. 검사 서비스는 게이트웨이가 넘긴 뒤의 값 하나로 판정한다."""
     version = stack.package_version()
-    token = make_token(agent="expense-tester")
+    token = make_token(agent="expense-tester", user=REQUESTER)
 
-    # 앞의 값이면 통과하고 뒤의 값이면 위반이다.
-    sent = stack.send_arguments(
-        token, TRANSFER_TOOL, arguments_with("amount", 1, 900_000_000, base=TRANSFER)
-    )
+    # 앞의 값이면 통과하고 뒤의 값이면 위반이다. 두 값 모두 건당 한도 아래라 정책은 지난다.
+    sent = stack.send_arguments(token, TRANSFER_TOOL, arguments_with("amount", 1, OVER, base=LOW))
     assert sent.status == 200 and sent.result["isError"] is True
     found = judged(sent)
     found.violated("sufficient_balance", "below", version)
-    assert found.record.arguments["amount"] == 900_000_000
+    assert found.record.arguments["amount"] == OVER
     assert TRANSFER_TOOL not in stack.tool_calls()
 
     # 순서를 뒤집으면 통과한다. 앞의 값을 보고 막는 것도 아니다.
-    sent = stack.send_arguments(
-        token, TRANSFER_TOOL, arguments_with("amount", 900_000_000, 1, base=TRANSFER)
-    )
+    sent = stack.send_arguments(token, TRANSFER_TOOL, arguments_with("amount", OVER, 1, base=LOW))
     assert sent.status == 200 and sent.result.get("isError") is not True
     found = judged(sent)
     found.passed(version)
@@ -124,20 +131,24 @@ def test_repeated_department_runs_with_the_value_in_the_audit_record(stack, judg
 
 
 def test_check_reports_the_tools_under_contract(stack, judged) -> None:
-    """검사 서비스가 뜰 때 남긴 목록이 계약이 걸려 있어야 하는 도구와 같다."""
-    assert loaded_tools(stack) == CONTRACTED_TOOLS
+    """검사 서비스가 뜰 때 남긴 목록이 계약과 통제가 걸려 있어야 하는 도구와 같다."""
+    assert loaded_tools(stack) == (CONTRACTED_TOOLS, CONTRACTED_TOOLS)
 
-    # 계약을 지운 패키지로도 검사 서비스는 뜨고 모두 통과시킨다. 드러내는 것은 위의 목록뿐이다.
-    def without_contracts(package: dict[str, Any]) -> None:
-        del package["contracts"]
+    # M2에서는 계약을 지운 패키지로도 검사 서비스가 뜨고 모두 통과시켰다. M3부터는 통제 선언에
+    # 든 도구의 계약이 패키지에 없으면 뜨지 않는다(contracts/gateway/README.md의 "행동 계약의
+    # 검사"). 계약을 지워서 쓰기 도구의 검사를 끌 수 없다.
+    path = stack.package_file()
+    package = yaml.safe_load(path.read_text(encoding="utf-8"))
+    del package["contracts"]
+    path.write_text(yaml.safe_dump(package, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    log = stack.start_failure("contract-check")
+    [refused] = log_events(log, "config.invalid")
+    assert refused["variable"] == "CONTROLS_FILE" and not log_events(log, "contract.loaded")
 
-    stack.edit_package(without_contracts, "contract-check")
-    assert loaded_tools(stack) == []
-    reached = stack.request_transfer(amount=3_900_001)  # 원본 패키지에서는 (다)로 막힌다
-    assert not reached.is_error
-    found = judged(reached)
-    assert (found.record.allowed, found.record.outcome, found.decision) == (True, "success", None)
-    assert stack.tool_calls() == {TRANSFER_TOOL: 1}
+    call = stack.request_transfer(**LOW_CELL, amount=OVER)  # 원본 패키지에서는 (다)로 막힌다
+    assert call.is_error
+    judged(call).check_did_not_answer()
+    assert stack.decisions() == [] and stack.tool_calls().total() == 0
 
 
 def test_one_decision_is_far_inside_the_time_limits(stack, capsys) -> None:
@@ -147,7 +158,8 @@ def test_one_decision_is_far_inside_the_time_limits(stack, capsys) -> None:
     잰 값은 -s를 붙여 돌리면 보인다.
     """
     rounds = 10
-    asked = [stack.request_transfer(amount=3_900_001) for _ in range(rounds)]  # 원장에 묻는다
+    # 원장에 묻는 판정. 건당 한도 아래의 칸에서 잔액보다 1원 많이 신청한다.
+    asked = [stack.request_transfer(**LOW_CELL, amount=OVER) for _ in range(rounds)]
     unasked = [stack.request_transfer(to_department="영업2팀") for _ in range(rounds)]
     assert all(call.is_error and call.seconds is not None for call in asked + unasked)
     assert stack.tool_calls() == {LOOKUP_TOOL: rounds}

@@ -1,7 +1,8 @@
-"""행동 계약의 종단 시험(AC-M2-10)이 함께 쓰는 것.
+"""행동 계약과 정책의 종단 시험(AC-M2-10을 이은 AC-M3-07, AC-M3-04, AC-M3-05)이 함께 쓰는 것.
 
 호출 하나의 감사 기록과 판정 기록을 call_id로 찾아 견주고, 시험마다 원장의 자료가 그대로인지 본다.
 M3부터 통과한 신청은 신청 줄 하나로 접수된다. 원장의 값과 전용의 줄은 여전히 바뀌지 않는다.
+전용 신청은 허용, 정책, 계약의 차례로 보고(ADR-T083-05), 판정 기록에 정책의 판정이 함께 남는다.
 """
 
 import re
@@ -32,6 +33,7 @@ TRANSFER_TABLES = {REQUESTS, TRANSFERS}
 # 신청 줄에서 접수한 뒤에 채워지는 열 일곱(status부터 finished_at까지)의 접수한 때의 값
 PENDING = ["pending", *[r"\N"] * 6]
 REQUEST_ID = re.compile(r"TRQ-[0-9A-HJKMNP-TV-Z]{8}")
+DATA_VERSION = re.compile(r"[0-9a-f]{64}")
 COPIED = re.compile(r"^COPY (ledger\.\w+) \([^\n]*\) FROM stdin;\n(.*?)^\\\.$", re.M | re.S)
 
 
@@ -94,6 +96,7 @@ class Judged:
             (f"{CONTRACT}.{key}", "pass", None) for key in CLAUSES
         ]
         assert decision.lookups == 1
+        self._allowed_by_policy()
         self._joined()
         content = getattr(self.call, "content", None)
         if content is not None:
@@ -120,13 +123,72 @@ class Judged:
         assert decision.lookups == 1
         return last.reason
 
+    def denied_by_policy(self, reason: str, version: str) -> None:
+        """정책이 거부했다. 계약을 보지 않아 조항이 없고 원장에 묻지도 않았다.
+
+        판정 기록에는 정책의 사유와 판정에 쓴 자료의 판이 남는다. 감사 기록의 글은 계약의 거부,
+        허용 목록의 거부와 다르다(AC-M3-04).
+        """
+        record, decision = self.record, self.decision
+        assert (record.allowed, record.outcome, record.reason) == (False, "not_executed", "MCP")
+        assert record.error == f"{REJECTED} policy_denied {reason}"
+        assert record.refusal is not None
+        refusal = record.refusal
+        assert (refusal.kind, refusal.reason) == ("policy_denied", reason)
+        assert (refusal.clause, refusal.package, refusal.version) == (None, None, None)
+        assert decision is not None, "정책이 본 호출에 판정 기록이 없다"
+        assert (decision.outcome, decision.reason) == ("denied", None)
+        assert (decision.package, decision.version) == (PACKAGE, version)
+        assert (decision.clauses, decision.lookups) == ((), 0)
+        policy = decision.policy
+        assert policy is not None and (policy.outcome, policy.reason) == ("deny", reason)
+        assert policy.data_version is not None and DATA_VERSION.fullmatch(policy.data_version)
+        assert f"policy_denied {reason}" in self.call.text
+        for word in ("contract_", CONTRACT, PACKAGE):
+            assert word not in record.error and word not in self.call.text
+        self._joined()
+
+    def policy_did_not_answer(self, version: str) -> str:
+        """정책의 판정을 받지 못했다. 사유를 돌려준다. 기록과 판은 있고 조항은 빈 목록이다."""
+        record, decision = self.record, self.decision
+        assert (record.allowed, record.outcome, record.reason) == (False, "not_executed", "MCP")
+        assert record.refusal is not None
+        refusal = record.refusal
+        assert refusal.kind == "policy_unchecked" and refusal.reason is not None
+        assert record.error == f"{REJECTED} policy_unchecked {refusal.reason}"
+        assert (refusal.clause, refusal.package, refusal.version) == (None, None, None)
+        assert decision is not None, "정책에 물은 호출에 판정 기록이 없다"
+        assert (decision.outcome, decision.reason) == ("unchecked", None)
+        assert (decision.package, decision.version) == (PACKAGE, version)
+        assert (decision.clauses, decision.lookups) == ((), 0)
+        policy = decision.policy
+        assert policy is not None
+        assert (policy.outcome, policy.reason) == ("unchecked", refusal.reason)
+        assert policy.data_version is None
+        self._joined()
+        return refusal.reason
+
+    def denied_by_control(self) -> None:
+        """통제가 걸린 도구를 허용 규칙에 없는 에이전트가 불렀다.
+
+        검사 서비스가 정책보다 먼저 막는다. 정책에도 원장에도 묻지 않아 판정 기록이 없다.
+        게이트웨이의 허용 목록은 그 뒤에 돈다.
+        """
+        record = self.record
+        assert (record.allowed, record.outcome, record.reason) == (False, "not_executed", "MCP")
+        assert record.error == f"{REJECTED} control_denied not_allowed"
+        assert record.refusal is not None
+        refusal = record.refusal
+        assert (refusal.kind, refusal.reason) == ("control_denied", "not_allowed")
+        assert self.decision is None
+
     def denied_by_allow_list(self) -> None:
         """허용 목록이 M1처럼 거부했다. 계약의 판정이 없고 조항과 판도 남지 않는다."""
         record = self.record
         assert (record.allowed, record.outcome) == (False, "not_executed")
         assert (record.reason, record.refusal, self.decision) == ("Authorization", None, None)
         assert not (record.error or "").startswith(REJECTED)
-        for word in ("contract_", "guardrail", CONTRACT, PACKAGE):
+        for word in ("contract_", "policy_", "control_", "guardrail", CONTRACT, PACKAGE):
             assert word not in (record.error or "") and word not in self.call.text
 
     def check_did_not_answer(self) -> None:
@@ -153,8 +215,16 @@ class Judged:
         last = decision.clauses[-1]
         assert re.fullmatch(rf"{re.escape(CONTRACT)}\.{clause}@[0-9a-f]{{12}}", last.ref)
         assert (refusal.clause, refusal.package, refusal.version) == (last.ref, PACKAGE, version)
+        self._allowed_by_policy()
         self._joined()
         return decision
+
+    def _allowed_by_policy(self) -> None:
+        decision = self.decision
+        assert decision is not None and decision.policy is not None
+        policy = decision.policy
+        assert (policy.outcome, policy.reason) == ("allow", None)
+        assert policy.data_version is not None and DATA_VERSION.fullmatch(policy.data_version)
 
     def _joined(self) -> None:
         record, decision = self.record, self.decision
@@ -162,6 +232,7 @@ class Judged:
         assert (decision.call_id, decision.tool) == (record.call_id, record.tool)
         assert (decision.user, decision.agent) == (record.user, record.agent)
         assert (decision.session_id, decision.run_id) == (record.session_id, record.run_id)
+        assert decision.step_id is not None and decision.step_id == record.step_id
 
 
 @pytest.fixture

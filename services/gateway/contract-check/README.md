@@ -1,6 +1,6 @@
 # 검사 서비스 (contract-check)
 
-게이트웨이가 도구 호출마다 묻는 행동 계약의 검사 서비스다. 약속은 `contracts/gateway/README.md`의 "행동 계약의 검사", 설계는 `docs/architecture/m2.md`에 있다. 이 문서는 띄우는 법과, 계약이 정하지 않아 이 코드가 정한 것만 적는다.
+게이트웨이가 도구 호출마다 묻는 정책과 행동 계약의 검사 서비스다. 약속은 `contracts/gateway/README.md`의 "행동 계약의 검사"와 "정책의 검사와 통제 선언"(M3), 설계는 `docs/architecture/m2.md`와 `docs/architecture/m3.md`에 있다. 이 문서는 띄우는 법과, 계약이 정하지 않아 이 코드가 정한 것만 적는다.
 
 게이트웨이의 기준 설정(`mcpGuardrails`)이 이 서비스를 부르고, 컨테이너는 `infra/compose.yaml`의 `contract-check`다. 진짜 게이트웨이를 붙여 확인한 것은 `contracts/gateway/README.md`의 "게이트웨이를 붙여 확인한 것"에 있다.
 
@@ -16,6 +16,8 @@ python -m aiagenthub_contract_check [--host 127.0.0.1] [--port 9103]
 | `CONTRACT_CHECK_GATEWAY_CONFIG` | 게이트웨이의 설정 파일. `allow` 규칙을 읽는다. 게이트웨이에 붙인 것과 같은 파일이어야 한다 |
 | `CONTRACT_LOOKUP_URL` | 원장 MCP 서버의 주소. 예: `http://expense-ledger:9101/mcp` |
 | `CONTRACT_DECISION_LOG_PATH` | 판정 기록 파일. 디렉터리가 있어야 하고 쓸 수 있어야 한다 |
+| `POLICY_URL` | 정책 엔진(OPA)의 주소. 예: `http://opa:8181`. 통제 선언에 든 도구의 호출마다 묻는다 |
+| `CONTROLS_FILE` | 통제 선언(`packages/policy/controls.yaml`). 통제를 거쳐야 하는 도구가 적혀 있다 |
 
 비밀은 받지 않는다. DB의 접속 주소, 서명 키, 모델 키를 주지 않는다. 부르는 쪽을 확인하지 않고 gRPC는 평문이므로, `runtime`이 닿지 않는 네트워크에 두고 포트를 호스트에 열지 않는다.
 
@@ -28,9 +30,11 @@ python -m aiagenthub_contract_check [--host 127.0.0.1] [--port 9103]
 | 틀린 패키지가 있다 | 패키지마다 `context.invalid`(틀린 곳의 수. 읽다 예상 밖의 예외가 났으면 그 종류 `error_type`도) |
 | 설정 파일을 읽지 못한다. `$`가 있다(정규식의 끝 `$"`는 뺀다). 눈에 보이지 않는 글자(유니코드 범주 Cc, Cf, Zl, Zp, Cs. 줄 바꿈과 탭은 뺀다)가 있다. CRLF로 저장한 파일이다(`\r`도 그 글자다). `require`가 하나가 아니거나 그 식이 공백의 수만 빼고 기준 설정의 것과 글자까지 같지 않다. `mcp.targets[]`에 `policies`가 있다. `require`와 `allow` 말고 다른 규칙이 있다. `allow`가 계약의 모양이 아니다. `allow`가 하나도 없다. 한 에이전트의 `allow`가 둘이다 | `CONTRACT_CHECK_GATEWAY_CONFIG`의 `config.invalid` |
 | 판정 기록 파일을 이어 쓰게 열 수 없다 | `CONTRACT_DECISION_LOG_PATH`의 `config.invalid` |
+| `POLICY_URL`이 `http`나 `https` 주소가 아니거나 사용자 이름, 물음(`?`), 조각(`#`)이 들어 있다 | `POLICY_URL`의 `config.invalid` |
+| 통제 선언을 읽지 못한다. 형식이 틀렸다(같은 키가 두 번, 모르는 항목, 64KB 초과, 눈에 보이지 않는 글자). 선언된 도구의 계약이 패키지에 없다. **패키지에 계약이 있는 도구가 선언에 없다** | `CONTROLS_FILE`의 `config.invalid` |
 | 그 밖(포트를 이미 쓰고 있다 등) | `startup.failed` |
 
-원장 MCP 서버에 닿지 못하는 것은 시작 실패가 아니다. 그동안 잔액을 보는 조항은 `lookup_failed`다.
+원장 MCP 서버에 닿지 못하는 것은 시작 실패가 아니다. 그동안 잔액을 보는 조항은 `lookup_failed`다. 정책 엔진에 닿지 못하는 것도 시작 실패가 아니다. 그동안 선언된 도구의 호출은 `policy_unchecked policy_unavailable`로 거부되고 조회는 된다.
 
 ## 로그
 
@@ -38,9 +42,11 @@ python -m aiagenthub_contract_check [--host 127.0.0.1] [--port 9103]
 
 | `event` | 때 | 붙는 것 |
 |---|---|---|
-| `context.loaded`, `contract.loaded`, `service.started`, `service.stopped` | 시작과 끝 | 패키지의 id와 판, 계약이 걸린 도구의 목록 |
+| `context.loaded`, `contract.loaded`, `service.started`, `service.stopped` | 시작과 끝 | 패키지의 id와 판, 계약이 걸린 도구의 목록(`tools`), 통제 선언에 든 도구의 목록(`controlled`) |
+| `control.denied` (`warning`) | 선언된 도구의 호출을 신원이나 접수 키가 틀려서, 또는 허용 규칙에 없어서 스스로 거부했다. 판정 기록은 없다 | `tool`, `reason`(`identity`, `not_allowed`), 형식에 맞을 때만 `call_id` |
+| `policy.unchecked` (`warning`) | 정책의 판정을 받지 못했다. 답은 `policy_unchecked` | `call_id`, `tool`, `session_id`, `run_id`, `reason`, 예외나 응답의 종류(`detail`) |
 | `contract.checked` | 조항을 본 호출마다 | `call_id`, `tool`, `outcome`, `session_id`, `run_id` |
-| `contract.deferred` | 계약이 있는 도구인데 신원이 빠졌거나 허용되지 않아 계산 없이 넘긴 호출 | `tool`, 형식에 맞을 때만 `call_id` |
+| `contract.deferred` | 계약이 있는 도구인데 신원이 빠졌거나 허용되지 않아 계산 없이 넘긴 호출. 계약이 있는 도구는 모두 통제 선언에 있어야 뜨므로 M3부터는 남지 않는다 | `tool`, 형식에 맞을 때만 `call_id` |
 | `contract.lookup_failed` (`warning`) | 원장에 묻지 못했다(연결 실패, 도구의 오류). 답은 `lookup_failed` | 위의 넷에서 `outcome`을 뺀 것, `error_type` |
 | `contract.failed` (`error`) | 조항을 보다 예상하지 못한 오류가 났다. 답은 `internal_error` | 위의 넷, `error_type`, `error_at` |
 | `contract.record_failed` (`error`) | 판정 기록을 쓰지 못했다. 답은 `record_failed` | 위와 같다 |
@@ -53,14 +59,28 @@ python -m aiagenthub_contract_check [--host 127.0.0.1] [--port 9103]
 
 - 원장 MCP 서버는 세션 없이 돈다(`stateless_http`). 열어 둔 세션으로 아끼는 것은 연결을 여는 요청 하나뿐이다.
 - 검사 서비스는 원장보다 먼저 뜰 수 있고 원장만 다시 뜰 수도 있다. 열어 둔 연결은 그때 끊긴 채 남고, 다음 조회가 한 번 실패해 실행될 호출 하나가 `lookup_failed`로 막힌다. 다시 잇는 코드와 그 시험이 든다.
-- 계약이 걸린 도구는 지금 모의 도구 하나이고 시연 에이전트는 부르지 못한다. 조회의 수가 적다.
+- 계약이 걸린 도구는 전용 신청 하나이고, 게이트웨이가 실행 하나에 다섯으로 묶는다. 조회의 수가 적다.
 - 잰 값: 조회를 흉내 내는 서버(같은 SDK의 서버, 같은 기계)에 100번 물어 한 번에 가운데 값 60ms, 가장 긴 것 64ms였다. 제한은 4초다. 진짜 원장은 여기에 DB 조회가 더해진다. 그 값은 전체를 띄우는 T-049가 본다.
 
 환경 변수의 프록시(`HTTP_PROXY` 등)를 따르지 않는다. 4초는 바깥의 타이머 하나가 건다. HTTP와 MCP의 타이머는 2초 늦게 두고, 제한 시각이 지난 뒤에 올라온 것은 예외의 종류가 무엇이든 `lookup_timeout`이다.
 
 **동시에 도는 조회의 수에는 한도가 없다.** PoC에서 생략했다. 허용된 에이전트가 느린 조회를 여럿 걸 수 있다. 받는 물음의 크기는 256KB로 줄였다. 넘는 물음은 gRPC 오류다.
 
+## 정책에 묻는 연결
+
+통제 선언에 든 도구의 호출은 `POLICY_URL`의 OPA에 `POST /v1/data/aiagenthub/transfer/request`로 묻는다(`contracts/policy/README.md`).
+
+- **물을 때마다 HTTP 연결을 새로 연다.** 열어 둔 연결은 OPA만 다시 떴을 때 끊긴 채 남아 다음 신청 하나를 `policy_unavailable`로 막는다. 환경 변수의 프록시를 따르지 않고 리다이렉트를 따라가지 않는다.
+- 1초는 바깥의 타이머 하나가 건다. 다시 묻지 않는다. 넘기면 `policy_timeout`, 연결하지 못했거나 끊겼으면 `policy_unavailable`, 답이 200이 아니거나 64KB를 넘거나 JSON이 아니거나 판정의 꼴이 아니면 `policy_invalid`다.
+- 허용으로 읽는 것은 `result.allow`가 JSON의 `true`이고 `data_version`이 64자리 16진수이며 다른 키가 없을 때뿐이다. `"true"`, `1`, 빈 `result`, 모르는 키가 든 답은 모두 `policy_invalid`다. 거부의 사유는 계약의 셋만 받는다.
+- **물음의 `arguments`는 받은 바이트가 아니라 한 번 읽은 값을 다시 적어 보낸다.** OPA는 같은 키가 두 번 든 JSON에서 뒤의 값을 읽는다. 이 서비스는 그런 입력을 읽지 않고 gRPC 오류로 답하므로(아래) 정책과 계약이 다른 값을 보는 일이 없다. 수는 적힌 그대로(`Decimal`) 다시 적는다. `3e6`은 `3E+6`으로 가고 OPA는 같은 수로 읽는다.
+- 정책이 거부했거나 판정을 받지 못한 호출에는 계약을 계산하지 않고 원장에 묻지 않는다.
+
 ## 계약에 없는데 이 코드가 정한 것
+
+- 통제 선언은 `tools` 하나만 든 객체여야 하고, 도구마다 `policy: request`, `contract: required`, `intake_key: required` 셋이 모두 있어야 한다. 하나라도 빠지거나 다른 값이면 뜨지 않는다. 선언으로 통제를 끄는 길(`contract: optional` 같은 것)을 두지 않는다.
+- 선언된 도구의 호출에서는 접수 키(`step_id`)도 다섯 값과 같은 UUID 정규식으로 본다. 헤더가 둘이라 목록으로 온 값은 형식이 틀린 것이다(`control_denied identity`).
+- 선언된 도구의 판정 기록에는 `step_id`와 `policy`가 있고, 잔액을 본 조항에는 읽은 값(`observed`)이 있다. 읽지 못했거나 결과가 계약과 달랐으면 없다.
 
 - **같은 키가 두 번 든 JSON 입력은 어느 값으로도 읽지 않는다.** `params`의 어느 깊이에 있든, 계약이 없는 도구의 호출이어도 gRPC 오류로 답한다. 게이트웨이가 `guardrail check failed`로 막는다. 판정 기록은 없다. 원장 MCP 서버는 같은 입력을 뒤의 값으로 읽는다(T-042). 게이트웨이를 거친 호출에서는 이 거부가 일어나지 않는다. agentgateway 1.8.1이 `params`를 읽어 다시 써서 넘기므로 검사 서비스와 원장에 뒤의 값 하나만 간다(T-045가 확인했다). 게이트웨이가 `params`를 그대로 넘기게 바뀌면 검사 서비스가 거부해 그런 입력은 원장에 닿지 않는다.
 - **도구의 이름을 읽을 수 없는 `tools/call`도 gRPC 오류다.** `params`가 없다, 읽을 수 없다(JSON이 아니다, UTF-8이 아니다, `NaN`, `Infinity`, 4,300자리를 넘는 정수), 객체가 아니다, `name`이 없거나 글자열이 아니다. "계약이 없는 도구"로 읽지 않는다. 게이트웨이가 보내는 꼴이 달라졌을 때 검사가 조용히 사라지지 않게 하려는 것이다.
