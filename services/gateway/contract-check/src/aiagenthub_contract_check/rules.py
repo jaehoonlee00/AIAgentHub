@@ -28,7 +28,10 @@ IDENTITY_PATTERNS: Mapping[str, str] = {
     "run_id": UUID_PATTERN,
     "call_id": UUID_PATTERN,
 }
+# 접수 키(X-Tool-Step-Id). 게이트웨이의 require는 보지 않는다. 통제 선언에 든 도구에서만 본다.
+STEP_ID = "step_id"
 _IDENTITY = {key: re.compile(pattern) for key, pattern in IDENTITY_PATTERNS.items()}
+_IDENTITY[STEP_ID] = re.compile(UUID_PATTERN)
 
 # 허용 규칙은 이 모양만 받는다(contracts/gateway/README.md의 "허용"). 설정 검사
 # (services/gateway/check_config.py)의 ALLOW와 같은 글이고, 시험이 같은지 본다.
@@ -73,7 +76,7 @@ class GatewayConfigError(Exception):
     """설정 파일에서 allow 규칙을 읽지 못했다. 이유는 로그에 넣지 않는다(파일에서 온 글이다)."""
 
 
-class _UniqueKeyLoader(yaml.SafeLoader):
+class UniqueKeyLoader(yaml.SafeLoader):
     """같은 키가 두 번 나오면 거부한다. 어느 쪽을 쓰는지는 해석기마다 다를 수 있다."""
 
     def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
@@ -100,7 +103,7 @@ def parse_allow_rules(text: str) -> dict[str, frozenset[str]]:
     if any(unicodedata.category(char) in _INVISIBLE for char in text if char not in "\n\t"):
         raise GatewayConfigError("눈에 보이지 않는 글자가 있다")
     try:
-        config = yaml.load(text, Loader=_UniqueKeyLoader)  # noqa: S506 (SafeLoader를 이은 것)
+        config = yaml.load(text, Loader=UniqueKeyLoader)  # noqa: S506 (SafeLoader를 이은 것)
     except (yaml.YAMLError, RecursionError):
         raise GatewayConfigError("YAML을 읽을 수 없다") from None
     # 대상에 policies가 있으면 그 대상의 호출은 여기서 읽는 규칙과 다른 규칙으로 판정될 수 있다.

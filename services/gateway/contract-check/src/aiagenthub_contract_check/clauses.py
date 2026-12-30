@@ -36,11 +36,15 @@ class ClauseResult:
     ref: str  # 조항의 id@해시
     result: Result
     reason: str | None = None
+    # metric_at_least를 보느라 원장에서 읽은 값. 판정의 근거다. 읽지 못했으면 없다(M3부터).
+    observed: int | None = None
 
-    def as_record(self) -> dict[str, str]:
-        record = {"ref": self.ref, "result": self.result}
+    def as_record(self) -> dict[str, Any]:
+        record: dict[str, Any] = {"ref": self.ref, "result": self.result}
         if self.reason is not None:
             record["reason"] = self.reason
+        if self.observed is not None:
+            record["observed"] = self.observed
         return record
 
 
@@ -51,6 +55,7 @@ class Progress:
     clauses: list[ClauseResult] = field(default_factory=list)
     lookups: int = 0
     lookup_error: str | None = None  # 묻지 못했을 때 예외의 종류. 로그에만 쓴다
+    observed: int | None = None  # 지금 보는 조항이 원장에서 읽어 견준 값. 조항마다 비운다
 
 
 def _name(arguments: Mapping[str, Any], key: str) -> str | None:
@@ -201,7 +206,11 @@ async def _metric_at_least(
     if reply.kind == "failed":
         progress.lookup_error = reply.error_type
         return "lookup_failed"
-    return read_reply(reply.content, asked, package.version, amount)
+    reason = read_reply(reply.content, asked, package.version, amount)
+    if reason is None or reason == "below":
+        # 값을 금액과 견준 때(⑧)만 근거로 남긴다. 그 앞에서 멈춘 결과의 값은 읽은 것이 아니다.
+        progress.observed = reply.content["value"]
+    return reason
 
 
 async def check_clause(
@@ -230,13 +239,20 @@ async def evaluate(
     arguments: Mapping[str, Any],
     lookup: Lookup,
     progress: Progress,
+    deadline: float | None = None,
 ) -> None:
-    """조항을 목록의 순서대로 보고 progress에 적는다. 처음 통과하지 못한 조항에서 멈춘다."""
-    deadline = time.monotonic() + DECISION_SECONDS
+    """조항을 목록의 순서대로 보고 progress에 적는다. 처음 통과하지 못한 조항에서 멈춘다.
+
+    deadline은 판정 하나 전체의 제한 시각이다. 정책에 먼저 물은 판정은 그때부터 잰 값을 준다.
+    """
+    if deadline is None:
+        deadline = time.monotonic() + DECISION_SECONDS
     for clause in contract["clauses"]:
         ref = package.stamp(f"contract.{contract_key}.{clause['key']}")
+        progress.observed = None
         reason = await check_clause(package, clause, arguments, lookup, progress, deadline)
+        observed = progress.observed
         if reason is not None:
-            progress.clauses.append(ClauseResult(ref, *_reason(reason)))
+            progress.clauses.append(ClauseResult(ref, *_reason(reason), observed))
             return
-        progress.clauses.append(ClauseResult(ref, "pass"))
+        progress.clauses.append(ClauseResult(ref, "pass", observed=observed))

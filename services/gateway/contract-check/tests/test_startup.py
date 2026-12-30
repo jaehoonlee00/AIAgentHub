@@ -18,12 +18,15 @@ from aiagenthub_context import load_packages
 from aiagenthub_contract_check import ext_mcp_pb2_grpc
 
 from .conftest import (
+    CONTROLS_FILE,
     GATEWAY_CONFIG,
     PACKAGE_ID,
     TRANSFER,
     FakeLedger,
+    FakeOpa,
     check_request,
-    new_identity,
+    deny,
+    new_controlled_identity,
     transfer,
     write_package,
 )
@@ -80,6 +83,8 @@ class Process:
     def ask(self, arguments: Any = None, **options: Any) -> str | None:
         with grpc.insecure_channel(f"127.0.0.1:{self.port}") as channel:
             stub = ext_mcp_pb2_grpc.ExtMcpStub(channel)
+            # 게이트웨이가 넘기는 것처럼 접수 키까지 싣는다.
+            options.setdefault("identity", new_controlled_identity())
             result = stub.CheckRequest(check_request(arguments, **options), timeout=15)
         return result.error.reason if result.WhichOneof("result") == "error" else None
 
@@ -91,8 +96,8 @@ def free_port() -> int:
 
 
 @pytest.fixture
-def launch(tmp_path: Path, ledger: FakeLedger) -> Iterator[Callable[..., Process]]:
-    """환경을 바꿔 가며 띄운다. 기본은 저장소의 패키지와 시험용 설정이다."""
+def launch(tmp_path: Path, ledger: FakeLedger, opa: FakeOpa) -> Iterator[Callable[..., Process]]:
+    """환경을 바꿔 가며 띄운다. 기본은 저장소의 패키지, 저장소의 통제 선언, 시험용 설정이다."""
     started: list[Process] = []
     packages = write_package(tmp_path / "packages")
     config = tmp_path / "config.yaml"
@@ -104,7 +109,9 @@ def launch(tmp_path: Path, ledger: FakeLedger) -> Iterator[Callable[..., Process
         "CONTRACT_CHECK_GATEWAY_CONFIG": str(config),
         "CONTRACT_LOOKUP_URL": ledger.url,
         "CONTRACT_DECISION_LOG_PATH": str(tmp_path / "decisions" / "decisions.jsonl"),
-        # 프록시 변수를 따르지 않음을 본다. 따르면 조회가 닫힌 포트로 가서 실패한다.
+        "POLICY_URL": opa.url,
+        "CONTROLS_FILE": str(CONTROLS_FILE),
+        # 프록시 변수를 따르지 않음을 본다. 따르면 조회와 정책의 물음이 닫힌 포트로 가서 실패한다.
         "HTTP_PROXY": "http://127.0.0.1:9",
         "ALL_PROXY": "http://127.0.0.1:9",
     }
@@ -119,6 +126,10 @@ def launch(tmp_path: Path, ledger: FakeLedger) -> Iterator[Callable[..., Process
     for process in started:
         process.process.kill()
         process.process.wait()
+
+
+def process_text(lines: list[dict[str, Any]]) -> str:
+    return json.dumps(lines, ensure_ascii=False)
 
 
 def refused(process: Process) -> list[dict[str, Any]]:
@@ -138,20 +149,25 @@ def stopped(process: Process) -> Generator[None]:
 
 
 def test_starts_answers_and_logs_without_inputs_or_balances(
-    launch: Callable[..., Process], ledger: FakeLedger, tmp_path: Path
+    launch: Callable[..., Process], ledger: FakeLedger, opa: FakeOpa, tmp_path: Path
 ) -> None:
     packages = load_packages(tmp_path / "packages")
     ledger.reset(packages[PACKAGE_ID])
     process = launch()
     process.wait_started()
     with stopped(process):
-        passed = new_identity()
+        passed = new_controlled_identity()
         assert process.ask(transfer(), identity=passed) is None
         reason = process.ask(transfer(amount=3_900_001))
         assert reason is not None and reason.startswith("contract_violation contract.")
-        assert process.ask(transfer(), identity=new_identity() | {"agent": "expense-agent"}) is None
+        other = new_controlled_identity() | {"agent": "expense-agent"}
+        assert process.ask(transfer(), identity=other) == "control_denied not_allowed"
         with pytest.raises(grpc.RpcError):
             process.ask(raw='{"name":"영업2팀","name":"x"}'.encode())
+        opa.result = deny("over_limit")
+        assert process.ask(transfer()) == "policy_denied over_limit"
+        opa.result = {}
+        assert process.ask(transfer()) == "policy_unchecked policy_invalid"
     lines = process.lines()
     events = [line["event"] for line in lines]
     assert events == [
@@ -160,8 +176,11 @@ def test_starts_answers_and_logs_without_inputs_or_balances(
         "service.started",
         "contract.checked",
         "contract.checked",
-        "contract.deferred",
+        "control.denied",
         "check.failed",
+        "contract.checked",
+        "policy.unchecked",
+        "contract.checked",
         "service.stopped",
     ]
     version = packages[PACKAGE_ID].version
@@ -173,7 +192,7 @@ def test_starts_answers_and_logs_without_inputs_or_balances(
         "package": PACKAGE_ID,
         "version": version,
     }
-    assert lines[1]["tools"] == [TRANSFER]
+    assert lines[1]["tools"] == [TRANSFER] and lines[1]["controlled"] == [TRANSFER]
     assert lines[2]["host"] == "127.0.0.1" and lines[2]["port"] == process.port
     assert lines[3] | {"time": ""} == {
         "time": "",
@@ -187,20 +206,43 @@ def test_starts_answers_and_logs_without_inputs_or_balances(
         "run_id": passed["run_id"],
     }
     assert lines[4]["outcome"] == "violation"
+    assert lines[5] | {"time": ""} == {
+        "time": "",
+        "level": "warning",
+        "service": "contract-check",
+        "event": "control.denied",
+        "tool": TRANSFER,
+        "call_id": other["call_id"],
+        "reason": "not_allowed",
+    }
+    assert lines[7]["outcome"] == "denied"
+    assert lines[8]["level"] == "warning" and lines[8]["reason"] == "policy_invalid"
+    assert lines[9]["outcome"] == "unchecked"
     assert lines[6]["level"] == "error" and lines[6]["error_type"] == "DuplicateKeyError"
     assert lines[6]["error_at"].startswith("aiagenthub_contract_check/service.py:")
     # 로그와 판정 기록에 도구의 입력, 잔액, 조회한 주소, 예외의 글이 없다.
     written = process.output.read_text("utf-8") + process.errors.read_text("utf-8")
-    written += (tmp_path / "decisions" / "decisions.jsonl").read_text("utf-8")
+    # 판정 기록에는 M3부터 통과와 위반의 근거로 읽은 값(observed) 하나가 남는다. 그 밖에는 없다.
+    decisions = (tmp_path / "decisions" / "decisions.jsonl").read_text("utf-8")
+    assert decisions.count("3900000") == 2 and decisions.count('"observed":3900000') == 2
+    written += decisions.replace('"observed":3900000', "")
     for secret in ("영업", "출장비", "1000000", "3900000", "3900001", "6000000", "2100000"):
         assert secret not in written
-    assert ledger.url not in written and "Traceback" not in written
+    assert ledger.url not in written and opa.url not in written and "Traceback" not in written
     assert len(ledger.received) == 2
+    # 정책에는 네 번 물었다. 허용되지 않은 에이전트와 읽을 수 없는 물음으로는 묻지 않았다.
+    assert len(opa.received) == 4
 
 
 @pytest.mark.parametrize(
     "variable",
-    ["CONTRACT_CHECK_GATEWAY_CONFIG", "CONTRACT_LOOKUP_URL", "CONTRACT_DECISION_LOG_PATH"],
+    [
+        "CONTRACT_CHECK_GATEWAY_CONFIG",
+        "CONTRACT_LOOKUP_URL",
+        "CONTRACT_DECISION_LOG_PATH",
+        "POLICY_URL",
+        "CONTROLS_FILE",
+    ],
 )
 def test_does_not_start_without_a_required_variable(
     launch: Callable[..., Process], variable: str
@@ -215,13 +257,18 @@ def test_names_every_missing_variable(launch: Callable[..., Process]) -> None:
             CONTRACT_CHECK_GATEWAY_CONFIG=None,
             CONTRACT_LOOKUP_URL="ftp://secret-host/mcp",
             CONTRACT_DECISION_LOG_PATH="",
+            POLICY_URL="http://secret-host:8181?explain=full",
+            CONTROLS_FILE="",
         )
     )
     assert [line["variable"] for line in errors] == [
         "CONTRACT_CHECK_GATEWAY_CONFIG",
         "CONTRACT_LOOKUP_URL",
         "CONTRACT_DECISION_LOG_PATH",
+        "POLICY_URL",
+        "CONTROLS_FILE",
     ]
+    assert "secret-host" not in process_text(errors)
 
 
 def test_does_not_start_without_packages(launch: Callable[..., Process], tmp_path: Path) -> None:
@@ -338,6 +385,8 @@ def test_does_not_start_on_a_taken_port(launch: Callable[..., Process], tmp_path
         "CONTRACT_CHECK_GATEWAY_CONFIG": str(tmp_path / "config.yaml"),
         "CONTRACT_LOOKUP_URL": "http://127.0.0.1:9/mcp",
         "CONTRACT_DECISION_LOG_PATH": str(tmp_path / "decisions" / "decisions.jsonl"),
+        "POLICY_URL": "http://127.0.0.1:9",
+        "CONTROLS_FILE": str(CONTROLS_FILE),
     }
     second = Process(tmp_path / "decisions", env, first.port)
     try:
@@ -348,20 +397,100 @@ def test_does_not_start_on_a_taken_port(launch: Callable[..., Process], tmp_path
         second.process.kill()
 
 
-def test_starts_with_a_package_without_contracts_and_passes_everything(
+def drop_contracts(text: str) -> str:
+    return text[: text.index("\ncontracts:\n")] + "\n"
+
+
+def controls_error(process: Process) -> None:
+    errors = refused(process)
+    assert [(line["event"], line["variable"]) for line in errors] == [
+        ("config.invalid", "CONTROLS_FILE")
+    ]
+
+
+def test_does_not_start_when_a_declared_tool_has_no_contract(
     launch: Callable[..., Process], tmp_path: Path
 ) -> None:
-    def drop_contracts(text: str) -> str:
-        return text[: text.index("\ncontracts:\n")] + "\n"
-
+    """M2에서는 계약을 지운 패키지로도 떠서 모든 호출을 통과시켰다. 선언이 그것을 닫는다."""
     directory = write_package(tmp_path / "bare", drop_contracts)
-    process = launch(CONTEXT_PACKAGES_DIR=str(directory))
+    controls_error(launch(CONTEXT_PACKAGES_DIR=str(directory)))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("tools: {}\n", id="빈 선언"),
+        pytest.param(
+            "tools:\n  another_tool:\n    policy: request\n    contract: required\n"
+            "    intake_key: required\n",
+            id="낡은 선언",
+        ),
+    ],
+)
+def test_does_not_start_when_a_tool_with_a_contract_is_not_declared(
+    launch: Callable[..., Process], tmp_path: Path, text: str
+) -> None:
+    """선언이 비거나 낡은 채 붙으면 전용 신청이 정책 없이 지나간다. 그래서 뜨지 않는다."""
+    controls = tmp_path / "controls.yaml"
+    controls.write_text(text, encoding="utf-8")
+    controls_error(launch(CONTROLS_FILE=str(controls)))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param(None, id="없는 파일"),
+        pytest.param("tools: [", id="YAML이 아니다"),
+        pytest.param("도구-이름-9f3a: {}\n", id="형식이 틀리다"),
+        pytest.param(
+            f"tools:\n  {TRANSFER}:\n    policy: request\n    contract: optional\n"
+            "    intake_key: required\n",
+            id="계약을 끈 선언",
+        ),
+        pytest.param(
+            f"tools:\n  {TRANSFER}:\n    policy: request\n    contract: required\n",
+            id="접수 키가 빠진 선언",
+        ),
+    ],
+)
+def test_does_not_start_with_a_declaration_it_cannot_follow(
+    launch: Callable[..., Process], tmp_path: Path, text: str | None
+) -> None:
+    controls = tmp_path / "controls.yaml"
+    if text is not None:
+        controls.write_text(text, encoding="utf-8")
+    process = launch(CONTROLS_FILE=str(controls))
+    controls_error(process)
+    # 파일에서 온 글을 로그에 옮기지 않는다.
+    assert "9f3a" not in process.output.read_text("utf-8")
+
+
+def test_starts_with_neither_contracts_nor_declared_tools(
+    launch: Callable[..., Process], tmp_path: Path, opa: FakeOpa
+) -> None:
+    """계약도 선언도 없으면 뜬다. 모든 호출이 통과이고 정책에 묻지 않는다."""
+    directory = write_package(tmp_path / "bare", drop_contracts)
+    controls = tmp_path / "controls.yaml"
+    controls.write_text("tools: {}\n", encoding="utf-8")
+    process = launch(CONTEXT_PACKAGES_DIR=str(directory), CONTROLS_FILE=str(controls))
     process.wait_started()
     with stopped(process):
         assert process.ask(transfer(amount=3_900_001)) is None
     # 무엇이 걸려 있는지는 이 줄로 안다.
     loaded = [line for line in process.lines() if line["event"] == "contract.loaded"]
-    assert [line["tools"] for line in loaded] == [[]]
+    assert [(line["tools"], line["controlled"]) for line in loaded] == [([], [])]
+    assert opa.received == []
+
+
+def test_starts_without_the_policy_engine_and_denies_only_the_declared_tool(
+    launch: Callable[..., Process],
+) -> None:
+    """시작할 때 OPA에 닿는지는 보지 않는다. 닿지 못하는 동안 선언된 도구의 호출만 거부된다."""
+    process = launch(POLICY_URL="http://127.0.0.1:9")
+    process.wait_started()
+    with stopped(process):
+        assert process.ask(transfer()) == "policy_unchecked policy_unavailable"
+        assert process.ask({}, tool="get_budget_status") is None
 
 
 def test_starts_without_the_ledger(launch: Callable[..., Process]) -> None:

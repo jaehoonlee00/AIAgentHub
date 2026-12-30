@@ -22,6 +22,8 @@ class Settings:
     gateway_config: Path
     lookup_url: str
     decision_log: Path
+    policy_url: str
+    controls_file: Path
 
 
 def _is_http_url(value: str) -> bool:
@@ -32,6 +34,14 @@ def _is_http_url(value: str) -> bool:
         return False
     # 주소에 사용자 이름이나 비밀번호를 싣지 않는다. 검사 서비스는 자격증명을 받지 않는다.
     return parts.scheme in ("http", "https") and bool(parts.hostname) and "@" not in parts.netloc
+
+
+def _is_policy_url(value: str) -> bool:
+    """OPA의 주소. 뒤에 경로를 붙여 묻는다. 질의 인자가 붙은 물음은 OPA가 401로 거부한다."""
+    if not _is_http_url(value):
+        return False
+    parts = urlsplit(value)
+    return not parts.query and not parts.fragment and "?" not in value and "#" not in value
 
 
 def load(env: Mapping[str, str]) -> Settings:
@@ -45,6 +55,12 @@ def load(env: Mapping[str, str]) -> Settings:
     decision_log = env.get("CONTRACT_DECISION_LOG_PATH", "")
     if not decision_log:
         invalid.append("CONTRACT_DECISION_LOG_PATH")
+    policy_url = env.get("POLICY_URL", "")
+    if not _is_policy_url(policy_url):
+        invalid.append("POLICY_URL")
+    controls_file = env.get("CONTROLS_FILE", "")
+    if not controls_file:
+        invalid.append("CONTROLS_FILE")
     if invalid:
         raise ConfigError(invalid)
     return Settings(
@@ -52,4 +68,6 @@ def load(env: Mapping[str, str]) -> Settings:
         gateway_config=Path(gateway_config),
         lookup_url=lookup_url,
         decision_log=Path(decision_log),
+        policy_url=policy_url,
+        controls_file=Path(controls_file),
     )
