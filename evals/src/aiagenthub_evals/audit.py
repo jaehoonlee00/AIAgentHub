@@ -50,7 +50,7 @@ class AuditRecord:
     agent: str | None
     session_id: str | None
     run_id: str | None
-    call_id: str | None
+    call_id: str | None  # 헤더가 둘 이상이라 목록으로 남은 값도 None이다. 원문은 raw에 있다
     tool: str | None
     arguments: dict[str, Any] | None
     refusal: Refusal | None  # 행동 계약의 검사가 막았을 때만
@@ -133,6 +133,7 @@ def read_audit(text: str) -> list[AuditRecord]:
         if problem := best_match(schema.iter_errors(line)):
             raise ValueError(f"{number}번째 줄이 감사 기록의 계약과 다르다: {problem.message}")
         allowed, outcome = judge(line)
+        call_id = line.get("audit.call_id")
         records.append(
             AuditRecord(
                 time=line["time"],
@@ -145,7 +146,7 @@ def read_audit(text: str) -> list[AuditRecord]:
                 agent=line.get("audit.agent"),
                 session_id=line.get("audit.session_id"),
                 run_id=line.get("audit.run_id"),
-                call_id=line.get("audit.call_id"),
+                call_id=call_id if isinstance(call_id, str) else None,
                 tool=line.get("audit.tool"),
                 arguments=line.get("audit.arguments"),
                 refusal=read_refusal(line),

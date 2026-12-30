@@ -2,7 +2,7 @@
 id: T-063
 title: 호출 id가 목록인 감사 기록을 읽는 코드와 시험
 role: qa-engineer
-status: todo
+status: done
 phase: 5
 milestone: M2
 depends_on: [T-062, T-065, T-067]
@@ -30,4 +30,8 @@ owns: [evals/src/aiagenthub_evals/audit.py, evals/tests/test_helpers.py, service
 
 ## 결과
 
-(끝낼 때 채운다)
+- `read_audit`은 `audit.call_id`가 글자열일 때만 `call_id`에 담는다. 목록이면 `None`이고 원문은 `raw`에 있다. `decisions_of(None, …)`은 이미 빈 목록을 주므로 판정 기록과 잘못 이어지지 않는다.
+- 단위 시험: 목록인 거부 기록 둘(`Authorization`, `guardrail check failed`)은 읽히고 `call_id`가 `None`이다. 목록인 허용 기록 둘(성공, 게이트웨이의 시간 초과)과 `contract_violation` 기록은 `ValueError`다. 고치기 전의 코드에서는 앞의 둘이 실패했고, 뒤의 셋은 스키마가 이미 막고 있어 통과했다.
+- `test_two_call_id_headers_are_denied`가 진짜 agentgateway 1.8.1의 기록을 스키마로 확인한다. 진짜 기록으로 본 것은 `Authorization`이다. `guardrail check failed`인데 목록인 기록은 손으로 만든 것으로만 보았다.
+- `contracts/gateway/README.md`는 산출물에 적힌 두 곳의 글만 고쳤다. 약속은 그대로다.
+- `make check`가 통과했다(1,675개 통과). 고친 `integration` 시험이 통과했다. 실제 모델은 부르지 않았다.

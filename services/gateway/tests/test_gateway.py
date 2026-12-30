@@ -959,6 +959,7 @@ async def test_two_call_id_headers_are_denied(
         assert asked.metadata["call_id"] == call_ids
         wait_until(lambda trace_id=trace_id: tool_calls(testing, trace_id))
         [record] = tool_calls(testing, trace_id)
+        AUDIT_SCHEMA.validate(record)
         assert record["reason"] == "Authorization" and record["audit.call_id"] == call_ids
     assert ledger.runs == []
 
