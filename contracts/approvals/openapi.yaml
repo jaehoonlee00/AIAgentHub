@@ -1,0 +1,266 @@
+openapi: 3.1.0
+info:
+  title: AIAgentHub 승인 창구
+  version: 0.1.0
+  description: |
+    예산 책임자가 기다리는 전용 신청을 보고, 승인하거나 거절한다. 사람만 쓴다.
+
+    - 에이전트는 이 API에 닿지 못한다. 게이트웨이 뒤에 등록하지 않고, `runtime`이 붙은 네트워크에 두지 않는다. 도구 토큰(발급자 `aiagenthub-api`)은 받지 않는다.
+    - 단계 1의 신원은 `X-User-Id`다. 진입 API와 같은 시험용 신원이고 인증이 아니다. 그래서 호스트의 루프백에만 연다. 단계 2에서는 Keycloak이 낸 토큰(`Authorization: Bearer`)만 받고 `X-User-Id`를 읽지 않는다(ADR-T083-08).
+    - 누가 보고 결정해도 되는지는 이 서비스의 코드가 아니라 정책(`contracts/policy/README.md`)이 정한다. 판정을 받지 못하면 거부한다.
+    - 보여 주는 값은 모두 저장된 신청에서 읽는다. 요청의 본문에서 받는 것은 거절 사유뿐이다.
+    - 승인은 같은 요청 안에서 실행까지 간다. 답의 `status`가 결과다.
+    - 약속의 설명은 README.md에 있다. 오류 형식은 `contracts/common.md`와 같다.
+servers:
+  - url: http://127.0.0.1:8010
+paths:
+  /v1/transfer-requests:
+    get:
+      operationId: listTransferRequests
+      summary: 내가 결정할 수 있는 신청의 목록
+      description: 보내는 부서가 내가 책임지는 부서인 신청만 나온다. 책임지는 부서가 없으면 403이다. 내가 낸 신청도 나오지만 승인하지는 못한다.
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+        - name: status
+          in: query
+          required: false
+          description: 빼면 `pending`이다.
+          schema: { $ref: '#/components/schemas/Status' }
+      responses:
+        '200':
+          description: 신청의 목록. 접수한 순서이고 200건까지다
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [requests]
+                properties:
+                  requests:
+                    type: array
+                    maxItems: 200
+                    items: { $ref: '#/components/schemas/TransferRequest' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/transfer-requests/{request_id}:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/UserId'
+    get:
+      operationId: getTransferRequest
+      summary: 신청 하나
+      description: 목록에 나올 수 있는 신청만 보인다. 아니면 403이다. 없는 번호와 볼 수 없는 번호를 구별해 주지 않으려고, 없는 번호도 책임지는 부서가 있는 사람에게만 404다.
+      responses:
+        '200':
+          description: 신청
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TransferRequest' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/transfer-requests/{request_id}/approve:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/UserId'
+    post:
+      operationId: approveTransferRequest
+      summary: 승인한다. 실행까지 간다
+      description: |
+        본문은 없다. 답의 `status`는 `executed`(실행됨)나 `failed`(실행 실패)다.
+        승인은 적혔지만 실행을 마치지 못했으면 `approved`다. 승인은 받아들여졌고 실행 서비스가 곧 마친다.
+        이미 승인된 신청을 다시 승인하면 실행을 한 번 더 하지 않고 지금의 상태를 200으로 돌려준다.
+        승인됐지만 실행이 끝나지 않은 신청(`approved`)이면 남은 실행을 마친다.
+      responses:
+        '200':
+          description: 지금의 신청
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TransferRequest' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/transfer-requests/{request_id}/reject:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/UserId'
+    post:
+      operationId: rejectTransferRequest
+      summary: 사유를 적어 거절한다
+      description: 이미 거절된 신청을 다시 거절하면 처음의 사유를 그대로 둔 채 지금의 상태를 200으로 돌려준다.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason: { $ref: '#/components/schemas/RejectionReason' }
+      responses:
+        '200':
+          description: 지금의 신청
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TransferRequest' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+components:
+  parameters:
+    UserId:
+      name: X-User-Id
+      in: header
+      required: true
+      description: 단계 1의 시험용 신원. 없거나 형식이 맞지 않으면 401 `missing_identity`다. 단계 2의 구성에서는 읽지 않는다.
+      schema: { $ref: '#/components/schemas/Identifier' }
+    RequestId:
+      name: request_id
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/RequestId' }
+  responses:
+    Problem:
+      description: 오류. `code`는 `contracts/common.md`의 "M3에서 더하는 것"의 오류 코드 표에 있다
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+  schemas:
+    Identifier:
+      type: string
+      pattern: '^[a-z0-9][a-z0-9._-]{0,63}$'
+    RequestId:
+      type: string
+      pattern: '^TRQ-[0-9A-HJKMNP-TV-Z]{8}$'
+      description: 신청 번호
+    Status:
+      type: string
+      enum: [pending, approved, rejected, executed, failed]
+      description: |
+        pending: 승인 대기. approved: 승인됐고 실행이 아직 끝나지 않았다(실행하다 끊긴 사이에만 보인다).
+        rejected: 거절됨. executed: 실행됨. failed: 실행 실패. 뒤의 셋은 끝난 상태다.
+    RejectionReason:
+      type: string
+      minLength: 1
+      maxLength: 200
+      pattern: '^[^\u0000-\u001f\u007f-\u009f\u2028\u2029]+$'
+      description: 거절 사유. 한 줄이고 200자까지다. 제어 문자와 줄바꿈은 받지 않는다. 모델에게 가는 글이 되므로 자료로만 다룬다.
+    Department:
+      type: string
+      minLength: 1
+      maxLength: 50
+    TransferRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - request_id
+        - status
+        - requested_by
+        - agent
+        - session_id
+        - run_id
+        - call_id
+        - from_department
+        - to_department
+        - expense_item
+        - quarter
+        - amount
+        - available_at_intake
+        - contract_package
+        - contract_version
+        - requested_at
+        - decided_by
+        - decided_at
+        - decision_id
+        - rejection_reason
+        - failure_reason
+        - applied
+      properties:
+        request_id: { $ref: '#/components/schemas/RequestId' }
+        status: { $ref: '#/components/schemas/Status' }
+        requested_by:
+          $ref: '#/components/schemas/Identifier'
+          description: 신청한 사람. 도구 토큰의 사용자다.
+        agent: { $ref: '#/components/schemas/Identifier' }
+        session_id: { type: string, format: uuid }
+        run_id: { type: string, format: uuid }
+        call_id:
+          type: string
+          format: uuid
+          description: 신청을 접수한 도구 호출. 감사 기록의 audit.call_id, 판정 기록의 call_id, 스팬의 aiagenthub.call_id와 같다.
+        from_department: { $ref: '#/components/schemas/Department' }
+        to_department: { $ref: '#/components/schemas/Department' }
+        expense_item: { $ref: '#/components/schemas/Department' }
+        quarter: { type: string, pattern: '^[0-9]{4}-Q[1-4]$' }
+        amount: { type: integer, minimum: 1, description: 원 }
+        available_at_intake:
+          type: integer
+          description: 접수할 때 보내는 칸에서 읽은 계약의 기준 지표(지금의 패키지에서는 가용 잔액). 원. 지금의 값이 아니다.
+        contract_package:
+          type: string
+          description: 접수할 때 원장 MCP 서버가 읽고 있던 컨텍스트 패키지의 id
+        contract_version:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: 그 패키지의 판. 검사 서비스의 판정 기록에 있는 판과 같아야 정상이다.
+        requested_at: { type: string, format: date-time }
+        decided_by:
+          oneOf:
+            - { $ref: '#/components/schemas/Identifier' }
+            - { type: 'null' }
+          description: 승인하거나 거절한 사람. pending이면 null.
+        decided_at: { type: [string, 'null'], format: date-time }
+        decision_id:
+          type: [string, 'null']
+          format: uuid
+          description: 받아들인 결정의 id. 승인 창구의 기록과 잇는다. pending이면 null.
+        rejection_reason:
+          oneOf:
+            - { $ref: '#/components/schemas/RejectionReason' }
+            - { type: 'null' }
+        failure_reason:
+          type: [string, 'null']
+          enum: [insufficient_balance, null]
+          description: 실행 실패의 사유. insufficient_balance는 실행할 때 보내는 칸의 값이 금액보다 작았다는 것이다.
+        applied:
+          type: boolean
+          description: 원장에 반영됐는지. 전용의 표에 이 신청의 줄이 있는지로 읽는다. 상태의 글자에서 미루어 적지 않는다.
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        code:
+          type: string
+          enum:
+            - invalid_request
+            - missing_identity
+            - invalid_token
+            - not_permitted
+            - not_found
+            - method_not_allowed
+            - request_not_found
+            - already_decided
+            - policy_unavailable
+            - record_failed
+            - execution_unknown
+            - ledger_unavailable
+            - internal_error
+        detail: { type: string }
+        reason:
+          type: string
+          enum: [not_budget_owner, self_approval, not_permitted]
+          description: code가 not_permitted일 때만. 정책이 낸 사유다.

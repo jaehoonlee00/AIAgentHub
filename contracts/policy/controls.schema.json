@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aiagenthub.invalid/contracts/policy/controls.schema.json",
+  "title": "통제 선언",
+  "description": "통제를 거쳐야 하는 도구의 목록. YAML로 적는다(packages/policy/controls.yaml). 검사 서비스가 시작할 때 읽는다. 여기 있는 도구의 호출은 정책의 허용과 계약의 통과를 모두 받아야 MCP 서버로 넘어간다. 설명은 README.md의 '통제 선언'에 있다.",
+  "type": "object",
+  "required": [
+    "tools"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "tools": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z0-9_]{1,64}$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "policy",
+          "contract",
+          "intake_key"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "policy": {
+            "enum": [
+              "request"
+            ],
+            "description": "이 도구의 호출에 묻는 정책의 rule"
+          },
+          "contract": {
+            "const": "required",
+            "description": "컨텍스트 패키지에 이 도구의 행동 계약이 있어야 한다. 없으면 검사 서비스가 뜨지 않는다"
+          },
+          "intake_key": {
+            "const": "required",
+            "description": "호출에 X-Tool-Step-Id가 있어야 한다. 없거나 형식이 틀리면 거부한다"
+          }
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "tools": {
+        "request_budget_transfer": {
+          "policy": "request",
+          "contract": "required",
+          "intake_key": "required"
+        }
+      }
+    }
+  ]
+}

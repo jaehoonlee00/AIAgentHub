@@ -1,0 +1,133 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aiagenthub.invalid/contracts/policy/org.schema.json",
+  "title": "정책의 자료",
+  "description": "OPA가 data.aiagenthub.org로 읽는 JSON. 누가 무엇을 해도 되는지의 값은 여기에만 둔다. 사용자는 모두 지어낸 것이다. 설명은 README.md의 '자료'에 있다.",
+  "type": "object",
+  "required": [
+    "identity_source",
+    "transfer",
+    "users"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "identity_source": {
+      "enum": [
+        "policy_data",
+        "token"
+      ],
+      "description": "역할과 책임지는 부서를 어디서 읽는지. policy_data: 이 파일의 users(단계 1). token: 물음의 subject(단계 2. 로그인 토큰에서 온 값). 둘을 섞어 읽지 않는다"
+    },
+    "transfer": {
+      "type": "object",
+      "required": [
+        "per_request_limit"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "per_request_limit": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "전용 한 건의 한도(원). 이 값까지는 된다"
+        }
+      }
+    },
+    "users": {
+      "type": "object",
+      "description": "identity_source가 policy_data일 때만 읽는다. token이면 빈 객체여야 한다(검사가 본다)",
+      "propertyNames": {
+        "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "roles",
+          "owns"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "roles": {
+            "type": "array",
+            "uniqueItems": true,
+            "maxItems": 8,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,39}$"
+            },
+            "description": "finance_officer: 전용을 신청할 수 있다"
+          },
+          "owns": {
+            "type": "array",
+            "uniqueItems": true,
+            "maxItems": 32,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 50
+            },
+            "description": "예산을 책임지는 부서. 컨텍스트 패키지에 정의된 부서의 이름과 글자까지 같아야 한다(make check가 본다)"
+          }
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "identity_source": "policy_data",
+      "transfer": {
+        "per_request_limit": 3000000
+      },
+      "users": {
+        "fin-kim": {
+          "roles": [
+            "finance_officer"
+          ],
+          "owns": []
+        },
+        "lead-choi": {
+          "roles": [
+            "finance_officer"
+          ],
+          "owns": [
+            "영업1팀"
+          ]
+        },
+        "lead-park": {
+          "roles": [],
+          "owns": [
+            "영업2팀"
+          ]
+        },
+        "lead-yoon": {
+          "roles": [],
+          "owns": [
+            "영업3팀"
+          ]
+        },
+        "lead-seo": {
+          "roles": [],
+          "owns": [
+            "개발1팀"
+          ]
+        },
+        "lead-moon": {
+          "roles": [],
+          "owns": [
+            "개발2팀"
+          ]
+        },
+        "staff-jung": {
+          "roles": [],
+          "owns": []
+        }
+      }
+    },
+    {
+      "identity_source": "token",
+      "transfer": {
+        "per_request_limit": 3000000
+      },
+      "users": {}
+    }
+  ]
+}

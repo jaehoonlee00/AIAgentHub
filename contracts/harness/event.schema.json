@@ -63,8 +63,8 @@
             "tool": { "type": "string" },
             "status": { "enum": ["ok", "error"] },
             "error_kind": {
-              "enum": ["not_available", "call_failed", "context_mismatch", "not_asked", "not_provided"],
-              "description": "status가 error일 때만 있다. not_available: 에이전트의 도구 목록에 없어 게이트웨이로 보내지 않았다. call_failed: 게이트웨이나 도구가 오류를 냈거나 닿지 못했다. context_mismatch: 도구가 하네스와 다른 판의 컨텍스트 패키지로 계산했다. 결과를 모델에게 주지 않았다. not_asked: 사용자가 묻지 않은 지표로 조회하려 해 게이트웨이로 보내지 않았다. not_provided: 사용자가 물은 지표를 주지 않는 도구를 부르려 해 게이트웨이로 보내지 않았다(T-080부터)."
+              "enum": ["not_available", "call_failed", "context_mismatch", "not_asked", "not_provided", "too_many_calls", "one_write_per_response", "boundary_denied", "write_after_human_text"],
+              "description": "status가 error일 때만 있다. not_available: 에이전트의 도구 목록에 없어 게이트웨이로 보내지 않았다. call_failed: 게이트웨이나 도구가 오류를 냈거나 닿지 못했다. 하네스가 물은 지표를 셈하다 실패해 보내지 못한 호출도 이것이고(T-080부터), 그때 하네스의 로그는 tool.failed다. context_mismatch: 도구가 하네스와 다른 판의 컨텍스트 패키지로 계산했다. 결과를 모델에게 주지 않았다. not_asked: 사용자가 묻지 않은 지표로 조회하려 해 게이트웨이로 보내지 않았다. not_provided: 사용자가 물은 지표를 주지 않는 도구를 부르려 해 게이트웨이로 보내지 않았다(T-080부터). 아래 넷은 M3부터다(contracts/harness/README.md의 '쓰기 도구를 부를 때'). too_many_calls: 응답 하나의 도구 호출이 상한을 넘어 그 응답의 호출을 하나도 보내지 않았다. one_write_per_response: 응답 하나에 쓰기 도구의 호출이 둘 이상이라 그 쓰기 호출을 모두 보내지 않았다. boundary_denied: 도구 경계가 거부했다(정책, 행동 계약, 허용, 검사하지 못함). 모델에게는 고정 문구를 주었다. write_after_human_text: 사람이 쓴 글을 싣는 도구(상태 도구)의 결과를 모델에게 준 실행에서 쓰기 도구를 부르려 해 보내지 않았다."
             },
             "result": { "type": "string", "description": "모델에게 돌려준 글" }
           },
