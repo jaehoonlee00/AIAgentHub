@@ -6,6 +6,9 @@
 set -eu
 cd "$(dirname "$0")/../.."
 export LOCAL_DIR="${LOCAL_DIR:-infra/.local}"
+# 이미지에 붙는 출처 증명에는 만든 시각이 들어가, 바뀐 것이 없어도 만들 때마다 이미지 ID가 달라진다. 밖에
+# 내보내지 않는 이미지라 뺀다. compose.yaml의 provenance: false는 Compose 5.1.3이 듣지 않아 쓰지 않는다.
+export BUILDX_NO_DEFAULT_ATTESTATIONS=1
 
 set -- --env-file scripts/agentgateway.env "$@"
 if [ -f "$LOCAL_DIR/secrets.env" ]; then

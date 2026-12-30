@@ -10,6 +10,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
@@ -275,6 +276,51 @@ def test_mounts_and_privileges(project: Project, kind: str, config: dict[str, An
     }
 
 
+def test_shared_image_is_built_by_one_service(config: dict[str, Any]) -> None:
+    # 여럿이 만들면 바뀐 것이 없어도 이미지 ID가 달라진다(infra/compose.yaml).
+    # 라벨이 겨루는 것은 여러 번 만들어야 드러나므로 구성에서 본다.
+    services = config["services"]
+    sharing = {name for name, service in services.items() if service.get("image") == IMAGE}
+    assert sharing == {"runtime", "expense-ledger", "contract-check", "migrate"}
+    assert {name for name in sharing if "build" in services[name]} == {"runtime"}
+    # 만들지 않은 이미지를 바깥에서 찾지 않는다.
+    assert {services[name]["pull_policy"] for name in sharing} == {"never"}
+
+
+def test_evaluation_overlay_only_replaces_the_mounted_sources(
+    project: Project, tmp_path: Path
+) -> None:
+    # evals/real_model/stack.py가 덧붙이는 구성. 서비스의 이름이나 컨테이너 안의 경로가
+    # infra/compose.yaml과 어긋나면 바뀌는 대신 더해져 아래의 견줌이 다르다.
+    definitions, packages = tmp_path / "agent-defs", tmp_path / "packages"
+    given = {"EVAL_AGENT_DEFS_DIR": str(definitions), "CONTEXT_PACKAGES_DIR": str(packages)}
+    overlay = ["-f", "evals/real_model/compose.eval.yaml"]
+    result = project.compose(*overlay, "config", "--format", "json", **given)
+    assert result.returncode == 0, result.stderr[-3000:]
+
+    def mounts(services: dict[str, Any]) -> dict[tuple[str, str], dict[str, Any]]:
+        return {
+            (name, volume["target"]): volume
+            for name, service in services.items()
+            for volume in service.pop("volumes", [])
+        }
+
+    evaluation, base = json.loads(result.stdout), project.config("base")
+    seen, expected = mounts(evaluation["services"]), mounts(base["services"])
+    rules = str(ROOT / "services/gateway/config.test.yaml")
+    replaced = {
+        ("gateway", "/etc/agentgateway/config.yaml"): rules,
+        ("contract-check", "/etc/agentgateway/config.yaml"): rules,
+        ("runtime", "/app/packages/agent-defs"): str(definitions),
+    } | {(name, "/app/packages/context"): str(packages) for name in READERS}
+    for place, source in replaced.items():
+        assert expected[place]["read_only"] is True
+        expected[place]["source"] = source
+    assert seen == expected
+    # 붙이는 파일 말고는 개발용 구성과 같다.
+    assert evaluation == base
+
+
 def test_gateway_waits_for_the_check_service(config: dict[str, Any]) -> None:
     # 검사 서비스 없이 뜬 게이트웨이는 모든 도구 호출을 막는다. 띄우는 순서로 그 틈을 줄인다.
     assert config["services"]["gateway"]["depends_on"]["contract-check"]["condition"] == (
@@ -472,6 +518,26 @@ def test_everything_is_up(running: Project) -> None:
     assert "migrate.finished" in running.run("logs", "migrate")
 
 
+def test_up_again_keeps_the_unchanged_services(running: Project) -> None:
+    def containers() -> dict[str, str]:
+        names = ("postgres", "expense-ledger", "runtime", "contract-check", "gateway")
+        return {name: running.run("ps", "--quiet", name).strip() for name in names}
+
+    def image() -> str:
+        return docker("image", "inspect", "--format", "{{.Id}}", IMAGE)
+
+    before, built = containers(), image()
+    assert all(before.values())
+    result = running.up()
+    assert result.returncode == 0, result.stderr[-3000:]
+    after = containers()
+    # Compose의 버전에 따라 ID가 달라져도 다시 만들지 않는 것이 있어 따로 본다.
+    assert image() == built
+    # gateway와 contract-check는 부를 때마다 함께 새로 만든다(infra/tools/up.sh).
+    kept = {name for name in before if before[name] == after[name]}
+    assert kept == {"postgres", "expense-ledger", "runtime"}
+
+
 def test_missing_model_settings_are_named(running: Project) -> None:
     # 구성을 하나 더 띄우면 Docker가 나눠 줄 네트워크 주소가 모자랄 수 있어 띄워 둔 것으로 한다.
     try:
@@ -633,6 +699,42 @@ def test_other_users_cannot_read_the_private_key(running: Project) -> None:
     assert result.returncode != 0
     assert "Permission denied" in result.stderr
     assert "PRIVATE KEY" not in result.stdout
+
+
+def test_up_restarts_the_services_that_read_an_old_package(
+    running: Project, tmp_path: Path
+) -> None:
+    packages = tmp_path / "packages"
+    shutil.copytree(ROOT / "packages/context", packages)
+    # 컨테이너의 사용자가 읽을 수 있어야 한다.
+    for path in [tmp_path, packages, *packages.rglob("*")]:
+        path.chmod(0o755 if path.is_dir() else 0o644)
+    given = {"CONTEXT_PACKAGES_DIR": str(packages)}
+
+    def versions() -> set[str]:
+        found = set()
+        for service in READERS:
+            lines = running.run("logs", "--no-log-prefix", "--no-color", service).splitlines()
+            found.add(json.loads([li for li in lines if "context.loaded" in li][-1])["version"])
+        return found
+
+    try:
+        result = running.up(**given)
+        assert result.returncode == 0, result.stderr[-3000:]
+        before = versions()
+        assert len(before) == 1
+        package = packages / "finance-budget/package.yaml"
+        text = package.read_text(encoding="utf-8")
+        # "잔액"이 가리키는 지표. 주석만 바꾸면 판이 달라지지 않는다.
+        changed = text.replace("metric: available_balance", "metric: execution_balance", 1)
+        assert changed != text
+        package.write_text(changed, encoding="utf-8")
+        result = running.up(**given)
+        assert result.returncode == 0, result.stderr[-3000:]
+        after = versions()
+        assert len(after) == 1 and after != before
+    finally:
+        assert running.up().returncode == 0
 
 
 # 맨 끝에 둔다. 두 컨테이너를 여러 번 새로 만들고, 끝나면 저장소의 설정으로 되돌린다.

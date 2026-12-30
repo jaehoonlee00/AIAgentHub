@@ -47,7 +47,7 @@ owns: [infra/tools/up.sh, infra/tests/, infra/README.md, docs/decisions/ADR-T045
 | 고친 뒤 | 설정만 | 새 것 | 새 것 |
 | 고친 뒤 | 설정과 파이썬 코드 | 새 것 | 새 것 |
 
-- 작업 파일의 "설정만 바뀐 커밋이면 둘 다 옛 규칙으로 남는다"는 이 환경에서 맞지 않았다. 아무것도 바꾸지 않아도 `build`마다 `aiagenthub-python:local`의 이미지 ID가 달라져 파이썬 서비스가 매번 다시 만들어진다. 그래서 고치기 전에는 설정만 바꿔도 규칙이 갈렸다. 까닭은 보지 않았고 `docs/backlog/inbox/T-065-python-image-id-changes-every-build.md`로 남겼다.
+- 작업 파일의 "설정만 바뀐 커밋이면 둘 다 옛 규칙으로 남는다"는 이 환경에서 맞지 않았다. 아무것도 바꾸지 않아도 `build`마다 `aiagenthub-python:local`의 이미지 ID가 달라져 파이썬 서비스가 매번 다시 만들어진다. 그래서 고치기 전에는 설정만 바꿔도 규칙이 갈렸다. 까닭은 보지 않고 제안으로 남겼고, T-073이 찾아 고쳤다.
 - 고친 `up.sh`에서 `gateway`가 내려가 있는 시간은 7초쯤이었다(컨테이너 이벤트로 한 번 잰 것).
 - `docker compose up --force-recreate contract-check gateway`는 Compose 5.8.1에서 옛 것 둘을 지운 뒤에 새 것을 띄웠다. `up.sh`는 이 순서에 기대지 않는다.
 
