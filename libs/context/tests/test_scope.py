@@ -1,6 +1,7 @@
 """대화의 조회 조건. 규칙은 contracts/context/README.md의 "대화의 조회 조건"(ADR-T066-01)."""
 
 import re
+import time
 
 import pytest
 from aiagenthub_context import SCOPE_HEADING, Package, conversation_scope, load_packages
@@ -144,6 +145,14 @@ def test_years(package: Package, message: str, wanted: str | None) -> None:
         ("하반기", "하반기"),
         ("상반기와 4분기", "상반기, 4분기"),
         ("4분기, 4분기", "4분기"),
+        # "N/4분기"는 N분기를 이르는 표기다. 4분기로 읽지 않는다.
+        ("1/4분기", None),
+        ("2026년 3/4분기", None),
+        ("1/4q", None),
+        ("3/4, 4분기", "4분기"),
+        # 알고 정한 한계. 온전한 표기만 적는다.
+        ("Q1~4", "1분기"),
+        ("1~Q3", "3분기"),
         ("5분기", None),
         ("14분기", None),
         ("faq1", None),
@@ -237,3 +246,12 @@ def test_axis_names_follow_the_package(doc, write) -> None:
         "- 기간: 후반 (앞 질문)",
         "- 지표의 말: 잔액 (이번 질문)",
     ]
+
+
+def test_the_work_grows_with_the_length_of_the_message(package: Package) -> None:
+    """분기의 표기가 많은 긴 글에서 멈추지 않는다. 글 길이의 제곱으로 늘면 여기서 걸린다."""
+    for unit in ("1분기 2분기 ", "2026년 1분기부터 2026년 2분기 ", "1,2,3,"):
+        message = unit * (200_000 // len(unit)) + "4분기"
+        started = time.perf_counter()
+        conversation_scope(package, ["영업1팀 국내출장비", message, "팀별로는?"])
+        assert time.perf_counter() - started < 5, unit

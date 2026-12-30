@@ -35,18 +35,19 @@ _FIXED_LABELS = {_YEAR_AXIS: "연도", _PERIOD_AXIS: "기간"}
 _THIS, _EARLIER = "이번 질문", "앞 질문"
 
 # 숫자는 ASCII만 본다. 맞추는 꼴에서는 Q가 소문자다.
-# 분기의 숫자 바로 앞에 다른 숫자가 있으면 분기로 읽지 않는다.
+# 분기의 숫자 바로 앞에 다른 숫자나 "/"가 있으면 분기로 읽지 않는다("1/4분기"는 1분기다).
 _QUARTER = re.compile(
-    r"(?<![0-9])([1-4])분기"
+    r"(?<![0-9/])([1-4])분기"
     r"|(?<![a-z])q([1-4])(?![0-9])"
-    r"|(?<![0-9])([1-4])q(?![0-9a-z])"
+    r"|(?<![0-9/])([1-4])q(?![0-9a-z])"
 )
 # "3, 4분기", "1~3분기"처럼 이어 적은 앞의 숫자. 뒤에 분기의 표기가 이어질 때만 분기다.
-_BARE = re.compile(r"(?<![0-9])([1-4])(?= ?(?:[,·~-]|부터) ?$)")
+_BARE = re.compile(r"(?<![0-9/])([1-4])(?= ?(?:[,·~-]|부터) ?$)")
 _RANGE_MARK = re.compile(r"^ ?(?:~|-|부터) ?$")
 # 같은 해를 되풀이한 범위("2026년 1분기부터 2026년 3분기까지", "2026-Q1~2026-Q3")
 _RANGE_MARK_WITH_YEAR = re.compile(r"^ ?(?:~|-|부터) ?(20[0-9]{2})년?[ -]?$")
 _YEAR_BEFORE = re.compile(r"(?<![0-9])(20[0-9]{2})년?[ -]?$")
+_YEAR_BEFORE_SPAN = 6  # 연도 네 자, "년", 공백이나 "-" 하나
 _YEAR = re.compile(r"(?<![0-9])(20[0-9]{2})(?![0-9])[ -]?")
 
 
@@ -83,8 +84,12 @@ def _is_range(text: str, first: _Quarter, second: _Quarter) -> bool:
     if _RANGE_MARK.match(between):
         return True
     repeated = _RANGE_MARK_WITH_YEAR.match(between)
-    before = _YEAR_BEFORE.search(text[: first.start])
-    return bool(repeated and before and repeated.group(1) == before.group(1))
+    if repeated is None:
+        return False
+    # 앞의 몇 글자만 본다. 글 전체를 잘라 훑으면 일이 글 길이의 제곱으로 는다.
+    start = max(0, first.start - _YEAR_BEFORE_SPAN)
+    before = _YEAR_BEFORE.search(text, start, first.start)
+    return before is not None and repeated.group(1) == before.group(1)
 
 
 def _quarter_values(text: str) -> list[tuple[int, str]]:
