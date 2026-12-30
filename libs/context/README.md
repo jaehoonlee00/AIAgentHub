@@ -68,6 +68,20 @@ chosen.stamps  # 스팬에 적을 <id>@<해시>의 목록
 - `user_messages`에는 그 세션의 사용자 메시지만 준다. 모델의 답과 도구 결과는 주지 않는다.
 - `always`에 패키지에 없는 id나 조항의 id가 있으면 `UnknownDefinitionError`다(`agent_definition_invalid`). 실행을 시작할 때 `package.has(ref)`로 먼저 볼 수 있다.
 - 글에는 `source`, 계약, 키로 적은 식이 들지 않는다.
+- 메시지에서 이름을 찾는 일은 `mentions(package, message)`가 한다. 더 긴 이름에 덮인 이름은 나온 것으로 보지 않는다(계약의 "이름의 자리").
+
+## 물은 지표와 대화의 조회 조건
+
+```python
+from aiagenthub_context import asked_metrics, conversation_scope, metric_arguments
+
+asked_metrics(package, user_messages)       # 사용자가 물은 지표의 id. 없으면 비어 있다
+conversation_scope(package, user_messages)  # 용어 정의 뒤에 붙일 글. 붙이지 않을 때는 ""
+metric_arguments()                          # {"query_budget_metric": "metric"}. bindings.json의 것
+```
+
+- 규칙은 계약의 "물은 지표"와 "대화의 조회 조건"에 있다(ADR-T066-01). 하네스가 도구 호출의 지표를 `package.resolve_metric`으로 풀어 `asked_metrics`와 견준다.
+- 낱말을 코드에 적지 않는다. 이름은 모두 패키지의 것이고, 조회 조건의 글에 드는 것도 패키지의 글과 연도, 분기의 숫자뿐이다.
 
 ## 계약의 사본
 

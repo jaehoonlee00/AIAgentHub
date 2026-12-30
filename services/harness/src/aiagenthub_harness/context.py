@@ -16,7 +16,10 @@ from aiagenthub_context import (
     InvalidPackagesError,
     Package,
     Selection,
+    asked_metrics,
+    conversation_scope,
     load_packages,
+    metric_arguments,
     select,
 )
 from psycopg import AsyncConnection
@@ -33,6 +36,17 @@ CONTEXT_MISMATCH = (
     "도구가 다른 판의 용어 정의로 계산해 결과를 버렸다. "
     "결과를 받지 못했으므로 자료가 있는지 없는지 알 수 없다."
 )
+
+# 사용자가 묻지 않은 지표의 조회를 막았을 때 모델에게 돌려주는 고정 문구. 지표의 이름은 넣지 않는다.
+NOT_ASKED = (
+    "사용자가 묻지 않은 지표를 조회하려 해서 도구를 부르지 않았다. "
+    "지표는 사용자가 쓴 말 그대로 넘겨 조회한다. "
+    "사용자가 쓴 말이 용어 정의에 없으면 다른 지표로 바꾸지 않고, "
+    "그 말이 정의되어 있지 않다고 답한다."
+)
+# 지표의 이름을 받는 도구와 그 입력의 항목(contracts/context/bindings.json). 도구의 이름을
+# 코드에 적지 않는다.
+_METRIC_ARGUMENTS = metric_arguments()
 
 # 스키마가 search_path에 없으므로(체크포인터의 접속이다) 표의 이름을 다 적는다.
 _RECORD = """
@@ -56,6 +70,28 @@ class AgentContext:
 
     def select(self, user_messages: list[str]) -> Selection:
         return select(self.package, self.always, user_messages)
+
+    def scope(self, user_messages: list[str]) -> str:
+        """대화의 조회 조건. 붙이지 않을 때는 빈 글이다."""
+        return conversation_scope(self.package, user_messages)
+
+    def asks_for(self, tool: str, arguments: Any, user_messages: list[str]) -> bool:
+        """이 도구 호출이 넘긴 지표가 사용자가 물은 지표인가(계약의 "컨텍스트 패키지" 6번).
+
+        지표의 이름을 받지 않는 도구, 글자열이 아닌 값, 패키지로 풀리지 않는 값은 견주지
+        않는다. 그대로 보내면 도구가 undefined나 입력 오류로 답한다. 견주는 것은 말이 아니라
+        풀린 지표다. 권한 통제가 아니다. 무엇을 불러도 되는지는 도구 경계가 정한다.
+        """
+        argument = _METRIC_ARGUMENTS.get(tool)
+        if argument is None or not isinstance(arguments, Mapping):
+            return True
+        value = arguments.get(argument)
+        if not isinstance(value, str):
+            return True
+        resolved = self.package.resolve_metric(value)
+        if resolved is None:
+            return True
+        return resolved.ref in asked_metrics(self.package, user_messages)
 
     def attributes(self) -> dict[str, str]:
         """세 스팬 모두에 넣는 패키지의 id와 판."""
