@@ -278,6 +278,46 @@ def test_question_follow_up_and_replay(server: Server) -> None:
     assert [run["subject"] for run in (one, two)] == ["finance-01", "finance-02"]
     assert one["trace_id"] == first[1]["data"]["trace_id"]
     assert one["resumes_run_id"] is None and one["error_code"] is None
+    # 접수된 신청이 없는 세션에도 항목은 있다.
+    assert session["submitted_requests"] == []
+
+
+def test_session_lists_the_requests_it_submitted(server: Server) -> None:
+    """AC-M3-01. 세션 조회에 접수된 신청의 번호가 접수한 순서로, 번호마다 한 번 실린다."""
+    session_id = server.ask("submit:TRQ-000002,TRQ-000001,TRQ-000002")
+    first = server.events(session_id)
+    response = server.call(
+        "POST", SESSION + "/messages", session_id=session_id, json={"message": "submit:TRQ-000003"}
+    )
+    assert response.status_code == 202
+    events = server.events(session_id)
+    session = server.session(session_id)
+    one, two = session["runs"]
+    accepted = [
+        event
+        for event in events
+        if event["type"] == "tool.completed" and event["data"]["tool"] == "request_budget_transfer"
+    ]
+    assert len(accepted) == 6 and len(first) < len(events)
+    # 재개가 같은 단계를 다시 보내면 같은 번호의 tool.completed가 둘이다. 먼저 것을 싣는다.
+    assert session["submitted_requests"] == [
+        {
+            "request_id": request_id,
+            "status_at_submission": "pending",
+            "tool": "request_budget_transfer",
+            "run_id": run["run_id"],
+            "call_id": accepted[index]["data"]["call_id"],
+        }
+        for request_id, run, index in [
+            ("TRQ-000002", one, 0),
+            ("TRQ-000001", one, 1),
+            ("TRQ-000003", two, 4),
+        ]
+    ]
+    # 다른 세션의 신청은 실리지 않는다.
+    other = server.ask("submit:TRQ-000009")
+    server.events(other)
+    assert [r["request_id"] for r in server.session(other)["submitted_requests"]] == ["TRQ-000009"]
 
 
 def test_stream_follows_a_run_and_reconnects_without_gaps(server: Server) -> None:

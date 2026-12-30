@@ -8,6 +8,7 @@ from fastmcp.client import Client
 from fastmcp.client.transports import StreamableHttpTransport
 from langchain_core._api import suppress_langchain_beta_warning
 from langchain_core.tools import BaseTool, ToolException
+from mcp.shared.exceptions import MCPError
 from mcp.types import Tool
 
 with suppress_langchain_beta_warning():
@@ -48,3 +49,13 @@ def reported_error(error: Exception) -> str | None:
     if isinstance(error, ToolException) and error.__cause__ is None:
         return str(error)
     return None
+
+
+def rejection(error: Exception) -> str:
+    """도구 경계가 JSON-RPC 오류로 거부한 글. 아니면 빈 글이다.
+
+    검사 서비스가 답하지 못하면 게이트웨이가 `guardrail check failed`를 이 꼴로 준다
+    (contracts/gateway/README.md의 "거부의 글"). 낱말을 찾는 데만 쓰고 모델에게 주지 않는다.
+    """
+    cause = error.__cause__
+    return cause.error.message if isinstance(cause, MCPError) else ""

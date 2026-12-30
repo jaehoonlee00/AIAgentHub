@@ -120,9 +120,13 @@ class Store:
                 await _finish(conn, session_id, run_id, "interrupted", None)
         return leftovers
 
-    async def session(self, session_id: UUID) -> tuple[DictRow, list[DictRow]]:
-        """세션과, 시작한 순서로 늘어놓은 실행. 실행에는 마지막 답(answer)이 붙는다."""
+    async def session(self, session_id: UUID) -> tuple[DictRow, list[DictRow], list[DictRow]]:
+        """세션과, 시작한 순서로 늘어놓은 실행, 성공한 도구 호출의 이벤트(저장한 순서).
+
+        실행에는 마지막 답(answer)이 붙는다. 셋을 한 시점에서 읽는다.
+        """
         async with self._pool.connection() as conn:
+            await conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
             session = await _session(conn, session_id)
             cursor = await conn.execute(
                 "SELECT r.*, CASE WHEN r.status = 'completed' THEN"
@@ -132,7 +136,13 @@ class Store:
                 " FROM app.runs r WHERE r.session_id = %s ORDER BY r.started_at",
                 (session_id,),
             )
-            return session, await cursor.fetchall()
+            runs = await cursor.fetchall()
+            cursor = await conn.execute(
+                "SELECT run_id, data FROM app.events WHERE session_id = %s"
+                " AND type = 'tool.completed' AND data ->> 'status' = 'ok' ORDER BY seq",
+                (session_id,),
+            )
+            return session, runs, await cursor.fetchall()
 
     async def require_session(self, session_id: UUID) -> None:
         async with self._pool.connection() as conn:

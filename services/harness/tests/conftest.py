@@ -37,6 +37,17 @@ QUERY = "query_budget_metric"
 BASE = {"allocated": 61_500_000, "spent": 38_750_000, "committed": 3_600_000}
 ARGUMENTS = {"department": "영업1팀", "expense_item": "국내출장비", "quarter": "2026-Q4"}
 TOOLS = ["get_budget_status", "list_expenses", "check_expense_policy"]
+TRANSFER = "request_budget_transfer"
+STATUS_TOOL = "get_transfer_requests"  # 사람이 쓴 글(거절 사유)을 결과에 싣는 도구
+WRITER_AGENT = "writer-agent"
+TRANSFER_ARGUMENTS = {
+    "from_department": "영업2팀",
+    "to_department": "영업3팀",
+    "expense_item": "국내출장비",
+    "quarter": "2026-Q4",
+    "amount": 500_000,
+}
+ACCEPTED = {"request_id": "TRQ-000001", "status": "pending", "message": "접수됐다."}
 ANSWER = "가용 잔액은 -1,200,000원입니다."
 QUESTION = "영업1팀 국내출장비가 얼마나 남았어?"
 SPAN = Draft202012Validator(
@@ -209,6 +220,8 @@ class FakeGateway:
     query: Callable[[dict[str, Any]], Any] | None = None
     queries: list[dict[str, Any]] = field(default_factory=list)
     deny: bool = False  # agentgateway처럼 tools/call만 JSON-RPC 오류로 거부한다
+    # 검사 서비스가 답하지 못한 때의 agentgateway처럼 tools/call에 HTTP 200의 JSON-RPC 오류를 준다
+    rpc_error: str | None = None
 
     def count(self, tool: str) -> int:
         return sum(name == tool for name, _ in self.received)
@@ -233,8 +246,25 @@ class FakeGateway:
 
             server.add_tool(tool, name=name, description=name)
 
-        for name in [*TOOLS, "request_budget_transfer"]:
+        for name in TOOLS:
             add(name)
+
+        async def run(name: str, default: Any) -> str:
+            result = self.behavior[name]() if name in self.behavior else default
+            if asyncio.iscoroutine(result):
+                result = await result
+            return result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)
+
+        async def request_budget_transfer(
+            from_department: str, to_department: str, expense_item: str, quarter: str, amount: int
+        ) -> str:
+            return await run(TRANSFER, ACCEPTED)
+
+        async def get_transfer_requests() -> str:
+            return await run(STATUS_TOOL, {"requests": []})
+
+        server.add_tool(request_budget_transfer, name=TRANSFER, description=TRANSFER)
+        server.add_tool(get_transfer_requests, name=STATUS_TOOL, description=STATUS_TOOL)
 
         async def query_budget_metric(
             metric: str,
@@ -273,11 +303,14 @@ class FakeGateway:
                 more = message.get("more_body", False)
             call = json.loads(body)
             denied = self.deny and call.get("method") == "tools/call"
-            if self.reject is not None or denied:
+            unchecked = self.rpc_error is not None and call.get("method") == "tools/call"
+            if self.reject is not None or denied or unchecked:
                 error = {"code": -32602, "message": "secret-detail"}
+                if unchecked:
+                    error = {"code": -32603, "message": self.rpc_error}
                 content = {"jsonrpc": "2.0", "id": call.get("id"), "error": error}
                 headers = [(b"content-type", b"application/json")]
-                status = self.reject or 400
+                status = 200 if unchecked else self.reject or 400
                 await send({"type": "http.response.start", "status": status, "headers": headers})
                 body = json.dumps(content).encode()
                 return await send({"type": "http.response.body", "body": body})
@@ -440,6 +473,40 @@ def agent_dir(tmp_path: Path) -> Path:
     (folder / "agent.yaml").write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
     (folder / "AGENTS.md").write_text("# 시험용 지침\n\n조회한 값으로 답한다.\n", encoding="utf-8")
     return target
+
+
+@pytest.fixture
+def writer(
+    env: dict[str, str], agent_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> str:
+    """쓰기 도구와 상태 도구가 있는 시험용 에이전트를 더하고 그 id를 준다.
+
+    상태 도구가 도구 계약에 아직 없으면 시험용 정의를 더한 사본을 쓴다.
+    """
+    source = json.loads((ROOT / "contracts/tools/expense-ledger.json").read_text(encoding="utf-8"))
+    if STATUS_TOOL not in [tool["name"] for tool in source["tools"]]:
+        source["tools"].append(
+            {
+                "name": STATUS_TOOL,
+                "description": "이 세션에서 접수된 신청과 지금의 상태",
+                "inputSchema": {"type": "object", "additionalProperties": False, "properties": {}},
+                "annotations": {"readOnlyHint": True},
+            }
+        )
+    tools = tmp_path / "writer-tools"
+    tools.mkdir()
+    (tools / "expense-ledger.json").write_text(json.dumps(source), encoding="utf-8")
+    monkeypatch.setenv("TOOL_CONTRACTS_DIR", str(tools))
+    folder = agent_dir / WRITER_AGENT
+    folder.mkdir()
+    spec = {
+        "id": WRITER_AGENT,
+        "description": "하네스의 시험용 에이전트. 쓰기 도구를 쓴다",
+        "tools": [*TOOLS, TRANSFER, STATUS_TOOL],
+    }
+    (folder / "agent.yaml").write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
+    (folder / "AGENTS.md").write_text("# 시험용 지침\n", encoding="utf-8")
+    return WRITER_AGENT
 
 
 @pytest.fixture

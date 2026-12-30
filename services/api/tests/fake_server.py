@@ -34,6 +34,22 @@ class FakeHarness:
         if action == "crash":
             raise RuntimeError("SECRET-EXCEPTION")
 
+        if action == "submit":
+            # 접수하고 끝나는 도구의 결과. 번호를 쉼표로 나눠 받는다. 같은 번호가 둘일 수 있다.
+            for request_id in argument.split(","):
+                call = {"call_id": str(uuid4()), "tool": "request_budget_transfer"}
+                yield HarnessEvent("tool.started", {**call, "arguments": {}})
+                result = json.dumps({"request_id": request_id, "status": "pending"})
+                yield HarnessEvent("tool.completed", {**call, "status": "ok", "result": result})
+            # 번호가 있어도 실패한 호출의 결과는 접수가 아니다.
+            failed = {"call_id": str(uuid4()), "tool": "request_budget_transfer"}
+            yield HarnessEvent("tool.started", {**failed, "arguments": {}})
+            result = json.dumps({"request_id": "TRQ-FAILED", "status": "pending"})
+            yield HarnessEvent(
+                "tool.completed",
+                {**failed, "status": "error", "error_kind": "call_failed", "result": result},
+            )
+
         call = {"call_id": str(uuid4()), "tool": "get_budget_status"}
         yield HarnessEvent(
             "tool.started", {**call, "arguments": {"department": "영업1팀", "limit": float("nan")}}

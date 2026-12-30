@@ -4,7 +4,7 @@ import asyncio
 import json
 import logging
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable, Mapping
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -159,7 +159,44 @@ def _sse(event: DictRow) -> str:
     return f"id: {event['seq']}\nevent: {event['type']}\ndata: {line}\n\n"
 
 
-def _session_view(session: DictRow, runs: list[DictRow]) -> dict[str, Any]:
+def submitted_requests(completed: Iterable[Mapping[str, Any]]) -> list[dict[str, str]]:
+    """성공한 도구 호출의 이벤트(저장한 순서)에서 접수된 신청을 읽는다.
+
+    결과가 JSON 객체이고 맨 위에 글자열 `request_id`와 `status`가 있는 것이다
+    (contracts/tools/README.md의 "접수하고 끝나는 도구의 결과"). 접수한 때의 상태다.
+    신청 번호로 한 번만 싣는다. 재개가 같은 단계를 다시 보내면 같은 번호가 둘일 수 있다.
+    """
+    found: dict[str, dict[str, str]] = {}
+    for event in completed:
+        data = event["data"]
+        try:
+            result = json.loads(data["result"])
+        except (ValueError, RecursionError):  # JSON이 아니다. 조회 도구의 글이 대개 그렇다
+            continue
+        if not isinstance(result, dict):
+            continue
+        request_id, status = result.get("request_id"), result.get("status")
+        if not isinstance(request_id, str) or not isinstance(status, str):
+            continue
+        # 길이는 계약(openapi.yaml)의 것이다. 넘는 값은 신청 번호로 보지 않는다.
+        if not 0 < len(request_id) <= 64 or not 0 < len(status) <= 32:
+            continue
+        found.setdefault(
+            request_id,
+            {
+                "request_id": request_id,
+                "status_at_submission": status,
+                "tool": data["tool"],
+                "run_id": str(event["run_id"]),
+                "call_id": data["call_id"],
+            },
+        )
+    return list(found.values())
+
+
+def _session_view(
+    session: DictRow, runs: list[DictRow], completed: list[DictRow]
+) -> dict[str, Any]:
     return {
         "session_id": str(session["session_id"]),
         "agent_id": session["agent_id"],
@@ -182,6 +219,7 @@ def _session_view(session: DictRow, runs: list[DictRow]) -> dict[str, Any]:
             }
             for run in runs
         ],
+        "submitted_requests": submitted_requests(completed),
     }
 
 

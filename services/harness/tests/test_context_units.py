@@ -433,7 +433,7 @@ def test_a_tool_that_gives_every_asked_metric_is_provided(
     assert context.provides(STATUS, AGENT_TOOLS, asked)
 
 
-def test_the_tool_input_is_not_looked_at(changed: Package) -> None:
+def test_always_is_not_asked_and_an_asked_metric_must_be_provided(changed: Package) -> None:
     """견주는 것은 사용자의 말과 도구의 이름뿐이다. always도 물은 것이 아니다."""
     context = AgentContext(changed, ("metric.execution_balance", "term.balance"))
     assert context.provides(STATUS, AGENT_TOOLS, [NO_WORD])
