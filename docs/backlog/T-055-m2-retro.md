@@ -61,14 +61,14 @@ M2가 답하려던 질문(`docs/prd/prd-m2.md` 1절)에 무엇이 답해졌는�
 |---|---|---|---|---|
 | T-077 | architect | 없음 | `docs/03-workflow.md` | 실제 모델의 비용 규칙, 병합 차례, "계약 먼저"의 예외 둘 |
 | T-078 | architect | 없음 | `docs/architecture/m2.md`, `contracts/telemetry/README.md`, `contracts/harness/README.md`, `contracts/context/README.md` | 확인된 것과 알려진 한계를 글에 반영 |
-| T-079 | architect | T-078 | ADR-T079-01, `contracts/harness/`, `contracts/context/README.md`, `docs/prd/prd-m2.md` | 옛 뜻으로 답하는 길을 막는 설계 |
-| T-080 | backend-dev | T-079 | `services/harness/`, `libs/context/`, `evals/e2e/context/`, `evals/tests/` | 위 설계의 구현 |
+| T-079 | architect | T-078 | ADR-T079-01, `contracts/harness/`, `contracts/context/README.md`, `contracts/pending/`, `contracts/telemetry/README.md`, `contracts/gateway/README.md`, `docs/architecture/m2.md` | 옛 뜻으로 답하는 길을 막는 설계 |
+| T-080 | backend-dev | T-079 | `services/harness/`, `libs/context/`, `contracts/context/`, `contracts/pending/`, `evals/e2e/context/`, `evals/tests/`, `evals/src/`, `evals/demo/`, `docs/prd/m2-demo.md` | 위 설계의 구현 |
 | T-081 | product-planner | T-055 | `docs/prd/prd-m3.md`, ADR-0015 | M3의 PRD와 시연 시나리오. 시나리오와 범위를 사람에게 묻는다 |
 | T-082 | architect | T-055 | `docs/spikes/`, `docs/01-architecture-baseline.md` | M3 기술 검증, 라이선스 훑기 |
-| T-083 | architect | T-078, T-079, T-081, T-082 | `docs/architecture/`, `contracts/`, `docs/04-module-map.md`, `docs/decisions/` | M3 아키텍처와 계약 |
+| T-083 | architect | T-078, T-079, T-080, T-081, T-082 | `docs/architecture/`, `contracts/`, `docs/04-module-map.md`, `docs/decisions/` | M3 아키텍처와 계약 |
 | T-084 | product-planner | T-083 | `docs/backlog/` | M3 작업 분해 |
 
-바로 시작할 수 있는 것은 T-077, T-078, T-081, T-082다. 동시에 셋이면 T-078, T-081, T-082를 먼저 돌린다. T-078이 T-079와 T-083을 막고 있다. T-077은 자리가 나는 대로 돌린다.
+바로 시작할 수 있는 것은 T-077, T-078, T-081, T-082다. 동시에 셋이면 T-078, T-081, T-082를 먼저 돌린다. T-078이 T-079, T-080, T-083의 줄을 막고 있다. T-077은 자리가 나는 대로 돌린다.
 
 **검증.** `make check` 통과(요약 줄은 PR에 있다). 문서와 작업 파일만 바꿨다. 실제 모델은 부르지 않았다.
 

@@ -39,6 +39,7 @@ M3의 시연 시나리오와 범위(M3a만 할지, M3b까지 할지)는 사람�
 
 - 필요한 것의 표: `docs/prd/m2-proposal.md` 2.1절, `docs/prd/m3-proposal.md` 2절.
 - 쓰기 도구를 열 때 볼 것: `docs/backlog/T-055-m2-retro.md`의 "참고".
+- `docs/prd/m2-retro.md` 6절의 "미룬다" 표에는 다시 볼 때가 M3의 범위에 달린 것이 있다(도구 토큰의 키는 M3b). 범위를 정할 때 그 표를 보고, 볼 때가 오지 않게 된 것은 범위 밖에 적는다.
 - 모의 도구 `request_budget_transfer`와 그 행동 계약(AC-M2-10)이 이미 있다. 지금은 기록만 남기고 시연 에이전트의 도구 목록에 없다(ADR-0013).
 
 ## 결과
