@@ -391,7 +391,7 @@ def test_together_and_measures(tmp_path: Path) -> None:
     # 답마다 도구 하나와 마지막 답 하나. 답은 3 + 6개다.
     assert [report["model_calls"] for report in reports] == [18, 18]
     assert [entry["judged"] for entry in reports[0]["criteria"]] == [True, False]
-    counted = {name: count(attempts) for name, attempts in tally(reports).items()}
+    counted = {name: count(name, attempts) for name, attempts in tally(reports).items()}
     nothing = dict.fromkeys(counted["gap-again"], 0)
     assert counted == {
         "term-carryover": nothing | {"counted": 6},
@@ -433,13 +433,63 @@ def test_stops_when_the_model_is_out_of_reach(tmp_path: Path) -> None:
     [entry] = report["criteria"]
     assert (entry["runs"], entry["passed"]) == (8, 0)
     assert report["stopped"] == "모델에 8번 이어서 닿지 못했다" and not report["finished"]
-    found = count(entry["attempts"])
+    found = count("AC-M2-17", entry["attempts"])
     assert (found["unreached"], found["counted"], found["failed"]) == (8, 0, 0)
+
+
+def test_wrong_answer_is_not_hidden_by_an_unreached_one(tmp_path: Path) -> None:
+    """같은 실행에 틀린 답이 있으면 모델에 닿지 못한 질문이 있어도 답의 실패로 센다."""
+    dead: Answers = {QUESTIONS["Q4"]: (QUERY, {}, None)}
+    wrong: Answers = {QUESTIONS["Q1"]: ANSWERS[QUESTIONS["Q5"]]}
+    for answers, expected in ((dead, (3, 0, 0)), (dead | wrong, (0, 3, 3))):
+        report = evaluate(Fake(m2=answers), tmp_path / "one.json", criteria=only("AC-M2-14"))
+        found = count("AC-M2-14", report["criteria"][0]["attempts"])
+        assert (found["unreached"], found["counted"], found["failed"]) == expected
+    # 기준선은 Q1이 틀리는 것이 맞다. Q3이 닿지 못했으면 닿지 못한 것이다.
+    lost: Answers = {QUESTIONS["Q3"]: (M1_TOOL, {}, None)}
+    report = evaluate(Fake(baseline=lost), tmp_path / "two.json", criteria=only("AC-M2-15"))
+    assert all(attempt["unreached"] for attempt in report["criteria"][0]["attempts"])
+
+
+def test_tally_reads_only_the_last_question() -> None:
+    def called(tool: str, status: str, result: Any, **arguments: str) -> dict[str, Any]:
+        text = json.dumps(result) if status == "ok" else "막혔다"
+        return {"tool": tool, "status": status, "result": text, "arguments": arguments}
+
+    first = called(QUERY, "ok", {"status": "ok"}, expense_scope="출장비")
+    follow_up = [
+        called(QUERY, "error", None, expense_scope="출장비"),
+        called(M1_TOOL, "ok", {"found": True}),
+    ]
+    answers = [
+        {"answer": "19,150,000원입니다.", "tool_calls": 1},
+        {"answer": "정의돼 있지 않습니다.", "tool_calls": 3},
+    ]
+
+    def attempt(asked: int) -> dict[str, Any]:
+        session = {"answers": answers[:asked], "tool_calls": [first, *follow_up]}
+        return {"unreached": False, "passed": asked == 2, "sessions": [session]}
+
+    nothing = count("AC-11", [])
+    assert not any(nothing.values())
+    assert count("AC-11", [attempt(2)]) == nothing | {
+        "counted": 1,
+        "blocked": 1,
+        "status": 1,
+        "widened": 1,
+    }
+    # 첫 질문에서 끝났으면 그 답과 조회를 후속 질문의 것으로 세지 않는다.
+    assert count("AC-11", [attempt(1)]) == nothing | {"unasked": 1}
 
 
 @pytest.mark.parametrize(
     "arguments",
-    [["--only", "AC-99"], ["--smoke", "--only", "AC-05"], ["--workers", "9"]],
+    [
+        ["--only", "AC-99"],
+        ["--smoke", "--only", "AC-05"],
+        ["--workers", "9"],
+        ["--rejudge", "x.json", "--only", "AC-05"],
+    ],
 )
 def test_wrong_arguments(arguments: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sys, "argv", ["run", *arguments])

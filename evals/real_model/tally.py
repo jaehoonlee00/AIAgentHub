@@ -16,10 +16,12 @@ from typing import Any
 
 from evals.real_model.criteria import QUERY
 from evals.real_model.judge import find_amounts, find_percents
+from evals.real_model.run import ALL
 
 COLUMNS = {
     "counted": "센 실행",
     "unreached": "닿지 못함",
+    "unasked": "마지막 질문을 묻지 못함",
     "failed": "판정 실패",
     "blocked": "막히거나 실패한 조회",
     "metric": "지표의 값을 받은 조회",
@@ -27,6 +29,13 @@ COLUMNS = {
     "widened": "비목군으로 넓힌 조회",
     "amounts": "금액이나 비율이 있는 답",
 }
+# 기준마다 마지막 세션의 질문 수
+QUESTIONS = {criterion.id: len(criterion.sessions[-1]) for criterion in ALL}
+
+
+def last_was_asked(name: str, attempt: dict[str, Any]) -> bool:
+    """앞 질문의 실행이 실패하면 남은 질문을 묻지 않는다. 그때의 끝 답은 앞 질문의 것이다."""
+    return len(attempt["sessions"][-1]["answers"]) == QUESTIONS[name]
 
 
 def last_question(attempt: dict[str, Any]) -> tuple[str, list[dict[str, Any]]]:
@@ -45,12 +54,15 @@ def result_of(call: dict[str, Any]) -> dict[str, Any]:
     return content if isinstance(content, dict) else {}
 
 
-def count(attempts: Iterable[dict[str, Any]]) -> dict[str, int]:
+def count(name: str, attempts: Iterable[dict[str, Any]]) -> dict[str, int]:
     """실행들을 센다. 조회의 수는 호출이 아니라 그런 조회가 있는 실행의 수다."""
     counts = dict.fromkeys(COLUMNS, 0)
     for attempt in attempts:
         if attempt["unreached"]:
             counts["unreached"] += 1
+            continue
+        if not last_was_asked(name, attempt):
+            counts["unasked"] += 1
             continue
         answer, calls = last_question(attempt)
         queries = [call for call in calls if call["tool"] == QUERY]
@@ -85,11 +97,16 @@ def main() -> None:
     parser.add_argument("--show", metavar="번호", help="이 기준의 마지막 답과 조회를 모두 찍는다")
     args = parser.parse_args()
     reports = [json.loads(path.read_text(encoding="utf-8")) for path in args.files]
+    if old := [str(p) for p, r in zip(args.files, reports, strict=True) if "model_calls" not in r]:
+        parser.error(f"T-068 앞에 만든 결과 파일은 읽지 못한다: {', '.join(old)}")
     attempts = tally(reports)
     if args.show:
         for number, attempt in enumerate(attempts[args.show], 1):
-            answer, calls = last_question(attempt)
             print(f"--- {number} {'; '.join(attempt['problems'])}")
+            if not last_was_asked(args.show, attempt):
+                print("(마지막 질문을 묻지 못했다)")
+                continue
+            answer, calls = last_question(attempt)
             for call in calls:
                 given = json.dumps(call["arguments"], ensure_ascii=False)
                 print(f"[{call['tool']} {given} {call['status']} {result_of(call).get('status')}]")
@@ -99,7 +116,7 @@ def main() -> None:
     print(f"| 기준 | {' | '.join(COLUMNS.values())} |")
     print(f"|---|{'---|' * len(COLUMNS)}")
     for name, found in attempts.items():
-        print(f"| {name} | {' | '.join(str(value) for value in count(found).values())} |")
+        print(f"| {name} | {' | '.join(str(value) for value in count(name, found).values())} |")
 
 
 if __name__ == "__main__":

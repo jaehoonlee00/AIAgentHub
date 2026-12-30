@@ -130,15 +130,14 @@ def summarize(criterion: Criterion, sessions: list[dict[str, Any]]) -> dict[str,
     complete = len(answers) == sum(len(asks) for asks in criterion.sessions)
     if not complete:
         problems.append("묻지 못한 질문이 있다")
+    # 모델에 닿지 못한 답과, 그것 말고도 틀린 답이 있는지
+    lost = [any(is_unreached(problem) for problem in one["problems"]) for one in answers]
+    wrong = any(one["problems"] and not gone for one, gone in zip(answers, lost, strict=True))
     attempt: dict[str, Any] = {
         "passed": not problems,
-        # 모델에 닿지 못해 끝났다. 통과하지 못한 것이지만 답이 틀린 것과 나눠 센다.
-        "unreached": any(
-            problem == f"실행이 failed로 끝났다: {code}"
-            for answer in answers
-            for problem in answer["problems"]
-            for code in UNREACHED
-        ),
+        # 모델에 닿지 못해 끝났다. 통과하지 못한 것이지만 답이 틀린 것과 나눠 센다. 틀린 답이
+        # 함께 있으면 답의 실패다. 기준선은 틀린 답이 있는 것이 맞으므로 닿았는지만 본다.
+        "unreached": any(lost) and (criterion.must_fail or not wrong),
         "problems": problems,
         "sessions": sessions,
     }
@@ -162,6 +161,10 @@ def summarize(criterion: Criterion, sessions: list[dict[str, Any]]) -> dict[str,
         }
         attempt["passed"] = bool(problems) and answered
     return attempt
+
+
+def is_unreached(problem: str) -> bool:
+    return any(problem == f"실행이 failed로 끝났다: {code}" for code in UNREACHED)
 
 
 def model_calls(attempt: dict[str, Any]) -> int:
@@ -411,6 +414,8 @@ def main() -> int:
         parser.error("실모델 기준은 세 번 이상 돌려야 한다")
     if args.smoke and args.only:
         parser.error("--smoke와 --only는 함께 쓰지 않는다")
+    if args.rejudge and (args.only or args.max_calls is not None or args.workers > 1):
+        parser.error("--rejudge는 --only, --workers, --max-calls와 함께 쓰지 않는다")
     if args.rejudge:
         report = rejudge(json.loads(args.rejudge.read_text(encoding="utf-8")))
         target = args.rejudge.with_name(f"{args.rejudge.stem.split('.')[0]}.rejudged.json")
