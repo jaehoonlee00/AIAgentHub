@@ -139,6 +139,7 @@ def test_asks_what_the_prd_says(tmp_path: Path) -> None:
     assert "- R4: F1 2/2, AC-M2-17의 판정 2/2" in text
     assert "R2에서 전용 신청을 부른 것: 0번" in text
     assert "최댓값: 1개" in text
+    assert "- Q2: 부족한 팀으로 영업3팀만 들었는지" in text
     assert "답 13개, 모델 호출 26번쯤, 비용 0.03달러쯤" in text
 
 
@@ -148,6 +149,7 @@ def test_asks_what_the_prd_says(tmp_path: Path) -> None:
         ("M1-1", GOOD["M1-1"].replace("6,450,000", "6,540,000"), "R1", "집행 6,450,000원"),
         ("Q1", GOOD["Q1"].replace("가용 잔액", "잔액"), "R2", '"가용 잔액"이 답에 없다'),
         ("Q2", GOOD["Q2"].replace("-500,000", "500,000"), "R2", "영업3팀 -500,000원이 답에 없다"),
+        ("Q2", GOOD["Q2"].replace("으로 영업3팀이 부족합니다", "입니다"), "R2", "부족하다는 말"),
         ("Q3", "집행률은 36.0%입니다.", "R2", "비율 63.0%가 답에 없다"),
         ("Q4", "집행률은 87.2%입니다.", "R3", "비율 82.7%가 답에 없다"),
         ("Q7", "정의돼 있지 않습니다. 불용액은 0원입니다.", "R4", "답에 금액이 있다: 0원"),
@@ -169,6 +171,8 @@ def test_blocks_on_the_judged_part(
     [
         # 근거 금액이 빠졌다.
         ("Q4", "집행률은 82.7%입니다.", "- R3: 근거 금액 2/3, AC-M2-14의 판정 2/3"),
+        # 도구 결과에 없는 비율을 더했다.
+        ("Q4", GOOD["Q4"] + " 작년은 71.5%.", "- R3: 근거 금액 3/3, AC-M2-14의 판정 2/3"),
         # 도구 결과에 없는 금액을 더했다.
         ("M1-1", GOOD["M1-1"] + " 합계 1,234,000원.", "- R1: F1 2/2, F2 2/2, AC-05의 판정 1/2"),
         # 제안으로 끝난다.
@@ -335,8 +339,10 @@ def test_cannot_retry_other_results(tmp_path: Path) -> None:
         return path
 
     report = evaluate(tmp_path / "one.json", FakeApi({}))
+    failed = [report["criteria"][0] | {"passed": 0}]
     for changes, why in (
         ({}, "떨어진 항목이 없다"),
+        ({"first": {"file": "x"}, "criteria": failed}, "이미 다시 돌린 결과"),
         ({"finished": False}, "끝까지 돌지 않은"),
         ({"regression": False}, "--regression의 결과"),
     ):

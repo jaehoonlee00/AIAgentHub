@@ -199,6 +199,15 @@ def summary(report: dict[str, Any]) -> str:
         f"- 응답 하나에 든 도구 호출의 최댓값: {largest}개(하네스의 기본 상한 {RESPONSE_LIMIT}개). "
         f"상한에 막힌 호출 {blocked}개"
     )
+    to_read = dict.fromkeys(
+        f"{answer['key']}: {answer['read']}"
+        for session in sessions
+        for answer in session["answers"]
+        if "read" in answer
+    )
+    if to_read:
+        lines += ["", "코드가 가리지 못해 결과 파일에서 답의 원문을 읽어 확인할 것:", ""]
+        lines += [f"- {item}" for item in to_read]
     cost = report["model_calls"] * CALL_COST
     lines += [
         "",
