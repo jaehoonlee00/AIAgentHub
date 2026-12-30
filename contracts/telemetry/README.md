@@ -35,7 +35,7 @@ M2에서 더한다(지점 E). 에이전트 정의에 `context`가 있을 때 하
 | 스팬 | 때 | `aiagenthub.context.definitions` | `aiagenthub.context.resolved` |
 |---|---|---|---|
 | 모델 호출 | 고른 정의가 하나도 없다(글을 붙이지 않았다) | `[]` | 없다(이 스팬에는 늘 없다) |
-| 도구 호출 | 결과에 `context`가 없다(`context`를 쓰지 않는 도구, `get_budget_status`의 `found: false`), 결과가 JSON으로 읽히지 않거나 객체가 아니다, 또는 호출이 실패했다(`isError`, 거부, 시간 초과, `context_mismatch`, `not_asked`) | 없다 | 없다 |
+| 도구 호출 | 결과에 `context`가 없다(`context`를 쓰지 않는 도구, `get_budget_status`의 `found: false`), 결과가 JSON으로 읽히지 않거나 객체가 아니다, 또는 호출이 실패했다(`isError`, 거부, 시간 초과, `context_mismatch`, `not_asked`, `not_provided`) | 없다 | 없다 |
 | 도구 호출 | 결과에 `context`는 있고 `definitions`가 없다(`query_budget_metric`의 `undefined`) | 없다 | 없다 |
 | 도구 호출 | 결과에 `definitions`는 있고 `metric`도 `scope`도 없다(`get_budget_status`의 `found: true`) | 그 목록 | 없다 |
 | 도구 호출 | 결과에 `metric`이나 `scope`가 있다(`query_budget_metric`의 `ok`, `not_found`, `not_computable`) | 결과에 `definitions`가 있으면 그 목록 | 둘 가운데 있는 것만 담은 객체 |

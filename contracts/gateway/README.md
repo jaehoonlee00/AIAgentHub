@@ -247,9 +247,9 @@ agentgateway 1.8.1에 저장소의 설정을 걸고 확인했다. `services/gate
 | 도는 동안 설정 파일의 `allow`를 그 자리에서 고침 | 게이트웨이는 다시 띄우지 않아도 1초 안에 새 규칙을 쓴다(손으로 확인. 아래 시험은 검사 서비스의 수정을 빼면 이체가 닿아 실패하는 것으로만 이것을 본다). 진짜 검사 서비스는 그때부터 모든 `tools/call`에 gRPC 오류로 답해, 새로 허용된 에이전트의 전용 신청도 계약이 없는 조회도 실행되지 않는다(`test_rules_changed_while_running_stop_every_tool_call`) |
 | MCP 서버와 검사 서비스의 주소가 서로 바뀜 | 둘을 멈추고 반대 순서로 띄우면 Docker가 주소를 맞바꿔 준다. `config.dns.maxTtl: 0s`가 있으면 바로 다음 호출이 검사를 거쳐 원장에 닿는다(종단 시험 `test_gateway_follows_services_to_new_addresses`). 없으면 게이트웨이가 처음 이름을 푼 때부터 600초가 될 때까지 모든 호출이 `Connect: Connection refused`로 끝나고, 그 뒤 저절로 돌아온다(손으로 확인, T-069). 그동안 원장으로 갈 요청은 검사 서비스가 새로 받은 주소로 간다. 두 서비스의 포트가 달라(9101, 9103) 연결이 거절될 뿐이다 |
 | 도구 이름의 다른 꼴 | 대상이 하나인 지금의 설정에서 게이트웨이는 도구 이름에 접두사를 붙이지 않고, 검사 서비스와 `allow`와 MCP 서버가 같은 글자열을 본다. 대상을 늘리거나 agentgateway를 올리면 이름에 대상의 접두사가 붙는지 다시 확인한다. 붙으면 검사 서비스가 계약이 없는 도구로 보고 넘긴다 |
-| 검사 서비스가 내려간 동안 하네스를 거친 호출 | 하네스는 `call_failed`로 다룬다. 모델에게 고정 문구("도구를 부르지 못했다…")가 가고 실행은 끝까지 간다. 감사 기록은 `guardrail check failed`다. 종단 시험 `evals/e2e/contract/test_contract_check_edges.py`의 `test_question_goes_on_while_the_check_is_down`이 본다(T-049) |
+| 검사 서비스가 내려간 동안 하네스를 거친 호출 | 하네스는 `call_failed`로 다룬다. 모델에게 고정 문구("도구를 부르지 못했다…")가 가고 실행은 끝까지 간다. 감사 기록은 `guardrail check failed`다. 종단 시험 `evals/e2e/contract/test_contract_check_edges.py`의 `test_question_goes_on_while_the_check_is_down`이 실행이 끝까지 가는 것과 감사 기록을 본다(T-049). 모델에게 간 고정 문구는 이 시험이 단언하지 않고 하네스의 단위 시험이 본다 |
 | 진짜 검사 서비스가 거부한 전용 신청 | 부른 쪽이 "거부의 글"을 도구의 오류 결과로 받는다. 판정 기록에 `violation` 한 줄이 남고 원장 MCP 서버에는 잔액의 조회만 닿는다. 허용되지 않은 에이전트의 같은 신청은 `contract.deferred` 로그만 남기고 `reason: Authorization`으로 거부된다 |
-| 하네스에서 게이트웨이와 원장 MCP 서버를 거친 `query_budget_metric` | 정의에 그 도구를 넣은 임시 사본으로 한 번 확인했다. 결과가 `ok`로 돌아오고 감사 기록은 허용, 성공이다. `expense-agent`의 정의에 넣는 것은 T-046, 자동 시험은 T-048이다 |
+| 하네스에서 게이트웨이와 원장 MCP 서버를 거친 `query_budget_metric` | 정의에 그 도구를 넣은 임시 사본으로 한 번 확인했다. 결과가 `ok`로 돌아오고 감사 기록은 허용, 성공이다. `expense-agent`의 정의에는 T-046이 넣었고, 그 뒤로 `evals/e2e/context/`의 종단 시험이 이 길을 지난다 |
 
 ## 감사 기록
 
@@ -274,7 +274,7 @@ agentgateway 1.8.1에 저장소의 설정을 걸고 확인했다. `services/gate
 - 트레이스의 도구 호출과는 `audit.call_id` = `aiagenthub.call_id`로 잇는다. 호출마다 새 값이라 한 건만 나온다. 재개 뒤에 다시 부른 호출은 값이 다르다.
 - `X-Tool-Call-Id` 헤더를 둘 이상 보낸 호출의 `audit.call_id`는 글자열의 목록이다. `require`가 거부하므로(검사 서비스가 답하지 못하는 동안이면 `guardrail check failed`) MCP 서버에 닿지 않는다. 하네스는 이런 호출을 만들지 않는다. 읽는 쪽은 이 목록을 호출 id로 쓰지 않는다. 값이 없는 것으로 보고 원문만 남긴다.
 - 도구 이름이 허용되지 않아도, 신원이 빠져도 거부 기록에 도구와 입력이 남는다. 토큰이 아예 없거나 만료됐거나 서명이 틀리면 사유만 남고 도구와 신원은 남지 않는다.
-- 하네스가 `not_available`이나 `not_asked`로 막은 호출은 게이트웨이에 닿지 않는다. 이 시도는 이벤트와 트레이스에만 남는다.
+- 하네스가 `not_available`, `not_asked`, `not_provided`로 막은 호출은 게이트웨이에 닿지 않는다. 이 시도는 이벤트와 트레이스에만 남는다.
 - 하네스를 거치지 않고 직접 부르는 시험도 `X-Tool-Call-Id`(UUID)와 `traceparent`를 보낸다. `X-Tool-Call-Id`가 없거나 형식이 틀리면 거부된다. `traceparent`가 없으면 기록에 `trace.id`가 없다. 하네스가 보낸 호출에는 반드시 있어야 한다.
 - MCP 세션을 열지 않고 `tools/call`만 보내면 권한 판정 전에 400(`reason: MCP`)으로 끝난다. `audit.method`가 없어 감사 기록이 아니라 연결 기록이다. 시험은 MCP 클라이언트로 한다.
 - MCP 서버가 내려가 있으면 `tools/call` 전의 연결 단계에서 실패할 수 있다. 이때는 도구 호출의 감사 기록이 없다.
