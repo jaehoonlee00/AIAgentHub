@@ -10,13 +10,12 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from .names import normalize
+from .mentions import mentioned_refs
 from .package import SECTIONS, Package
 
 HEADING = "## 용어 정의"
 _KIND_ORDER = {kind: index for index, (kind, _) in enumerate(SECTIONS)}
-_SECTION_OF = dict(SECTIONS)
-_MATCHED_KINDS = ("group", "period", "metric", "term", "concept")  # 축은 말로 찾지 않는다
+_ASKED_KINDS = ("metric", "term")
 
 
 class UnknownDefinitionError(ValueError):
@@ -60,6 +59,8 @@ def select_refs(
 ) -> tuple[str, ...]:
     """고르기. always의 정의, 사용자 메시지에 label이나 aliases가 나온 정의, 그것들이 기대는 정의.
 
+    더 긴 이름에 덮인 이름은 나온 것으로 보지 않는다("이름의 자리").
+
     user_messages에는 그 세션의 사용자 메시지만 준다. 모델의 답과 도구 결과는 주지 않는다.
     """
     chosen: set[str] = set()
@@ -68,19 +69,44 @@ def select_refs(
         if kind not in _KIND_ORDER or not package.has(ref):
             raise UnknownDefinitionError(f"패키지 {package.id}에 없는 정의다: {ref}")
         chosen.add(ref)
-    messages = [normalize(message) for message in user_messages]
-    for kind in _MATCHED_KINDS:
-        for key, body in (package.doc.get(_SECTION_OF[kind]) or {}).items():
-            names = {normalize(name) for name in (body["label"], *body.get("aliases", []))}
-            if any(name in message for name in names for message in messages):
-                chosen.add(f"{kind}.{key}")
+    for message in user_messages:
+        chosen.update(mentioned_refs(package, message))
+    return _ordered(_with_dependencies(package, chosen))
+
+
+def _with_dependencies(package: Package, refs: Iterable[str]) -> set[str]:
+    """고르기의 3번. 그 정의들이 기대는 정의까지 더한다."""
+    chosen = set(refs)
     pending = list(chosen)
     while pending:
         for ref in _depends_on(package, pending.pop()):
             if ref not in chosen:
                 chosen.add(ref)
                 pending.append(ref)
-    return tuple(sorted(chosen, key=lambda ref: (_KIND_ORDER[_split(ref)[0]], _split(ref)[1])))
+    return chosen
+
+
+def _ordered(refs: Iterable[str]) -> tuple[str, ...]:
+    return tuple(sorted(refs, key=lambda ref: (_KIND_ORDER[_split(ref)[0]], _split(ref)[1])))
+
+
+def asked_words(package: Package, user_messages: Iterable[str]) -> tuple[str, ...]:
+    """뒤에서부터 보아 지표나 말의 이름이 나온 첫 메시지의 지표와 말. 나온 순서다."""
+    for message in reversed(list(user_messages)):
+        refs = mentioned_refs(package, message)
+        words = tuple(ref for ref in refs if _split(ref)[0] in _ASKED_KINDS)
+        if words:
+            return words
+    return ()
+
+
+def asked_metrics(package: Package, user_messages: Iterable[str]) -> frozenset[str]:
+    """물은 지표(contracts/context/README.md의 "물은 지표"). 지표의 id다.
+
+    어느 메시지에도 지표나 말의 이름이 없으면 비어 있다. always는 넣지 않는다.
+    """
+    chosen = _with_dependencies(package, asked_words(package, user_messages))
+    return frozenset(ref for ref in chosen if _split(ref)[0] == "metric")
 
 
 def _quarters(quarters: Iterable[int]) -> str:

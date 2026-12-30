@@ -18,9 +18,9 @@ import psycopg
 import psycopg.conninfo
 import pytest
 import yaml
-from aiagenthub_context import Package, load_packages, select
+from aiagenthub_context import Package, conversation_scope, load_packages, select
 from aiagenthub_harness import HarnessError, HarnessEvent, RunRequest, open_harness
-from aiagenthub_harness.context import CONTEXT_MISMATCH, ContextStartupError
+from aiagenthub_harness.context import CONTEXT_MISMATCH, NOT_ASKED, ContextStartupError
 from jsonschema import Draft202012Validator
 from psycopg import sql
 
@@ -32,6 +32,7 @@ PACKAGE = "finance-budget"
 QUERY = "query_budget_metric"
 ALWAYS = ["allocated", "spent", "committed", "available_balance", "overspent"]
 HEADING = "\n\n## 용어 정의\n"
+SCOPE = "\n\n## 이 대화의 조회 조건\n"
 Q1 = "영업본부 2026년 하반기 출장비 얼마나 남았어?"
 M1_QUESTION = (
     "영업1팀 2026년 4분기 국내출장비가 왜 초과됐는지 알려 줘. "
@@ -111,7 +112,9 @@ def attached(body: dict[str, Any]) -> tuple[str, list[str]]:
     assert len(systems) == 1
     rest = [m for m in body["messages"] if m["role"] != "system"]
     assert "용어 정의" not in json.dumps(rest, ensure_ascii=False)  # 대화에는 넣지 않는다
-    _, found, text = systems[0].partition(HEADING)
+    # 용어 정의 뒤에 대화의 조회 조건이 붙을 수 있다. 그 글은 아래 "대화의 조회 조건"의 시험이 본다.
+    before_scope, _, _ = systems[0].partition(SCOPE)
+    _, found, text = before_scope.partition(HEADING)
     if not found:
         return "", []
     lines = [line for line in text.split("\n") if line.startswith("- ")]
@@ -207,13 +210,16 @@ async def test_definitions_follow_the_question(
     serve(gateway, context_dir)
     # 모델의 답과 도구 결과에 나온 말로는 고르지 않는다.
     gateway.query = lambda arguments: "집행률과 숙박 한도를 조회했다."
-    model.reply = queries(Q1_ARGUMENTS, answer="집행률은 63.0%이고 숙박 한도를 넘지 않았습니다.")
+    # 모델은 사용자가 물은 지표를 조회한다. 묻지 않은 지표의 조회는 하네스가 보내지 않는다.
+    arguments = Q1_ARGUMENTS if question == Q1 else {**Q1_ARGUMENTS, "metric": "초과"}
+    model.reply = queries(arguments, answer="집행률은 63.0%이고 숙박 한도를 넘지 않았습니다.")
     async with open_harness() as harness:
         first = ask(question, agent=AGENT)
-        await collect(harness, first)
+        events = await collect(harness, first)
         # 이름이 없는 후속 질문에도 같은 정의가 붙는다.
-        await collect(harness, ask("팀별로는?", after=first))
+        events += await collect(harness, ask("팀별로는?", after=first))
 
+    assert [result["status"] for result in results(events)] == ["ok", "ok"]
     assert len(model.requests) == 4
     chosen = [attached(body)[1] for body in model.requests]
     assert chosen[0] == chosen[1] == chosen[2] == chosen[3]
@@ -715,3 +721,289 @@ async def test_starts_when_the_same_version_is_already_there(
     kept = rows(admin)
     await start()
     assert rows(admin) == kept
+
+
+# 사용자가 묻지 않은 지표의 조회 (계약의 "컨텍스트 패키지" 6번, ADR-T066-01)
+
+Q7 = "영업본부 2026년 하반기 출장비 불용액은 얼마야?"
+NO_METRIC = "영업본부 2026년 하반기 출장비 현황 알려 줘"
+REMAINING = "영업본부 2026년 하반기 출장비 얼마나 남았어?"
+
+
+def asking(metric: Any) -> dict[str, Any]:
+    return {**Q1_ARGUMENTS, "metric": metric}
+
+
+async def converse(
+    harness: Any, model: Any, ask: Ask, turns: list[tuple[str, Any]]
+) -> list[dict[str, Any]]:
+    """질문마다 모델이 그 지표로 한 번 조회하게 하고, 마지막 질문의 도구 결과를 준다."""
+    request, events = None, []
+    for question, metric in turns:
+        model.reply = queries(asking(metric))
+        request = ask(question, agent=AGENT) if request is None else ask(question, after=request)
+        events = await collect(harness, request)
+    return results(events)
+
+
+@pytest.mark.parametrize(
+    "metric", ["잔액", "가용 잔액", "집행률", "available_balance", " 남은  예산 "]
+)
+@pytest.mark.parametrize("question", [Q7, NO_METRIC, "영업1팀 이월액이랑 소진율 알려 줘"])
+async def test_a_metric_the_user_did_not_ask_for_is_not_sent(
+    env: dict,
+    model: Any,
+    gateway: Any,
+    ask: Ask,
+    collector: Any,
+    context_dir: Path,
+    caplog: pytest.LogCaptureFixture,
+    question: str,
+    metric: str,
+) -> None:
+    """정의에 없는 말을 모델이 다른 지표로 바꿔 조회해도 게이트웨이에 닿지 않는다."""
+    caplog.set_level(logging.INFO)
+    serve(gateway, context_dir)
+    model.reply = queries(asking(metric))
+    async with open_harness() as harness:
+        events = await collect(harness, ask(question, agent=AGENT))
+
+    assert gateway.received == [] and gateway.queries == []
+    [result] = results(events)
+    assert (result["status"], result["error_kind"]) == ("error", "not_asked")
+    assert result["result"] == NOT_ASKED
+    assert events[-1].type == "message.assistant"  # 실행은 실패가 아니다
+    # 막은 호출도 이벤트의 짝과 스팬을 남긴다.
+    [started] = [event.data for event in events if event.type == "tool.started"]
+    assert started["call_id"] == result["call_id"] and started["arguments"] == asking(metric)
+    assert [m["content"] for m in model.requests[1]["messages"] if m["role"] == "tool"] == [
+        NOT_ASKED
+    ]
+    [tool] = [span for span in collector.spans() if span.name == f"execute_tool {QUERY}"]
+    assert tool.failed and tool.attributes["error.type"] == "not_asked"
+    assert tool.attributes["gen_ai.tool.call.result"] == NOT_ASKED
+    assert not [name for name in tool.attributes if "definitions" in name or "resolved" in name]
+    # 로그에는 호출의 id만 남긴다. 지표의 이름은 넣지 않는다.
+    [record] = logged(caplog, "tool.not_asked")
+    assert record["call_id"] == result["call_id"] and record["levelname"] == "INFO"
+    assert (record["session_id"], record["run_id"]) != (None, None)
+    assert metric.strip() not in str({k: v for k, v in record.items() if k != "call_id"})
+
+
+async def test_the_fixed_text_names_no_metric(context_dir: Path) -> None:
+    package = loaded(context_dir)
+    for key in package.metric_keys():
+        assert package.metric(key)["label"] not in NOT_ASKED and key not in NOT_ASKED
+
+
+@pytest.mark.parametrize(
+    ("turns", "status"),
+    [
+        # 풀리지 않는 말은 견주지 않고 보낸다. 도구가 undefined로 답한다.
+        ([(Q7, "불용액")], "undefined"),
+        # 견주는 것은 말이 아니라 풀린 지표다.
+        ([(REMAINING, "잔액")], "ok"),
+        ([(REMAINING, "가용 잔액")], "ok"),
+        ([(REMAINING, "편성")], "ok"),  # 물은 지표가 기대는 기초 지표
+        # 앞 질문의 지표를 잇는 질문
+        ([(REMAINING, "잔액"), ("팀별로는?", "잔액")], "ok"),
+        # 정한 한계(ADR의 "남는 틈" 가, 다). 코드가 막지 못한다.
+        ([("얼마나 남았어?", "잔액"), ("불용액은?", "잔액")], "ok"),
+        ([("이월 잔액은 얼마야?", "잔액")], "ok"),
+    ],
+)
+async def test_a_metric_the_user_asked_for_is_sent(
+    env: dict,
+    model: Any,
+    gateway: Any,
+    ask: Ask,
+    context_dir: Path,
+    turns: list[tuple[str, str]],
+    status: str,
+) -> None:
+    serve(gateway, context_dir)
+    async with open_harness() as harness:
+        [result] = await converse(harness, model, ask, turns)
+    assert result["status"] == "ok" and json.loads(result["result"])["status"] == status
+    assert gateway.count(QUERY) == len(turns)
+    assert gateway.queries[-1]["metric"] == turns[-1][1]
+
+
+async def test_a_later_question_with_another_metric_replaces_what_was_asked(
+    env: dict, model: Any, gateway: Any, ask: Ask, context_dir: Path
+) -> None:
+    serve(gateway, context_dir)
+    async with open_harness() as harness:
+        turns = [(REMAINING, "잔액"), ("집행률은?", "잔액")]
+        [result] = await converse(harness, model, ask, turns)
+    assert result["error_kind"] == "not_asked" and gateway.count(QUERY) == 1
+
+
+async def test_asked_metrics_follow_the_package(
+    env: dict, model: Any, gateway: Any, ask: Ask, context_dir: Path
+) -> None:
+    """ "잔액"이 집행 잔액을 가리키는 판에서는 "가용 잔액"이 막힌다. 낱말이 코드에 없다."""
+
+    def repoint(doc: dict[str, Any]) -> None:
+        doc["terms"]["balance"]["metric"] = "execution_balance"
+
+    edit_package(context_dir, repoint)
+    serve(gateway, context_dir)
+    async with open_harness() as harness:
+        [blocked] = await converse(harness, model, ask, [(REMAINING, "가용 잔액")])
+        [by_word] = await converse(harness, model, ask, [(REMAINING, "잔액")])
+        [by_metric] = await converse(harness, model, ask, [(REMAINING, "집행 잔액")])
+    assert blocked["error_kind"] == "not_asked"
+    assert by_word["status"] == by_metric["status"] == "ok"
+    assert [query["metric"] for query in gateway.queries] == ["잔액", "집행 잔액"]
+
+
+@pytest.mark.parametrize("metric", [123, None, ["잔액"], {"name": "잔액"}, True])
+async def test_a_value_that_is_not_text_is_not_compared(
+    env: dict, model: Any, gateway: Any, ask: Ask, context_dir: Path, metric: Any
+) -> None:
+    """견주지 않고 그대로 보낸다. 입력 오류는 도구가 답한다."""
+    serve(gateway, context_dir)
+    async with open_harness() as harness:
+        [result] = await converse(harness, model, ask, [(Q7, metric)])
+    assert result.get("error_kind") != "not_asked"
+    assert gateway.count(QUERY) == 1
+
+
+async def test_a_tool_outside_the_list_is_not_available_first(
+    env: dict, model: Any, gateway: Any, ask: Ask, agent_dir: Path, context_dir: Path
+) -> None:
+    path = agent_dir / AGENT / "agent.yaml"
+    spec = json.loads(path.read_text(encoding="utf-8"))
+    spec["tools"].remove(QUERY)
+    path.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
+    async with open_harness() as harness:
+        [result] = await converse(harness, model, ask, [(Q7, "잔액")])
+    assert result["error_kind"] == "not_available" and gateway.received == []
+
+
+async def test_agent_without_context_sends_any_metric(
+    env: dict, model: Any, gateway: Any, ask: Ask, agent_dir: Path, context_dir: Path
+) -> None:
+    """context가 없는 에이전트는 달라지지 않는다. 견주지 않고, 조회 조건도 붙이지 않는다."""
+    set_agent_context(agent_dir, None)
+    serve(gateway, context_dir)
+    async with open_harness() as harness:
+        [first] = await converse(harness, model, ask, [(Q7, "잔액")])
+        request = ask(Q1, agent=AGENT)
+        await collect(harness, request)
+        await collect(harness, ask("영업9팀은?", after=request))
+    assert first["status"] == "ok" and gateway.count(QUERY) == 3
+    instructions = (agent_dir / AGENT / "AGENTS.md").read_text(encoding="utf-8")
+    assert {body["messages"][0]["content"] for body in model.requests} == {instructions}
+
+
+# 대화의 조회 조건 (계약의 "컨텍스트 패키지" 7번)
+
+
+def checkpointed(database: str, text: str) -> bool:
+    """그 글이 체크포인트의 어느 표에든 남아 있는가."""
+    found = False
+    with psycopg.connect(database) as conn:
+        for table in ("checkpoint_writes", "checkpoint_blobs"):
+            query = sql.SQL(
+                "SELECT EXISTS (SELECT FROM checkpoint.{} "
+                "WHERE position(convert_to(%s, 'UTF8') IN blob) > 0)"
+            ).format(sql.Identifier(table))
+            row = conn.execute(query, [text]).fetchone()
+            found = found or bool(row and row[0])
+        query = "SELECT EXISTS (SELECT FROM checkpoint.checkpoints WHERE checkpoint::text LIKE %s)"
+        row = conn.execute(query, [f"%{text}%"]).fetchone()
+    return found or bool(row and row[0])
+
+
+async def test_scope_of_the_conversation_is_attached_after_the_definitions(
+    env: dict,
+    model: Any,
+    gateway: Any,
+    ask: Ask,
+    collector: Any,
+    agent_dir: Path,
+    context_dir: Path,
+    database: str,
+) -> None:
+    package = loaded(context_dir)
+    serve(gateway, context_dir)
+    follow_up = "영업9팀은?"
+    model.reply = queries(Q1_ARGUMENTS)
+    async with open_harness() as harness:
+        first = ask(Q1, agent=AGENT)
+        await collect(harness, first)
+        await collect(harness, ask(follow_up, after=first))
+
+    instructions = (agent_dir / AGENT / "AGENTS.md").read_text(encoding="utf-8")
+    always = [f"metric.{key}" for key in ALWAYS]
+    scope = conversation_scope(package, [Q1, follow_up])
+    assert scope.startswith("## 이 대화의 조회 조건\n\n") and "- 부서: 영업본부 (앞 질문)" in scope
+    assert len(model.requests) == 4
+    # 축과 지표의 말이 모두 이번 질문에 있으면 붙지 않는다.
+    for body in model.requests[:2]:
+        definitions = select(package, always, [Q1]).text
+        assert body["messages"][0]["content"] == f"{instructions}\n\n{definitions}"
+    # 이어 물으면 지침, 용어 정의, 조회 조건의 순서로 붙는다. 호출마다 새로 만든다.
+    for body in model.requests[2:]:
+        definitions = select(package, always, [Q1, follow_up]).text
+        assert body["messages"][0]["content"] == f"{instructions}\n\n{definitions}\n\n{scope}"
+        rest = [m for m in body["messages"] if m["role"] != "system"]
+        assert "조회 조건" not in json.dumps(rest, ensure_ascii=False)  # 대화에는 넣지 않는다
+    # 체크포인트에 남지 않는다. 질문은 남아 있다(찾는 방법이 맞다는 확인).
+    assert checkpointed(database, follow_up)
+    assert not checkpointed(database, "이 대화의 조회 조건")
+    assert not checkpointed(database, "앞 질문")
+    # 모델 호출 스팬의 입력에는 있다. 스팬의 정의 목록에는 넣지 않는다.
+    chats = [span for span in collector.spans() if span.name.startswith("chat ")]
+    assert len(chats) == 4
+    for span in chats[:2]:
+        assert "이 대화의 조회 조건" not in span.attributes["gen_ai.input.messages"]
+    for span in chats[2:]:
+        assert "이 대화의 조회 조건" in span.attributes["gen_ai.input.messages"]
+        assert "- 부서: 영업본부 (앞 질문)" in span.attributes["gen_ai.input.messages"]
+        stamps = list(select(package, always, [Q1, follow_up]).stamps)
+        assert span.json("aiagenthub.context.definitions") == stamps
+
+
+async def test_scope_is_attached_even_when_no_definition_is_chosen(
+    env: dict, model: Any, ask: Ask, agent_dir: Path, context_dir: Path
+) -> None:
+    set_agent_context(agent_dir, {"package": PACKAGE})
+    package = loaded(context_dir)
+    question = "영업1팀 2026년 4분기 국내출장비 불용액은?"
+    model.reply = lambda body: {"role": "assistant", "content": "정의되어 있지 않습니다."}
+    async with open_harness() as harness:
+        await collect(harness, ask(question, agent=AGENT))
+    assert select(package, [], [question]).text == ""
+    scope = conversation_scope(package, [question])
+    assert "- 기간: 4분기 (이번 질문)" in scope and "정의된 지표의 말이 없다" in scope
+    instructions = (agent_dir / AGENT / "AGENTS.md").read_text(encoding="utf-8")
+    assert model.requests[0]["messages"][0]["content"] == f"{instructions}\n\n{scope}"
+
+
+async def test_resumed_run_gets_the_scope_again(
+    env: dict, model: Any, gateway: Any, ask: Ask, context_dir: Path
+) -> None:
+    package = loaded(context_dir)
+    serve(gateway, context_dir)
+    model.reply = queries(Q1_ARGUMENTS)
+    async with open_harness() as harness:
+        first = ask(Q1, agent=AGENT)
+        await collect(harness, first)
+        gateway.query = lambda arguments: asyncio.sleep(30)
+        request = ask("영업2팀은?", after=first)
+        running = asyncio.create_task(collect(harness, request))
+        async with asyncio.timeout(10):
+            while len(gateway.queries) < 2:
+                await asyncio.sleep(0.02)
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+        serve(gateway, context_dir)
+        events = await collect(harness, ask(after=request))
+    assert events[-1].type == "message.assistant"
+    scope = conversation_scope(package, [Q1, "영업2팀은?"])
+    assert "- 부서: 영업2팀 (이번 질문)" in scope
+    assert model.requests[-1]["messages"][0]["content"].endswith(f"\n\n{scope}")

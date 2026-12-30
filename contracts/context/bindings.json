@@ -23,6 +23,9 @@
       "overspent": "overspent"
     }
   },
+  "metric_arguments": {
+    "query_budget_metric": "metric"
+  },
   "contract_lookup": {
     "metric_at_least": {
       "server": "expense-ledger",

@@ -313,6 +313,12 @@ def _check_contracts(doc: Mapping[str, Any], tools: Tools | None, out: list[Prob
                         )
 
 
+def metric_arguments(bindings: Mapping[str, Any] | None = None) -> dict[str, str]:
+    """bindings.json의 metric_arguments. 지표의 이름을 받는 도구와 그 입력의 항목."""
+    bindings = default_bindings() if bindings is None else bindings
+    return dict(bindings["metric_arguments"])
+
+
 def tool_output_metrics(bindings: Mapping[str, Any]) -> tuple[str, ...]:
     """bindings.json의 tool_outputs가 가리키는 지표의 키."""
     keys: dict[str, None] = {}
