@@ -88,7 +88,14 @@ echo "http://localhost:3000/project/aiagenthub/sessions/$S1"
 grep -E '^LANGFUSE_INIT_USER_(EMAIL|PASSWORD)=' infra/langfuse/.local/web.env
 ```
 
-@@SCREEN@@
+- 세션 화면의 나무에서 `query_budget_metric`을 누르고 **Metadata** 탭을 연다. `context_version`이 판이고 `context_definitions`가 계산에 쓴 정의의 `id@해시`다. 창이 좁으면 탭이 접히므로 넓게 연다.
+- 왼쪽의 **Tracing**을 열고 위의 검색창에 `trace find`가 첫 줄에 찍은 글(`metadata.context_version:<판>`이나 `metadata.context_def_term_balance:<해시>`)을 넣고 Enter를 누른다. 그 판이나 정의를 쓴 스팬만 남고, 아래의 Total이 명령이 찍은 스팬 수의 합과 같다.
+
+아래는 4절에서 정의를 바꾼 뒤의 세션과 그 판으로 찾은 화면이다.
+
+![바꾼 판의 세션. 도구 호출의 Metadata에 판과 정의가 보인다](../../evals/demo/images/context-session.png)
+
+![판으로 찾은 화면. 바꾼 판을 쓴 스팬만 남는다](../../evals/demo/images/context-search.png)
 
 ## 4. "잔액"의 뜻 바꾸기
 
@@ -149,7 +156,7 @@ for v in "$V1" "$V2"; do
 done
 ```
 
-`available_balance`와 `execution_balance`가 차례로 나온다.
+`available_balance`와 `execution_balance`가 차례로 나온다. 함께 나오는 `finance-budget <시각>` 줄은 그 판을 처음 저장한 때다.
 
 ## 6. 내리기
 
