@@ -5,7 +5,7 @@ role: qa-engineer
 status: todo
 phase: 5
 milestone: M2
-depends_on: [T-053, T-062, T-065]
+depends_on: [T-062, T-065, T-067]
 owns: [evals/src/aiagenthub_evals/audit.py, evals/tests/test_helpers.py, services/gateway/tests/test_gateway.py, contracts/gateway/README.md]
 ---
 
@@ -26,7 +26,7 @@ owns: [evals/src/aiagenthub_evals/audit.py, evals/tests/test_helpers.py, service
 
 ## 참고
 
-- T-053이 `evals/` 전체를 `owns`로 가져 겹치므로 그 뒤에 돈다. M2 검증이 이 작업을 기다리지 않아도 된다. 하네스는 이런 호출을 만들지 않고 수용 기준이 기대지 않는다.
+- T-053의 결과가 필요하지 않다. T-053이 `evals/` 전체를 `owns`로 가져 겹치므로 순서만 정한 것이고, T-053이 실제 모델을 쓰는 T-068을 기다리는 동안 할 수 있게 앞으로 옮겼다(T-071). T-067과는 `evals/src/`, `evals/tests/`가 겹쳐 그 뒤에 돈다. 하네스는 이런 호출을 만들지 않고 수용 기준이 기대지 않는다.
 
 ## 결과
 
