@@ -2,6 +2,9 @@
 
 답은 첫 판(잔액 = 가용 잔액)의 값으로 정해 둔 글이다. 정의를 바꿔도 바뀌지 않는다. 값이 맞는지는
 답이 아니라 도구 결과로 본다.
+
+부르는 도구가 판에 따라 달라지는 질문은 Q8-2 하나다. "잔액"이 집행 잔액을 가리키게 바꾼 판의
+대본은 CHANGED_TURNS에 있다(ADR-T079-01).
 """
 
 from typing import Any
@@ -80,9 +83,23 @@ TURNS: dict[str, dict[str, Any]] = {
 }
 
 
-def conversation(*names: str) -> dict[str, Any]:
-    """질문을 이 순서로 보내는 한 세션의 대본. FakeModel.write_script에 넣는다."""
-    return {"turns": [TURNS[name] for name in names]}
+# "잔액"이 집행 잔액을 가리키게 바꾼 판에서 대본이 달라지는 질문. 바꾼 판에서 "남았"이 가리키는
+# 지표를 M1의 도구는 주지 않아 하네스가 그 호출을 보내지 않는다. 그래서 시맨틱 조회로 묻는다.
+# 앞 질문(Q8)의 부서만 바꾼 범위다(docs/prd/prd-m2.md 4.7절의 Q8).
+CHANGED_TURNS: dict[str, dict[str, Any]] = {
+    "Q8-2": _turn(
+        query("잔액", "영업2팀", "국내출장비", "Q4"), "영업2팀의 집행 잔액은 3,900,000원입니다."
+    ),
+}
+
+
+def conversation(*names: str, changed: bool = False) -> dict[str, Any]:
+    """질문을 이 순서로 보내는 한 세션의 대본. FakeModel.write_script에 넣는다.
+
+    changed는 "잔액"이 집행 잔액을 가리키게 바꾼 판의 대본을 고른다.
+    """
+    turns = TURNS | CHANGED_TURNS if changed else TURNS
+    return {"turns": [turns[name] for name in names]}
 
 
 # 모델이 지어낸 근거(AC-M2-11). 원본 패키지의 어느 해시나 판과도 같지 않다.

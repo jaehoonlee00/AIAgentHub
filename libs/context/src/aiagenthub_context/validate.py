@@ -349,6 +349,18 @@ def metric_arguments(bindings: Mapping[str, Any] | None = None) -> dict[str, str
     return dict(bindings["metric_arguments"])
 
 
+def tool_outputs(bindings: Mapping[str, Any] | None = None) -> dict[str, frozenset[str]]:
+    """bindings.json의 tool_outputs. 도구마다 그 도구가 주는 지표의 id(`metric.<키>`)다.
+
+    물은 지표(asked_metrics)와 같은 꼴이라 그대로 견줄 수 있다.
+    """
+    bindings = default_bindings() if bindings is None else bindings
+    return {
+        tool: frozenset(f"metric.{key}" for key in outputs.values())
+        for tool, outputs in bindings["tool_outputs"].items()
+    }
+
+
 def tool_output_metrics(bindings: Mapping[str, Any]) -> tuple[str, ...]:
     """bindings.json의 tool_outputs가 가리키는 지표의 키."""
     keys: dict[str, None] = {}

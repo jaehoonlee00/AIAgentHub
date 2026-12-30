@@ -19,6 +19,7 @@ from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapProp
 from aiagenthub_harness.context import (
     CONTEXT_MISMATCH,
     NOT_ASKED,
+    NOT_PROVIDED,
     AgentContext,
     check_result,
     definition_attributes,
@@ -178,12 +179,9 @@ class BoundaryMiddleware(AgentMiddleware):
         definition = self._definitions.get(name)
         if definition is None:
             return "not_available", NOT_AVAILABLE
-        if self._context is not None:
-            asked = _user_messages(request.state.get("messages", []))
-            if not self._context.asks_for(name, request.tool_call["args"], asked):
-                # 게이트웨이로 보내지 않는다. 지표의 이름은 로그에 넣지 않는다.
-                logger.info("tool.not_asked", extra=self._log_fields | {"call_id": call_id})
-                return "not_asked", NOT_ASKED
+        refused = self._refused(request, call_id)
+        if refused is not None:
+            return refused
         timeout = self._settings.tool_timeout
         try:
             headers = {
@@ -205,6 +203,34 @@ class BoundaryMiddleware(AgentMiddleware):
             fields = {"call_id": call_id, "error_type": type(error).__name__}
             logger.warning("tool.failed", extra=self._log_fields | fields)
             return "call_failed", CALL_FAILED
+
+    def _refused(self, request: ToolCallRequest, call_id: str) -> tuple[str, str] | None:
+        """게이트웨이로 보내지 않을 호출이면 (error_kind, 모델에게 돌려줄 글)을 준다.
+
+        계약의 "컨텍스트 패키지" 6번과 8번이다. 사용자의 메시지를 모으거나 물은 지표를
+        셈하다 예외가 나도 보내지 않는다. 예외의 글과 지표의 이름은 로그에 넣지 않는다.
+        """
+        if self._context is None:
+            return None
+        name = request.tool_call["name"]
+        fields = self._log_fields | {"call_id": call_id}
+        try:
+            asked = _user_messages(request.state.get("messages", []))
+            not_asked = not self._context.asks_for(name, request.tool_call["args"], asked)
+            # 6번이 먼저다. 6번에 걸린 호출에는 8번을 보지 않는다.
+            not_provided = not not_asked and not self._context.provides(
+                name, self._definitions, asked
+            )
+        except Exception as error:
+            logger.warning("tool.failed", extra=fields | {"error_type": type(error).__name__})
+            return "call_failed", CALL_FAILED
+        if not_asked:
+            logger.info("tool.not_asked", extra=fields)
+            return "not_asked", NOT_ASKED
+        if not_provided:
+            logger.info("tool.not_provided", extra=fields)
+            return "not_provided", NOT_PROVIDED
+        return None
 
 
 def _user_messages(messages: Any) -> list[str]:
