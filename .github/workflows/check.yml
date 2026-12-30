@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
+  check-basic:
     if: github.event.label.name == 'ci'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -36,10 +36,10 @@ jobs:
       - name: make check
         run: make check
 
-  # 아래 둘은 check가 통과한 뒤에 돈다. 문서만 바꾼 PR에서만 건너뛴다.
+  # 아래 둘은 check-basic이 통과한 뒤에 돈다. 문서만 바꾼 PR에서만 건너뛴다.
   check-integration:
-    needs: check
-    if: needs.check.outputs.scope != 'docs'
+    needs: check-basic
+    if: needs.check-basic.outputs.scope != 'docs'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -53,8 +53,8 @@ jobs:
         run: make check-integration
 
   e2e:
-    needs: check
-    if: needs.check.outputs.scope != 'docs'
+    needs: check-basic
+    if: needs.check-basic.outputs.scope != 'docs'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -76,3 +76,25 @@ jobs:
             tail -n 500 "$file"
             echo "::endgroup::"
           done
+
+  # main의 규칙 세트가 요구하는 이름이 check 하나다. 그래서 앞의 결과를 모아 이 이름으로 낸다.
+  # GitHub는 건너뛴 작업을 통과로 세므로, 앞이 실패하거나 취소돼도 always()로 돌아 실패를 낸다.
+  # 다른 라벨에서는 건너뛰는데, 그 기록이 필수 검사를 채우지 않게 이름을 다르게 한다.
+  check:
+    name: ${{ github.event.label.name == 'ci' && 'check' || 'not-ci-label' }}
+    needs: [check-basic, check-integration, e2e]
+    if: always() && github.event.label.name == 'ci'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 결과 모으기
+        env:
+          SCOPE: ${{ needs.check-basic.outputs.scope }}
+          BASIC: ${{ needs.check-basic.result }}
+          INTEGRATION: ${{ needs.check-integration.result }}
+          E2E: ${{ needs.e2e.result }}
+        run: |
+          echo "scope=$SCOPE check-basic=$BASIC check-integration=$INTEGRATION e2e=$E2E"
+          heavy=success
+          if [ "$SCOPE" = docs ]; then heavy=skipped; fi
+          [ "$BASIC" = success ] && [ "$INTEGRATION" = "$heavy" ] && [ "$E2E" = "$heavy" ]

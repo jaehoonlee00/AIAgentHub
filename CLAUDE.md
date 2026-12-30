@@ -31,7 +31,7 @@
 
 사람의 승인 없이 `main`에 병합해도 된다. 대신 아래를 모두 채운다.
 
-- `make check`가 통과하고, 병합하는 커밋에서 CI가 통과했다. CI는 커밋마다 돌지 않으므로 병합 직전에 직접 시작하고, 통과했는지는 `python3 scripts/ci.py verify`로만 판단한다(ADR-T070-01). 결과가 없거나 건너뛰었거나 취소된 것은 통과가 아니다.
+- `make check`가 통과하고, 병합하는 커밋에서 CI가 통과했다. CI는 커밋마다 돌지 않으므로 병합 직전에 직접 시작하고, 통과했는지는 `python3 scripts/ci.py verify`로만 판단한다(ADR-T070-01). 결과가 없거나 건너뛰었거나 취소된 것은 통과가 아니다. 브랜치가 최신 `main`을 담지 않으면 GitHub가 병합을 거절한다.
 - `code-reviewer` 서브에이전트가 diff를 검토했고 막는 지적(blocking)이 남아 있지 않다. 검토 결과는 PR에 남긴다.
 - 인증, 권한, 비밀, 샌드박스, 도구 경계에 닿는 변경이면 `security-reviewer` 검토도 받는다.
 - `contracts/`나 DB 스키마를 바꾸면 `architect` 검토도 받는다.

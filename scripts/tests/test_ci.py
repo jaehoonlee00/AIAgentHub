@@ -18,7 +18,7 @@ ci = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ci)
 
 WORKFLOW = yaml.safe_load((ROOT / ".github/workflows/check.yml").read_text(encoding="utf-8"))
-ALL = ("check", "check-integration", "e2e")
+ALL = ("check-basic", "check-integration", "e2e", "check")
 SHA = "a" * 40
 
 
@@ -58,13 +58,15 @@ def test_the_latest_run_decides_and_skipped_records_do_not_hide_it() -> None:
 
 def test_checks_by_other_apps_do_not_count() -> None:
     runs = [record(name) for name in ALL]
-    runs[2]["app"] = {"slug": "someone-else"}
+    runs[-1]["app"] = {"slug": "someone-else"}
     assert ci.problems(runs, docs=False)
 
 
 def test_docs_need_only_the_basic_check() -> None:
-    assert ci.problems([record("check")], docs=True) == []
-    assert ci.problems([], docs=True)
+    passed = [record("check-basic"), record("check")]
+    assert ci.problems(passed, docs=True) == []
+    assert ci.problems(passed[:1], docs=True)
+    assert ci.problems(passed[1:], docs=True)
 
 
 @pytest.mark.parametrize(
@@ -141,8 +143,10 @@ def test_scope_outside_a_merge_runs_everything(tmp_path: Path) -> None:
 class GitHub:
     """gh api의 자리에 두고, 바꾸는 호출을 적는다."""
 
-    def __init__(self, files: list[str], runs: list[dict[str, Any]], **pull: Any) -> None:
-        self.files, self.runs = files, runs
+    def __init__(
+        self, files: list[str], runs: list[dict[str, Any]], active: bool = False, **pull: Any
+    ) -> None:
+        self.files, self.runs, self.active = files, runs, active
         self.pull = {
             "head": {"sha": SHA},
             "changed_files": len(files),
@@ -159,6 +163,9 @@ class GitHub:
             return [{"filename": name} for name in self.files]
         if len(args) == 1 and path.endswith(f"/commits/{SHA}/check-runs"):
             return {"check_runs": self.runs}
+        if len(args) == 1 and path.endswith("/actions/workflows/check.yml/runs"):
+            status = "in_progress" if self.active else "completed"
+            return {"workflow_runs": [{"status": status}]}
         self.writes.append(args)
         return None
 
@@ -170,11 +177,12 @@ def call(monkeypatch: pytest.MonkeyPatch, github: GitHub, command: str, sha: str
 
 def test_verify(monkeypatch: pytest.MonkeyPatch) -> None:
     passed = [record(name) for name in ALL]
+    docs = [record("check-basic"), record("check")]
     assert call(monkeypatch, GitHub(["services/a.py"], passed), "verify") == 0
     assert call(monkeypatch, GitHub(["services/a.py"], passed[:1]), "verify") == 1
-    assert call(monkeypatch, GitHub(["docs/a.md"], passed[:1]), "verify") == 0
+    assert call(monkeypatch, GitHub(["docs/a.md"], docs), "verify") == 0
     # 바뀐 파일을 다 받지 못했으면 문서만 바꾼 것으로 보지 않는다.
-    assert call(monkeypatch, GitHub(["docs/a.md"], passed[:1], changed_files=2), "verify") == 1
+    assert call(monkeypatch, GitHub(["docs/a.md"], docs, changed_files=2), "verify") == 1
     with pytest.raises(SystemExit, match="다르다"):
         call(monkeypatch, GitHub(["services/a.py"], passed), "verify", "b" * 40)
 
@@ -189,8 +197,9 @@ def test_run_labels_only_when_needed(monkeypatch: pytest.MonkeyPatch) -> None:
     assert call(monkeypatch, failed, "run") == 0
     assert [write[1] for write in failed.writes] == ["DELETE", "-f"]
 
-    for runs in ([record(name) for name in ALL], [record("check", None)]):
-        github = GitHub(code, runs)
+    # 둘째는 앞 작업만 끝나고 다음 작업의 기록이 아직 없는 때다.
+    for runs, active in (([record(name) for name in ALL], False), ([record("check-basic")], True)):
+        github = GitHub(code, runs, active)
         assert call(monkeypatch, github, "run") == 0
         assert github.writes == []
 
@@ -203,13 +212,46 @@ def test_run_labels_only_when_needed(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_workflow_matches_the_script() -> None:
     """확인하는 이름과 도는 작업이 어긋나면 아무것도 병합하지 못하거나 덜 확인한다."""
     jobs = WORKFLOW["jobs"]
-    assert tuple(jobs) == ALL == (ci.CHECK, *ci.HEAVY)
+    assert tuple(jobs) == ALL == (ci.BASIC, *ci.HEAVY, ci.GATE)
     assert WORKFLOW[True] == {
         "pull_request": {"types": ["labeled"]}
     }  # YAML 1.1은 on을 참으로 읽는다
-    assert jobs["check"]["if"] == f"github.event.label.name == '{ci.LABEL}'"
+    assert jobs["check-basic"]["if"] == f"github.event.label.name == '{ci.LABEL}'"
     for name in ci.HEAVY:
-        assert jobs[name]["needs"] == "check"
-        assert jobs[name]["if"] == "needs.check.outputs.scope != 'docs'"
-    for name in ALL:
+        assert jobs[name]["needs"] == "check-basic"
+        assert jobs[name]["if"] == "needs.check-basic.outputs.scope != 'docs'"
+    for name in ci.HEAVY:
         assert {"run": f"make {name}", "name": f"make {name}"} in jobs[name]["steps"]
+    assert {"run": "make check", "name": "make check"} in jobs["check-basic"]["steps"]
+
+
+def test_other_labels_leave_no_record_under_the_required_name() -> None:
+    """GitHub는 건너뛴 작업을 통과로 센다. 필수 검사의 이름으로 건너뛴 기록이 남으면 안 된다."""
+    gate = WORKFLOW["jobs"]["check"]
+    assert gate["name"] == "${{ github.event.label.name == 'ci' && 'check' || 'not-ci-label' }}"
+    assert gate["if"] == "always() && github.event.label.name == 'ci'"
+    assert set(gate["needs"]) == {ci.BASIC, *ci.HEAVY}
+
+
+@pytest.mark.parametrize("scope", ["docs", "all", ""])
+@pytest.mark.parametrize("basic", ["success", "failure", "cancelled", "skipped"])
+@pytest.mark.parametrize("integration", ["success", "failure", "cancelled", "skipped"])
+@pytest.mark.parametrize("e2e", ["success", "failure", "cancelled", "skipped"])
+def test_gate_passes_only_when_everything_needed_passed(
+    scope: str, basic: str, integration: str, e2e: str
+) -> None:
+    (step,) = WORKFLOW["jobs"]["check"]["steps"]
+    values = {"SCOPE": scope, "BASIC": basic, "INTEGRATION": integration, "E2E": e2e}
+    assert values.keys() == step["env"].keys()
+    code = subprocess.run(["bash", "-e", "-c", step["run"]], env=values, capture_output=True)
+    heavy = "skipped" if scope == "docs" else "success"
+    assert (code.returncode == 0) is ((basic, integration, e2e) == ("success", heavy, heavy))
+
+
+def test_workflow_gives_fork_pull_requests_nothing() -> None:
+    """공개 저장소다. 포크의 PR도 이 워크플로를 돌리므로 비밀과 쓰기 권한을 쓰지 않는다."""
+    folder = ROOT / ".github/workflows"
+    assert [path.name for path in folder.iterdir()] == ["check.yml"]
+    assert "secrets" not in (folder / "check.yml").read_text(encoding="utf-8")
+    assert WORKFLOW["permissions"] == {"contents": "read"}
+    assert all("permissions" not in job for job in WORKFLOW["jobs"].values())

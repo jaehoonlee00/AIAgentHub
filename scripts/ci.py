@@ -15,7 +15,9 @@ from collections.abc import Iterable
 from typing import Any
 
 LABEL = "ci"
-CHECK = "check"
+# main의 규칙 세트가 요구하는 이름은 GATE 하나다. 앞의 작업들의 결과를 모은 것이다.
+GATE = "check"
+BASIC = "check-basic"
 HEAVY = ("check-integration", "e2e")
 REPO = "repos/{owner}/{repo}"
 
@@ -41,7 +43,7 @@ def docs_only(paths: Iterable[str]) -> bool:
 def problems(runs: list[dict[str, Any]], docs: bool) -> list[str]:
     """병합을 막는 것의 목록. 돌지 않은 것, 건너뛴 것, 취소된 것은 통과가 아니다."""
     found = []
-    for name in (CHECK,) if docs else (CHECK, *HEAVY):
+    for name in (BASIC, GATE) if docs else (BASIC, *HEAVY, GATE):
         # 다른 라벨을 붙이면 건너뛴 기록이 더 생긴다. 그것이 진짜 결과를 가리지 않게 뺀다.
         ran = [
             run
@@ -96,7 +98,9 @@ def run(number: str, commit: str) -> int:
     if not found:
         print("이 커밋에서 이미 모두 통과했다. 다시 돌리지 않는다")
         return 0
-    if any("아직 끝나지 않았다" in line for line in found):
+    # 앞 작업이 끝나고 다음 작업의 기록이 생기기 전일 수 있어 작업이 아니라 실행을 본다.
+    path = f"{REPO}/actions/workflows/check.yml/runs?head_sha={commit}&per_page=100"
+    if any(item["status"] != "completed" for item in gh(path)["workflow_runs"]):
         print("이미 돌고 있다. 끝난 뒤 verify로 본다")
         return 0
     if pull["mergeable"] is False:
