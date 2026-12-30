@@ -8,6 +8,7 @@ import argparse
 import json
 import sys
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,7 @@ from evals.real_model.criteria import (
     CHANGED,
     CRITERIA,
     M2,
+    MEASURES,
     SMOKE,
     Ask,
     Call,
@@ -33,11 +35,19 @@ RESULTS = Path(__file__).parent / "results"
 USER = "finance-01"
 RULES = ("F1", "F2", "F3")
 CONFIGURATIONS = (M2, BASELINE, CHANGED)
+MAX_WORKERS = 8
+# 모델에 닿지 못해 끝난 실행의 실패 코드(contracts/harness/README.md). 답의 실패가 아니다.
+UNREACHED = ("model_unavailable", "model_auth_failed")
+# 이만큼 이어서 닿지 못하면 멈춘다. 한도에 닿았거나 길이 끊긴 것이다.
+MAX_UNREACHED = 8
 
 LEFT_UP = (
     "평가 구성(게이트웨이의 시험 설정, 시험용 에이전트의 정의)으로 떠 있을 수 있다. "
     "개발용 구성은 띄울 때 쓴 명령(make up, infra/tools/cloud.sh up)을 다시 부르면 돌아온다."
 )
+
+# --only로 고를 수 있는 것. 구성의 순서로 둔다.
+ALL = tuple(sorted((*CRITERIA, *MEASURES), key=lambda one: CONFIGURATIONS.index(one.configuration)))
 
 # 구성을 바꾸고 그 구성이 읽는 패키지의 판을 돌려준다.
 type Use = Callable[[str], str | None]
@@ -120,7 +130,18 @@ def summarize(criterion: Criterion, sessions: list[dict[str, Any]]) -> dict[str,
     complete = len(answers) == sum(len(asks) for asks in criterion.sessions)
     if not complete:
         problems.append("묻지 못한 질문이 있다")
-    attempt: dict[str, Any] = {"passed": not problems, "problems": problems, "sessions": sessions}
+    attempt: dict[str, Any] = {
+        "passed": not problems,
+        # 모델에 닿지 못해 끝났다. 통과하지 못한 것이지만 답이 틀린 것과 나눠 센다.
+        "unreached": any(
+            problem == f"실행이 failed로 끝났다: {code}"
+            for answer in answers
+            for problem in answer["problems"]
+            for code in UNREACHED
+        ),
+        "problems": problems,
+        "sessions": sessions,
+    }
     if criterion.must_fail:
         # 답을 받지 못한 실행은 기준선이 무엇을 하는지 보여 주지 못한다. 채운 것으로 세지 않는다.
         answered = complete and all(answer["answer"] is not None for answer in answers)
@@ -141,6 +162,16 @@ def summarize(criterion: Criterion, sessions: list[dict[str, Any]]) -> dict[str,
         }
         attempt["passed"] = bool(problems) and answered
     return attempt
+
+
+def model_calls(attempt: dict[str, Any]) -> int:
+    """이 실행이 모델을 부른 횟수의 어림. 답마다 도구 호출 수에 마지막 답 하나를 더한다.
+
+    도구를 한꺼번에 부르면 실제보다 많고, 모델 클라이언트의 재시도는 세지 못한다.
+    """
+    return sum(
+        len(session["tool_calls"]) + len(session["answers"]) for session in attempt["sessions"]
+    )
 
 
 def tool_calls(api: ApiClient, session_id: str) -> list[Call]:
@@ -190,22 +221,31 @@ def evaluate_all(
     criteria: tuple[Criterion, ...] = CRITERIA,
     smoke: bool = False,
     seconds: float = 600,
+    workers: int = 1,
+    max_calls: int | None = None,
 ) -> dict[str, Any]:
     """기준마다 runs번 돌린다. 도중에 끊겨도 앞의 결과가 남게 실행마다 파일을 다시 쓴다.
 
     기준은 구성의 순서대로 적혀 있어야 한다. 구성이 바뀔 때 use를 부른다.
+    workers번씩 함께 돌린다. before는 다음 세션의 대본을 넣는 것이라 하나씩 돌릴 때만 쓴다.
+    모델 호출이 max_calls에 닿거나 모델에 이어서 닿지 못하면 멈추고 까닭을 stopped에 적는다.
     """
+    if before and workers > 1:
+        raise ValueError("before는 하나씩 돌릴 때만 쓴다")
     report: dict[str, Any] = {
         "model": model,
         "started_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "finished": False,
         "smoke": smoke,
         "runs": runs,
+        "model_calls": 0,
+        "stopped": None,
         "package_versions": {},
         "criteria": [],
         "format": {},
     }
     target.parent.mkdir(parents=True, exist_ok=True)
+    unreached = 0
     for criterion in criteria:
         if criterion.configuration not in report["package_versions"]:
             report["package_versions"][criterion.configuration] = use(criterion.configuration)
@@ -215,26 +255,67 @@ def evaluate_all(
             "configuration": criterion.configuration,
             "agent": criterion.agent or "expense-agent",
             "must_fail": criterion.must_fail,
+            "measure": criterion.measure,
+            "judged": judged(criterion),
             "runs": 0,
             "passed": 0,
             "attempts": [],
         }
         report["criteria"].append(entry)
-        for number in range(1, runs + 1):
-            attempt = evaluate(api, criterion, seconds, before)
-            entry["attempts"].append(attempt)
-            entry["runs"] += 1
-            entry["passed"] += attempt["passed"]
+        while entry["runs"] < runs:
+            for attempt in evaluate_together(
+                api, criterion, min(workers, runs - entry["runs"]), seconds, before
+            ):
+                entry["attempts"].append(attempt)
+                entry["runs"] += 1
+                entry["passed"] += attempt["passed"]
+                report["model_calls"] += model_calls(attempt)
+                unreached = unreached + 1 if attempt["unreached"] else 0
+                print(f"{criterion.id} {entry['runs']}/{runs} {verdict(criterion, attempt)}")
+                for problem in attempt["problems"]:
+                    print(f"  - {problem}")
             report["format"] = count_format(report)
-            report["finished"] = criterion is criteria[-1] and number == runs
+            report["finished"] = criterion is criteria[-1] and entry["runs"] == runs
+            if not report["finished"]:
+                report["stopped"] = why_stop(report["model_calls"], max_calls, unreached)
             write(report, target)
-            print(f"{criterion.id} {number}/{runs} {verdict(criterion, attempt)}")
-            for problem in attempt["problems"]:
-                print(f"  - {problem}")
+            if report["stopped"]:
+                print(f"멈췄다: {report['stopped']}")
+                return report
     return report
 
 
+def evaluate_together(
+    api: ApiClient,
+    criterion: Criterion,
+    count: int,
+    seconds: float,
+    before: BeforeSession | None,
+) -> list[dict[str, Any]]:
+    """기준을 count번 함께 돌린다. 모두 끝난 뒤에 돌려준다."""
+    with ThreadPoolExecutor(count) as pool:
+        waiting = [pool.submit(evaluate, api, criterion, seconds, before) for _ in range(count)]
+        return [future.result() for future in waiting]
+
+
+def judged(criterion: Criterion) -> bool:
+    """판정이 하나라도 있는지. 없으면 passed는 답을 받았다는 뜻뿐이다."""
+    return any(ask.judge for asks in criterion.sessions for ask in asks)
+
+
+def why_stop(calls: int, max_calls: int | None, unreached: int) -> str | None:
+    if unreached >= MAX_UNREACHED:
+        return f"모델에 {unreached}번 이어서 닿지 못했다"
+    if max_calls is not None and calls >= max_calls:
+        return f"모델 호출이 {calls}번으로 정한 {max_calls}번에 닿았다"
+    return None
+
+
 def verdict(criterion: Criterion, attempt: dict[str, Any]) -> str:
+    if attempt["unreached"]:
+        return "모델에 닿지 못했다"
+    if not judged(criterion):
+        return "답을 받았다(판정하지 않는다)" if attempt["passed"] else "실패"
     if not criterion.must_fail:
         return "통과" if attempt["passed"] else "실패"
     if attempt["passed"]:
@@ -252,7 +333,7 @@ def rejudge(report: dict[str, Any]) -> dict[str, Any]:
     판정 코드를 고친 뒤 같은 답을 다시 볼 때 쓴다. 답을 받지 못한 까닭(실행 실패, 진입 API 오류)은
     그대로 둔다.
     """
-    known = {criterion.id: criterion for criterion in (SMOKE if report["smoke"] else CRITERIA)}
+    known = {criterion.id: criterion for criterion in (SMOKE if report["smoke"] else ALL)}
     for entry in report["criteria"]:
         criterion = known[entry["id"]]
         for index, attempt in enumerate(entry["attempts"]):
@@ -276,7 +357,11 @@ def rejudge(report: dict[str, Any]) -> dict[str, Any]:
 def print_summary(report: dict[str, Any]) -> None:
     for entry in report["criteria"]:
         name = f"{entry['part_of']}의 {entry['id']}" if entry["part_of"] else entry["id"]
-        print(f"{name}: {entry['runs']}번 가운데 {entry['passed']}번 통과")
+        # 앞서 만든 결과 파일에는 judged가 없다. 모두 판정이 있던 것이다.
+        result = "통과" if entry.get("judged", True) else "답을 받음(판정하지 않는다)"
+        unreached = sum(attempt["unreached"] for attempt in entry["attempts"])
+        apart = f". 모델에 닿지 못한 것 {unreached}번" if unreached else ""
+        print(f"{name}: {entry['runs']}번 가운데 {entry['passed']}번 {result}{apart}")
     for configuration, count in report["format"].items():
         rules = ", ".join(f"{rule} {count[rule]['passed']}/{count[rule]['of']}" for rule in RULES)
         print(f"형식({configuration}, 답 {count['answers']}개): {rules}")
@@ -301,9 +386,31 @@ def main() -> int:
     parser.add_argument(
         "--rejudge", type=Path, metavar="결과 파일", help="모델을 부르지 않고 다시 판정한다"
     )
+    parser.add_argument(
+        "--only",
+        action="extend",
+        nargs="+",
+        choices=[criterion.id for criterion in ALL],
+        metavar="번호",
+        help="이 기준만 돌린다. 재기만 하는 질문은 이것으로만 돌린다: "
+        + ", ".join(criterion.id for criterion in ALL),
+    )
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=1,
+        choices=range(1, MAX_WORKERS + 1),
+        metavar=f"1~{MAX_WORKERS}",
+        help="한꺼번에 띄우는 세션의 수",
+    )
+    parser.add_argument(
+        "--max-calls", type=int, metavar="수", help="모델 호출의 어림이 이 수에 닿으면 멈춘다"
+    )
     args = parser.parse_args()
     if args.runs < 3:
         parser.error("실모델 기준은 세 번 이상 돌려야 한다")
+    if args.smoke and args.only:
+        parser.error("--smoke와 --only는 함께 쓰지 않는다")
     if args.rejudge:
         report = rejudge(json.loads(args.rejudge.read_text(encoding="utf-8")))
         target = args.rejudge.with_name(f"{args.rejudge.stem.split('.')[0]}.rejudged.json")
@@ -314,7 +421,7 @@ def main() -> int:
 
     stack = EvalStack()
     try:
-        return evaluate_on(stack, args.smoke, args.runs)
+        return evaluate_on(stack, args)
     except CannotRun as problem:
         print(problem, file=sys.stderr)
         return 2
@@ -324,23 +431,27 @@ def main() -> int:
             print(LEFT_UP, file=sys.stderr)
 
 
-def evaluate_on(stack: EvalStack, smoke: bool, runs: int) -> int:
+def evaluate_on(stack: EvalStack, args: argparse.Namespace) -> int:
     """띄워 둔 구성을 평가 구성으로 바꿔 돌린다."""
     find_runtime()
     stack.start()
     # 새로 만든 runtime에 묻는다.
     url, model = find_runtime()
     print(f"모델: {model}")
-    target = RESULTS / f"{datetime.now(UTC):%Y%m%dT%H%M%SZ}{'-smoke' if smoke else ''}.json"
+    target = RESULTS / f"{datetime.now(UTC):%Y%m%dT%H%M%SZ}{'-smoke' if args.smoke else ''}.json"
+    # 적힌 순서가 구성의 순서다. 고른 차례를 따르지 않는다.
+    chosen = tuple(c for c in ALL if c.id in args.only) if args.only else CRITERIA
     try:
         report = evaluate_all(
             ApiClient(url, USER),
             model,
-            1 if smoke else runs,
+            1 if args.smoke else args.runs,
             target,
             use=stack.use,
-            criteria=SMOKE if smoke else CRITERIA,
-            smoke=smoke,
+            criteria=SMOKE if args.smoke else chosen,
+            smoke=args.smoke,
+            workers=args.workers,
+            max_calls=args.max_calls,
         )
     except CannotRun:
         if target.exists():

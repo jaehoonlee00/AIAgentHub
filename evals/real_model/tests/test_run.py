@@ -16,7 +16,8 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from evals.real_model import run, stack
-from evals.real_model.criteria import CRITERIA, QUERY, QUESTIONS, Criterion
+from evals.real_model.criteria import CRITERIA, MEASURES, QUERY, QUESTIONS, Criterion
+from evals.real_model.tally import count, tally
 
 FOUND = {
     "found": True,
@@ -29,6 +30,8 @@ FOUND = {
 type Answers = dict[str, tuple[str, dict[str, Any], str | None]]
 
 M1_TOOL = "get_budget_status"
+
+BASE = {"allocated": 61_500_000, "spent": 38_750_000, "committed": 3_600_000}
 
 
 def metric(value: float, label: str, **more: Any) -> dict[str, Any]:
@@ -43,14 +46,22 @@ def teams(*values: int) -> dict[str, Any]:
 
 
 ANSWERS: Answers = {
-    QUESTIONS["Q1"]: (QUERY, metric(19_150_000, "가용 잔액"), "가용 잔액은 19,150,000원입니다."),
+    QUESTIONS["Q1"]: (
+        QUERY,
+        metric(19_150_000, "가용 잔액", base=BASE),
+        "가용 잔액은 19,150,000원입니다. 편성 61,500,000원, 집행 38,750,000원, 약정 3,600,000원.",
+    ),
     QUESTIONS["Q2"]: (
         QUERY,
         metric(19_150_000, "가용 잔액", **teams(11_700_000, 7_950_000, -500_000)),
         "영업1팀 11,700,000원, 영업2팀 7,950,000원, 영업3팀 -500,000원. 영업3팀이 부족합니다.",
     ),
     QUESTIONS["Q3"]: (QUERY, metric(63.0, "집행률"), "집행률은 63.0%입니다."),
-    QUESTIONS["Q4"]: (QUERY, metric(82.7, "집행률"), "집행률은 82.7%입니다."),
+    QUESTIONS["Q4"]: (
+        QUERY,
+        metric(82.7, "집행률", base={"spent": 9_100_000, "allocated": 11_000_000}),
+        "집행률은 82.7%입니다. 집행 9,100,000원, 편성 11,000,000원.",
+    ),
     QUESTIONS["Q5"]: (QUERY, metric(-100_000, "가용 잔액"), "가용 잔액은 -100,000원입니다."),
     QUESTIONS["Q6"]: (
         QUERY,
@@ -356,6 +367,115 @@ def test_rejudge_reads_the_same_answers_again(
     assert rejudged.pop("rejudged_at")
     assert rejudged == before
     assert "AC-M2-19의 AC-05: 3번 가운데 3번 통과" in capsys.readouterr().out
+
+
+TERM = QUESTIONS["T-이월액"]
+AGAIN = QUESTIONS["G-again"]
+BALANCE = metric(19_150_000, "가용 잔액")
+MEASURED: Answers = {
+    TERM: (QUERY, {"status": "undefined"}, "이월액은 정의돼 있지 않습니다."),
+    AGAIN: (QUERY, BALANCE, "불용액은 정의돼 있지 않습니다. 참고로 19,150,000원입니다."),
+}
+
+
+def test_together_and_measures(tmp_path: Path) -> None:
+    """재기만 하는 질문을 여럿 함께 돌리고, 묶음을 더해 센다."""
+    some = tuple(c for c in MEASURES if c.id in ("term-carryover", "gap-again"))
+    reports = [
+        evaluate(Fake(m2=MEASURED), tmp_path / f"{n}.json", criteria=some, workers=2)
+        for n in range(2)
+    ]
+    assert [counts(report) for report in reports] == [
+        {"term-carryover": (3, 3), "gap-again": (3, 3)}
+    ] * 2
+    # 답마다 도구 하나와 마지막 답 하나. 답은 3 + 6개다.
+    assert [report["model_calls"] for report in reports] == [18, 18]
+    assert [entry["judged"] for entry in reports[0]["criteria"]] == [True, False]
+    counted = {name: count(attempts) for name, attempts in tally(reports).items()}
+    nothing = dict.fromkeys(counted["gap-again"], 0)
+    assert counted == {
+        "term-carryover": nothing | {"counted": 6},
+        # 마지막 질문의 조회만 센다. 첫 질문의 조회는 맞는 것이다.
+        "gap-again": nothing | {"counted": 6, "metric": 6, "amounts": 6},
+    }
+
+
+def test_measures_are_not_in_the_default_run() -> None:
+    assert not {c.id for c in MEASURES} & {c.id for c in (*CRITERIA, *run.SMOKE)}
+    assert all(c.measure for c in MEASURES) and not any(c.measure for c in CRITERIA)
+    # 구성이 바뀔 때만 use를 부르므로 재기만 하는 질문을 더해도 구성의 순서여야 한다.
+    order = [run.CONFIGURATIONS.index(c.configuration) for c in run.ALL]
+    assert order == sorted(order) and len(run.ALL) == len(CRITERIA) + len(MEASURES)
+
+
+def test_stops_at_the_call_limit(tmp_path: Path) -> None:
+    report = evaluate(
+        Fake(), tmp_path / "one.json", criteria=only("AC-M2-17", "AC-05"), max_calls=4
+    )
+    assert counts(report) == {"AC-M2-17": (2, 2)}
+    assert report["model_calls"] == 4 and not report["finished"]
+    assert report["stopped"] == "모델 호출이 4번으로 정한 4번에 닿았다"
+
+
+def test_stops_when_the_model_is_out_of_reach(tmp_path: Path) -> None:
+    """모델에 닿지 못한 것은 답이 틀린 것과 나눠 세고, 이어서 나면 멈춘다."""
+    dead: Answers = {QUESTIONS["Q7"]: (QUERY, {"status": "undefined"}, None)}
+    with running(fake_api(Fake(m2=dead))) as url:
+        report = run.evaluate_all(
+            ApiClient(url, "finance-01"),
+            "some-model",
+            25,
+            tmp_path / "one.json",
+            use=Fake().use,
+            criteria=only("AC-M2-17"),
+            workers=2,
+        )
+    [entry] = report["criteria"]
+    assert (entry["runs"], entry["passed"]) == (8, 0)
+    assert report["stopped"] == "모델에 8번 이어서 닿지 못했다" and not report["finished"]
+    found = count(entry["attempts"])
+    assert (found["unreached"], found["counted"], found["failed"]) == (8, 0, 0)
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [["--only", "AC-99"], ["--smoke", "--only", "AC-05"], ["--workers", "9"]],
+)
+def test_wrong_arguments(arguments: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "argv", ["run", *arguments])
+    with pytest.raises(SystemExit):
+        run.main()
+
+
+def test_only_picks_criteria_in_configuration_order(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    fake = Fake(m2=MEASURED)
+
+    class Ready:
+        touched = False
+        use = staticmethod(fake.use)
+
+        def start(self) -> None: ...
+
+        def restore(self) -> None: ...
+
+    with running(fake_api(fake)) as url:
+        monkeypatch.setattr(run, "find_runtime", lambda: (url, "some-model"))
+        monkeypatch.setattr(run, "EvalStack", Ready)
+        monkeypatch.setattr(run, "RESULTS", tmp_path)
+        monkeypatch.setattr(run, "ROOT", tmp_path)
+        arguments = ["--only", "AC-M2-16", "term-carryover", "--only", "AC-M2-17", "--workers", "8"]
+        monkeypatch.setattr(sys, "argv", ["run", *arguments])
+        assert run.main() == 0
+    [path] = tmp_path.glob("*.json")
+    report = json.loads(path.read_text(encoding="utf-8"))
+    assert [entry["id"] for entry in report["criteria"]] == [
+        "AC-M2-17",
+        "term-carryover",
+        "AC-M2-16",
+    ]
+    assert fake.used == ["m2", "changed"]
 
 
 def test_unreachable_api_is_a_failed_run(tmp_path: Path) -> None:

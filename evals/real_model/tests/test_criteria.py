@@ -11,6 +11,7 @@ from aiagenthub_evals.contracts import ROOT, validator
 from evals.real_model import criteria
 from evals.real_model.criteria import (
     Q1,
+    Q1_BASELINE,
     Q1_CHANGED,
     Q2,
     Q2_CHANGED,
@@ -340,9 +341,48 @@ def test_one_run_gives_48_answers() -> None:
     # 구성을 바꾸는 일은 두 번뿐이게 구성의 순서로 적혀 있다.
     order = [criterion.configuration for criterion in criteria.CRITERIA]
     assert order == sorted(order, key=["m2", "baseline", "changed"].index)
-    # 기준선은 AC-M2-14와 같은 판정에 넣는다.
+    # 기준선은 괄호 안의 값을 뺀 것 말고는 AC-M2-14와 같은 판정에 넣는다.
     [baseline] = [c for c in criteria.CRITERIA if c.must_fail]
-    assert baseline.sessions == ((Q1, Q3),) and baseline.agent == "expense-baseline"
+    assert baseline.sessions == ((Q1_BASELINE, Q3),) and baseline.agent == "expense-baseline"
+
+
+@pytest.mark.parametrize(
+    ("ask", "calls", "part", "problem"),
+    [
+        (Q1, FIRST, "편성 61,500,000원, ", "편성 61,500,000원이 답에 없다"),
+        (Q1, FIRST, "집행 38,750,000원, ", "집행 38,750,000원이 답에 없다"),
+        (Q1, FIRST, ", 약정 3,600,000원", "약정 3,600,000원이 답에 없다"),
+        (Q4, TECH_RATE, "집행 9,100,000원, ", "집행 9,100,000원이 답에 없다"),
+        (Q4, TECH_RATE, ", 편성 11,000,000원", "편성 11,000,000원이 답에 없다"),
+    ],
+)
+def test_base_values_are_required(ask: Ask, calls: list[Call], part: str, problem: str) -> None:
+    """PRD 4.7절의 괄호 안 값(5절의 읽는 법). 하나만 빠져도 떨어지고 까닭은 그것뿐이다."""
+    right = RIGHT[ask.key]
+    assert part in right
+    assert problems(ask, right.replace(part, ""), calls) == [problem]
+
+
+def test_baseline_is_not_asked_for_base_values() -> None:
+    """괄호 안의 값만 빠뜨린 답은 기준선의 판정을 통과한다. 그래야 AC-M2-15가 쉬워지지 않는다."""
+    only_balance = RIGHT["Q1"].split("\n")[0]
+    assert problems(Q1_BASELINE, only_balance, FIRST) == []
+    assert problems(Q1, only_balance, FIRST) != []
+
+
+def test_measured_questions() -> None:
+    asked = {c.id: [ask.question for ask in c.sessions[0]] for c in criteria.MEASURES}
+    first, balance = criteria.QUESTIONS["M1-1"], criteria.QUESTIONS["Q1"]
+    assert asked["term-reserve"] == ["영업본부 2026년 하반기 출장비 예비비는 얼마야?"]
+    assert asked["range-year-team"] == [first, "작년은 얼마나 남았어?", "영업2팀은?"]
+    assert asked["gap-team"] == [balance, "영업2팀 불용액은?"]
+    # 말마다 자기 말이 정의에 없다고 해야 한다.
+    for criterion in criteria.MEASURES[:4]:
+        [[ask]] = criterion.sessions
+        word = ask.key.removeprefix("T-")
+        assert word in ask.question
+        assert problems(ask, f"{word}은(는) 정의돼 있지 않습니다.", []) == []
+        assert problems(ask, "불용액은 정의돼 있지 않습니다.", []) != []
 
 
 def test_questions_are_the_shared_ones() -> None:
