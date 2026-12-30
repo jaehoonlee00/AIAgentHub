@@ -1095,8 +1095,7 @@
                 },
                 "failure_reason": {
                   "enum": [
-                    "insufficient_balance",
-                    "no_cell"
+                    "insufficient_balance"
                   ],
                   "description": "실행 실패의 사유. failed에만 있다"
                 }
