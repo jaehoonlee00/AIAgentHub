@@ -1,7 +1,11 @@
-"""대화의 조회 조건. 규칙은 contracts/context/README.md의 "대화의 조회 조건"(ADR-T066-01)."""
+"""대화의 조회 조건. 규칙은 contracts/context/README.md의 "대화의 조회 조건"에 있다.
+
+ADR-T066-01이 글을 정했고 ADR-T074-01이 지표의 말과 연도의 셈을 고쳤다.
+"""
 
 import re
 import time
+from typing import Any
 
 import pytest
 from aiagenthub_context import SCOPE_HEADING, Package, conversation_scope, load_packages
@@ -70,7 +74,7 @@ def test_a_metric_word_in_this_question_is_written(package: Package) -> None:
     )
 
 
-@pytest.mark.parametrize("follow_up", ["영업9팀은?", "접대비는?", "작년은?"])
+@pytest.mark.parametrize("follow_up", ["영업9팀은?", "접대비는?", "전년도는?"])
 def test_an_undefined_follow_up_keeps_the_earlier_value_but_the_intro_warns(
     package: Package, follow_up: str
 ) -> None:
@@ -84,11 +88,12 @@ def test_an_undefined_follow_up_keeps_the_earlier_value_but_the_intro_warns(
     }
     intro = text.split("\n")[2]
     assert "여기에 없는 조직, 비목, 연도, 기간을 말했으면 이 값을 잇지 않고" in intro
-    assert "영업9팀" not in text and "접대비" not in text and "작년" not in text
+    assert "영업9팀" not in text and "접대비" not in text and "전년도" not in text
 
 
 def test_the_intro_still_warns_one_question_later(package: Package) -> None:
-    text = conversation_scope(package, [Q1, "작년은?", "영업2팀은?"])
+    # "전년도"는 패키지에 없는 연도의 말이다. 읽지 못한다.
+    text = conversation_scope(package, [Q1, "전년도는?", "영업2팀은?"])
     assert axes(text)["연도"] == ("2026", "앞 질문")
     assert axes(text)["부서"] == ("영업2팀", "이번 질문")
     assert "그 뒤의 질문(이번 질문 포함)에서 여기에 없는" in text.split("\n")[2]
@@ -179,7 +184,8 @@ def test_each_axis_takes_the_latest_message_that_names_it(package: Package) -> N
     assert axes(text) == {
         "부서": ("영업2팀, 영업3팀", "앞 질문"),
         "비목": ("해외출장비", "앞 질문"),
-        "지표의 말": ("부족", "이번 질문"),
+        # "부족"은 지표로 풀리지 않는다. 그 말이 기대는 "잔액"으로 바꿔 적는다(ADR-T074-01).
+        "지표의 말": ("잔액", "이번 질문"),
     }
 
 
@@ -255,3 +261,278 @@ def test_the_work_grows_with_the_length_of_the_message(package: Package) -> None
         started = time.perf_counter()
         conversation_scope(package, ["영업1팀 국내출장비", message, "팀별로는?"])
         assert time.perf_counter() - started < 5, unit
+
+
+# 지표의 말은 도구가 지표로 푸는 이름만 적는다(ADR-T074-01)
+
+DEMO_Q1 = "영업본부 2026년 하반기 출장비 얼마나 남았어?"
+DEMO_Q2 = "팀별로는? 부족한 팀이 있어?"
+
+
+def reloaded(doc: dict[str, Any], write: Any) -> Package:
+    return load_packages(write(doc))[doc["id"]]
+
+
+def test_a_word_without_a_metric_is_written_as_the_word_it_uses(package: Package, doc, write):
+    lines = conversation_scope(package, [DEMO_Q1, DEMO_Q2]).split("\n")
+    assert lines[4:] == [
+        "- 부서: 영업본부 (앞 질문)",
+        "- 비목: 출장비 (앞 질문)",
+        "- 연도: 2026 (앞 질문)",
+        "- 기간: 하반기 (앞 질문)",
+        "- 지표의 말: 잔액 (이번 질문)",
+    ]
+    # "잔액"이 집행 잔액을 가리키는 판에서도 적는 것은 말이다. 어느 지표인지는 도구가 푼다.
+    doc["terms"]["balance"]["metric"] = "execution_balance"
+    changed = reloaded(doc, write)
+    assert conversation_scope(changed, [DEMO_Q1, DEMO_Q2]).split("\n")[4:] == lines[4:]
+
+
+def test_every_written_metric_word_resolves_to_a_metric(package: Package) -> None:
+    """지표가 없는 말이 지표의 말로 적히지 않는다. 모델이 그 줄의 말을 그대로 조회에 넘긴다."""
+    assert package.resolve_metric("부족") is None
+    for follow_up in ("부족해?", "모자라?", "부족한 팀과 집행률은?", "잔액이 부족해?", DEMO_Q2):
+        value, _ = axes(conversation_scope(package, [DEMO_Q1, follow_up]))["지표의 말"]
+        words = value.split(", ")
+        assert "부족" not in words
+        assert all(package.resolve_metric(word) is not None for word in words), follow_up
+    found = axes(conversation_scope(package, [DEMO_Q1, "부족한 팀과 집행률은?"]))
+    assert found["지표의 말"] == ("잔액, 집행률", "이번 질문")  # 나온 순서
+    found = axes(conversation_scope(package, [DEMO_Q1, "잔액이 부족해?"]))
+    assert found["지표의 말"] == ("잔액", "이번 질문")  # 같은 이름은 한 번만
+
+
+def test_the_earlier_metric_word_is_written_by_the_same_rule(package: Package) -> None:
+    text = conversation_scope(package, [Q1, "부족해?", "영업2팀은?"])
+    assert "앞 질문의 지표의 말(잔액)을 잇는다" in text
+    assert "부족" not in text
+
+
+def test_uses_are_followed_depth_first_and_cycles_end(doc, write) -> None:
+    """지표가 없는 말 둘이 서로를 가리켜도 글이 나오고, uses를 깊이 먼저 따라간 순서로 적힌다."""
+    doc["terms"] |= {
+        # tight -> [shortage -> [tight(돈다), balance], execution_rate]
+        "tight": {
+            "label": "빠듯",
+            "description": "예산이 넉넉하지 않다는 뜻이다.",
+            "uses": ["term.shortage", "concept.policy_excess", "metric.execution_rate"],
+        },
+        "spare": {
+            "label": "여유분",
+            "description": "남는 몫.",
+            "uses": ["metric.execution_balance"],
+        },
+    }
+    doc["terms"]["shortage"]["uses"] = ["term.tight", "term.spare", "term.balance"]
+    package = reloaded(doc, write)
+    found = axes(conversation_scope(package, [Q1, "빠듯해?"]))
+    # shortage의 아래(집행 잔액, 잔액)를 끝까지 본 뒤에 tight의 다음 항목(집행률)으로 간다.
+    # 뜻풀이(규정 초과액)는 건너뛴다.
+    assert found["지표의 말"] == ("집행 잔액, 잔액, 집행률", "이번 질문")
+    assert axes(conversation_scope(package, [Q1, "부족해?"]))["지표의 말"] == (
+        "집행률, 집행 잔액, 잔액",
+        "이번 질문",
+    )
+    # 풀리는 이름에 닿으면 그 아래로는 더 따라가지 않는다.
+    doc["terms"]["balance"]["uses"] = ["metric.overspent"]
+    assert "초과 집행액" not in conversation_scope(reloaded(doc, write), [Q1, "부족해?"])
+
+
+def test_a_word_that_reaches_no_metric_writes_no_line(doc, write) -> None:
+    """바꿔 적을 이름이 하나도 없으면 뜻풀이만 물은 질문처럼 줄을 적지 않는다."""
+    doc["terms"]["shortage"]["uses"] = ["term.loop", "concept.policy_excess"]
+    doc["terms"]["loop"] = {"label": "빠듯", "description": "돈다.", "uses": ["term.shortage"]}
+    package = reloaded(doc, write)
+    text = conversation_scope(package, [Q1, "부족해?"])
+    assert text.split("\n")[4:] == [
+        "- 부서: 영업1팀 (앞 질문)",
+        "- 비목: 국내출장비 (앞 질문)",
+        "- 연도: 2026 (앞 질문)",
+        "- 기간: 4분기 (앞 질문)",
+    ]
+    assert conversation_scope(package, ["영업1팀 부족해?"]) == ""  # 이어받은 축이 없다
+    # 앞 질문의 말도 바꿔 적을 이름이 없으면 잇는다는 문장을 적지 않는다.
+    last = conversation_scope(package, ["영업1팀 부족해?", "영업2팀은?"]).split("\n")[-1]
+    assert NO_WORD in last and "잇는다" not in last
+
+
+# 앞에 말한 해에서 셈하는 말(ADR-T074-01)
+
+Y1 = "영업1팀 2026년 4분기 국내출장비 얼마나 남았어?"
+LAST_YEAR = "작년은 얼마나 남았어?"
+
+
+def year_note(word: str, base: int, year: int) -> str:
+    """계약에 적힌 문장 그대로다. 낱말과 두 숫자만 바뀐다."""
+    return (
+        f'- 연도의 말: 사용자가 말한 "{word}"은 앞에서 말한 {base}년에서 셈한 {year}년이다. '
+        f"{base}년이 아니라 {year}년으로 조회하고, 어느 해인지 다시 묻지 않는다."
+    )
+
+
+NOTE = year_note("작년", 2026, 2025)
+
+
+def test_the_sentence_of_the_note_is_the_one_in_the_contract() -> None:
+    assert NOTE == (
+        '- 연도의 말: 사용자가 말한 "작년"은 앞에서 말한 2026년에서 셈한 2025년이다. '
+        "2026년이 아니라 2025년으로 조회하고, 어느 해인지 다시 묻지 않는다."
+    )
+    contract = (PACKAGES_DIR.parents[1] / "contracts/context/README.md").read_text("utf-8")
+    assert f"    {NOTE}\n" in contract
+
+
+def test_last_year_is_counted_from_the_year_said_before(package: Package) -> None:
+    lines = conversation_scope(package, [Y1, LAST_YEAR]).split("\n")[4:]
+    assert lines == [
+        "- 부서: 영업1팀 (앞 질문)",
+        "- 비목: 국내출장비 (앞 질문)",
+        "- 연도: 2025 (이번 질문)",
+        "- 기간: 4분기 (앞 질문)",
+        "- 지표의 말: 잔액 (이번 질문)",
+        NOTE,  # 맨 끝이다. 지표의 말 줄보다 뒤다
+    ]
+    # 연도의 줄이 그 말에서 온 동안에는 뒤의 질문에도 붙는다.
+    lines = conversation_scope(package, [Y1, LAST_YEAR, "영업2팀은?"]).split("\n")[4:]
+    assert lines[:4] == [
+        "- 부서: 영업2팀 (이번 질문)",
+        "- 비목: 국내출장비 (앞 질문)",
+        "- 연도: 2025 (앞 질문)",
+        "- 기간: 4분기 (앞 질문)",
+    ]
+    assert lines[4].startswith(f"- 지표의 말: {NO_WORD}") and lines[5:] == [NOTE]
+    # 연도를 숫자로 다시 말하면 사라진다.
+    text = conversation_scope(package, [Y1, LAST_YEAR, "영업2팀은?", "2026년은?"])
+    assert axes(text)["연도"] == ("2026", "이번 질문")
+    assert "연도의 말" not in text and "2025" not in text
+
+
+def test_a_computed_year_is_never_the_base(package: Package) -> None:
+    """ "작년은?"을 두 번 물어도 같은 해다. 바탕은 숫자로 말한 연도뿐이다."""
+    text = conversation_scope(package, [Y1, "작년은?", "작년은?"])
+    assert axes(text)["연도"] == ("2025", "이번 질문")
+    assert text.split("\n")[-1] == NOTE
+    text = conversation_scope(package, [Y1, "작년은?", "내년은?"])
+    assert axes(text)["연도"] == ("2027", "이번 질문")
+    assert text.split("\n")[-1] == year_note("내년", 2026, 2027)
+
+
+def test_a_longer_word_covers_the_word_inside_it(package: Package, doc, write) -> None:
+    text = conversation_scope(package, [Y1, "재작년은?"])
+    assert axes(text)["연도"] == ("2024", "이번 질문")
+    assert "2025" not in text
+    assert text.split("\n")[-1] == year_note("재작년", 2026, 2024)
+    # 패키지에 "재작년"이 없으면 그 안의 "작년"으로 읽는다. 품는 말은 함께 적어야 한다.
+    del doc["relative_years"]["year_before_last"]
+    assert axes(conversation_scope(reloaded(doc, write), [Y1, "재작년은?"]))["연도"] == (
+        "2025",
+        "이번 질문",
+    )
+
+
+def test_an_alias_is_read_and_the_note_names_the_label(package: Package) -> None:
+    text = conversation_scope(package, [Y1, "지난해는?"])
+    assert axes(text)["연도"] == ("2025", "이번 질문")
+    assert text.split("\n")[-1] == NOTE and "지난해" not in text
+
+
+def test_this_year_has_no_note(package: Package) -> None:
+    text = conversation_scope(package, [Y1, "올해는?"])
+    assert axes(text)["연도"] == ("2026", "이번 질문")
+    assert "연도의 말" not in text
+    # 작년으로 간 뒤의 "올해"도 숫자로 말한 2026이다.
+    text = conversation_scope(package, [Y1, "작년은?", "올해는?"])
+    assert axes(text)["연도"] == ("2026", "이번 질문") and "연도의 말" not in text
+
+
+@pytest.mark.parametrize("messages", [["영업1팀 국내출장비 잔액", "작년은?"], ["작년은?"]])
+def test_without_a_year_said_before_the_word_is_not_read(
+    package: Package, messages: list[str]
+) -> None:
+    text = conversation_scope(package, messages)
+    assert "연도" not in axes(text) and "연도의 말" not in text and "작년" not in text
+
+
+def test_a_year_outside_the_range_is_not_read(package: Package) -> None:
+    text = conversation_scope(package, ["영업1팀 2000년 4분기 국내출장비 잔액", "작년은?"])
+    assert axes(text)["연도"] == ("2000", "앞 질문") and "연도의 말" not in text
+    text = conversation_scope(package, ["영업1팀 2099년 4분기 국내출장비 잔액", "내년은?"])
+    assert axes(text)["연도"] == ("2099", "앞 질문") and "연도의 말" not in text
+
+
+@pytest.mark.parametrize(
+    ("messages", "wanted"),
+    [
+        # 바탕이 된 해가 같은 줄에 값으로 있으면 까닭의 줄이 없다.
+        (["영업1팀 국내출장비 잔액", "2024년이랑 작년"], "2024, 2023"),
+        ([Y1, "작년이랑 올해는?"], "2025, 2026"),
+        # 바탕은 그 메시지에 숫자로 적은 연도 가운데 마지막이다. 말보다 뒤에 있어도 같다.
+        (["영업1팀 국내출장비 잔액", "작년이랑 2024년"], "2023, 2024"),
+        ([Y1, "2023년, 2024년, 작년"], "2023, 2024"),
+    ],
+)
+def test_a_note_is_left_out_when_its_base_is_on_the_line(
+    package: Package, messages: list[str], wanted: str
+) -> None:
+    text = conversation_scope(package, messages)
+    assert axes(text)["연도"] == (wanted, "이번 질문")
+    assert "연도의 말" not in text
+
+
+def test_one_note_for_each_word_in_the_order_they_appear(package: Package) -> None:
+    text = conversation_scope(package, [Y1, "내년이랑 작년, 지난해, 재작년은?"])
+    assert axes(text)["연도"] == ("2027, 2025, 2024", "이번 질문")
+    assert text.split("\n")[-3:] == [
+        year_note("내년", 2026, 2027),
+        NOTE,  # "작년"과 "지난해"는 같은 (말, 바탕, 셈한 해)다. 한 번만 적는다
+        year_note("재작년", 2026, 2024),
+    ]
+
+
+def test_a_question_that_names_every_axis_gets_no_text(package: Package) -> None:
+    """글이 붙지 않는 질문에는 셈한 연도도 가지 않는다. 뜻한 것이다(ADR-T074-01)."""
+    first = "영업1팀 2026년 4분기 국내출장비 잔액은?"
+    assert conversation_scope(package, [first, "영업1팀 국내출장비 작년 4분기 잔액은?"]) == ""
+
+
+def test_the_range_of_quarters_does_not_look_at_computed_years(package: Package) -> None:
+    text = conversation_scope(package, [Y1, "작년 1분기부터 작년 3분기까지는?"])
+    assert axes(text)["기간"] == ("1분기, 3분기", "이번 질문")
+    assert axes(text)["연도"] == ("2025", "이번 질문")
+
+
+def test_names_of_definitions_and_year_words_do_not_cover_each_other(doc, write) -> None:
+    doc["terms"]["yearly"] = {
+        "label": "작년도분",
+        "description": "지난 해의 몫.",
+        "metric": "spent",
+    }
+    doc["relative_years"]["fiscal"] = {"label": "잔액년", "offset": -3}
+    package = reloaded(doc, write)
+    text = conversation_scope(package, [Y1, "작년도분은?"])
+    assert axes(text)["연도"] == ("2025", "이번 질문")
+    assert axes(text)["지표의 말"] == ("작년도분", "이번 질문")
+    text = conversation_scope(package, [Y1, "잔액년은?"])
+    assert axes(text)["연도"] == ("2023", "이번 질문")
+    assert axes(text)["지표의 말"] == ("잔액", "이번 질문")
+
+
+def test_a_package_without_year_words_reads_as_before(doc, write) -> None:
+    del doc["relative_years"]
+    package = reloaded(doc, write)
+    assert package.relative_years() == ()
+    text = conversation_scope(package, [Y1, LAST_YEAR, "영업2팀은?"])
+    assert axes(text)["연도"] == ("2026", "앞 질문") and "연도의 말" not in text
+
+
+def test_year_words_are_not_definitions(package: Package) -> None:
+    assert [(one.label, one.offset) for one in package.relative_years()] == [
+        ("재작년", -2),
+        ("작년", -1),
+        ("올해", 0),
+        ("내년", 1),
+    ]
+    assert package.relative_years()[1].names == ("작년", "지난해")
+    assert not any("year" in ref for ref in package.refs())
+    assert package.resolve_metric("작년") is None and package.resolve_period("작년") is None
+    assert '"relative_years"' in package.content  # 판에는 든다

@@ -152,7 +152,17 @@ def test_always_and_dependencies(package: Package) -> None:
 
 @pytest.mark.parametrize(
     "ref",
-    ["metric.unknown", "contract.budget_transfer.sufficient_balance", "unknown.x", "metric", ""],
+    [
+        "metric.unknown",
+        "contract.budget_transfer.sufficient_balance",
+        "unknown.x",
+        "metric",
+        "",
+        # 연도의 말은 정의가 아니다. 어느 종류의 id로 적어도 고를 수 없다.
+        "relative_years.last_year",
+        "term.last_year",
+        "period.last_year",
+    ],
 )
 def test_always_with_unknown_or_clause_id_is_an_error(package: Package, ref: str) -> None:
     with pytest.raises(UnknownDefinitionError):
@@ -292,3 +302,11 @@ def test_asked_metrics_with_a_renamed_package(doc, write) -> None:
         "metric.spent",
     }
     assert mentioned_refs(package, "쓸 수 있는 돈") == ["metric.available_balance"]
+
+
+def test_year_words_are_never_chosen_or_rendered(package: Package) -> None:
+    """연도의 말(relative_years)은 정의가 아니다. 고르지 않고 용어 정의에 붙이지 않는다."""
+    assert select(package, [], ["작년은? 지난해는? 올해와 내년, 재작년은?"]).refs == ()
+    everything = select(package, [ref for ref in package.refs() if "contract" not in ref], [])
+    assert "작년" not in everything.text and "last_year" not in everything.text
+    assert asked_metrics(package, ["작년은?"]) == frozenset()

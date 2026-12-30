@@ -16,9 +16,9 @@ from .loader import (
     load_packages,
     load_tools,
 )
-from .mentions import Mention, mentioned_refs, mentions
+from .mentions import Mention, YearWord, mentioned_refs, mentions, year_words
 from .names import normalize
-from .package import MetricMatch, MetricValue, Package, PeriodMatch, ScopeMatch
+from .package import MetricMatch, MetricValue, Package, PeriodMatch, RelativeYear, ScopeMatch
 from .scope import SCOPE_HEADING, conversation_scope
 from .select import (
     Selection,
@@ -47,6 +47,9 @@ __all__ = [
     "asked_metrics",
     "SCOPE_HEADING",
     "Mention",
+    "RelativeYear",
+    "YearWord",
+    "year_words",
     "CheckReport",
     "ContextDirectoryError",
     "Formula",

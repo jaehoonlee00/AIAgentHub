@@ -170,7 +170,7 @@ def test_servers_start_from_the_command_line(module: str) -> None:
         process.wait(10)
 
 
-VERSION = "c0cc995e3f047006f88c2d0fdfc7078c6c1f78507d78fa6955e08779a2c23815"
+VERSION = "e6946437ec71f7125a69fdda59dc901a698637b79e9fad355d8f5088491d5d80"
 CONTEXT, LANGFUSE = "aiagenthub.context.", "langfuse.observation.metadata.context_"
 PACKAGE = {
     CONTEXT + "package": "finance-budget",

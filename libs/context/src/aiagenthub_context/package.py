@@ -83,6 +83,18 @@ class PeriodMatch:
 
 
 @dataclass(frozen=True)
+class RelativeYear:
+    """앞에 말한 해에서 셈하는 말 하나("작년"). 정의가 아니다. id와 해시가 없다.
+
+    names는 맞추는 꼴의 label과 aliases다. 키는 이름으로 치지 않는다.
+    """
+
+    label: str
+    names: tuple[str, ...]
+    offset: int
+
+
+@dataclass(frozen=True)
 class MetricValue:
     """지표의 값. 소수 decimals 자리까지 반올림한 값에 10^decimals를 곱한 정수로 든다."""
 
@@ -121,6 +133,7 @@ class Package:
     _metric_names: dict[str, MetricMatch] = field(init=False, repr=False, compare=False)
     _scope_names: dict[str, dict[str, ScopeMatch]] = field(init=False, repr=False, compare=False)
     _period_names: dict[str, PeriodMatch] = field(init=False, repr=False, compare=False)
+    _relative_years: tuple[RelativeYear, ...] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         doc = self.doc
@@ -169,6 +182,21 @@ class Package:
             for name in names_of(key, body):
                 period_names[name] = match
         put(self, "_period_names", period_names)
+        relative_years = tuple(
+            RelativeYear(
+                label=body["label"],
+                names=tuple(
+                    dict.fromkeys(
+                        name
+                        for raw in (body["label"], *body.get("aliases", []))
+                        if (name := normalize(raw))
+                    )
+                ),
+                offset=int(body["offset"]),
+            )
+            for body in (doc.get("relative_years") or {}).values()
+        )
+        put(self, "_relative_years", relative_years)
 
     # 정의와 해시
 
@@ -264,6 +292,15 @@ class Package:
         if name is None:
             return PeriodMatch(quarters=ALL_QUARTERS)
         return self._period_names.get(normalize(name))
+
+    # 앞에 말한 해에서 셈하는 말
+
+    def relative_years(self) -> tuple[RelativeYear, ...]:
+        """패키지의 relative_years. 없으면 비어 있다. 쓰는 곳은 대화의 조회 조건 하나다.
+
+        정의가 아니라서 refs(), definition(), 이름 풀기, 고르기에 들지 않는다.
+        """
+        return self._relative_years
 
     # 계약
 
