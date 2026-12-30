@@ -5,7 +5,7 @@ role: qa-engineer
 status: todo
 phase: 5
 milestone: M2
-depends_on: [T-053, T-068]
+depends_on: [T-053, T-068, T-076]
 owns: [docs/prd/m2-verification.md, docs/prd/m2-demo.md, evals/real_model/]
 ---
 
