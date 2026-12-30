@@ -1107,7 +1107,8 @@ T1 = {
     "quarter": "2026-Q4",
     "amount": 500_000,
 }
-UNIDENTIFIED = "호출한 쪽의 신원을 확인하지 못해 처리하지 않았다. 접수된 신청은 없다."
+UNIDENTIFIED = "호출한 쪽의 신원을 확인하지 못해 처리하지 않았다. 이 호출로 접수된 신청은 없다."
+UNREAD = "호출한 쪽의 신원을 확인하지 못해 처리하지 않았다. 신청이 없다는 뜻이 아니다."
 ACCEPTED = (
     "접수됐다. 보내는 부서의 예산 책임자의 승인을 기다린다."
     " 아직 실행되지 않았고 예산은 바뀌지 않았다."
@@ -1528,10 +1529,10 @@ async def test_status_needs_the_token_and_only_the_latest_fifty(
 ) -> None:
     for name, token in rejected_tokens().items():
         result = await call(desk, REQUESTS, {}, headers=sent(token))
-        assert result.is_error and result.content[0].text == UNIDENTIFIED, name
+        assert result.is_error and result.content[0].text == UNREAD, name
     good = sign(claims())
     no_call_id = await call(desk, REQUESTS, {}, headers={"Authorization": f"Bearer {good}"})
-    assert no_call_id.is_error and no_call_id.content[0].text == UNIDENTIFIED
+    assert no_call_id.is_error and no_call_id.content[0].text == UNREAD
     # 입력은 없다. 번호나 세션을 넣어 남의 신청을 고르지 못한다.
     for arguments in ({"request_id": "TRQ-00000001"}, {"session_id": str(uuid.uuid4())}):
         result = await call(desk, REQUESTS, arguments, headers=sent(good))

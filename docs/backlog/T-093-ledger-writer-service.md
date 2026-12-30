@@ -40,6 +40,9 @@ owns: [services/mcp-servers/expense-ledger/, contracts/db/README.md]
 - 실행 서비스는 누가 승인해도 되는지를 보지 않는다. 사람의 인증도 하지 않는다. 승인 창구(T-092)의 일이다.
 - 원장 MCP 서버의 프로세스에는 `LEDGER_WRITER_DATABASE_URL`을 읽는 코드가 닿지 않게 한다.
 - T-094와 함께 돈다. 경로가 겹치지 않는다.
+- T-091이 알린 것: 함께 쓸 코드를 `expense_ledger`에 떼어 두었다. `baseline.py`는 계약 조항(`metric_at_least`)의 지표를 패키지의 식으로 읽는다(`baseline.of(package, tool)`, `baseline.read(conn, package, metric, cell)`. 칸이 없으면 `MissingCellError`). `ledger.read_cells_on(conn, …)`은 이미 연 연결(거래 안)에서 칸을 읽는다. `transfers.open_pool(url)`은 접속 풀을 연다. 실행 서비스가 같은 거래에서 기준값을 다시 읽을 때 이것을 쓰면 접수와 식이 갈리지 않는다.
+- T-091이 알린 것: `tests/test_metrics.py`는 `expense_ledger/*.py`의 글에서 패키지의 지표 이름(한글)을 찾는다. 새 모듈의 주석과 문구에 그 낱말을 쓰면 실패한다.
+- T-091이 알린 것: 원장 MCP 서버의 설정(`config.py`)은 `LEDGER_WRITER_DATABASE_URL`을 읽지 않는다. 실행 서비스의 설정은 따로 둔다. 상태 도구의 `applied`는 `ledger.transfers`에 그 신청의 줄이 있는지로 답한다.
 
 ## 결과
 

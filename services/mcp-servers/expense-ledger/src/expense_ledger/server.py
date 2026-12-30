@@ -49,7 +49,12 @@ TRANSFER = baseline.TRANSFER_TOOL
 REQUESTS = "get_transfer_requests"
 IDENTIFIED = (TRANSFER, REQUESTS)
 # 모델에게 가는 고정 문구. 어느 것이 틀렸는지, 받은 값이 무엇인지 적지 않는다.
-UNIDENTIFIED = "호출한 쪽의 신원을 확인하지 못해 처리하지 않았다. 접수된 신청은 없다."
+# 상태 도구의 글은 "신청이 없다"로 읽히지 않게 따로 둔다.
+_UNIDENTIFIED = "호출한 쪽의 신원을 확인하지 못해 처리하지 않았다. "
+UNIDENTIFIED = {
+    TRANSFER: _UNIDENTIFIED + "이 호출로 접수된 신청은 없다.",
+    REQUESTS: _UNIDENTIFIED + "신청이 없다는 뜻이 아니다.",
+}
 ACCEPTED = (
     "접수됐다. 보내는 부서의 예산 책임자의 승인을 기다린다."
     " 아직 실행되지 않았고 예산은 바뀌지 않았다."
@@ -121,7 +126,7 @@ class LedgerTools:
                 logger.warning(
                     "tool.identity_rejected", extra={"tool": params.name, "reason": rejected.reason}
                 )
-                return _error(UNIDENTIFIED)
+                return _error(UNIDENTIFIED[params.name])
         arguments = params.arguments or {}
         if problems := input_problems(params.name, arguments):
             return _error("입력이 형식에 맞지 않는다. " + " / ".join(problems))
