@@ -5,7 +5,6 @@ ADR-T066-01이 글을 정했고 ADR-T074-01이 지표의 말과 연도의 셈을
 
 import re
 import time
-
 from typing import Any
 
 import pytest
