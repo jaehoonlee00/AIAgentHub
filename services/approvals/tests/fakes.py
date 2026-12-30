@@ -50,7 +50,7 @@ class _Server:
 
             do_GET = do_POST = do_PUT = _serve
 
-            def log_message(self, *_: Any) -> None:
+            def log_message(self, format: str, *args: Any) -> None:
                 pass
 
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -101,7 +101,10 @@ class FakeOpa(_Server):
         if method != "POST" or path != expected or rule not in ("decide", "list"):
             self.broken.append(f"{method} {path}")
             return 401, {}
-        if not self._input.is_valid(question) or question["rule"] != rule:
+        if not isinstance(question, dict) or not self._input.is_valid(question):
+            self.broken.append(f"input {rule}")
+            return 500, {}
+        if question["rule"] != rule:
             self.broken.append(f"input {rule}")
             return 500, {}
         self.asked.append(question)
@@ -156,10 +159,10 @@ class FakeWriter(_Server):
         return [call for call in self.calls if call[0] == "POST"]
 
     def add(self, **changes: Any) -> dict[str, Any]:
-        """승인 대기인 신청 하나를 넣는다. T1(fin-kim이 영업2팀에서 영업3팀으로 500,000원)이 바탕이다."""
+        """승인 대기인 신청 하나를 넣는다. 바탕은 T1(영업2팀에서 영업3팀으로 500,000원)이다."""
         self._next += 1
         alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
-        request = {
+        request: dict[str, Any] = {
             "request_id": f"TRQ-0000000{alphabet[self._next]}",
             "status": "pending",
             "requested_by": "fin-kim",
@@ -183,7 +186,7 @@ class FakeWriter(_Server):
             "failure_reason": None,
             "applied": False,
         } | changes
-        self.requests[request["request_id"]] = request
+        self.requests[str(request["request_id"])] = request
         return request
 
     def handle(self, method: str, path: str, body: Any) -> Answer:

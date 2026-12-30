@@ -11,6 +11,7 @@ import httpx2
 import pytest
 from aiagenthub_approvals import ledger as ledger_module
 from aiagenthub_approvals.ledger import Ledger, Unreachable
+
 from .conftest import WRITER, Desk, closed_port, matches, open_desk, refusal
 from .fakes import CLOSE, DATA_VERSION, FakeOpa, FakeWriter, problem
 
@@ -99,7 +100,9 @@ async def test_rejection_carries_the_reason_to_the_writer_only(
     attempt, result = desk.records()
     assert (attempt["action"], result["status"], result["applied"]) == ("reject", "rejected", False)
     # 사유의 글, 금액, 부서의 이름은 기록과 로그에 없다.
-    logged = json.dumps([vars(record) for record in caplog.records], default=str, ensure_ascii=False)
+    logged = json.dumps(
+        [vars(record) for record in caplog.records], default=str, ensure_ascii=False
+    )
     for text in (desk.log.read_text("ascii"), logged):
         for secret in (REASON, json.dumps(REASON)[1:-1], "500000", "영업2팀", "3900000"):
             assert secret not in text
@@ -182,7 +185,7 @@ def _answers() -> list[Any]:
 async def test_a_verdict_that_is_not_a_plain_allow_is_a_refusal(
     desk: Desk, opa: FakeOpa, writer: FakeWriter, action: str, answer: Any, reason: str
 ) -> None:
-    """allow가 글자 그대로 true이고 형식에 맞을 때만 허용이다. 그 밖은 실행 서비스를 부르지 않는다."""
+    """allow가 글자 그대로 true이고 형식에 맞을 때만 허용이다. 그 밖은 실행하지 않는다."""
     stored = writer.add()
     opa.script = lambda rule, question: answer
     response = await desk.decide(action, stored["request_id"], "lead-park")
@@ -235,7 +238,8 @@ async def test_nothing_happens_when_the_record_cannot_be_written(
     assert writer.requests[stored["request_id"]]["status"] == "pending"
     assert not desk.log.exists()
     failed = [record for record in caplog.records if record.msg == "approval.record_failed"]
-    assert [(record.levelname, record.kind) for record in failed] == [("ERROR", "attempt")] * 2  # ty: ignore[unresolved-attribute]
+    kinds = [(record.levelname, getattr(record, "kind", None)) for record in failed]
+    assert kinds == [("ERROR", "attempt")] * 2
 
     # 다시 쓸 수 있게 되면 승인이 받아들여지고 한 번 실행된다.
     desk.log.parent.mkdir()
@@ -269,7 +273,7 @@ async def test_a_result_that_cannot_be_recorded_does_not_change_the_answer(
     response = await desk.approve(stored["request_id"])
     assert (response.status_code, response.json()["status"]) == (200, "executed")
     failed = [record for record in caplog.records if record.msg == "approval.record_failed"]
-    assert [record.kind for record in failed] == ["result"]  # ty: ignore[unresolved-attribute]
+    assert [getattr(record, "kind", None) for record in failed] == ["result"]
 
 
 def _no_answers() -> list[Any]:
