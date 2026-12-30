@@ -6,7 +6,7 @@ status: todo
 phase: 4
 milestone: M3
 depends_on: [T-080]
-owns: [services/harness/, services/api/, evals/e2e/base/, evals/e2e/contract/, evals/e2e/context/, evals/e2e/failure_boundary/, evals/e2e/main_path/, evals/e2e/smoke/, evals/src/, evals/tests/]
+owns: [services/harness/, services/api/, contracts/harness/README.md, evals/e2e/base/, evals/e2e/contract/, evals/e2e/context/, evals/e2e/failure_boundary/, evals/e2e/main_path/, evals/e2e/smoke/, evals/src/, evals/tests/]
 ---
 
 ## 목표
@@ -21,6 +21,10 @@ owns: [services/harness/, services/api/, evals/e2e/base/, evals/e2e/contract/, e
   - 하네스가 뜰 때 `AGENT_HUMAN_TEXT_TOOLS`의 이름마다 에이전트의 도구 목록에 있는지 본다. 없는 이름만 넣어 규칙이 조용히 꺼지는 일을 막는다. 도구 계약에 기계가 읽는 표시를 두는 것은 계약을 바꾸는 일이라, 필요하면 `contracts/`만 고치는 작은 PR을 따로 열어 `architect` 검토를 받는다.
   - 상태 도구의 호출이 하네스에서 막혀 오류 결과만 대화에 남은 때에도 쓰기를 막는지 시험으로 고정한다(막는 쪽이다).
   - `submitted_requests`는 신청 번호로 한 번만 싣는다. 재개가 같은 단계를 다시 보내면 같은 번호의 `tool.completed`가 둘일 수 있다.
+- PR 95(T-080)의 검토에서 넘어온 것 셋.
+  - 사용자 메시지를 하나도 읽지 못하면 6번 규칙은 막고 8번 규칙은 보낸다. "메시지가 없는 세션"과 "읽지 못한 것"을 가르지 않는다. `contracts/harness/README.md`의 알려진 한계에 적는다.
+  - 8번 규칙은 "갈 곳이 있는가"를 에이전트의 도구 목록으로만 본다. 정책이 사용자에 따라 조회 도구를 거부하게 되면 막힌 뒤 답하지 못한다. M3의 정책은 전용 신청에만 걸리고 조회는 누구나 하므로(`docs/prd/prd-m3.md` 6절) M3에서는 나지 않는다. 같은 곳에 한계로 적는다.
+  - `services/harness/tests/test_context_units.py`의 `test_the_tool_input_is_not_looked_at`의 이름을 실제로 보는 것에 맞춘다.
 
 ## 완료 기준
 
@@ -28,7 +32,7 @@ owns: [services/harness/, services/api/, evals/e2e/base/, evals/e2e/contract/, e
 - 경계가 거부한 글이 하네스에 실제로 어떤 꼴로 오는지(앞에 붙는 글)를 진짜 게이트웨이를 붙인 `integration` 시험으로 한 번 본다. T-083이 확인하지 못한 것이다.
 - `tool.completed`의 `result`가 도구의 결과를 JSON 그대로 담는지 확인한다. 아니면 `submitted_requests`를 읽는 방법을 `architect`와 다시 정하고 멈춘다.
 - 이 변경으로 깨지는 M1, M2의 종단 시험(M2에서는 `contract_violation …`의 글이 모델에게 그대로 갔다)을 뜻을 지켜 고치고 무엇을 왜 고쳤는지 PR에 적는다.
-- `make check`, `make check-integration`, `make e2e`가 통과한다. `security-reviewer`, `code-reviewer` 검토를 받았다.
+- `make check`, `make check-integration`, `make e2e`가 통과한다. `architect`(`contracts/harness/README.md`), `security-reviewer`, `code-reviewer` 검토를 받았다.
 
 ## 참고
 
