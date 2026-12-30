@@ -2,11 +2,11 @@
 id: T-078
 title: M2에서 확인된 것과 알려진 한계를 설계와 계약의 글에 반영한다
 role: architect
-status: todo
+status: done
 phase: 6
 milestone: M2
 depends_on: []
-owns: [docs/architecture/m2.md, contracts/telemetry/README.md, contracts/harness/README.md, contracts/context/README.md]
+owns: [docs/architecture/m2.md, contracts/telemetry/README.md, contracts/harness/README.md, contracts/context/README.md, contracts/README.md, contracts/gateway/README.md]
 ---
 
 ## 목표
@@ -36,4 +36,23 @@ M3의 설계(T-083)는 M2의 설계 문서와 계약에서 출발한다. 이미 
 
 ## 결과
 
-(끝낼 때 채운다)
+글만 고쳤다. 계약의 뜻과 코드는 바꾸지 않았고, 동작을 바꿔야 맞는 곳은 찾지 못해 `inbox/`에 남긴 것은 없다.
+
+- `docs/architecture/m2.md` 10절: 확인된 것 열을 근거와 함께 표로 옮기고 "확인하지 못한 것"에는 넷만 남겼다. 8절에 "세션 길이의 한도"를 한 줄 더했다. T-083의 완료 기준이 8절에서 "다시 볼 때"가 통제 계층인 줄을 모두 다루게 하므로 거기서 빠지지 않는다.
+- `contracts/telemetry/README.md`, `contracts/harness/README.md`, `contracts/context/README.md`: "산출물"대로 적었다.
+
+**`owns`에 더한 것 둘**
+
+- `contracts/README.md`: PR 88의 검토에서 남은 제안이다. "계약 먼저"의 예외 목록에 `context/package.schema.json`과 `context/bindings.json`이 빠져 있었다. `docs/03-workflow.md`의 표와 맞추고 "글자까지 견주는"을 고쳤다. 바이트까지 견주는 것은 도구 파일 하나이고 나머지 셋의 시험은 읽은 값을 견준다.
+- `contracts/gateway/README.md`: 한 줄. 검사 서비스가 내려간 동안의 호출에 "자동 시험은 아직 없다"가 남아 있었다. T-049가 넣은 시험의 이름으로 바꿨다. 10절의 같은 항목을 고치다 찾았다.
+
+**직접 확인한 것** (실제 모델은 부르지 않았다)
+
+- 요약이 꺼져 있다: 하네스의 `PROFILE`로 만든 에이전트의 미들웨어에 요약이 없다. `test_long_conversation_reaches_the_model_unchanged`는 그대로는 통과하고, `PROFILE`에서 그 줄을 지우면 실패한다(모델 호출 4번이 6번이 된다). 지운 것은 커밋하지 않았다.
+- 요약을 켰을 때: 임시 에이전트에서 모델 호출 쪽은 요약을 `HumanMessage`로 보고 앞의 메시지를 잃었고, 도구 호출 쪽은 원래 메시지를 보았다. "산출물"은 앞 질문의 지표의 말이 사라질 수 있다고 적었는데, deepagents 0.7.58에서 사라지는 것은 모델 호출 쪽(고르기, 조회 조건)이고 물은 지표는 그대로다. 계약에는 본 대로 적었다.
+- 분기와 상대 연도의 예: 지금의 패키지로 `conversation_scope`를 불러 계약에 적은 예가 모두 그대로 나왔다.
+- 긴 세션의 시간: 8,000자 메시지 200개로 `conversation_scope` 0.33초와 0.70초, `asked_metrics` 0.00초와 0.11초, `select` 0.11초와 0.28초(글 둘, 한 번씩). `security-reviewer`의 값보다 짧다. 글과 기계가 달라 견줄 수는 없어 둘 다 적었다.
+
+**옮겨 적은 것**: 10절의 표(시간, 라이선스, Langfuse, 실제 모델의 결과)와 `security-reviewer`의 세 시간. 다시 돌리지 않았다.
+
+**검사**: `make check`가 통과했다(`1780 passed, 2 skipped, 359 deselected`, `== 결과: 통과`).

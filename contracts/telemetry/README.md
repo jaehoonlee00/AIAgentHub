@@ -55,5 +55,5 @@ M2에서 더한다(지점 E). 에이전트 정의에 `context`가 있을 때 하
 | 어느 정의의 어느 해시를 쓴 실행 | `metadata.context_def_metric_available_balance:<해시>` | 메타데이터 키 `context_def_metric_available_balance`가 그 값과 같음 |
 
 - 정의마다 키 하나를 두는 것은 Langfuse의 검색이 "같음"으로 찾기 때문이다. 쉼표로 이은 `context_definitions`는 한 스팬에 쓰인 정의를 한눈에 보는 용도다.
-- T-033이 4.106.0에서 시험 스팬으로 확인한 것은 정의마다 키를 두는 방법이다. `context_version` 키와 하네스가 실제로 보낸 스팬은 M2의 통합 검증(AC-M2-13)에서 확인한다.
+- 4.106.0에서 확인한 것이다. T-033이 시험 스팬으로 정의마다 키를 두는 방법을 확인했고, T-053이 하네스가 실제로 보낸 스팬을 `context_version`과 `context_def_term_balance`로 찾았다. 화면의 검색 결과와 API로 센 스팬의 수가 같았다(AC-M2-13, `docs/prd/m2-verification.md`의 "Langfuse에서 본 것").
 - Langfuse를 다른 것으로 바꾸면 `langfuse.*` 이름만 버리면 된다. 시험은 `aiagenthub.context.*`로 판정한다.

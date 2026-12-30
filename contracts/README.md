@@ -5,7 +5,7 @@
 ## 규칙
 
 - 계약은 구현보다 먼저 `main`에 병합한다. DB의 표 정의(`contracts/db/*.sql`)는 예외로, 마이그레이션과 한 PR에 담는다. 이유와 방법은 `docs/03-workflow.md`의 "병렬로 일하는 방식"에 있다.
-- 구현 쪽의 사본을 시험이 글자까지 견주는 파일도 구현과 한 PR에서 바꾼다. 도구 파일(`tools/*.json`), 에이전트 정의의 스키마, 게이트웨이의 기준 설정이 그렇다. 구현보다 먼저 정해 둘 내용이 있으면 `pending/`을 만들어 두고 구현 PR이 제자리로 옮긴다. 비면 지운다. 지금은 없다(ADR-T034-05).
+- 구현 쪽의 사본이나 설정과 시험·검사가 견주는 파일도 구현과 한 PR에서 바꾼다. 도구 파일(`tools/expense-ledger.json`), 에이전트 정의의 스키마(`agent-def/agent.schema.json`), 컨텍스트 패키지의 스키마(`context/package.schema.json`)와 코드와 만나는 이름(`context/bindings.json`), 게이트웨이의 기준 설정(`gateway/reference-config.yaml`)이 그렇다. 파일마다의 사본과 견주는 시험은 `docs/03-workflow.md`의 같은 절에 있다. 구현보다 먼저 정해 둘 내용이 있으면 `pending/`을 만들어 두고 구현 PR이 제자리로 옮긴다. 비면 지운다. 지금은 없다(ADR-T034-05).
 - 이 디렉터리를 바꾸는 PR은 `architect` 검토를 받는다.
 - 계약을 바꿀 때는 영향을 받는 모듈을 PR 설명에 적고, 그쪽에 필요한 작업을 `docs/backlog/inbox/`에 제안한다.
 - 호환성을 깨는 변경은 ADR을 남긴다.
