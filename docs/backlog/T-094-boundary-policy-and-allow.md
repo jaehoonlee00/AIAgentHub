@@ -17,7 +17,7 @@ owns: [services/gateway/, contracts/gateway/, contracts/pending/, infra/images/,
 
 - 검사 서비스: 통제 선언 읽기(`CONTROLS_FILE`), 선언된 도구의 순서(신원과 접수 키, 허용, OPA, 계약의 조항, 판정 기록)와 거부의 글(`control_denied`, `policy_denied`, `policy_unchecked`), 판정 기록의 새 항목(`policy`, `observed`, 자료의 판). 선언된 도구는 넘기지 않고 스스로 거부한다.
 - `contracts/pending/gateway/reference-config.yaml`을 제자리로 옮기고 두 설정을 맞춘다. `localRateLimit`, `step_id`, 허용 규칙의 두 도구. 설정 검사의 새 항목 여섯(`contracts/gateway/README.md`). `contracts/pending/`을 지운다. 병합 전에 `git grep contracts/pending`으로 남은 참조를 본다.
-- 구성: `opa` 컨테이너(읽는 경로를 두 `.rego`와 `data/`로 좁힌다. 읽기 전용. 포트를 호스트에 열지 않는다), 네트워크 `policy`(`internal`. 이 PR에서는 `opa`와 `contract-check`만 붙는다), 검사 서비스에 `POLICY_URL`과 `CONTROLS_FILE`. OPA의 이미지를 공식 이미지로 할지 받은 바이너리로 지을지 정하고, 서비스의 라이선스(Apache-2.0)와 이미지의 내용을 확인해 PR에 적는다(ADR-0009, ADR-T083-05). 허용 목록 밖의 것이 서비스 자체에 있으면 멈추고 사람에게 묻는다. `infra/tests/test_compose.py`의 `USERS`에 `opa`와 검사 서비스의 새 변수를 받게 한다. 종단 시험이 바꾼 자료의 사본으로 OPA를 다시 띄울 수 있게 `opa`가 읽는 자료의 경로를 종단 시험의 구성에서 바꿀 수 있게 둔다(AC-M3-05의 한도 2,000,000원).
+- 구성: `opa` 컨테이너(읽는 경로를 두 `.rego`와 `data/`로 좁힌다. 읽기 전용. 포트를 호스트에 열지 않는다), 네트워크 `policy`(`internal`. 이 PR에서는 `opa`와 `contract-check`만 붙는다), 검사 서비스에 `POLICY_URL`과 `CONTROLS_FILE`. OPA의 이미지를 공식 이미지로 할지 받은 바이너리로 지을지 정하고, 서비스의 라이선스(Apache-2.0)와 이미지의 내용을 확인해 PR에 적는다(ADR-0009, ADR-T083-05). 허용 목록 밖의 것이 서비스 자체에 있으면 멈추고 사람에게 묻는다. `infra/tests/test_compose.py`가 검사 서비스의 새 변수를 받게 한다. `opa`는 환경 변수를 받지 않으므로(`contracts/common.md`) `USERS`에 넣지 않고 "변수를 받지 않는다"를 따로 본다. 종단 시험이 바꾼 자료의 사본으로 OPA를 다시 띄울 수 있게 `opa`가 읽는 자료의 경로를 종단 시험의 구성에서 바꿀 수 있게 둔다(AC-M3-05의 한도 2,000,000원).
 - 검토에서 넘어온 것.
   - 검사 서비스가 뜰 때 "패키지에 행동 계약이 있는 도구는 모두 선언에 있다"를 보고 아니면 뜨지 않는다. 선언이 비거나 낡은 채 붙으면 전용 신청이 정책 없이 지나기 때문이다.
   - `X-Tool-Step-Id`가 둘 이상 온 호출을 검사 서비스가 거부한다.

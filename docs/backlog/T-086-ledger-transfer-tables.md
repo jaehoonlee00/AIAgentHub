@@ -31,7 +31,7 @@ owns: [db/, contracts/db/, contracts/pending/db/, contracts/pending/context/, co
 - 전용이 없는 원장에서 M1의 도구와 M2의 조회가 내는 값이 이 변경 앞과 같다. 손으로 넣은 실행된 전용 한 건 뒤에 두 칸의 편성이 그만큼 늘고 준다(AC-M3-02의 값).
 - 되돌리는 명령 뒤에 원장이 처음과 같다.
 - `make check`, `make check-integration`, `make e2e`가 통과한다. `architect`, `security-reviewer`, `code-reviewer` 검토를 받았다.
-- `owns` 밖의 시험이 이 변경으로 깨지면(준비 명령을 부르는 곳은 T-085가 미리 맞췄다) 고치지 않고 조정자에게 알린다. `services/harness/`, `services/api/`, `evals/`는 함께 도는 T-088의 경로다.
+- `owns` 밖의 시험이 이 변경으로 깨지면 고치지 않고 조정자에게 알린다. 깨질 것으로 알려진 둘(준비 명령을 부르는 `services/api/tests/test_api.py`, `secrets.env`의 이름을 견주는 `evals/e2e/failure_boundary/test_ac16_secrets.py`)은 T-085가 미리 맞췄다. 하나 더 볼 곳이 있다. `services/harness/tests/test_context.py`는 `contracts/db/ledger.sql`의 표와 열 이름이 모델에게 가는 글에 없기를 본다. 표를 옮기면 이름이 늘어난다. 통과할 것으로 보았지만 돌려 본 것이 아니므로 이 시험을 이름으로 돌려 확인한다. `services/harness/`, `services/api/`, `evals/`는 함께 도는 T-088의 경로다.
 
 ## 참고
 

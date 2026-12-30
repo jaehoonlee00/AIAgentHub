@@ -18,6 +18,7 @@ owns: [services/approvals/, contracts/approvals/]
 - `services/approvals/`: `contracts/approvals/openapi.yaml`의 API(목록, 승인, 거절), 단계 1의 인증(`X-User-Id`. 신원을 얻는 곳은 한 곳에 둔다. 단계 2가 바꾼다), OPA에 묻기(`decide`, `list`), 승인 창구의 기록(`attempt`를 쓰고 디스크까지 내린 뒤 실행 서비스를 부르고 `result`를 쓴다), 오류 코드(`contracts/common.md`의 "M3에서 더하는 것").
 - 목록을 보는 명령 하나(AC-M3-16의 "명령 하나". 이름은 이 작업이 정하고 README에 적는다. `evals/`가 부른다).
 - 거절 사유에서 방향 제어 글자(U+202E)와 폭 없는 글자(유니코드 일반 범주 Cf)를 거른다. 지금의 계약은 제어 문자와 줄 구분 문자만 거른다. 거절 사유는 승인 창구, 실행 서비스, DB 세 곳이 같은 규칙으로 본다고 계약에 적혀 있다(`contracts/approvals/README.md`). Cf 글자는 **승인 창구만** 거른다. 사람의 글이 들어오는 문이 여기 하나이고, DB의 제약을 바꾸면 T-086이 옮긴 표가 다시 바뀐다. 계약에 그렇게 적고 `architect` 검토를 받는다. 검토가 세 곳 모두를 요구하면 실행 서비스와 DB의 몫은 `docs/backlog/inbox/`에 제안한다.
+- `contracts/approvals/writer.openapi.yaml`이 `contracts/pending/db/ledger.sql`을 가리킨다. T-086이 그 파일을 제자리로 옮겼으면 가리키는 곳을 고친다.
 - 시험용 가짜 OPA와 가짜 실행 서비스(HTTP)는 이 서비스의 시험 디렉터리에 둔다.
 
 ## 완료 기준
