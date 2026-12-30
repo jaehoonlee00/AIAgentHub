@@ -62,7 +62,7 @@ owns: [services/mcp-servers/expense-ledger/, contracts/db/README.md, contracts/a
 - 권고 잠금의 키: 글 넷(`ledger.budgets`, 부서, 비목, 분기)을 0x00으로 이은 UTF-8의 SHA-256 앞 8바이트(부호 있는 빅 엔디언). `contracts/db/README.md`의 "권고 잠금의 키"에 SQL과 예가 있다.
 - 커밋의 성패를 모를 때: 신청을 다시 읽어 그 상태로 답하고, 읽지 못하거나 아직 앞의 상태로 보이면 500 `internal_error`다(승인 창구가 `execution_unknown`으로 전한다). 503 `ledger_unavailable`은 "이 요청으로 바뀐 것이 없다"일 때만 준다. 커밋에 DB가 거절로 답한 것(SQLSTATE 23, 40)만 반영되지 않은 것으로 친다.
 - 거절에서도 `decided_by`가 신청한 사람이면 403 `self_approval`이다(DB의 제약이 같은 것을 거절한다). `writer.openapi.yaml`의 거절에 403을 더했다.
-- 패키지의 계약에 기준 지표의 조항이 없으면 뜨지 않는다(`context.invalid`). 잔액을 보지 않고 실행하는 길을 두지 않는다.
+- 패키지의 전용 신청 도구의 계약에 기준 지표의 조항이 정확히 하나가 아니면 뜨지 않는다(`context.invalid`). 잔액을 보지 않고 실행하는 길을 두지 않는다. `contracts/common.md`의 "프로세스와 네트워크"에 적었다.
 - 없는 경로와 메서드는 `contracts/common.md`의 `not_found`, `method_not_allowed`다. `writer.openapi.yaml`의 코드 목록에 더했다.
 
 **owns를 넓힌 까닭**
@@ -71,10 +71,11 @@ owns: [services/mcp-servers/expense-ledger/, contracts/db/README.md, contracts/a
 
 **검증**
 
-- `make check`: `2159 passed, 2 skipped, 619 deselected`.
-- 진짜 PostgreSQL 18.7에서 HTTP로(`tests/test_writer.py`, 57개): 같은 승인을 차례로, 셋을 동시에 보내도 전용 줄은 하나(AC-M3-08). 세 자리에서 죽였다 띄우면 실행이 정확히 한 번이고 `applied`가 원장과 맞다(AC-M3-09, 13). 같은 칸의 실행 둘과 여섯을 동시에 돌려 잔액이 0 아래로 가지 않는다(AC-M3-12). 거절과 사유, 반대 결정의 409(AC-M3-03). 결정과 실행의 커밋이 닿기 전에 끊긴 경우와 닿은 뒤 답만 잃은 경우(사이에 둔 프록시로 만든다). DB에 닿지 못하면 503이고 신청은 그대로다. 보내는 칸의 잠금을 5초 안에 얻지 못하면 200과 `approved`이고 재실행이 마친다.
+- `make check`: `2169 passed, 2 skipped, 623 deselected`.
+- 진짜 PostgreSQL 18.7에서 HTTP로(`tests/test_writer.py`, 59개): 같은 승인을 차례로, 셋을 동시에 보내도 전용 줄은 하나(AC-M3-08). 세 자리에서 죽였다 띄우면 실행이 정확히 한 번이고 `applied`가 원장과 맞다(AC-M3-09, 13). 같은 칸의 실행 둘과 여섯을 동시에 돌려 잔액이 0 아래로 가지 않는다(AC-M3-12). 거절과 사유, 반대 결정의 409(AC-M3-03). 결정과 실행의 커밋이 닿기 전에 끊긴 경우와 닿은 뒤 답만 잃은 경우(사이에 둔 프록시로 만든다). DB에 닿지 못하면 503이고 신청은 그대로다. 보내는 칸의 잠금을 5초 안에 얻지 못하면 200과 `approved`이고 재실행이 마친다.
 - 권고 잠금을 뺀 사본에서는 같은 칸의 시험 일곱이 실패한다.
 - `make check-integration` 전체의 결과는 PR에 적는다.
+- 첫 검토(커밋 b7d4d3d)에서 세 리뷰어가 같은 길을 찾았다. 승인의 커밋은 됐는데 답을 잃고, 다시 읽어 `approved`를 본 뒤, 실행과 다시 읽기가 모두 DB에 닿지 못하면 503 `ledger_unavailable`로 답했다. 다시 읽은 신청의 `decision_id`가 이 요청의 것이면 이 요청이 적은 것으로 치게 고치고 그 길의 시험을 넣었다(고치기 전의 코드에서는 실패한다). 함께 고친 것: 커밋에서 "반영되지 않은 것이 확실한" 오류를 SQLSTATE 23 부류, 40001, 40P01로 좁힘, 결정의 본문은 `application/json`만, 시험용 멈춤은 300초까지, 남은 실행을 잇다 난 뜻밖의 실패가 뒤의 신청을 막지 않게 함.
 
 **가정한 것, 확인하지 못한 것**
 

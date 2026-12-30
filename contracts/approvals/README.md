@@ -105,10 +105,10 @@ API는 `writer.openapi.yaml`, 쓰는 방법(트랜잭션, 잠금, 다시 실행)
 - 실행할 때 잔액을 다시 보는 식은 **실행 서비스가 읽은 패키지의 것**이다. 원장 MCP 서버, 검사 서비스와 같은 패키지를 붙인다. 패키지의 계약에서 기준 지표를 바꾸면 세 서비스와 함께 실행 서비스도 다시 띄운다. 판이 어긋난 채 실행된 전용은 `ledger.transfers.contract_version`이 신청의 `contract_version`과 다른 것으로 드러난다. 다르다고 실행을 막지는 않는다. 접수와 실행 사이에 패키지를 고쳐 배포하는 것은 정상이다.
 - 시험용으로 실행을 미루거나 정해진 곳에서 죽게 하는 기능은 환경 변수 `TEST_WRITER_PAUSE`(`before_execute`, `before_commit`, `after_commit` 가운데 하나)와 `TEST_WRITER_PAUSE_SECONDS`로만 켠다(AC-M3-09, 13). 운영 구성의 설정에는 이 변수가 없다.
   - `before_execute`는 승인을 적은 뒤 실행하는 트랜잭션을 열기 전, `before_commit`은 전용 줄을 넣고 신청을 바꾼 뒤 커밋하기 전(보내는 칸의 잠금을 쥔 채다), `after_commit`은 커밋한 뒤 답하기 전이다. 재실행이 도는 실행도 같은 자리에서 멈춘다.
-  - 그 자리에 닿으면 `test_pause.waiting`(`warning`, `point`) 한 줄을 남기고 `TEST_WRITER_PAUSE_SECONDS`초를 기다린다. 시험은 이 줄을 보고 프로세스를 죽인다. 켜진 채로 뜨면 `test_pause.enabled`를 남긴다.
+  - 그 자리에 닿으면 `test_pause.waiting`(`warning`, `point`) 한 줄을 남기고 `TEST_WRITER_PAUSE_SECONDS`초를 기다린다(0보다 크고 300 이하. 벗어나면 `config.invalid`로 뜨지 않는다). 시험은 이 줄을 보고 프로세스를 죽인다. 켜진 채로 뜨면 `test_pause.enabled`를 남긴다.
 - **503 `ledger_unavailable`은 "이 요청으로 바뀐 것이 없다"는 보장이다.** 결정을 적는 커밋이나 실행의 커밋을 보낸 뒤 답을 받지 못하면 실행 서비스는 신청을 다시 읽어 그 상태로 답하고, 읽지 못하거나 아직 앞의 상태로 보이면 500 `internal_error`로 답한다(`contracts/db/README.md`의 "실행 서비스가 쓰는 방법"). 승인 창구는 그것을 `execution_unknown`으로 전한다.
 - 멈추라는 신호(SIGTERM)를 받으면 새 요청을 받지 않고, 하던 결정과 실행을 20초까지 기다린 뒤 끝난다. 구성은 컨테이너를 멈출 때 25초 넘게 기다려 준다. 그 안에 끝나지 않은 일은 끊긴다. 죽은 것과 같아서 신청 줄이 그때의 실제를 말하고, `approved`로 남은 실행은 다음에 뜰 때 마친다.
-- 로그의 `service`는 `expense-ledger-writer`다. 결정을 적으면 `writer.approved`나 `writer.rejected`(`request_id`, `decision_id`), 실행을 마치면 `writer.executed`나 `writer.execution_failed`(`request_id`), 남은 실행을 이어서 하면 `writer.resuming`, 커밋의 성패를 모르면 `writer.commit_unknown`(`error`)을 남긴다. 결정한 사람과 거절 사유는 로그에 넣지 않는다.
+- 로그의 `service`는 `expense-ledger-writer`다. 결정을 적으면 `writer.approved`나 `writer.rejected`(`request_id`, `decision_id`), 실행을 마치면 `writer.executed`나 `writer.execution_failed`(`request_id`), 남은 실행을 이어서 하면 `writer.resuming`, 커밋의 성패를 모르면 `writer.commit_unknown`(`error`. `step`, `error_type`, `sqlstate`)을 남긴다. DB에서 하지 못한 일은 `writer.database_failed`(`warning`. 같은 항목), 기준 지표를 계산하지 못한 실행은 `writer.baseline_failed`(`error`), 남은 실행을 잇다 난 뜻밖의 실패는 `writer.resume_failed`(`error`), 멈출 때 기다려도 끝나지 않은 일은 `writer.stopped_unfinished`(`error`, `count`)다. 결정한 사람과 거절 사유는 로그에 넣지 않는다.
 
 ## 기록을 잇는 방법
 

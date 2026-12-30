@@ -15,6 +15,8 @@ from expense_ledger.config import DEFAULT_PACKAGES_DIR, ConfigError
 
 # 시험에서만 쓴다. 실행을 이 자리에서 멈춰 둔다(contracts/approvals/README.md의 "실행 서비스").
 PAUSES = ("before_execute", "before_commit", "after_commit")
+# 잘못 켜진 채로 뜬 구성이 칸의 잠금을 쥐고 끝없이 서 있지 않게 한다.
+MAX_PAUSE_SECONDS = 300
 
 
 @dataclass(frozen=True)
@@ -51,7 +53,7 @@ def load(env: Mapping[str, str]) -> Settings:
             pause_seconds = float(env.get("TEST_WRITER_PAUSE_SECONDS", ""))
         except ValueError:
             pass
-        if not (math.isfinite(pause_seconds) and pause_seconds > 0):
+        if not (math.isfinite(pause_seconds) and 0 < pause_seconds <= MAX_PAUSE_SECONDS):
             invalid.append("TEST_WRITER_PAUSE_SECONDS")
 
     if invalid:

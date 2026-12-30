@@ -33,6 +33,9 @@ PR 102(T-092, 승인 창구)의 세 검토가 병합을 막지 않는 제안으�
 
 - `docs/architecture/m3.md` 6절의 "거절 사유가 모델에게 간다" 줄: 유니코드 범주 Cf와 Cs는 승인 창구만 거르고, 실행 서비스를 직접 부를 수 있는 쪽(네트워크 `approval`)은 그런 글자가 든 사유를 저장할 수 있다는 것을 적는다. 계약(`contracts/approvals/README.md`의 "거절 사유")에는 이미 있다.
 
+- `docs/architecture/m3.md` 4절의 "실행 서비스" 줄: 뜨지 않는 때에 "전용 신청 도구의 계약에 기준 지표의 조항이 하나가 아니다"를, 떠 있지만 못 하는 때에 "커밋의 성패를 모르면 500 `internal_error`"를 더한다. `contracts/common.md`의 오류 코드 표의 `ledger_unavailable` 줄도 같은 것을 가리키게 한다(T-093의 `architect` 검토).
+- `docs/architecture/m3.md` 6절의 "남는 위험": 실행 서비스도 `Host` 헤더를 보지 않고 본문을 읽는 시간에 제한이 없다. 닿는 쪽이 네트워크 `approval`의 승인 창구뿐이라 받아들였다. 호스트의 루프백에 직접 띄우는 일이 생기면 다시 본다(T-093의 `security-reviewer` 검토. `Content-Type`은 `application/json`만 받게 고쳤다).
+
 ## 이것이 없으면
 
 막히는 작업은 없다. M3 단계 1의 수용 기준은 이것 없이 채워진다. 단계 2의 계약(T-104)이 승인 창구의 인증을 바꿀 때 조회의 404와 `Host` 헤더(아래)를 함께 보면 한 번에 끝난다.

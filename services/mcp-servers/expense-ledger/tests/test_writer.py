@@ -47,6 +47,7 @@ SENDER_CELL = (SENDER, ITEM, QUARTER)
 # 보내는 칸에서 쓸 수 있는 금액. 6,000,000에서 지출 2,100,000을 뺀 값이다(시연의 T1과 같다).
 AVAILABLE = 3_900_000
 BASE = "/v1/transfer-requests"
+JSON = {"Content-Type": "application/json"}
 REASON = "사유의-글-7d1e 다음 분기에 다시"
 
 # db/src/aiagenthub_db/grants.sql의 ledger_writer와 같은 권한
@@ -59,8 +60,8 @@ WRITER_GRANTS = (
 )
 # contracts/db/README.md의 "권고 잠금의 키"에 적힌 SQL. 코드의 키와 같은지 시험이 본다.
 LOCK_KEY_SQL = (
-    "SELECT ('x' || encode(substring(sha256(convert_to('ledger.budgets', 'UTF8') || '\\x00'"
-    " || convert_to(%s, 'UTF8') || '\\x00' || convert_to(%s, 'UTF8') || '\\x00'"
+    "SELECT ('x' || encode(substring(sha256(convert_to('ledger.budgets', 'UTF8') || '\\x00'::bytea"
+    " || convert_to(%s, 'UTF8') || '\\x00'::bytea || convert_to(%s, 'UTF8') || '\\x00'::bytea"
     " || convert_to(%s, 'UTF8')) from 1 for 8), 'hex'))::bit(64)::bigint"
 )
 
@@ -96,8 +97,16 @@ class Database:
         return psycopg.connect(self.admin, autocommit=True)
 
     def reset(self) -> None:
-        with self.connect() as conn:
-            conn.execute("TRUNCATE ledger.transfers, ledger.transfer_requests")
+        # 떠 있는 실행 서비스가 두 표를 읽는 중이면 비우기와 잠금의 순서가 엇갈려
+        # PostgreSQL이 한쪽을 끊을 수 있다. 끊긴 쪽이 여기면 다시 한다.
+        for _ in range(5):
+            try:
+                with self.connect() as conn:
+                    conn.execute("TRUNCATE ledger.transfers, ledger.transfer_requests")
+            except psycopg.errors.DeadlockDetected:
+                continue
+            return
+        raise AssertionError("원장을 비우지 못했다")
 
     def submit(
         self,
@@ -653,13 +662,15 @@ async def test_unreadable_bodies(shared: Writer, db: Database) -> None:
     request_id = db.submit()
     async with http(shared) as client:
         for content in (b"", b"{", b"\xff", b'{"decided_by": "\\ud800"}', b"[" * 100_000):
-            response = await client.post(f"{BASE}/{request_id}/approve", content=content)
+            response = await client.post(
+                f"{BASE}/{request_id}/approve", content=content, headers=JSON
+            )
             refused(response, 400, "invalid_request")
         surrogate = json.dumps(decision(reason="\ud800")).encode("ascii")
-        response = await client.post(f"{BASE}/{request_id}/reject", content=surrogate)
+        response = await client.post(f"{BASE}/{request_id}/reject", content=surrogate, headers=JSON)
         refused(response, 400, "invalid_request")
         big = json.dumps(decision(padding="가" * 9000)).encode("utf-8")
-        response = await client.post(f"{BASE}/{request_id}/approve", content=big)
+        response = await client.post(f"{BASE}/{request_id}/approve", content=big, headers=JSON)
         refused(response, 400, "invalid_request")
     assert db.row(request_id)["status"] == "pending"
 
@@ -767,6 +778,8 @@ async def test_caller_hanging_up_does_not_stop_the_work(
         await _approve_and_lose_the_answer(writer, request_id)
         writer.wait_for_pause("before_commit")
         # 부른 쪽은 이미 끊었다. 다시 띄우지 않아도 하던 실행을 마친다.
+        # 이 서버는 부른 쪽이 끊어도 처리기를 취소하지 않는다. 따로 도는 작업이 더 지키는 것은
+        # 멈출 때의 기다림이고 그것은 아래 시험이 본다.
         db.wait_for(request_id, "executed", seconds=10)
         assert writer.events("writer.resuming") == []
     assert len(db.transfers()) == 1
@@ -1063,3 +1076,52 @@ async def test_database_lost_during_execution_keeps_the_approval(
         with Writer(tmp_path, db.writer):
             db.wait_for(request_id, "executed")
     assert len(db.transfers()) == 1
+
+
+async def test_approval_committed_unknown_then_database_lost_is_not_unchanged(
+    db: Database, tmp_path: Path, alone: None
+) -> None:
+    """승인의 커밋은 됐는데 답을 잃었고, 이어서 실행과 다시 읽기까지 DB에 닿지 못했다.
+
+    이 요청이 승인을 적었다. "바뀐 것이 없다"는 503으로 답하지 않는다(PR 105의 검토가 찾은 길).
+    """
+    request_id = db.submit()
+    pause = {"TEST_WRITER_PAUSE": "before_execute", "TEST_WRITER_PAUSE_SECONDS": "2"}
+    async with Proxy(db.writer) as proxy:
+        writer = Writer(tmp_path, proxy.url(db.writer), **pause).__enter__()
+        try:
+            deadline = time.monotonic() + 20
+            while (await get(writer, "/healthz")).status_code != 200:
+                assert time.monotonic() < deadline
+                await asyncio.sleep(0.1)
+            proxy.arm("after")
+            sent = decision()
+            sending = asyncio.create_task(post(writer, request_id, "approve", sent))
+            await asyncio.to_thread(writer.wait_for_pause, "before_execute")
+            proxy.down = True
+            body = stored(await sending)
+            assert proxy.dropped == 1
+            assert [line["step"] for line in writer.events("writer.commit_unknown")] == ["approve"]
+            assert (body["status"], body["applied"]) == ("approved", False)
+            assert body["decision_id"] == sent["decision_id"]
+            row = db.row(request_id)
+            assert (row["status"], str(row["decision_id"])) == ("approved", sent["decision_id"])
+        finally:
+            writer.kill()
+    assert db.transfers() == []
+
+
+async def test_decisions_must_be_json(shared: Writer, db: Database) -> None:
+    request_id = db.submit()
+    content = json.dumps(decision(reason=REASON)).encode("utf-8")
+    async with http(shared) as client:
+        for kind in ("text/plain", "application/x-www-form-urlencoded", "", "application/jsonx"):
+            for action in ("approve", "reject"):
+                response = await client.post(
+                    f"{BASE}/{request_id}/{action}", content=content, headers={"Content-Type": kind}
+                )
+                refused(response, 400, "invalid_request")
+        assert db.row(request_id)["status"] == "pending"
+        typed = {"Content-Type": "Application/JSON; charset=utf-8"}
+        response = await client.post(f"{BASE}/{request_id}/reject", content=content, headers=typed)
+        assert stored(response)["status"] == "rejected"

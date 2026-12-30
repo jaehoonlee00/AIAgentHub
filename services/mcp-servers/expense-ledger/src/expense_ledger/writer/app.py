@@ -83,6 +83,10 @@ def _storable(text: str) -> bool:
 
 
 async def _body(request: Request) -> dict[str, Any]:
+    # 브라우저의 다른 출처 페이지가 사전 요청 없이 보낼 수 있는 꼴(text/plain 등)을 받지 않는다.
+    kind = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    if kind != "application/json":
+        raise Problem("invalid_request", "본문은 application/json이어야 한다")
     received = bytearray()
     async for chunk in request.stream():
         received += chunk

@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, cast
 
+import psycopg
 import pytest
 import yaml
 from expense_ledger import ledger
@@ -55,6 +56,10 @@ def test_settings() -> None:
         ),
         (
             {"TEST_WRITER_PAUSE": "after_commit", "TEST_WRITER_PAUSE_SECONDS": "inf"},
+            ["TEST_WRITER_PAUSE_SECONDS"],
+        ),
+        (
+            {"TEST_WRITER_PAUSE": "after_commit", "TEST_WRITER_PAUSE_SECONDS": "301"},
             ["TEST_WRITER_PAUSE_SECONDS"],
         ),
     ],
@@ -217,3 +222,25 @@ def test_error_codes_match_the_contract() -> None:
     }
     assert {code: app.CODES[code][0] for code in expected} == expected
     assert app.CODES["internal_error"][0] == 500
+
+
+@pytest.mark.parametrize(
+    ("sqlstate", "certain"),
+    [
+        ("23514", True),
+        ("23505", True),
+        ("40001", True),
+        ("40P01", True),
+        ("40003", False),
+        ("57P01", False),
+        ("08006", False),
+        ("55P03", False),
+        (None, False),
+    ],
+)
+def test_only_refusals_count_as_not_committed(sqlstate: str | None, certain: bool) -> None:
+    """커밋에서 난 오류 가운데 반영되지 않은 것이 확실한 것만 "바뀐 것이 없다"가 된다."""
+
+    error = type("Refused", (psycopg.Error,), {"sqlstate": sqlstate})()
+    assert store._rolled_back(error) is certain
+    assert store._rolled_back(OSError()) is False

@@ -172,11 +172,15 @@ def open_pool(database_url: str) -> AsyncConnectionPool:
 
 
 def _rolled_back(error: BaseException) -> bool:
-    """커밋에 DB가 거절로 답했는가. 제약(23)과 되돌림(40)은 반영되지 않은 것이 확실하다.
+    """커밋에 DB가 거절로 답했는가. 제약 위반(23), 직렬화 실패(40001), 교착(40P01)은
+    반영되지 않은 것이 확실하다.
 
-    그 밖의 오류(끊김, 서버가 내려감)는 커밋이 끝난 뒤에 났을 수 있어 모르는 것으로 둔다.
+    그 밖의 오류(끊김, 서버가 내려감, 40003)는 커밋이 끝난 뒤에 났을 수 있어 모르는 것으로 둔다.
     """
-    return isinstance(error, psycopg.Error) and (error.sqlstate or "")[:2] in ("23", "40")
+    if not isinstance(error, psycopg.Error):
+        return False
+    sqlstate = error.sqlstate or ""
+    return sqlstate[:2] == "23" or sqlstate in ("40001", "40P01")
 
 
 class _Transaction:
@@ -303,7 +307,7 @@ class Transfers:
         self, step: str, statement: LiteralString, values: tuple[Any, ...]
     ) -> tuple[Request, bool]:
         """결정을 적는 트랜잭션 하나. 지금의 신청과, 이 호출이 적었는지를 돌려준다."""
-        request_id = values[-1]
+        decision_id, request_id = values[1], values[-1]
         changed = None
         try:
             async with self._writing(step) as transaction:
@@ -317,7 +321,9 @@ class Transfers:
             current = await self._reread(request_id)
             if current is None or current["status"] == "pending":
                 raise
-            return current, False
+            # 결정마다 id가 새 값이다. 적힌 결정의 id가 이 호출의 것이면 그 커밋은 됐고
+            # 이 호출이 적은 것이다. 그 뒤로는 "바뀐 것이 없다"고 답하지 않는다.
+            return current, current["decision_id"] == decision_id
         if changed is not None:
             # 결정 전의 신청에는 전용의 줄이 없다. DB가 그렇게 지킨다.
             return changed | {"applied": False}, True
@@ -427,3 +433,8 @@ class Transfers:
                 await self.execute(request)
             except (UnavailableError, UnknownError):
                 continue  # 다음 차례에 다시 본다
+            except Exception:
+                # 신청 하나의 뜻밖의 실패가 뒤의 신청을 막지 않게 한다.
+                logger.exception(
+                    "writer.resume_failed", extra={"request_id": request["request_id"]}
+                )
