@@ -1,0 +1,340 @@
+#!/usr/bin/env python3
+"""정책 패키지의 검사.
+
+contracts/policy/README.md의 "검사" 여섯을 본다.
+
+1. 자료가 org.schema.json에, 통제 선언이 controls.schema.json에 맞는다.
+2. 자료의 owns에 든 부서가 모두 컨텍스트 패키지에 정의된 부서의 이름이다.
+3. identity_source가 token이면 users가 비어 있다.
+4. 허용된 도구(운영 설정과 시험 설정의 allow) 가운데 readOnlyHint가 true가 아닌 것은
+   모두 통제 선언에 있다.
+5. 통제 선언의 도구는 모두 contracts/tools/에 있는 도구다.
+6. Rego의 시험(opa test)이 통과한다.
+
+더 보는 것이 하나 있다. contracts/policy/의 예에 든 data_version이 진짜 자료의 판과 같다.
+
+OPA 실행 파일은 --opa나 환경 변수 OPA_BIN으로 받고, 없으면 scripts/fetch-opa.sh로 받는다.
+받지 못하면 실패한다. 건너뛰지 않는다.
+인자로 다른 뿌리 디렉터리를 줄 수 있다(시험에서 쓴다).
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import yaml
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import best_match
+
+REPOSITORY = Path(__file__).resolve().parent.parent
+POLICY = Path("packages/policy")
+DATA = POLICY / "data/aiagenthub/org/data.json"
+CONTROLS = POLICY / "controls.yaml"
+# opa run과 opa test에 넘기는 경로. 디렉터리 전체를 넘기지 않는다. 통제 선언이 자료로 읽힌다.
+POLICY_PATHS = ("transfer.rego", "authz.rego", "data")
+TESTS = "tests"
+# 허용 규칙을 읽는 설정. 운영 설정과 시험 설정이다.
+# 둘의 모양은 services/gateway/check_config.py가 본다.
+CONFIGS = (Path("services/gateway/config.yaml"), Path("services/gateway/config.test.yaml"))
+# allow 규칙의 모양. contracts/gateway/reference-config.yaml의 "에이전트마다 한 줄"과 같다.
+ALLOW = re.compile(
+    r'jwt\.act\.sub == "[a-z0-9][a-z0-9._-]{0,63}" && mcp\.tool\.name in \[(?P<tools>[^\]]*)\]'
+)
+TOOL = re.compile(r'"([a-z0-9_]{1,64})"')
+OPA_TIMEOUT_SECONDS = 120
+
+
+class Checker:
+    def __init__(self, root: Path, opa: str | None) -> None:
+        self.root = root
+        self.opa = opa
+        self.errors: list[str] = []
+
+    def err(self, path: Path | str, message: str) -> None:
+        self.errors.append(f"{path}: {message}")
+
+    def load(self, path: Path) -> Any:
+        """파일을 읽는다. 읽지 못하면 오류를 적고 None을 돌려준다."""
+        try:
+            text = (self.root / path).read_text(encoding="utf-8")
+            if path.suffix == ".json":
+                return json.loads(text, object_pairs_hook=no_duplicate_keys)
+            return yaml.load(text, Loader=UniqueKeyLoader)  # noqa: S506 SafeLoader를 물려받았다
+        except FileNotFoundError:
+            self.err(path, "파일이 없다")
+        except (OSError, ValueError, yaml.YAMLError) as exc:
+            self.err(path, f"읽을 수 없다: {exc}")
+        return None
+
+    def conforms(self, path: Path, value: Any, schema_name: str) -> bool:
+        schema_path = Path("contracts/policy") / schema_name
+        schema = self.load(schema_path)
+        if schema is None:
+            return False
+        error = best_match(Draft202012Validator(schema).iter_errors(value))
+        if error is not None:
+            self.err(path, f"{schema_name}에 맞지 않는다: {error.json_path}: {error.message}")
+            return False
+        return True
+
+    def departments(self) -> set[str] | None:
+        """컨텍스트 패키지들에 정의된 부서의 이름."""
+        names: set[str] = set()
+        packages = sorted((self.root / "packages/context").glob("*/package.yaml"))
+        if not packages:
+            self.err("packages/context", "컨텍스트 패키지가 없어 부서의 이름을 견줄 수 없다")
+            return None
+        for package in packages:
+            relative = package.relative_to(self.root)
+            document = self.load(relative)
+            if document is None:
+                return None
+            try:
+                values = document["dimensions"]["department"]["values"]
+            except (KeyError, TypeError):
+                continue
+            if not isinstance(values, list) or not all(isinstance(name, str) for name in values):
+                self.err(relative, "dimensions.department.values가 글의 목록이 아니다")
+                return None
+            names.update(values)
+        if not names:
+            self.err("packages/context", "부서(dimensions.department)를 정의한 패키지가 없다")
+            return None
+        return names
+
+    def check_data(self) -> Any:
+        """검사 1(자료), 2, 3. 형식에 맞는 자료를 돌려준다."""
+        org = self.load(DATA)
+        if org is None or not self.conforms(DATA, org, "org.schema.json"):
+            return None
+        departments = self.departments()
+        if departments is not None:
+            for user, entry in org["users"].items():
+                for department in entry["owns"]:
+                    if department not in departments:
+                        self.err(
+                            DATA,
+                            f"users.{user}.owns: 컨텍스트 패키지에 정의된 부서가 아니다: "
+                            f"{department}",
+                        )
+        if org["identity_source"] == "token" and org["users"]:
+            self.err(DATA, "identity_source가 token인데 users가 비어 있지 않다")
+        return org
+
+    def tools(self) -> dict[str, bool] | None:
+        """도구 계약의 도구마다 읽기 전용인지.
+
+        readOnlyHint가 글자 그대로 true일 때만 읽기 전용이다.
+        """
+        found: dict[str, bool] = {}
+        files = sorted((self.root / "contracts/tools").glob("*.json"))
+        if not files:
+            self.err("contracts/tools", "도구 계약이 없다")
+            return None
+        for file in files:
+            relative = file.relative_to(self.root)
+            document = self.load(relative)
+            if document is None:
+                return None
+            try:
+                for tool in document["tools"]:
+                    read_only = tool["annotations"].get("readOnlyHint") is True
+                    # 같은 이름이 둘이면 하나라도 쓰기인 쪽으로 읽는다.
+                    found[tool["name"]] = found.get(tool["name"], True) and read_only
+            except (KeyError, TypeError, AttributeError):
+                self.err(relative, "tools의 name과 annotations를 읽을 수 없다")
+                return None
+        return found
+
+    def allowed_tools(self) -> dict[str, set[Path]] | None:
+        """어느 에이전트에든 허용된 도구와, 그것을 허용한 설정."""
+        allowed: dict[str, set[Path]] = {}
+        intact = True
+        for config in CONFIGS:
+            document = self.load(config)
+            if document is None:
+                intact = False
+                continue
+            expressions = list(values_of(document, "allow"))
+            if not expressions:
+                self.err(config, "allow 규칙이 없다. 허용된 도구를 읽을 수 없다")
+                intact = False
+            for expression in expressions:
+                match = ALLOW.fullmatch(expression) if isinstance(expression, str) else None
+                names = TOOL.findall(match["tools"]) if match else []
+                # 읽지 못한 규칙은 무엇을 허용하는지 모른다. 통과시키지 않는다.
+                if match is None or json.dumps(names)[1:-1] != match["tools"]:
+                    self.err(config, f"allow 규칙의 모양을 읽을 수 없다: {expression}")
+                    intact = False
+                    continue
+                for name in names:
+                    allowed.setdefault(name, set()).add(config)
+        return allowed if intact else None
+
+    def check_controls(self) -> None:
+        """검사 1(통제 선언), 4, 5."""
+        controls = self.load(CONTROLS)
+        declared: set[str] | None = None
+        if controls is not None and self.conforms(CONTROLS, controls, "controls.schema.json"):
+            declared = set(controls["tools"])
+        tools = self.tools()
+        allowed = self.allowed_tools()
+        if declared is None or tools is None:
+            return
+        for name in sorted(declared - set(tools)):
+            self.err(CONTROLS, f"contracts/tools/에 없는 도구다: {name}")
+        if allowed is None:
+            return
+        for name, configs in sorted(allowed.items()):
+            # 도구 계약에 없는 이름은 읽기 전용인지 모른다. 쓰기 도구로 본다.
+            if not tools.get(name, False) and name not in declared:
+                where = ", ".join(sorted(str(config) for config in configs))
+                self.err(
+                    CONTROLS,
+                    f"허용된 쓰기 도구가 통제 선언에 없다: {name} ({where}의 allow)",
+                )
+
+    def check_examples(self, org: Any) -> None:
+        """contracts/policy/의 예에 든 data_version이 자료의 판과 같은지 본다."""
+        version = data_version(org)
+        for schema_path in sorted((self.root / "contracts/policy").glob("*.schema.json")):
+            relative = schema_path.relative_to(self.root)
+            schema = self.load(relative)
+            examples = schema.get("examples", []) if isinstance(schema, dict) else []
+            for index, example in enumerate(examples):
+                found = example.get("data_version") if isinstance(example, dict) else None
+                if found is not None and found != version:
+                    self.err(
+                        relative,
+                        f"examples/{index}: data_version이 자료의 판과 다르다. "
+                        f"자료의 판은 {version}",
+                    )
+
+    def check_rego(self) -> None:
+        """검사 6. 문법(opa check --strict)과 시험(opa test)."""
+        opa = self.opa or fetch_opa()
+        if opa is None:
+            self.err("scripts/fetch-opa.sh", "OPA 실행 파일을 받지 못했다. Rego를 시험하지 못했다")
+            return
+        policy = self.root / POLICY
+        paths = [*POLICY_PATHS, TESTS]
+        missing = [name for name in paths if not (policy / name).exists()]
+        if missing:
+            self.err(POLICY, f"없다: {', '.join(missing)}")
+            return
+        if not list((policy / TESTS).glob("*_test.rego")):
+            self.err(POLICY / TESTS, "Rego의 시험(*_test.rego)이 없다")
+            return
+        for name, arguments in (
+            ("opa check", ["check", "--strict", *paths]),
+            ("opa test", ["test", "--fail-on-empty", *paths]),
+        ):
+            try:
+                result = subprocess.run(  # noqa: S603 받은 실행 파일에 고정된 인자를 준다
+                    [opa, *arguments],
+                    cwd=policy,
+                    capture_output=True,
+                    text=True,
+                    timeout=OPA_TIMEOUT_SECONDS,
+                    check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                self.err(POLICY, f"{name}을(를) 돌리지 못했다: {exc}")
+                return
+            if result.returncode != 0:
+                output = (result.stdout + result.stderr).strip()
+                self.err(POLICY, f"{name} 실패:\n{indent(output)}")
+                return
+            if name == "opa test":
+                self.rego_tests = result.stdout.strip().splitlines()[-1]
+
+    rego_tests = ""
+
+    def run(self) -> int:
+        org = self.check_data()
+        self.check_controls()
+        if org is not None:
+            self.check_examples(org)
+        self.check_rego()
+        if self.errors:
+            print(f"정책 검사 실패: {len(self.errors)}건")
+            for line in self.errors:
+                print(f"  - {line}")
+            return 1
+        print(f"정책 검사 통과 (사용자 {len(org['users'])}, Rego 시험 {self.rego_tests})")
+        return 0
+
+
+def data_version(org: Any) -> str:
+    """자료의 판. OPA의 crypto.sha256(json.marshal(자료))와 같은 값이다."""
+    text = json.dumps(org, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def no_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """같은 키가 두 번 든 JSON을 받지 않는다. 파이썬과 OPA가 다른 값을 읽을 수 있다."""
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"같은 키가 두 번 있다: {key}")
+        result[key] = value
+    return result
+
+
+class UniqueKeyLoader(yaml.SafeLoader):
+    """같은 키가 두 번 든 YAML을 받지 않는다."""
+
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
+        seen: set[Any] = set()
+        for key_node, _ in node.value:
+            key = self.construct_object(key_node, deep=deep)
+            if key in seen:
+                raise yaml.YAMLError(f"같은 키가 두 번 있다: {key}")
+            seen.add(key)
+        return super().construct_mapping(node, deep=deep)
+
+
+def values_of(node: Any, key: str) -> Iterator[Any]:
+    """문서 어디에 있든 그 키의 값을 모두 낸다."""
+    if isinstance(node, dict):
+        for name, value in node.items():
+            if name == key:
+                yield value
+            else:
+                yield from values_of(value, key)
+    elif isinstance(node, list):
+        for item in node:
+            yield from values_of(item, key)
+
+
+def fetch_opa() -> str | None:
+    result = subprocess.run(  # noqa: S603 저장소의 스크립트다
+        [str(REPOSITORY / "scripts/fetch-opa.sh")], capture_output=True, text=True, check=False
+    )
+    if result.returncode != 0:
+        print(result.stderr.strip(), file=sys.stderr)
+        return None
+    return result.stdout.strip()
+
+
+def indent(text: str) -> str:
+    return "\n".join(f"      {line}" for line in text.splitlines())
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="정책 패키지의 검사")
+    parser.add_argument("root", nargs="?", type=Path, default=REPOSITORY)
+    parser.add_argument("--opa", default=os.environ.get("OPA_BIN") or None)
+    arguments = parser.parse_args()
+    return Checker(arguments.root.resolve(), arguments.opa).run()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

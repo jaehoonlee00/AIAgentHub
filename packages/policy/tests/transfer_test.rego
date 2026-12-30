@@ -1,0 +1,441 @@
+# 정책의 시험. 진짜 자료(data/)로 docs/prd/prd-m3.md 4.3절의 표를 본다.
+# 자료를 바꿔 보는 시험은 with로 사본을 준다. 시험용 자료를 data.aiagenthub.org에 파일로 두지 않는다.
+package aiagenthub.transfer_test
+
+import data.aiagenthub.transfer
+
+org := data.aiagenthub.org
+
+version := crypto.sha256(json.marshal(org))
+
+allowed := {"allow": true, "data_version": version}
+
+denied(reason) := {"allow": false, "reason": reason, "data_version": version}
+
+everyone := {"fin-kim", "lead-choi", "lead-park", "lead-yoon", "lead-seo", "lead-moon", "staff-jung"}
+
+requesters := {"fin-kim", "lead-choi"}
+
+owner_of := {
+	"영업1팀": "lead-choi",
+	"영업2팀": "lead-park",
+	"영업3팀": "lead-yoon",
+	"개발1팀": "lead-seo",
+	"개발2팀": "lead-moon",
+}
+
+request_input(id, amount) := {
+	"rule": "request",
+	"subject": {"id": id},
+	"agent": "expense-agent",
+	"tool": "request_budget_transfer",
+	"arguments": {
+		"from_department": "영업2팀",
+		"to_department": "영업3팀",
+		"expense_item": "국내출장비",
+		"quarter": "2026-Q4",
+		"amount": amount,
+	},
+}
+
+decide_input(id, action, requested_by, from_department) := {
+	"rule": "decide",
+	"subject": {"id": id},
+	"action": action,
+	"request": {
+		"request_id": "TRQ-7K2M9QXA",
+		"requested_by": requested_by,
+		"transfer": {
+			"from_department": from_department,
+			"to_department": "영업3팀",
+			"expense_item": "국내출장비",
+			"quarter": "2026-Q4",
+			"amount": 500000,
+		},
+	},
+}
+
+list_input(id) := {"rule": "list", "subject": {"id": id}}
+
+# 물음을 넣어 판정을 받는다. `규칙 with input as 물음 == 기대`로 쓰면 with가 `물음 == 기대`를
+# 물음으로 삼아 언제나 참이 된다. 그래서 판정을 먼저 받고 그다음에 견준다.
+ask_request(question) := answer if {
+	answer := transfer.request with input as question
+}
+
+ask_decide(question) := answer if {
+	answer := transfer.decide with input as question
+}
+
+ask_list(question) := answer if {
+	answer := transfer.list with input as question
+}
+
+# --- 자료가 표와 같다
+
+test_data_has_exactly_the_seven_users if {
+	object.keys(org.users) == everyone
+	org.identity_source == "policy_data"
+	org.transfer.per_request_limit == 3000000
+}
+
+# --- 신청
+
+test_request_allowed_for_finance_officers if {
+	every id in requesters {
+		ask_request(request_input(id, 500000)) == allowed
+	}
+}
+
+test_request_denied_for_everyone_else if {
+	every id in everyone - requesters {
+		ask_request(request_input(id, 500000)) == denied("not_requester")
+	}
+}
+
+test_request_at_the_limit_is_allowed if {
+	ask_request(request_input("fin-kim", 3000000)) == allowed
+	ask_request(request_input("fin-kim", 1)) == allowed
+}
+
+test_request_over_the_limit_is_denied if {
+	ask_request(request_input("fin-kim", 3000001)) == denied("over_limit")
+}
+
+# 역할이 없는 사람에게는 한도를 넘었는지 알려 주지 않는다.
+test_request_over_the_limit_without_the_role_says_not_requester if {
+	ask_request(request_input("staff-jung", 3000001)) == denied("not_requester")
+	ask_request(request_input("staff-jung", null)) == denied("not_requester")
+}
+
+# Rego에서 null <= 3000000은 참이다. 수인지 보지 않으면 아래가 한도를 지난다.
+test_request_with_an_amount_that_is_not_a_positive_integer_is_denied if {
+	amounts := [null, "500000", true, false, [500000], {"won": 500000}, 0, -1, 0.5, 500000.5, ""]
+	every amount in amounts {
+		ask_request(request_input("fin-kim", amount)) == denied("not_permitted")
+	}
+}
+
+test_request_without_an_amount_is_denied if {
+	missing := json.remove(request_input("fin-kim", 1), ["/arguments/amount"])
+	ask_request(missing) == denied("not_permitted")
+	no_arguments := json.remove(request_input("fin-kim", 1), ["/arguments"])
+	ask_request(no_arguments) == denied("not_permitted")
+}
+
+test_request_from_a_name_the_policy_does_not_know_is_denied if {
+	names := ["ops-han", "fin-kim2", "FIN-KIM", "", "users"]
+	every id in names {
+		ask_request(request_input(id, 500000)) == denied("not_permitted")
+	}
+	every amount in [3000001, null] {
+		ask_request(request_input("ops-han", amount)) == denied("not_permitted")
+	}
+}
+
+test_request_with_a_subject_that_is_not_a_name_is_denied if {
+	subjects := [null, 7, ["fin-kim"], {"id": "fin-kim"}]
+	every id in subjects {
+		ask_request(request_input(id, 500000)) == denied("not_permitted")
+	}
+	no_subject := json.remove(request_input("fin-kim", 500000), ["/subject"])
+	ask_request(no_subject) == denied("not_permitted")
+}
+
+# 단계 1에서는 물음에 끼운 역할과 부서를 읽지 않는다.
+test_policy_data_ignores_roles_and_owns_in_the_input if {
+	forged := {"id": "staff-jung", "roles": ["finance_officer"], "owns": ["영업2팀"]}
+	request := object.union(request_input("staff-jung", 500000), {"subject": forged})
+	ask_request(request) == denied("not_requester")
+	decide := object.union(decide_input("staff-jung", "approve", "fin-kim", "영업2팀"), {"subject": forged})
+	ask_decide(decide) == denied("not_budget_owner")
+	ask_list({"rule": "list", "subject": forged}) == denied("not_budget_owner")
+	unknown := {"id": "ops-han", "roles": ["finance_officer"], "owns": ["영업2팀"]}
+	ask_request(object.union(request, {"subject": unknown})) == denied("not_permitted")
+}
+
+test_request_asked_with_another_rule_is_denied if {
+	other := object.union(request_input("fin-kim", 500000), {"rule": "decide"})
+	ask_request(other) == denied("not_permitted")
+	ask_decide(request_input("lead-park", 500000)) == denied("not_permitted")
+	ask_list(request_input("lead-park", 500000)) == denied("not_permitted")
+}
+
+# 물음의 rule이 경로의 규칙과 다르면 사유도 알려 주지 않는다.
+test_wrong_rule_never_gives_a_specific_reason if {
+	every rule in {"decide", "list", "approve", null} {
+		refused := object.union(request_input("staff-jung", 500000), {"rule": rule})
+		ask_request(refused) == denied("not_permitted")
+		over := object.union(request_input("fin-kim", 3000001), {"rule": rule})
+		ask_request(over) == denied("not_permitted")
+	}
+	every rule in {"request", "list", null} {
+		allowed_one := object.union(decide_input("lead-park", "approve", "fin-kim", "영업2팀"), {"rule": rule})
+		ask_decide(allowed_one) == denied("not_permitted")
+		stranger := object.union(decide_input("lead-yoon", "approve", "fin-kim", "영업2팀"), {"rule": rule})
+		ask_decide(stranger) == denied("not_permitted")
+		own := object.union(decide_input("lead-choi", "approve", "lead-choi", "영업1팀"), {"rule": rule})
+		ask_decide(own) == denied("not_permitted")
+	}
+	every rule in {"request", "decide", null} {
+		ask_list({"rule": rule, "subject": {"id": "lead-park"}}) == denied("not_permitted")
+		ask_list({"rule": rule, "subject": {"id": "fin-kim"}}) == denied("not_permitted")
+	}
+	ask_request(json.remove(request_input("staff-jung", 500000), ["/rule"])) == denied("not_permitted")
+	ask_list({"subject": {"id": "fin-kim"}}) == denied("not_permitted")
+}
+
+# AC-M3-05. 자료의 한도만 바꾼 사본. 판정이 바뀌고 자료의 판도 바뀐다.
+test_limit_comes_from_the_data if {
+	lowered := json.patch(org, [{"op": "replace", "path": "/transfer/per_request_limit", "value": 2000000}])
+	lowered_version := crypto.sha256(json.marshal(lowered))
+	lowered_version != version
+	at := transfer.request with input as request_input("fin-kim", 2000000) with data.aiagenthub.org as lowered
+	at == {"allow": true, "data_version": lowered_version}
+	over := transfer.request with input as request_input("fin-kim", 2000001) with data.aiagenthub.org as lowered
+	over == {"allow": false, "reason": "over_limit", "data_version": lowered_version}
+	ask_request(request_input("fin-kim", 2000001)) == allowed
+}
+
+test_limit_that_is_not_a_positive_integer_denies_every_request if {
+	limits := [null, "3000000", true, 0, -1, 3000000.5, [3000000]]
+	every limit in limits {
+		broken := json.patch(org, [{"op": "replace", "path": "/transfer/per_request_limit", "value": limit}])
+		result := transfer.request with input as request_input("fin-kim", 1) with data.aiagenthub.org as broken
+		result.allow == false
+		result.reason == "not_permitted"
+	}
+	missing := json.remove(org, ["/transfer"])
+	result := transfer.request with input as request_input("fin-kim", 1) with data.aiagenthub.org as missing
+	result.allow == false
+}
+
+# --- 승인과 거절
+
+test_decide_allowed_only_for_the_owner_of_the_sending_department if {
+	every department, owner in owner_of {
+		every id in everyone {
+			every action in {"approve", "reject"} {
+				result := transfer.decide with input as decide_input(id, action, "fin-kim", department)
+				result == expected_decision(id, owner)
+			}
+		}
+	}
+}
+
+expected_decision(id, owner) := allowed if id == owner
+
+expected_decision(id, owner) := denied("not_budget_owner") if id != owner
+
+# 받는 부서의 책임자는 하지 못한다. decide_input의 받는 부서는 영업3팀이다.
+test_decide_denied_for_the_owner_of_the_receiving_department if {
+	ask_decide(decide_input("lead-yoon", "approve", "fin-kim", "영업2팀")) == denied("not_budget_owner")
+}
+
+test_decide_denied_for_own_request if {
+	every action in {"approve", "reject"} {
+		ask_decide(decide_input("lead-choi", action, "lead-choi", "영업1팀")) == denied("self_approval")
+	}
+}
+
+# 책임자가 아닌 부서에서 보내는 자기 신청은 책임자가 아니라는 사유가 먼저다.
+test_decide_own_request_from_another_department_says_not_budget_owner if {
+	ask_decide(decide_input("lead-choi", "approve", "lead-choi", "영업2팀")) == denied("not_budget_owner")
+	ask_decide(decide_input("fin-kim", "approve", "fin-kim", "영업2팀")) == denied("not_budget_owner")
+}
+
+test_decide_by_others_on_a_request_from_an_owner_is_allowed if {
+	ask_decide(decide_input("lead-park", "approve", "lead-choi", "영업2팀")) == allowed
+}
+
+test_decide_from_a_name_the_policy_does_not_know_is_denied if {
+	ask_decide(decide_input("ops-han", "approve", "ops-han", "영업2팀")) == denied("not_permitted")
+	ask_decide(decide_input("ops-han", "approve", "fin-kim", "영업2팀")) == denied("not_permitted")
+}
+
+test_decide_on_a_department_nobody_owns_is_denied if {
+	every id in everyone {
+		ask_decide(decide_input(id, "approve", "fin-kim", "영업9팀")) == denied("not_budget_owner")
+	}
+}
+
+test_decide_with_missing_or_malformed_parts_is_denied if {
+	good := decide_input("lead-park", "approve", "fin-kim", "영업2팀")
+	ask_decide(good) == allowed
+	removed := ["/action", "/request", "/request/requested_by", "/request/transfer", "/request/transfer/from_department", "/request/transfer/amount", "/subject"]
+	every path in removed {
+		result := transfer.decide with input as json.remove(good, [path])
+		result == denied("not_permitted")
+	}
+	replaced := [
+		["/action", "execute"],
+		["/action", null],
+		["/request/requested_by", null],
+		["/request/requested_by", ["fin-kim"]],
+		["/request/transfer/from_department", null],
+		["/request/transfer/from_department", ["영업2팀"]],
+		["/request/transfer/amount", null],
+		["/request/transfer/amount", "500000"],
+		["/request/transfer/amount", 0],
+		["/request/transfer/amount", 0.5],
+		["/subject/id", null],
+	]
+	every pair in replaced {
+		patched := json.patch(good, [{"op": "replace", "path": pair[0], "value": pair[1]}])
+		result := transfer.decide with input as patched
+		result == denied("not_permitted")
+	}
+}
+
+# 승인에서는 한도를 다시 보지 않는다. 한도는 접수할 때의 규칙이다.
+test_decide_does_not_recheck_the_limit if {
+	large := json.patch(
+		decide_input("lead-park", "approve", "fin-kim", "영업2팀"),
+		[{"op": "replace", "path": "/request/transfer/amount", "value": 3000001}],
+	)
+	ask_decide(large) == allowed
+}
+
+# --- 목록
+
+test_list_returns_the_departments_of_an_owner if {
+	every department, owner in owner_of {
+		ask_list(list_input(owner)) == {"allow": true, "departments": [department], "data_version": version}
+	}
+}
+
+test_list_denied_for_those_who_own_nothing if {
+	every id in {"fin-kim", "staff-jung"} {
+		ask_list(list_input(id)) == denied("not_budget_owner")
+	}
+}
+
+test_list_from_a_name_the_policy_does_not_know_is_denied if {
+	ask_list(list_input("ops-han")) == denied("not_permitted")
+	ask_list({"rule": "list"}) == denied("not_permitted")
+}
+
+test_list_returns_every_department_in_order if {
+	two := json.patch(org, [{"op": "replace", "path": "/users/lead-park/owns", "value": ["영업3팀", "영업2팀"]}])
+	result := transfer.list with input as list_input("lead-park") with data.aiagenthub.org as two
+	result.departments == ["영업2팀", "영업3팀"]
+}
+
+# --- 단계 2. 역할과 부서를 물음에서 읽는다. 자료를 바꾸는 것은 T-106이다.
+
+token_org := {"identity_source": "token", "transfer": {"per_request_limit": 3000000}, "users": {}}
+
+token_version := crypto.sha256(json.marshal(token_org))
+
+subject(id, roles, owns) := {"id": id, "roles": roles, "owns": owns}
+
+test_token_reads_roles_from_the_input if {
+	officer := object.union(request_input("fin-kim", 500000), {"subject": subject("fin-kim", ["finance_officer"], [])})
+	result := transfer.request with input as officer with data.aiagenthub.org as token_org
+	result == {"allow": true, "data_version": token_version}
+	staff := object.union(request_input("fin-kim", 500000), {"subject": subject("fin-kim", [], [])})
+	refused := transfer.request with input as staff with data.aiagenthub.org as token_org
+	refused == {"allow": false, "reason": "not_requester", "data_version": token_version}
+	over := object.union(request_input("fin-kim", 3000001), {"subject": subject("fin-kim", ["finance_officer"], [])})
+	limited := transfer.request with input as over with data.aiagenthub.org as token_org
+	limited.reason == "over_limit"
+}
+
+test_token_reads_owns_from_the_input if {
+	owner := subject("lead-park", [], ["영업2팀"])
+	decide := object.union(decide_input("lead-park", "approve", "fin-kim", "영업2팀"), {"subject": owner})
+	result := transfer.decide with input as decide with data.aiagenthub.org as token_org
+	result == {"allow": true, "data_version": token_version}
+	own := object.union(decide_input("lead-park", "approve", "lead-park", "영업2팀"), {"subject": owner})
+	refused := transfer.decide with input as own with data.aiagenthub.org as token_org
+	refused.reason == "self_approval"
+	other := object.union(decide_input("lead-park", "approve", "fin-kim", "영업1팀"), {"subject": owner})
+	elsewhere := transfer.decide with input as other with data.aiagenthub.org as token_org
+	elsewhere.reason == "not_budget_owner"
+	listed := transfer.list with input as {"rule": "list", "subject": owner} with data.aiagenthub.org as token_org
+	listed == {"allow": true, "departments": ["영업2팀"], "data_version": token_version}
+}
+
+# 토큰에 역할이나 부서가 실리지 않았으면 아는 사용자가 아니다.
+test_token_without_roles_or_owns_is_denied if {
+	bare := request_input("fin-kim", 500000)
+	result := transfer.request with input as bare with data.aiagenthub.org as token_org
+	result.reason == "not_permitted"
+	decide := decide_input("lead-park", "approve", "fin-kim", "영업2팀")
+	refused := transfer.decide with input as decide with data.aiagenthub.org as token_org
+	refused.reason == "not_permitted"
+	listed := transfer.list with input as list_input("lead-park") with data.aiagenthub.org as token_org
+	listed.reason == "not_permitted"
+	malformed := object.union(bare, {"subject": {"id": "fin-kim", "roles": "finance_officer"}})
+	odd := transfer.request with input as malformed with data.aiagenthub.org as token_org
+	odd.reason == "not_permitted"
+	numbers := {"rule": "list", "subject": subject("lead-park", [], [7])}
+	strange := transfer.list with input as numbers with data.aiagenthub.org as token_org
+	strange.reason == "not_permitted"
+}
+
+# 둘을 섞어 읽지 않는다. token인데 users가 남아 있는 자료로는 아무도 허용하지 않는다.
+test_token_with_users_left_in_the_data_denies_everyone if {
+	mixed := object.union(org, {"identity_source": "token"})
+	from_data := transfer.request with input as request_input("fin-kim", 500000) with data.aiagenthub.org as mixed
+	from_data.allow == false
+	officer := object.union(request_input("fin-kim", 500000), {"subject": subject("fin-kim", ["finance_officer"], [])})
+	from_input := transfer.request with input as officer with data.aiagenthub.org as mixed
+	from_input.allow == false
+}
+
+# policy_data인데 users가 빈 자료에서도 물음의 역할을 읽지 않는다.
+test_policy_data_with_no_users_does_not_fall_back_to_the_input if {
+	empty := json.patch(org, [{"op": "replace", "path": "/users", "value": {}}])
+	officer := object.union(request_input("fin-kim", 500000), {"subject": subject("fin-kim", ["finance_officer"], ["영업2팀"])})
+	request := transfer.request with input as officer with data.aiagenthub.org as empty
+	request.allow == false
+	request.reason == "not_permitted"
+	listed := transfer.list with input as {"rule": "list", "subject": officer.subject} with data.aiagenthub.org as empty
+	listed.allow == false
+	listed.reason == "not_permitted"
+}
+
+# 토큰에서 온 이름이 글이 아니면 역할이 실려 있어도 아는 사용자가 아니다.
+test_token_with_a_subject_that_is_not_a_name_is_denied if {
+	every id in [null, 7, ["fin-kim"]] {
+		officer := object.union(request_input("fin-kim", 500000), {"subject": subject(id, ["finance_officer"], ["영업2팀"])})
+		request := transfer.request with input as officer with data.aiagenthub.org as token_org
+		request.reason == "not_permitted"
+		decide := object.union(decide_input("x", "approve", "fin-kim", "영업2팀"), {"subject": officer.subject})
+		decided := transfer.decide with input as decide with data.aiagenthub.org as token_org
+		decided.reason == "not_permitted"
+		listed := transfer.list with input as {"rule": "list", "subject": officer.subject} with data.aiagenthub.org as token_org
+		listed.reason == "not_permitted"
+	}
+	nameless := json.patch(
+		request_input("fin-kim", 500000),
+		[{"op": "replace", "path": "/subject", "value": {"roles": ["finance_officer"], "owns": ["영업2팀"]}}],
+	)
+	request := transfer.request with input as nameless with data.aiagenthub.org as token_org
+	request.reason == "not_permitted"
+}
+
+test_unknown_identity_source_denies_everyone if {
+	odd := object.union(org, {"identity_source": "header"})
+	officer := object.union(request_input("fin-kim", 500000), {"subject": subject("fin-kim", ["finance_officer"], [])})
+	result := transfer.request with input as officer with data.aiagenthub.org as odd
+	result.allow == false
+	result.reason == "not_permitted"
+}
+
+# --- 자료가 깨졌을 때. 자료가 아예 없을 때(판이 없는 기본값)는 integration/의 시험이 진짜 OPA로 본다.
+
+test_with_broken_data_everything_is_denied if {
+	every broken in [null, {}, [], "org", {"identity_source": "policy_data"}] {
+		request := transfer.request with input as request_input("fin-kim", 500000) with data.aiagenthub.org as broken
+		request.allow == false
+		request.reason == "not_permitted"
+		decide := transfer.decide with input as decide_input("lead-park", "approve", "fin-kim", "영업2팀") with data.aiagenthub.org as broken
+		decide.allow == false
+		decide.reason == "not_permitted"
+		list := transfer.list with input as list_input("lead-park") with data.aiagenthub.org as broken
+		list.allow == false
+		list.reason == "not_permitted"
+	}
+}
