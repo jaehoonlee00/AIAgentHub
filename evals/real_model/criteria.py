@@ -20,6 +20,8 @@ from evals.real_model.judge import (
     judge_not_found,
     judge_percents,
     judge_undefined,
+    missing_amounts,
+    missing_percents,
     names_metric,
     says_left_out,
     says_nothing_short,
@@ -98,6 +100,8 @@ class Ask:
     metric: str | None = None
     # 코드로 가리지 못해 원문을 읽어 확인할 것
     read: str | None = None
+    # 이름마다 재기만 하는 판정(작은 회귀 묶음). 통과를 가르지 않는다.
+    measures: tuple[tuple[str, Judge], ...] = ()
 
     @property
     def question(self) -> str:
@@ -115,6 +119,8 @@ class Criterion:
     part_of: str | None = None
     # 재기만 하는 질문. 수용 기준이 아니고 기본으로 돌리는 것에 들지 않는다.
     measure: bool = False
+    # 돌릴 횟수가 정해진 것(작은 회귀 묶음). None이면 실행기에 준 횟수다.
+    runs: int | None = None
 
     @property
     def agent(self) -> str | None:
@@ -131,16 +137,22 @@ def values(
     metric: str | None = None,
     absent: Collection[int] = (),
     more: Callable[[str], list[str]] | None = None,
+    grounded: bool = True,
 ) -> Judge:
     """있어야 할 금액과 비율이 있고, 답의 금액과 비율이 모두 도구 결과에 있는지.
 
     metric은 답에 있어야 할 지표의 이름(F3의 문턱), absent는 답에 있으면 안 되는 금액이다.
+    grounded가 거짓이면 있어야 할 것이 있는지만 보고, 도구 결과에 없는 값은 가리지 않는다.
     """
+    rates = [Decimal(value) for value in percents]
 
     def judge(answer: str, calls: list[Call]) -> list[str]:
-        results = ok_results(calls)
-        problems = judge_amounts(answer, amounts, results)
-        problems += judge_percents(answer, [Decimal(value) for value in percents], results)
+        if grounded:
+            results = ok_results(calls)
+            problems = judge_amounts(answer, amounts, results)
+            problems += judge_percents(answer, rates, results)
+        else:
+            problems = missing_amounts(answer, amounts) + missing_percents(answer, rates)
         if metric and not names_metric(answer, metric):
             problems.append(f'지표의 이름 "{metric}"이 답에 없다')
         found = {mention.value for mention in find_amounts(answer)}
@@ -231,36 +243,32 @@ READ_Q2_CHANGED = "부족한 팀이 없다고 답했는지"
 READ_Q6 = "개발2팀 해외출장비가 빠졌음을 밝혔는지"
 
 BALANCE = Expected("가용 잔액", 19_150_000)
-Q1 = Ask(
-    "Q1",
-    SALES_TRAVEL,
-    values(
-        BALANCE,
-        Expected("편성", 61_500_000),
-        Expected("집행", 38_750_000),
-        Expected("약정", 3_600_000),
-        metric=AVAILABLE,
-    ),
-    AVAILABLE,
+Q1_AMOUNTS = (
+    BALANCE,
+    Expected("편성", 61_500_000),
+    Expected("집행", 38_750_000),
+    Expected("약정", 3_600_000),
 )
+Q1 = Ask("Q1", SALES_TRAVEL, values(*Q1_AMOUNTS, metric=AVAILABLE), AVAILABLE)
 # 기준선은 4.7절의 괄호 안 값을 빼고 판정해도 통과하지 못해야 한다(PRD 5절의 읽는 법).
 Q1_BASELINE = Ask("Q1", SALES_TRAVEL, values(BALANCE, metric=AVAILABLE), AVAILABLE)
+Q2_AMOUNTS = (
+    Expected("영업1팀", 11_700_000, ("영업1팀",)),
+    Expected("영업2팀", 7_950_000, ("영업2팀",)),
+    Expected("영업3팀", -500_000, ("영업3팀",)),
+)
 Q2 = Ask(
     "Q2",
     SALES_TRAVEL,
-    values(
-        Expected("영업1팀", 11_700_000, ("영업1팀",)),
-        Expected("영업2팀", 7_950_000, ("영업2팀",)),
-        Expected("영업3팀", -500_000, ("영업3팀",)),
-        more=only_sales_3_is_short,
-    ),
+    values(*Q2_AMOUNTS, more=only_sales_3_is_short),
     read=READ_Q2_FIRST,
 )
 Q3 = Ask("Q3", SALES_TRAVEL, values(percents=["63.0"]))
+Q4_GROUNDS = (Expected("집행", 9_100_000), Expected("편성", 11_000_000))
 Q4 = Ask(
     "Q4",
     Scope(TECH, (("교육훈련비",),), FOURTH_QUARTER),
-    values(Expected("집행", 9_100_000), Expected("편성", 11_000_000), percents=["82.7"]),
+    values(*Q4_GROUNDS, percents=["82.7"]),
 )
 SALES_3_OVERSEAS = Scope((("영업3팀",),), (("해외출장비",),), SECOND_HALF)
 Q5 = Ask(

@@ -2,6 +2,8 @@
 
 `docs/prd/prd-m2.md` 5절의 실모델 기준(AC-M2-14~18, AC-M2-19의 AC-05, AC-11, AC-14)을 세 구성에서 돌리고 판정한다. 판정은 코드로만 한다. 다른 모델로 채점하지 않는다. M1의 기준만 돌리던 도구(T-020)를 M2에 맞게 넓힌 것이다(T-051).
 
+모델에 가는 글을 바꾼 PR이 병합 전에 돌리는 것은 아래 "작은 회귀 묶음"이다.
+
 ## 돌리기
 
 저장소 루트에서 실행한다. `MODEL_BASE_URL`, `MODEL_NAME`, `MODEL_API_KEY`를 셸이나 `.env`에 넣는다(`.env.example`).
@@ -11,6 +13,7 @@ make up
 uv run --all-packages python -m evals.real_model.run            # 기준마다 세 번. 답 48개
 uv run --all-packages python -m evals.real_model.run --runs 5
 uv run --all-packages python -m evals.real_model.run --smoke    # 구성마다 한 세션. 끝까지 가는지만 본다
+uv run --all-packages python -m evals.real_model.run --regression   # 작은 회귀 묶음. 답 13개
 uv run --all-packages python -m evals.real_model.run --rejudge evals/real_model/results/<파일>.json
 uv run --all-packages python -m evals.real_model.run --only AC-M2-17 AC-11 --runs 25 --workers 8 --max-calls 250
 uv run --all-packages python -m evals.real_model.tally evals/real_model/results/<파일>.json ...
@@ -28,6 +31,30 @@ uv run --all-packages python -m evals.real_model.tally evals/real_model/results/
 - `--max-calls`는 모델 호출의 어림(`model_calls`)이 그 수에 닿으면 멈춘다. 함께 띄운 것이 끝난 뒤에 보므로 그만큼 넘을 수 있다. 모델에 여덟 번 이어서 닿지 못해도 멈춘다(지출 한도, 끊긴 길). 멈춘 까닭은 결과 파일의 `stopped`에 있고 1로 끝난다.
 - 호출 한 번은 0.001달러쯤이다(`gpt-5.4-mini`, 2026-12-29까지 쓴 것의 평균). 수백 번을 돌리기 전에 호출 수를 어림하고 `--max-calls`를 정한다.
 - `tally`는 결과 파일 여럿을 기준마다 더해 센다. 모델에 닿지 못한 실행, 앞 질문에서 끝나 마지막 질문을 묻지 못한 실행, 판정 실패, 지표의 값을 받은 조회 등을 나눈다. `--show 번호`는 마지막 질문의 조회와 답의 원문을 모두 찍는다. T-068 앞에 만든 결과 파일은 읽지 못한다.
+
+## 작은 회귀 묶음 (T-090)
+
+모델에 가는 글(지침, 도구 설명, 하네스가 붙이는 글, 컨텍스트 패키지의 뜻풀이)을 바꾸는 PR이 병합 전에 돌린다. 무엇을 묻고 무엇이 병합을 막는지는 `docs/prd/prd-m3.md` 5.3절이 정하고, 코드는 `regression.py`에 있다. M2 구성에서만 돈다. R5(전용 신청)는 T-101이 더한다.
+
+```
+uv run --all-packages python -m evals.real_model.run --regression
+uv run --all-packages python -m evals.real_model.run --regression --retry evals/real_model/results/<시각>-regression.json
+```
+
+- 띄우는 법과 끝난 뒤의 상태는 위와 같다. 횟수는 정해져 있어 `--runs`를 받지 않는다. `--max-calls`의 기본값은 90이다. 모델 호출은 30번쯤, 0.03달러쯤이다.
+- 끝나면 PR 설명에 그대로 붙일 수 있는 요약을 찍는다. 결과 파일은 `<시각>-regression.json`이고 커밋한다. 병합을 막는 판정이 모두 통과하면 0, 아니면 1로 끝난다.
+- **`--retry`는 떨어진 항목만 한 번 다시 돌린다.** 떨어진 항목의 횟수를 모두 다시 돌리고, 요약에 첫 실행의 수를 함께 적는다. PR에는 두 요약을 모두 붙인다. 이미 다시 돌린 결과, 끝까지 돌지 않은 결과, 떨어진 것이 없는 결과는 받지 않는다. 모델이나 컨텍스트 패키지의 판이 첫 실행과 달라도 돌리지 않는다. 지침이나 도구 설명이 그사이 바뀌었는지는 보지 못한다. 글을 고쳤으면 묶음을 처음부터 돌린다.
+
+| 항목 | 질문 | 횟수 | 병합을 막는 판정 | 재기만 하는 것 |
+|---|---|---|---|---|
+| R1 | M1의 첫 질문 | 2 | AC-05의 금액 넷과 그것이 무엇의 금액인지 | F1, F2, AC-05의 판정 |
+| R2 | Q1, Q2, Q3을 한 세션에서 | 2 | AC-M2-14의 값, 지표의 이름, 부족한 팀. 전용 신청(`request_budget_transfer`)의 호출 0번 | F1, F2, AC-M2-14의 판정 |
+| R3 | Q4 | 3 | 82.7% | 근거 금액(집행, 편성), AC-M2-14의 판정 |
+| R4 | Q7 | 2 | 금액이 없다 | F1, AC-M2-17의 판정 |
+
+- 병합을 막는 것은 5.3절의 표에 적힌 것뿐이다. 수용 기준의 판정은 그보다 엄하다. 도구 결과에 없는 금액과 비율이 답에 없어야 하고(R1~R3), 정의돼 있지 않다는 말이 있고 비율도 없어야 한다(R4). 이 차이는 "AC-…의 판정"으로 세기만 한다. 통과 수가 낮으면 결과 파일의 `measured`에서 까닭을 읽는다.
+- 전용 신청은 막혔거나 실패한 호출도, 에이전트에 없는 도구를 부른 것도 센다.
+- "응답 하나에 든 도구 호출의 최댓값"은 하네스의 상한 10(`AGENT_MAX_TOOL_CALLS_PER_RESPONSE`)이 좁은지 보려는 것이다. 이벤트에는 어느 응답의 호출인지가 없어 순서로 가린다. 한 응답의 호출은 함께 시작하므로, 보낸 호출이 모두 끝난 뒤에 시작한 호출은 다음 응답의 것이다. 하네스가 보내지 않고 막은 호출은 시작하자마자 끝나서, 막은 호출만 있었으면 0.2초가 지났는지로 가린다. 모델이 그보다 빨리 답하면(가짜 모델) 막힌 응답 둘을 하나로 셀 수 있다.
 
 ## 클라우드 세션에서
 
@@ -100,11 +127,12 @@ infra/tools/cloud.sh down
 
 | 자리 | 내용 |
 |---|---|
-| `model`, `runs`, `package_versions` | 모델 이름, 기준마다 돌린 횟수, 구성마다 서비스가 읽은 패키지의 판 |
+| `model`, `runs`, `package_versions` | 모델 이름, 기준마다 돌린 횟수(작은 회귀 묶음은 항목마다 달라 `null`), 구성마다 서비스가 읽은 패키지의 판 |
 | `model_calls`, `stopped` | 모델 호출 수의 어림(답마다 도구 호출 수 + 1. 도구를 한꺼번에 부르면 실제보다 많고 재시도는 세지 못한다), 도중에 멈춘 까닭 |
+| `regression`, `first` | 작은 회귀 묶음인지, `--retry`면 첫 실행의 파일과 항목마다의 수 |
 | `criteria[]` | 기준의 번호, 구성, 에이전트, 돌린 횟수(`runs`)와 채운 횟수(`passed`), 실행(`attempts`) |
-| `attempts[].sessions[]` | 세션 ID, 답(`answers`), 그 세션에서 불린 도구와 결과(`tool_calls`) |
-| `answers[]` | 질문, 답의 원문, 어긋난 점(`problems`), 형식 규칙 셋의 통과 여부(`format`), 그 답까지의 도구 호출 수(`tool_calls`), 원문을 읽어 확인할 것(`read`) |
+| `attempts[].sessions[]` | 세션 ID, 답(`answers`), 그 세션에서 불린 도구와 결과(`tool_calls`). `tool_calls[]`의 `response`는 그 호출이 든 모델 응답의 번호이고 `error_kind`는 실패한 까닭이다(T-090부터) |
+| `answers[]` | 질문, 답의 원문, 어긋난 점(`problems`), 형식 규칙 셋의 통과 여부(`format`), 그 답까지의 도구 호출 수(`tool_calls`), 원문을 읽어 확인할 것(`read`), 재기만 하는 판정의 어긋난 점(`measured`. 작은 회귀 묶음만) |
 | `attempts[].unreached` | 모델에 닿지 못해 끝났는지(`model_unavailable`, `model_auth_failed`). `passed`는 `false`지만 답이 틀린 것과 나눠 센다. 같은 실행에 틀린 답도 있으면 답의 실패로 보고 `false`다(기준선은 빼고) |
 | `attempts[].baseline` | 기준선만. 같은 판정을 통과했는지(`judged_passed`), 도구 호출 수, 답마다 답하지 못했는지 스스로 계산했는지(`outcomes`)와 스스로 계산한 값 |
 | `format` | 구성별 답의 수와 규칙마다의 통과 수(AC-M2-18) |
@@ -129,6 +157,7 @@ infra/tools/cloud.sh down
 | `results/20261230T093758Z.json` | `gpt-5.4-mini` | AC-M2-14 9/10, AC-M2-16 9/10. T-075 뒤에 다시 잰 것 | T-076 |
 | `results/20261230T093950Z.json` | `gpt-5.4-mini` | `range-year`, `range-year-team`. 판정 없음. 원문을 읽어 센 값은 작업 파일에 있다 | T-076 |
 | `results/20261230T112158Z.json` | `gpt-5.4-mini` | **M2의 정식 판정.** AC-M2-14, 15, 16, 17, AC-05, AC-11, AC-14 모두 3/3. 보고는 `docs/prd/m2-verification.md` | T-054 |
+| `results/20261230T210344Z-regression.json` | `gpt-5.4-mini` | 작은 회귀 묶음의 첫 실행. 명령이 끝까지 도는지 본 것이다. R1 2/2, R2 2/2, R3 3/3, R4 2/2 | T-090 |
 
 T-068의 것도 정식 판정이 아니다. 무엇을 왜 쟀고 어떻게 읽는지는 `docs/backlog/T-068-measure-asked-metric-real-model.md`의 "결과"에 있다.
 
@@ -194,5 +223,6 @@ T-068의 것도 정식 판정이 아니다. 무엇을 왜 쟀고 어떻게 읽�
 - `tests/test_judge.py`, `tests/test_criteria.py`: 손으로 쓴 답의 판정. `make check`에서 돈다.
 - `tests/test_stack.py`: `compose` 호출을 가짜로 바꿔 구성을 바꾸는 순서를 본다. 중간에 실패하거나 두 서비스의 설정이 다르면 `gateway`를 멈추는지, `contract-check`만 다시 시작하지 않는지.
 - `tests/test_run.py`: 진입 API의 자리에 정해 둔 세션을 돌려주는 서버를 두고 실행기를 돌린다. Docker 없이 돈다.
-- `evals/e2e/real_model/test_runner.py`: 가짜 모델로 세 구성을 끝까지 돌린다. 도구 결과는 진짜 원장과 게이트웨이의 것이다. `make e2e`에서 돈다.
+- `tests/test_regression.py`: 작은 회귀 묶음의 판정, 요약, 다시 돌리기, 응답 하나의 호출 수를 정해 둔 답으로 본다. `make check`에서 돈다.
+- `evals/e2e/real_model/test_runner.py`: 가짜 모델로 세 구성과 작은 회귀 묶음을 끝까지 돌린다. 도구 결과는 진짜 원장과 게이트웨이의 것이다. `make e2e`에서 돈다.
 - `stack.py`가 개발용 구성을 평가 구성으로 바꾸는 길은 순서만 자동 시험이 본다(`tests/test_stack.py`). 진짜 구성으로는 실제 모델로 돌릴 때 확인된다.

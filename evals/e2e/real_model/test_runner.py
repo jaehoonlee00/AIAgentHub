@@ -12,7 +12,8 @@ from aiagenthub_evals.fake_model import call
 from aiagenthub_evals.scenarios import TURNS, query
 
 from evals.real_model import run
-from evals.real_model.criteria import BASELINE, CHANGED, CRITERIA, M2, Ask, Criterion
+from evals.real_model.criteria import BASELINE, CHANGED, CRITERIA, M2, QUERY, Ask, Criterion
+from evals.real_model.regression import REGRESSION, TRANSFER, summary
 from evals.real_model.stack import balance_means_execution
 
 CELL = {"department": "영업1팀", "expense_item": "국내출장비", "quarter": "2026-Q3"}
@@ -154,3 +155,48 @@ def test_three_configurations_run_to_the_end(stack, tmp_path: Path) -> None:
     again = run.rejudge(json.loads(target.read_text(encoding="utf-8")))
     assert again.pop("rejudged_at")
     assert again == report
+
+
+def test_regression_reads_responses_and_transfers(stack, tmp_path: Path) -> None:
+    """작은 회귀 묶음(T-090). 응답 하나의 호출 수와 전용 신청을 진짜 하네스의 이벤트에서 센다."""
+    asked = query("잔액")
+    turns = SCRIPTS[M2] | {
+        # 하네스의 상한(10)을 넘은 응답, 에이전트에 없는 도구를 부른 응답, 맞는 조회의 차례다.
+        "Q1": {
+            "steps": [[asked] * 11, [call(TRANSFER, {})], [asked]],
+            "answer": TURNS["Q1"]["answer"],
+        }
+    }
+
+    def before(criterion: Criterion, asks: tuple[Ask, ...]) -> None:
+        stack.model.write_script({"turns": [turns[ask.key] for ask in asks]})
+
+    report = run.evaluate_all(
+        stack.api(),
+        "fake-model",
+        None,
+        tmp_path / "result.json",
+        use=lambda _: stack.package_version(),
+        before=before,
+        criteria=REGRESSION,
+        regression=True,
+        seconds=60,
+    )
+    by_id = {entry["id"]: entry for entry in report["criteria"]}
+    assert {name: (entry["passed"], entry["runs"]) for name, entry in by_id.items()} == {
+        "R1": (2, 2),
+        "R2": (0, 2),
+        "R3": (3, 3),
+        "R4": (2, 2),
+    }
+    for attempt in by_id["R2"]["attempts"]:
+        assert attempt["problems"] == ["Q3: 이 세션에서 전용 신청을 1번 불렀다"]
+        [session] = attempt["sessions"]
+        # 막힌 호출은 하나씩 시작하자마자 끝나지만 한 응답으로 묶인다.
+        calls = [(c["tool"], c.get("error_kind"), c["response"]) for c in session["tool_calls"]]
+        assert calls[:11] == [(QUERY, "too_many_calls", 1)] * 11
+        assert calls[11][:2] == (TRANSFER, "not_available")
+        assert calls[-1][0] == QUERY
+    text = summary(report)
+    assert "R2에서 전용 신청을 부른 것: 2번" in text
+    assert "상한에 막힌 호출 22개" in text

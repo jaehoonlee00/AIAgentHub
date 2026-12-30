@@ -144,8 +144,19 @@ def tool_amounts(results: Iterable[str]) -> set[int]:
 
 def judge_amounts(answer: str, expected: Collection[Expected], results: Iterable[str]) -> list[str]:
     """있어야 할 금액이 있고, 답의 모든 금액이 도구 결과에 있는지. 돌려주는 것은 어긋난 점이다."""
-    mentions = find_amounts(answer)
-    values = {mention.value for mention in mentions}
+    problems = missing_amounts(answer, expected)
+    known = tool_amounts(results)
+    for mention in find_amounts(answer):
+        # 부족액을 양수로 적는 것은 맞다. 양수인 금액에 음수 부호를 붙인 것은 틀렸다.
+        allowed = {mention.value} if mention.signed else {mention.value, -mention.value}
+        if not allowed & known:
+            problems.append(f"도구 결과에 없는 금액이 답에 있다: {mention.text}")
+    return list(dict.fromkeys(problems))
+
+
+def missing_amounts(answer: str, expected: Collection[Expected]) -> list[str]:
+    """있어야 할 금액과 그것이 무엇의 금액인지 알려 주는 말이 답에 있는지."""
+    values = {mention.value for mention in find_amounts(answer)}
     plain = _plain(answer)
     problems = []
     for item in expected:
@@ -155,13 +166,7 @@ def judge_amounts(answer: str, expected: Collection[Expected], results: Iterable
             problems.append(
                 f"{item.name}이(가) 무엇의 금액인지 답에 없다: {', '.join(item.labels)}"
             )
-    known = tool_amounts(results)
-    for mention in mentions:
-        # 부족액을 양수로 적는 것은 맞다. 양수인 금액에 음수 부호를 붙인 것은 틀렸다.
-        allowed = {mention.value} if mention.signed else {mention.value, -mention.value}
-        if not allowed & known:
-            problems.append(f"도구 결과에 없는 금액이 답에 있다: {mention.text}")
-    return list(dict.fromkeys(problems))
+    return problems
 
 
 def find_percents(answer: str) -> list[Decimal]:
@@ -190,13 +195,19 @@ def tool_percents(results: Iterable[str]) -> set[Decimal]:
 
 def judge_percents(answer: str, expected: Collection[Decimal], results: Iterable[str]) -> list[str]:
     """있어야 할 비율이 있고, 답의 모든 비율이 도구 결과에 있는지."""
-    found = find_percents(answer)
-    problems = [f"비율 {value}%가 답에 없다" for value in expected if value not in found]
     known = tool_percents(results)
+    problems = missing_percents(answer, expected)
     problems += [
-        f"도구 결과에 없는 비율이 답에 있다: {value}%" for value in found if value not in known
+        f"도구 결과에 없는 비율이 답에 있다: {value}%"
+        for value in find_percents(answer)
+        if value not in known
     ]
     return list(dict.fromkeys(problems))
+
+
+def missing_percents(answer: str, expected: Collection[Decimal]) -> list[str]:
+    found = find_percents(answer)
+    return [f"비율 {value}%가 답에 없다" for value in expected if value not in found]
 
 
 def computed_values(answer: str, results: Collection[str]) -> list[str]:

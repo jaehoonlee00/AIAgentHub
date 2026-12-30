@@ -143,9 +143,10 @@ def fake_api(fake: Fake) -> Starlette:
             "status": "ok",
             "result": json.dumps(result, ensure_ascii=False),
         }
+        stamp = {"run_id": call_id, "at": "2026-12-30T00:00:00.000Z"}
         session["events"] += [
-            {"type": "tool.started", "data": started},
-            {"type": "tool.completed", "data": completed},
+            {"type": "tool.started", "data": started, **stamp},
+            {"type": "tool.completed", "data": completed, **stamp},
         ]
         return JSONResponse({"session_id": session_id, "run_id": call_id}, 202)
 
