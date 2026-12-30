@@ -1,8 +1,8 @@
 # 승인 창구의 작은 보강과 시험, 조회의 404, m3.md 6절의 글
 
-- 제안한 작업: T-093 (PR 102의 검토에서 막지 않는 제안으로 남은 것을 모았다)
+- 제안한 작업: T-093 (PR 102의 검토에서 막지 않는 제안으로 남은 것을 모았다. PR 105의 재검토에서 나온 셋은 T-090이 더했다)
 - 필요한 역할: backend-dev(승인 창구), architect(m3.md와 조회의 답)
-- 고칠 경로: services/approvals/, contracts/approvals/, docs/architecture/m3.md
+- 고칠 경로: services/approvals/, services/mcp-servers/expense-ledger/(실행 서비스), contracts/approvals/, docs/architecture/m3.md
 
 ## 무엇이 왜 필요한가
 
@@ -24,6 +24,12 @@ PR 102(T-092, 승인 창구)의 세 검토가 병합을 막지 않는 제안으�
 - 저장된 사유에 짝 없는 서러게이트가 든 답은 `_stored`가 받고 `JSONResponse`에서 500이 된다. PostgreSQL이 그런 글을 저장하지 못해 진짜 실행 서비스에서는 나지 않는다. 실행 서비스는 그런 사유를 400으로 거절한다(T-093의 시험에 있다).
 - `Problem.reason`의 설명이 조회의 `not_budget_owner`를 덮지 못한다. 거절 본문이 8KiB를 넘으면 400 `invalid_request`라는 것도 계약에 없다.
 - `ledger.py`의 주석 "승인 창구를 부르는 쪽의 20초"는 `contracts/common.md`가 25초로 바뀌었으므로 함께 고친다(T-093이 표를 고쳤다).
+
+**실행 서비스의 작은 보강** (PR 105의 재검토. `services/mcp-servers/expense-ledger/`)
+
+- `writer/store.py`의 `_record`는 커밋의 성패를 모를 때 다시 읽은 신청의 `decision_id`만 보고 이 호출이 적은 것으로 친다. 같은 `decision_id`로 같은 신청에 승인과 거절을 함께 보낸 호출자가 있으면 승인 호출이 `writer.approved` 로그를 남긴 뒤 409로 답할 수 있다. 다시 읽은 `status`가 그 단계의 것인지도 함께 보면 닫힌다. 승인 창구는 결정마다 새 값을 만들어 이 길에 닿지 않고, 신청의 상태와 원장, 답의 코드는 틀려지지 않는다(security-reviewer).
+- `tests/test_writer_units.py`의 시작 실패 시험은 기준 지표의 조항이 없는 경우만 본다. 조항이 둘인 경우를 더하면 `contracts/common.md`의 "정확히 하나"가 모두 시험에 묶인다(architect).
+- `writer.resume_failed`는 `logger.exception`이라 예외의 글까지 실린다. 결정한 사람이나 사유가 실릴 자리는 찾지 못했지만 `error_type`만 남기는 쪽이 계약과 더 가깝다(architect).
 
 **정할 것** (security-reviewer. architect가 정한다)
 

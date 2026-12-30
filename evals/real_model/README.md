@@ -158,6 +158,7 @@ infra/tools/cloud.sh down
 | `results/20261230T093950Z.json` | `gpt-5.4-mini` | `range-year`, `range-year-team`. 판정 없음. 원문을 읽어 센 값은 작업 파일에 있다 | T-076 |
 | `results/20261230T112158Z.json` | `gpt-5.4-mini` | **M2의 정식 판정.** AC-M2-14, 15, 16, 17, AC-05, AC-11, AC-14 모두 3/3. 보고는 `docs/prd/m2-verification.md` | T-054 |
 | `results/20261230T210344Z-regression.json` | `gpt-5.4-mini` | 작은 회귀 묶음의 첫 실행. 명령이 끝까지 도는지 본 것이다. R1 2/2, R2 2/2, R3 3/3, R4 2/2 | T-090 |
+| `results/20261230T232232Z-regression.json` | `gpt-5.4-mini` | T-091과 T-093 뒤의 `main`에서 한 번 더 돌린 것. 통과 수는 위와 같다. R4의 F1만 0/2 | T-090 |
 
 T-068의 것도 정식 판정이 아니다. 무엇을 왜 쟀고 어떻게 읽는지는 `docs/backlog/T-068-measure-asked-metric-real-model.md`의 "결과"에 있다.
 
