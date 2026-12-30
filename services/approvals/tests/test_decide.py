@@ -1,7 +1,9 @@
 """승인과 거절. 가짜 OPA와 가짜 실행 서비스로 contracts/approvals/README.md의 순서를 확인한다."""
 
+import errno
 import json
 import logging
+import os
 import shutil
 import time
 from typing import Any
@@ -10,6 +12,7 @@ from uuid import UUID
 import httpx2
 import pytest
 from aiagenthub_approvals import ledger as ledger_module
+from aiagenthub_approvals import record as record_module
 from aiagenthub_approvals.ledger import Ledger, Unreachable
 
 from .conftest import WRITER, Desk, closed_port, matches, open_desk, refusal
@@ -649,3 +652,53 @@ async def test_an_error_inside_the_desk_is_a_500_without_its_text(
     assert refusal(response) == (500, "internal_error", None)
     assert "영업2팀" not in response.text
     assert writer.decisions == []
+
+
+# 기록을 디스크까지 내리기
+
+
+async def test_the_attempt_is_on_disk_before_the_writer_is_called(
+    desk: Desk, writer: FakeWriter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    order: list[str] = []
+    real = os.fsync
+
+    def synced(descriptor: int) -> None:
+        order.append("fsync")
+        real(descriptor)
+
+    def called(method: str, path: str, body: Any) -> None:
+        if method == "POST":
+            order.append("writer")
+
+    monkeypatch.setattr(record_module.os, "fsync", synced)
+    writer.script = called
+    assert (await desk.approve(writer.add()["request_id"])).status_code == 200
+    assert order == ["fsync", "writer", "fsync"]
+
+
+@pytest.mark.parametrize("broken", ["fsync", "write", "short write"])
+async def test_a_line_that_did_not_reach_the_disk_is_a_failed_record(
+    desk: Desk, writer: FakeWriter, monkeypatch: pytest.MonkeyPatch, broken: str
+) -> None:
+    def fail(*_: Any) -> int:
+        raise OSError(errno.ENOSPC, "디스크가 찼다")
+
+    if broken == "short write":
+        real = os.write
+        monkeypatch.setattr(record_module.os, "write", lambda fd, line: real(fd, line[:10]))
+    else:
+        monkeypatch.setattr(record_module.os, broken, fail)
+    stored = writer.add()
+    assert refusal(await desk.approve(stored["request_id"])) == (503, "record_failed", None)
+    assert refusal(await desk.approve(stored["request_id"], "staff-jung")) == (
+        503,
+        "record_failed",
+        None,
+    )
+    assert writer.decisions == []
+    monkeypatch.undo()
+    # 반쪽 줄이 다음 기록과 붙지 않는다.
+    assert (await desk.approve(stored["request_id"])).status_code == 200
+    lines = desk.log.read_text("ascii").splitlines()
+    assert [json.loads(line)["kind"] for line in lines[-2:]] == ["attempt", "result"]

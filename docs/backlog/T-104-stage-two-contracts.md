@@ -36,6 +36,7 @@ ADR-T083-08(임시)의 방향을 돌려 본 뒤 계약으로 굳힌다. 단계 2
 - 권하는 모델: Fable.
 - 클라우드 세션에서 Docker로 두 이미지를 띄우는 법은 `docs/spikes/control-check.md`에 있다.
 - 저장소는 공개다. 합성 사용자의 비밀번호, 클라이언트 비밀, 금고의 토큰을 문서와 예에 적지 않는다.
+- T-092가 알린 것: 승인 창구가 요청한 사람을 얻는 자리는 `services/approvals/src/aiagenthub_approvals/identity.py` 하나이고, 명령 쪽은 `cli.py`의 `identity_headers`다. 단계 1은 `Authorization` 헤더가 있는 요청을 모두 401 `missing_identity`로 거부한다(`contracts/approvals/openapi.yaml`). 단계 2의 계약은 이 줄과 `invalid_token`의 쓰임을 함께 정한다.
 
 ## 결과
 
