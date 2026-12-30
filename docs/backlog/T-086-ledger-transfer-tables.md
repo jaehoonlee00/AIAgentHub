@@ -66,11 +66,16 @@ owns: [db/, contracts/db/, contracts/pending/db/, contracts/pending/context/, co
 
 **검증**
 
-- `make check`: `1802 passed, 2 skipped, 413 deselected`, 결과 통과.
+- `make check`(main 65471f6을 맞춘 뒤): `1858 passed, 2 skipped, 462 deselected`, 결과 통과.
 - `make check-integration`(PostgreSQL 18.7): `316 passed`.
-- `make e2e`: `79 passed, 18 errors`. 오류 18개는 모두 `evals/e2e/contract/`의 준비 단계 하나(`conftest.py`의 `ledger_rows`)에서 난다. 원장의 표가 정확히 넷이고 모두 비어 있지 않기를 단언하는데, 새 표 둘이 빈 채로 덤프에 나온다. `owns` 밖(T-088의 경로)이라 고치지 않고 조정자에게 알렸다. 나머지 79개는 통과한다.
+- `make e2e`: 처음에는 `79 passed, 18 errors`였다. 오류 18개는 모두 `evals/e2e/contract/conftest.py`의 `ledger_rows`가 원장의 표를 정확히 넷으로, 모두 비어 있지 않다고 단언해서였다. 새 표 둘이 빈 채로 덤프에 나온다. 조정자가 정한 대로 그 단언 두 줄을 이 PR에서 고쳤고(아래 "`owns` 밖에서 고친 것"), 그 묶음을 다시 돌려 `18 passed`다. 전체는 CI가 돌린다.
 - `services/harness/tests/test_context.py`를 이름으로 돌렸다(`-m integration`). 94개 통과. 표를 옮겨 늘어난 이름 가운데 모델에게 가는 글에서 걸린 것은 없다.
 - `owns` 밖에서 깨진 시험은 위의 하나다.
+
+**`owns` 밖에서 고친 것** (모두 조정자가 정하거나 전해 달라고 한 것)
+
+- `evals/e2e/contract/conftest.py`: 원장의 표 목록에 전용의 표 둘을 있어도 되는 것으로 더했다. 비어 있지 않기는 처음의 네 표에만 건다. 전용의 표에 줄이 있으면 시험 앞뒤로 견주는 것은 그대로다. T-088의 경로이고, 이 고침이 이 PR보다 늦으면 `main`의 종단 시험이 깨져서 여기에 넣었다.
+- `docs/backlog/T-094`, `T-095`, `T-106`의 "참고"에 한 줄씩.
 
 **확인하지 못한 것**
 
@@ -79,5 +84,4 @@ owns: [db/, contracts/db/, contracts/pending/db/, contracts/pending/context/, co
 
 **새로 생긴 일**
 
-- T-095의 "참고"에 AC-16 시험의 출처에 대한 한 줄을 더했다(조정자가 전해 달라고 한 것. `owns` 밖).
-
+- 없다.
