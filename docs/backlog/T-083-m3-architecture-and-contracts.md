@@ -5,7 +5,7 @@ role: architect
 status: todo
 phase: 2
 milestone: M3
-depends_on: [T-078, T-079, T-080, T-081, T-082]
+depends_on: [T-078, T-079, T-081, T-082]
 owns: [docs/architecture/, contracts/, docs/04-module-map.md, docs/decisions/]
 ---
 
@@ -28,7 +28,7 @@ M3의 PRD(T-081)와 기술 검증(T-082)을 받아, 모듈들이 따로 만들�
 
 ## 참고
 
-- 경로가 겹쳐 T-078(설계와 계약의 글 반영), T-079(하네스 계약), T-080(그 구현. 계약의 사본을 옮길 수 있다) 뒤에 시작한다.
+- 경로가 겹쳐 T-078(설계와 계약의 글 반영), T-079(하네스 계약) 뒤에 시작한다. T-080(그 구현)은 기다리지 않는다. T-079가 `bindings.json`과 스키마를 바꾸지 않고 `contracts/pending/`도 두지 않아 T-080이 `contracts/`를 고치지 않기 때문이다(T-079의 "결과"). T-080과 함께 돌 수 있다.
 - 미뤄 둔 읽기의 한계("국내년도"가 "내년"으로 읽혀 조회 조건의 글에 2027년이 붙는 것, `docs/prd/m2-retro.md` 6절)가 전용 신청의 입력에 영향을 주는지 본다. 계약 검사와 승인이 뒤에 있다.
 
 ## 결과
