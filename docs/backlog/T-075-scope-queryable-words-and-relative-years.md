@@ -6,7 +6,7 @@ status: todo
 phase: 4
 milestone: M2
 depends_on: [T-067, T-068, T-074]
-owns: [libs/context/, contracts/context/, packages/context/, services/harness/, services/expense-ledger/, services/contract-check/, evals/src/, evals/e2e/, evals/tests/, docs/backlog/inbox/]
+owns: [libs/context/, contracts/context/, packages/context/, services/harness/, services/mcp-servers/expense-ledger/, services/gateway/contract-check/, evals/src/, evals/e2e/, evals/tests/, docs/backlog/inbox/]
 ---
 
 ## 목표
@@ -29,7 +29,9 @@ ADR-T074-01을 구현한다. T-067이 붙이는 "이 대화의 조회 조건"이
   - `libs/context/tests/test_scope.py`의 `test_each_axis_takes_the_latest_message_that_names_it`("부족해?"에 "부족"을 기대한다)를 새 규칙으로 고친다.
   - "부족해?" 다음의 "영업2팀은?"에 "앞 질문의 지표의 말(잔액)"이 적힌다.
   - "영업1팀 2026년 4분기 국내출장비 …" 다음의 "작년은 얼마나 남았어?"에 `- 연도: 2025 (이번 질문)`과 까닭의 줄이, 그다음의 "영업2팀은?"에 `- 연도: 2025 (앞 질문)`과 같은 까닭의 줄이 적힌다. 그다음에 "2026년은?"을 물으면 까닭의 줄이 사라진다.
-  - "작년은?"을 두 번 물어도 2025다. "재작년은?"은 2024이고 2025가 함께 적히지 않는다. "올해는?"은 2026이고 까닭의 줄이 없다. 연도를 말한 적이 없는 대화의 "작년은?"은 연도의 줄을 만들지 않는다. "2024년이랑 작년"은 2024와 2023이다.
+  - "작년은?"을 두 번 물어도 2025다. "재작년은?"은 2024이고 2025가 함께 적히지 않는다. "올해는?"은 2026이고 까닭의 줄이 없다. 연도를 말한 적이 없는 대화의 "작년은?"은 연도의 줄을 만들지 않는다. "2024년이랑 작년"은 2024와 2023이고 까닭의 줄이 없다. "2026년 …" 다음의 "작년이랑 올해는?"도 2025와 2026이고 까닭의 줄이 없다.
+  - "영업1팀 2026년 4분기 국내출장비 잔액은?" 다음의 "영업1팀 국내출장비 작년 4분기 잔액은?"에는 글이 붙지 않는다(빈 글). 뜻한 것이다(ADR-T074-01의 "받아들이는 것").
+  - 지표가 없는 말 둘이 `uses`로 서로를 가리키는 패키지에서도 글이 나온다(끝없이 돌지 않는다). `uses`를 깊이 먼저 따라간 순서로 적힌다.
   - `relative_years`의 이름이 정의의 이름이나 축의 값과 겹치는 패키지, `offset`이 없거나 범위 밖인 패키지가 검사에서 떨어진다. `relative_years`가 없는 패키지는 앞과 똑같이 읽힌다.
   - `context.always`에 `relative_years`의 키를 적은 에이전트 정의가 `agent_definition_invalid`다.
 - **이 변경으로 글이 달라지는 대화가 무엇인지 시험으로 보인다.** T-068이 잰 대화(`evals/real_model/criteria.py`의 `CRITERIA`와 `MEASURES`의 세션)마다 질문을 차례로 넣어 조회 조건의 글을 만들고, 이 변경 앞의 글과 달라지는 것이 Q2의 줄과 `range-year`, `range-year-team`의 줄뿐임을 단언한다. 앞의 글은 시험에 글자로 적어 둔다. T-076이 다시 잴 범위의 근거다. 이 단언이 깨지면(다른 대화의 글도 달라지면) 고치지 말고 T-076의 범위에 더해야 한다고 "결과"에 적고 조정자에게 알린다.
@@ -40,6 +42,7 @@ ADR-T074-01을 구현한다. T-067이 붙이는 "이 대화의 조회 조건"이
 
 - 머리글, 그 밖의 줄, 지침(`AGENTS.md`), 물은 지표(`asked_metrics`)는 고치지 않는다(ADR-T074-01의 3번).
 - 실제 모델을 부르지 않는다. 재는 것은 T-076이다.
+- `contracts/context/package.schema.json`은 라이브러리의 사본과 글자까지 견주는 시험이 있다(`libs/context/tests/test_copies.py`). 계약만 먼저 고치는 PR을 열지 않고 `docs/03-workflow.md` "계약 먼저"의 예외(사본을 견주는 계약 파일)대로 이 PR에서 함께 고친다. 항목의 꼴은 계약의 글이 이미 정했다.
 - 패키지를 고치면 판이 바뀐다. 판이나 정의의 해시를 글자로 적어 둔 시험과 문서가 있는지 찾는다. 정의의 해시는 바뀌지 않는다(정의의 내용을 고치지 않는다).
 - 원장과 검사 서비스는 같은 라이브러리로 패키지를 읽는다. 코드를 고칠 일은 없을 것으로 보지만 시험의 패키지 사본이 있으면 맞춘다. `owns`에 둘을 넣은 까닭이다.
 - T-074의 시제품(프로젝트 파일 `t-074/prototype.patch`)은 낱말을 코드에 적고 전역 변수를 쓴다. 글이 어떻게 나와야 하는지만 참고한다.
