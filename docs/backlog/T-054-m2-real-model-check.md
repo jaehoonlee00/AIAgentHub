@@ -2,7 +2,7 @@
 id: T-054
 title: M2를 실제 모델로 확인
 role: qa-engineer
-status: todo
+status: done
 phase: 5
 milestone: M2
 depends_on: [T-053, T-068, T-076]
@@ -34,4 +34,12 @@ owns: [docs/prd/m2-verification.md, docs/prd/m2-demo.md, evals/real_model/]
 
 ## 결과
 
-(끝낼 때 채운다)
+**M2는 완료다.** 실모델 기준이 모두 세 번 가운데 세 번 통과했다. 판정은 한 번만 돌렸고 통과할 때까지 다시 돌린 것이 아니다. 근거는 `docs/prd/m2-verification.md`의 "실제 모델로 돌린 것"과 `evals/real_model/results/20261230T112158Z.json`에 있다.
+
+- 답 48개의 원문을 읽었고 판정이 틀린 것은 없었다. 판정 코드는 고치지 않았다.
+- 형식 규칙의 기준값은 M2 구성에서 F1 30/33, F2 33/33이다. 기준선은 F1 2/6, F2 6/6, 바꾼 판은 둘 다 9/9다.
+- 모델은 시맨틱 조회에 "잔액"을 별칭 그대로 넘겼다. 기준선은 세 번 모두 답하지 못했다.
+- `docs/prd/m2-demo.md`를 실제 모델로 끝까지 따라 했고 적힌 값과 같았다.
+- 모델 호출은 어림으로 138번, 0.15달러쯤이다. 청구된 금액은 확인하지 않았다.
+- `docs/backlog/T-053-m2-verification.md`의 확률 셈에서 AC-M2-17의 출처를 바로잡았다(PR 85의 재검토 제안).
+- 앞선 측정에서 본 약한 곳 둘은 이번에 나지 않았지만 고쳐진 것이 아니다. 새 제안은 없다. 도구를 잘못 고르는 것은 `docs/backlog/inbox/T-053-balance-question-answered-by-m1-tool.md`에 이미 있다.

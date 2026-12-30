@@ -128,6 +128,7 @@ infra/tools/cloud.sh down
 | `results/20261230T071323Z.json` | `gpt-5.4-mini` | AC-M2-14 0/10, AC-M2-15 10/10, AC-M2-16 0/10, AC-05 10/10, AC-14 10/10. 떨어진 까닭은 Q2다 | T-068 |
 | `results/20261230T093758Z.json` | `gpt-5.4-mini` | AC-M2-14 9/10, AC-M2-16 9/10. T-075 뒤에 다시 잰 것 | T-076 |
 | `results/20261230T093950Z.json` | `gpt-5.4-mini` | `range-year`, `range-year-team`. 판정 없음. 원문을 읽어 센 값은 작업 파일에 있다 | T-076 |
+| `results/20261230T112158Z.json` | `gpt-5.4-mini` | **M2의 정식 판정.** AC-M2-14, 15, 16, 17, AC-05, AC-11, AC-14 모두 3/3. 보고는 `docs/prd/m2-verification.md` | T-054 |
 
 T-068의 것도 정식 판정이 아니다. 무엇을 왜 쟀고 어떻게 읽는지는 `docs/backlog/T-068-measure-asked-metric-real-model.md`의 "결과"에 있다.
 
