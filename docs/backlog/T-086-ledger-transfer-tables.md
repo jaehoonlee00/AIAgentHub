@@ -82,6 +82,11 @@ owns: [db/, contracts/db/, contracts/pending/db/, contracts/pending/context/, co
 - 실행 서비스가 쓰는 `pg_advisory_xact_lock`과 `lock_timeout`은 여기서 돌려 보지 않았다(T-093).
 - `ledger_writer`의 `SET CONSTRAINTS ALL IMMEDIATE`는 확인을 당길 뿐 건너뛰지 못하는 것을 보았다. 표의 소유자(관리 역할)는 방아쇠를 끌 수 있다. 계약 그대로다.
 
+**검토에서 고친 것** (커밋 64f9a68의 검토 뒤)
+
+- `code-reviewer`의 막는 지적: 방아쇠의 검사 셋(상태의 길, 결정의 불변, 접수 열의 불변)과 전용의 기본 키를 시험이 가려내지 못했다. 문장이 표의 CHECK에 먼저 걸렸다. 그 검사만 막는 문장을 넣고 오류의 글과 제약의 이름까지 보는 시험 넷을 더했다. 리뷰어가 든 변이 일곱마다 시험이 실패하는 것을 확인했다.
+- `architect`와 `security-reviewer`의 제안: `contracts/db/README.md`에 잠금을 잡는 순서, 커밋에서 나는 거절, 권고 잠금은 권한을 보지 않는다는 것, 관리 역할의 지우기는 방아쇠가 보지 않는다는 것을 적었다. T-093에 전할 말은 이 글에 있다.
+
 **새로 생긴 일**
 
-- 없다.
+- `docs/backlog/inbox/T-086-pending-paths-in-design-docs.md`: 옮긴 계약의 옛 경로를 가리키는 설계 문서의 글(`architect`의 제안).

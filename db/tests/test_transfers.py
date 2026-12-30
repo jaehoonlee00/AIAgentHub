@@ -375,6 +375,168 @@ def test_the_database_refuses_what_the_code_must_not_do(ready: Database) -> None
         assert refused(ready, None, CheckViolation, change)
 
 
+# --- 어느 검사가 막는지까지 본다
+#
+# 위의 시험은 거절의 종류만 본다. 표의 CHECK와 방아쇠의 검사가 같은 종류(check_violation)라,
+# 문장이 다른 검사에 먼저 걸리면 보려던 검사가 없어져도 통과한다. 아래는 그 검사만 막는 문장을
+# 넣고 오류의 글을 본다.
+
+PATH = "transfer request status cannot change this way"
+INTAKE_FIXED = "transfer request intake columns are immutable"
+DECISION_FIXED = "transfer request decision is immutable"
+DECIDED = "decided_by = 'lead-park', decided_at = now(), decision_id = gen_random_uuid()"
+# 상태마다 표의 CHECK를 모두 지나는 열의 값. 이렇게 고치면 남는 검사는 방아쇠뿐이다.
+WHOLE = {
+    "pending": "decided_by = NULL, decided_at = NULL, decision_id = NULL,"
+    " rejection_reason = NULL, failure_reason = NULL, finished_at = NULL",
+    "approved": f"{DECIDED}, rejection_reason = NULL, failure_reason = NULL, finished_at = NULL",
+    "rejected": f"{DECIDED}, rejection_reason = 'x', failure_reason = NULL, finished_at = NULL",
+    "executed": f"{DECIDED}, rejection_reason = NULL, failure_reason = NULL, finished_at = now()",
+    "failed": f"{DECIDED}, rejection_reason = NULL, failure_reason = 'insufficient_balance',"
+    " finished_at = now()",
+}
+ALLOWED = {
+    ("pending", "approved"),
+    ("pending", "rejected"),
+    ("approved", "executed"),
+    ("approved", "failed"),
+}
+
+
+def whole(target: str) -> Any:
+    return f"UPDATE ledger.transfer_requests SET status = '{target}', {WHOLE[target]}" + (
+        " WHERE request_id = %s"
+    )
+
+
+def error_of(database: Database, role: str | None, *statements: tuple[Any, Any]) -> str:
+    """한 트랜잭션으로 문장들을 돌리고 커밋한다. 거절한 오류의 글을, 다 됐으면 빈 글을 준다."""
+    with psycopg.connect(database.url(role) if role else database.admin_url) as conn:
+        try:
+            for statement, parameters in statements:
+                conn.execute(statement, parameters)
+            conn.commit()
+        except psycopg.Error as error:
+            conn.rollback()
+            return error.diag.message_primary or type(error).__name__
+    return ""
+
+
+def in_every_state(database: Database) -> dict[str, str]:
+    """상태마다 신청 하나."""
+    requests = {name: submit(database, number) for number, name in enumerate(WHOLE, start=1)}
+    for name in ("approved", "executed", "failed"):
+        approve(database, requests[name])
+    execute(database, requests["executed"])
+    with psycopg.connect(database.url("ledger_writer")) as conn:
+        conn.execute(whole("rejected"), (requests["rejected"],))
+        conn.execute(FINISH, ("failed", "insufficient_balance", requests["failed"]))
+    assert {status(database, request) for request in requests.values()} == set(WHOLE)
+    return requests
+
+
+def test_status_follows_only_the_four_allowed_steps(ready: Database) -> None:
+    requests = in_every_state(ready)
+    # 열을 다 갖춘 변경이라 표의 CHECK는 지난다. 길 밖이면 방아쇠가 막는다. 같은 상태도 길 밖이다.
+    for old, request in requests.items():
+        for target in WHOLE:
+            if (old, target) in ALLOWED:
+                continue
+            for role in ("ledger_writer", None):
+                error = error_of(ready, role, (whole(target), (request,)))
+                assert error == PATH, (old, target, role)
+        assert status(ready, request) == old
+    # 길 안의 넷은 된다. 위의 문장이 다른 까닭으로 거절된 것이 아니다.
+    more = {name: submit(ready, number) for number, name in enumerate(WHOLE, start=11)}
+    assert error_of(ready, "ledger_writer", (whole("rejected"), (more["rejected"],))) == ""
+    for name in ("executed", "failed"):
+        assert error_of(ready, "ledger_writer", (whole("approved"), (more[name],))) == ""
+    assert (
+        error_of(
+            ready, "ledger_writer", (FINISH, ("failed", "insufficient_balance", more["failed"]))
+        )
+        == ""
+    )
+    done = [(TRANSFER, (more["executed"],)), (FINISH, ("executed", None, more["executed"]))]
+    assert error_of(ready, "ledger_writer", *done) == ""
+    assert [status(ready, more[name]) for name in ("rejected", "executed", "failed")] == [
+        "rejected",
+        "executed",
+        "failed",
+    ]
+
+
+def test_the_decision_does_not_change_while_executing(ready: Database) -> None:
+    request = submit(ready, 1)
+    approve(ready, request)
+    finish = "UPDATE ledger.transfer_requests SET status = %s, failure_reason = %s,"
+    finish += " finished_at = now(), {} WHERE request_id = %s"
+    for change in (
+        "decided_by = 'lead-choi'",
+        "decided_at = decided_at + interval '1 second'",
+        "decision_id = gen_random_uuid()",
+    ):
+        # 길 안의 변경(approved -> executed, failed)에 결정의 열 하나를 함께 바꾼다.
+        executing = [(TRANSFER, (request,)), (finish.format(change), ("executed", None, request))]
+        failing = (finish.format(change), ("failed", "insufficient_balance", request))
+        for role in ("ledger_writer", None):
+            assert error_of(ready, role, *executing) == DECISION_FIXED, change
+            assert error_of(ready, role, failing) == DECISION_FIXED, change
+    assert (status(ready, request), transfers(ready)) == ("approved", 0)
+    # 같은 값을 다시 적는 것은 된다.
+    same = finish.format("decided_by = decided_by")
+    done = [(TRANSFER, (request,)), (same, ("executed", None, request))]
+    assert error_of(ready, "ledger_writer", *done) == ""
+
+
+def test_intake_columns_do_not_change_for_any_role(ready: Database) -> None:
+    """접수 역할과 쓰기 역할은 권한이 없다. 관리 역할을 막는 것은 방아쇠뿐이다."""
+    request = submit(ready, 1)
+    changes = {
+        "request_id": "'TRQ-0000000Z'",
+        "session_id": "gen_random_uuid()",
+        "step_id": "gen_random_uuid()",
+        "run_id": "gen_random_uuid()",
+        "call_id": "gen_random_uuid()",
+        "requested_by": "'fin-lee'",
+        "agent": "'other-agent'",
+        "from_department": "'영업1팀'",
+        "to_department": "'영업1팀'",
+        "expense_item": "'해외출장비'",
+        "quarter": "'2026-Q3'",
+        "amount": "amount + 1",
+        "available_at_intake": "available_at_intake + 1",
+        "contract_package": "'other'",
+        "contract_version": "repeat('b', 64)",
+        "requested_at": "requested_at + interval '1 second'",
+    }
+    # 계약의 접수 열 15개와 requested_at.
+    assert set(changes) == {*INTAKE_COLUMNS, "requested_at"}
+    for column, value in changes.items():
+        # 길 안의 변경(pending -> approved)에 접수의 열 하나를 함께 바꾼다.
+        approving = f"UPDATE ledger.transfer_requests SET status = 'approved', {DECIDED},"
+        approving += f" {column} = {value} WHERE request_id = %s"
+        assert error_of(ready, None, (approving, (request,))) == INTAKE_FIXED, column
+        assert ready.denied("ledger_writer", approving, (request,)), column
+    assert status(ready, request) == "pending"
+    assert error_of(ready, None, (whole("approved"), (request,))) == ""
+
+
+def test_one_request_has_one_transfer_row(ready: Database) -> None:
+    """AC-M3-08의 마지막 막. 승인된 신청에 한 트랜잭션으로 줄 둘을 넣는다.
+
+    둘째 줄을 넣을 때도 신청은 승인된 채라 방아쇠는 지난다. 막는 것은 기본 키뿐이다.
+    """
+    request = submit(ready, 1)
+    approve(ready, request)
+    with psycopg.connect(ready.url("ledger_writer")) as conn:
+        conn.execute(TRANSFER, (request,))
+        with pytest.raises(UniqueViolation) as caught:
+            conn.execute(TRANSFER, (request,))
+    assert caught.value.diag.constraint_name == "transfers_pkey"
+    assert (status(ready, request), transfers(ready)) == ("approved", 0)
+
+
 def test_rejection_reason_is_one_short_line(ready: Database) -> None:
     reject = (
         "UPDATE ledger.transfer_requests SET status = 'rejected', decided_by = 'lead-park',"
@@ -498,6 +660,8 @@ def test_a_transfer_row_waits_for_a_change_of_its_request(ready: Database) -> No
 
 # --- 편성에 보이는 값과 되돌리기
 
+# 원장 MCP 서버가 편성을 읽는 문장을 흉내 낸 것이다. 그 문장은 서버의 시험이 본다.
+# 여기서는 되돌린 뒤에 전용이 값에 남지 않는 것을 보는 데만 쓴다.
 ALLOCATED = (
     "SELECT department, allocated"
     " + coalesce((SELECT sum(amount) FROM ledger.transfers t WHERE (t.to_department,"

@@ -42,6 +42,8 @@ class Policy:
 class Budget:
     """부서, 비목, 분기 하나의 예산과 거기에 딸린 자료."""
 
+    # 처음 배정한 값이다. 전용을 더하고 빼지 않았다. 도구의 결과에 싣지 않는다.
+    # 지금의 값은 read_cells가 budget_allocated로 읽는다.
     allocated: int
     trips: list[Trip]
     expenses: list[Expense]
