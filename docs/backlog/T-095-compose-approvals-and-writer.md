@@ -38,6 +38,7 @@ owns: [infra/, .env.example, contracts/common.md, Makefile, scripts/tests/test_e
 - AC-16 시험(`evals/e2e/failure_boundary/test_ac16_secrets.py`)이 뒤지는 출처는 서비스 로그만 저절로 늘어난다. 승인 창구와 실행 서비스를 구성에 넣을 때 두 서비스의 환경과 승인 기록(`APPROVAL_LOG_PATH`)을 그 시험의 출처에 손으로 더하는 것이 좋다(PR 99의 `security-reviewer` 제안. T-086이 전한다).
 - T-092가 알린 것: 승인 창구에는 `/healthz`가 없다. 포트가 열렸는지로 본다(검사 서비스의 healthcheck와 같다). 설정이 틀리거나 기록 파일을 열 수 없으면 뜨지 않으므로 포트도 열리지 않는다. `APPROVAL_LOG_PATH`의 디렉터리는 있어야 하고 쓸 수 있어야 한다. 끝내라는 신호를 받으면 받아 둔 결정을 20초까지 기다리므로 `stop_grace_period`를 그보다 길게 둔다.
 - T-092가 알린 것: 호스트에서 쓰는 명령은 `python -m aiagenthub_approvals.cli --user <이름> list`다(`contracts/approvals/README.md`의 "승인권자의 명령"). 승인 창구는 `Authorization` 헤더가 있는 요청을 401로 거부한다. 앞에 프록시를 두면 그 헤더를 붙이지 않게 한다.
+- T-093이 알린 것: 실행 서비스는 `python -m expense_ledger.writer --host 0.0.0.0 --port 9104`로 띄운다. 받는 변수는 `LEDGER_WRITER_DATABASE_URL`, `CONTEXT_PACKAGES_DIR`, `CONTEXT_PACKAGE`뿐이다. `GET /healthz`가 DB에 닿으면 200, 아니면 503이다. 멈추라는 신호를 받으면 하던 결정과 실행을 20초까지 기다리므로 `stop_grace_period`를 25초보다 길게 준다(Compose의 기본 10초면 하던 실행이 끊긴다. 끊겨도 자료는 맞고 다음에 뜰 때 마친다). 로그의 `service`는 `expense-ledger-writer`다. `TEST_WRITER_PAUSE`와 `TEST_WRITER_PAUSE_SECONDS`는 종단 시험의 구성에만 넘긴다. 빈 글로 넘기면 꺼진 것이다.
 
 ## 결과
 

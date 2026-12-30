@@ -8,7 +8,7 @@ import sys
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 import yaml
@@ -196,3 +196,24 @@ def test_ledger_server_never_loads_the_writer() -> None:
     assert reads == ["writer/config.py"]
     for path in SOURCE.glob("*.py"):
         assert "expense_ledger.writer" not in path.read_text("utf-8"), path.name
+
+
+def test_error_codes_match_the_contract() -> None:
+    from expense_ledger.writer import app
+
+    api = yaml.safe_load((ROOT / "contracts/approvals/writer.openapi.yaml").read_text("utf-8"))
+    problem = api["components"]["responses"]["Problem"]["content"]["application/problem+json"]
+    assert set(app.CODES) == set(problem["schema"]["properties"]["code"]["enum"])
+    built = app.create_app(cast("store.Transfers", None))
+    paths = {getattr(route, "path", None) for route in built.routes}
+    assert paths == set(api["paths"])
+    # 승인 창구가 알아보는 거절의 코드와 상태(services/approvals의 ledger.py)와 같다.
+    expected = {
+        "invalid_request": 400,
+        "self_approval": 403,
+        "request_not_found": 404,
+        "already_decided": 409,
+        "ledger_unavailable": 503,
+    }
+    assert {code: app.CODES[code][0] for code in expected} == expected
+    assert app.CODES["internal_error"][0] == 500

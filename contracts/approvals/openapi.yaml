@@ -211,7 +211,8 @@ components:
           description: 접수할 때 보내는 칸에서 읽은 계약의 기준 지표(지금의 패키지에서는 가용 잔액). 원. 지금의 값이 아니다.
         contract_package:
           type: string
-          description: 접수할 때 원장 MCP 서버가 읽고 있던 컨텍스트 패키지의 id
+          maxLength: 200
+          description: 접수할 때 원장 MCP 서버가 읽고 있던 컨텍스트 패키지의 id. 승인 창구는 200자를 넘는 값이 든 답을 형식에 맞지 않는 것으로 본다.
         contract_version:
           type: string
           pattern: '^[0-9a-f]{64}$'
