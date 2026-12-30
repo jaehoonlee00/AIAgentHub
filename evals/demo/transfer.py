@@ -18,6 +18,12 @@ from aiagenthub_evals.tokens import KEY_FILE_VARIABLE
 
 from evals.e2e.conftest import Stack
 
+PASSED = "통과"
+NOT_ALLOWED = "거부. 허용 목록"
+SHORT = "거부. contract.budget_transfer.sufficient_balance(below)"
+# 신청마다의 까닭. 도구에 닿는 것은 통과한 것뿐이다
+EXPECTED = [PASSED, SHORT, NOT_ALLOWED, SHORT, SHORT, PASSED]
+
 SALES_3 = {"from_department": "영업3팀", "expense_item": "해외출장비"}
 
 
@@ -31,22 +37,25 @@ def contract_uses_execution_balance(package: dict[str, Any]) -> None:
             clause["metric"] = "execution_balance"
 
 
-def verdict(record: AuditRecord, decisions: list[Decision]) -> str:
-    """감사 기록과, 그것과 call_id로 이어지는 판정 기록을 한 줄로."""
+def verdict(record: AuditRecord, decisions: list[Decision]) -> tuple[str, str]:
+    """결과와 덧붙일 말. 감사 기록과, 그것과 call_id로 이어지는 판정 기록을 함께 본다."""
     if not decisions:
-        return f"거부. 허용 목록({record.reason}). 계약은 보지 않았다"
+        if not record.allowed and record.reason == "Authorization":
+            return NOT_ALLOWED, "계약은 보지 않았다"
+        # 검사가 빠졌거나 답하지 못했다. 허용 목록의 거부로 부르지 않는다
+        return f"판정 기록이 없다(allowed={record.allowed}, reason={record.reason})", ""
     [decision] = decisions
-    last = decision.clauses[-1]
-    version = decision.version[:12]
+    version = f"판 {decision.version[:12]}"
     if record.allowed:
-        return f"통과. 조항 {len(decision.clauses)}개를 모두 지났다. 판 {version}"
-    return f"거부. {last.id}({last.reason}). 판 {version}"
+        return PASSED, f"조항 {len(decision.clauses)}개를 모두 지났다. {version}"
+    last = decision.clauses[-1]
+    return f"거부. {last.id}({last.reason})", version
 
 
 def show(
     stack: Stack, number: int, title: str, agent: str = "expense-tester", **changes: Any
-) -> bool:
-    """신청 하나를 보내고 결과를 찍는다. 도구에 닿았는지를 돌려준다."""
+) -> tuple[str, int]:
+    """신청 하나를 보내고 결과를 찍는다. 결과와 도구가 받은 수를 돌려준다."""
     given = {**TRANSFER, **changes}
     before = stack.tool_calls()[TRANSFER_TOOL]
     call = stack.request_transfer(agent=agent, **changes)
@@ -59,9 +68,10 @@ def show(
         f"  {agent}: {given['from_department']} -> {given['to_department']}, "
         f"{given['expense_item']} {given['quarter']}, {given['amount']:,}원"
     )
-    print(f"  {verdict(record, decisions_of(call.call_id, stack.decisions()))}")
+    result, detail = verdict(record, decisions_of(call.call_id, stack.decisions()))
+    print(f"  {result}. {detail}")
     print(f"  도구가 받은 신청 {reached}건", flush=True)
-    return reached == 1
+    return result, reached
 
 
 def main() -> int:
@@ -84,8 +94,8 @@ def main() -> int:
     finally:
         print("\n시험 구성을 내린다", flush=True)
         stack.stop()
-    if seen != [True, False, False, False, False, True]:
-        print("기대와 다르다. 1번과 6번만 도구에 닿아야 한다", file=sys.stderr)
+    if seen != [(result, int(result == PASSED)) for result in EXPECTED]:
+        print("기대와 다르다. docs/prd/m2-demo.md 7절의 표와 견준다", file=sys.stderr)
         return 1
     return 0
 

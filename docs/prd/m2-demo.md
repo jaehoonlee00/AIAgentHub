@@ -81,7 +81,7 @@ B1=$(uv run --all-packages python -m evals.demo.trace session "$S1" | grep -o 't
 uv run --all-packages python -m evals.demo.trace find "$B1"
 ```
 
-화면으로도 본다. 주소와 로그인 정보를 찍는다. 비밀번호는 이 컴퓨터에서 만든 시험용이다.
+화면으로도 본다. 주소와 로그인 정보를 찍는다. 비밀번호는 이 컴퓨터에서 만든 시험용이다. 화면을 함께 보거나 녹화할 때는 미리 로그인해 두고 이 줄을 건너뛴다.
 
 ```sh
 echo "http://localhost:3000/project/aiagenthub/sessions/$S1"
@@ -186,4 +186,4 @@ uv run --all-packages python -m evals.demo.transfer
 | 5. "잔액"의 뜻만 바꾼 뒤 4번 | 거부 | 계약은 말이 아니라 지표를 가리킨다. 판만 달라진다 |
 | 6. 계약의 기준 지표를 집행 잔액으로 바꾼 뒤 4번 | 통과 | 집행 잔액은 1,800,000원이다. 코드는 그대로다 |
 
-"도구가 받은 신청"이 1건인 것은 1번과 6번뿐이다. 명령은 이것이 다르면 1로 끝난다.
+"도구가 받은 신청"이 1건인 것은 1번과 6번뿐이다. 도구에 닿은 것이나 거부한 까닭이 표와 다르면 명령이 1로 끝난다.

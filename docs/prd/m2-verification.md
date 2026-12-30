@@ -24,7 +24,7 @@
 
 | 명령 | 결과 |
 |---|---|
-| `make check` | `1777 passed, 2 skipped, 359 deselected in 115.59s`, `== 결과: 통과` |
+| `make check` | `1780 passed, 2 skipped, 359 deselected in 114.10s`, `== 결과: 통과` |
 | `scripts/e2e.sh evals/e2e/context/test_answer_values.py` | `1 passed in 40.35s` |
 | `docs/prd/m2-demo.md` 1~7절의 명령을 문서에서 뽑아 차례로 실행 | 끝까지 돌았고 적힌 값과 같다. 가짜 모델이다 |
 
