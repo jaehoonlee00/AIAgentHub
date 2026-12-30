@@ -39,6 +39,9 @@ owns: [services/gateway/, contracts/gateway/, contracts/pending/, infra/images/,
 - `packages/agent-defs/`는 고치지 않는다. 허용 규칙에 두 도구를 먼저 넣어도 설정 검사는 통과한다. 정의는 T-096이 고친다. 그래서 이 PR 뒤에도 시연 에이전트의 모델은 전용 신청 도구를 보지 못한다.
 - 승인 창구와 실행 서비스의 컨테이너, 네트워크 `approval`과 `ledger-write`, 변수 표의 머리는 T-095다. 네트워크 `policy`를 둘로 나눌지도 T-095가 정한다.
 - T-093과 함께 돈다. 경로가 겹치지 않는다.
+- T-087이 알린 것: `opa` 컨테이너의 명령에 `--skip-version-check`를 넣는다. OPA 1.23.3의 `opa run`은 뜰 때 GitHub에 새 판을 묻는다. `contracts/policy/README.md`의 명령에는 없다(`docs/backlog/inbox/T-087-opa-skip-version-check.md`).
+- T-087이 알린 것: OPA에는 `packages/policy/` 전체가 아니라 `transfer.rego`, `authz.rego`, `data` 셋만 넘긴다. 전체를 넘기면 `controls.yaml`이 자료로 읽히고 모든 판정이 `data_version` 없는 기본값이 되어 `policy_invalid`가 된다(`packages/policy/README.md`). 묻는 주소에 질의 인자를 붙이면 401이다.
+- T-087이 알린 것: `contracts/gateway/README.md`의 판정 기록 예에 든 `data_version`(`303d21cf…`)이 진짜 자료의 판(`b17ab522…`. `contracts/policy/result.schema.json`의 예)과 다르다. 이 디렉터리를 고칠 때 맞춘다.
 
 ## 결과
 

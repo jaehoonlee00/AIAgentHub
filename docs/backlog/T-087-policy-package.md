@@ -72,3 +72,4 @@ owns: [packages/policy/, contracts/policy/, scripts/fetch-opa.sh, scripts/opa.en
 **새로 생긴 일**
 
 - `docs/backlog/inbox/T-087-opa-skip-version-check.md`. `contracts/gateway/README.md`와 `contracts/approvals/approval-record.schema.json`의 예에 든 옛 `data_version`도 거기 적었다.
+- 받을 작업 파일의 "참고"에 직접 적었다. T-094(버전 확인 끄기, OPA에 넘길 경로, `contracts/gateway/`의 옛 예)와 T-092(모르는 이름의 사유, `contracts/approvals/`의 옛 예)다.
