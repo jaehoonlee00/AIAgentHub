@@ -17,6 +17,7 @@ owns: [packages/agent-defs/, evals/tests/, evals/src/aiagenthub_evals/scenarios.
 
 - `packages/agent-defs/expense-agent/`: 두 도구. 지침 셋. 접수와 실행을 가려 말한다(접수됐다고 실행됐다고 말하지 않는다). 시키지 않은 신청을 하지 않는다(부족한 칸을 보아도 스스로 신청하지 않는다). 결과는 상태 도구로 읽는다.
 - 지침에는 판단 규칙과 답의 형식만 둔다. 권한, 한도, 잔액의 검사를 지침 문장으로 적지 않는다. 그것은 경계가 한다.
+- `make check`에서 도는 검사 하나(`evals/tests/`): 하네스의 `AGENT_HUMAN_TEXT_TOOLS`의 기본값에 든 이름이 도구 계약에 있고, 쓰기 도구를 가진 정의의 도구 목록에 있다. 없는 이름으로 규칙이 조용히 꺼지는 일을 막는다(T-088이 넘긴 것). 계약에 더할 것이 있으면 `contracts/`만 고치는 작은 PR을 따로 열어 `architect` 검토를 받는다.
 - 정의를 보는 시험과 가짜 모델의 대본에서 "시연 에이전트에는 전용 신청이 없다"에 기댄 것을 고친다.
 
 ## 완료 기준

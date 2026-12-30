@@ -5,8 +5,8 @@ role: backend-dev
 status: todo
 phase: 4
 milestone: M3
-depends_on: [T-080]
-owns: [services/harness/, services/api/, contracts/harness/README.md, evals/e2e/base/, evals/e2e/contract/, evals/e2e/context/, evals/e2e/failure_boundary/, evals/e2e/main_path/, evals/e2e/smoke/, evals/src/, evals/tests/]
+depends_on: [T-085]
+owns: [services/harness/, services/api/, contracts/harness/README.md, evals/e2e/conftest.py, evals/e2e/base/, evals/e2e/contract/, evals/e2e/context/, evals/e2e/failure_boundary/, evals/e2e/main_path/, evals/e2e/smoke/, evals/src/, evals/tests/]
 ---
 
 ## 목표
@@ -18,7 +18,7 @@ owns: [services/harness/, services/api/, contracts/harness/README.md, evals/e2e/
 - 하네스: `X-Tool-Step-Id`(재개에서 같고 새 호출에서 다르다), 응답 하나의 도구 호출 수 10(`AGENT_MAX_TOOL_CALLS_PER_RESPONSE`)과 쓰기 호출 하나, 상태 도구의 결과를 모델에게 준 실행에서 쓰기 호출을 보내지 않기(`AGENT_HUMAN_TEXT_TOOLS`), 경계가 거부한 글을 고정 문구로 바꾸기, 쓰기 호출이 끊겼을 때의 문구. 이벤트의 새 `error_kind` 셋.
 - 진입 API: 세션 조회의 `submitted_requests`(`contracts/api/openapi.yaml`).
 - 검토에서 넘어온 것.
-  - 하네스가 뜰 때 `AGENT_HUMAN_TEXT_TOOLS`의 이름마다 에이전트의 도구 목록에 있는지 본다. 없는 이름만 넣어 규칙이 조용히 꺼지는 일을 막는다. 도구 계약에 기계가 읽는 표시를 두는 것은 계약을 바꾸는 일이라, 필요하면 `contracts/`만 고치는 작은 PR을 따로 열어 `architect` 검토를 받는다.
+  - `AGENT_HUMAN_TEXT_TOOLS`에 없는 이름만 넣으면 규칙이 조용히 꺼진다. **여기서는 시작 실패로 막지 않는다.** 기본값의 이름(`get_transfer_requests`)은 T-091 전에는 도구 계약에 없고 T-096 전에는 시연 에이전트의 도구 목록에 없으며, 하네스는 정의를 요청마다 읽는다. 계약이 정한 시작 실패는 빈 값뿐이다(`contracts/common.md`). 이름을 견주는 검사는 T-096이 `make check`에 둔다.
   - 상태 도구의 호출이 하네스에서 막혀 오류 결과만 대화에 남은 때에도 쓰기를 막는지 시험으로 고정한다(막는 쪽이다).
   - `submitted_requests`는 신청 번호로 한 번만 싣는다. 재개가 같은 단계를 다시 보내면 같은 번호의 `tool.completed`가 둘일 수 있다.
 - PR 95(T-080)의 검토에서 넘어온 것 셋.

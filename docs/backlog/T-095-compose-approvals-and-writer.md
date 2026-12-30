@@ -16,8 +16,8 @@ owns: [infra/, .env.example, contracts/common.md, Makefile, scripts/tests/test_e
 ## 산출물
 
 - 컨테이너 둘과 네트워크 둘(`contracts/common.md`의 "프로세스와 네트워크"). `approvals`는 `policy`와 `approval`에, 실행 서비스는 `approval`과 `ledger-write`에 붙는다. 실행 서비스를 `db-ledger`에 붙이지 않는다. 승인 창구는 호스트의 루프백 8010에만 연다. 승인 창구의 기록 볼륨.
-- 변수: `LEDGER_WRITER_DATABASE_URL`은 실행 서비스에만, `POLICY_URL`, `LEDGER_WRITER_URL`, `APPROVAL_LOG_PATH`는 승인 창구에. `runtime`에는 `AGENT_MAX_TOOL_CALLS_PER_RESPONSE`와 `AGENT_HUMAN_TEXT_TOOLS`만 준다. 실행 서비스의 시험용 변수(T-093의 "결과")를 표와 `.env.example`에 넣는다.
-- `contracts/common.md`의 M3 변수 표의 머리를 `| 변수 | 쓰는 곳 |`으로 고치고, `infra/tests/test_compose.py`와 `scripts/tests/test_env_example.py`의 표 수를 3으로 고친다. `USERS`에 새 서비스 셋을 넣는다. 한 PR에서 한다.
+- 변수: `LEDGER_WRITER_DATABASE_URL`은 실행 서비스에만, `POLICY_URL`, `LEDGER_WRITER_URL`, `APPROVAL_LOG_PATH`는 승인 창구에. `runtime`에는 `AGENT_MAX_TOOL_CALLS_PER_RESPONSE`와 `AGENT_HUMAN_TEXT_TOOLS`만 준다. 실행 서비스의 시험용 변수(`contracts/approvals/README.md`)를 `contracts/common.md`의 표와 `.env.example`에 넣는다.
+- `infra/tests/test_compose.py`의 `USERS`에 승인 창구와 실행 서비스를 넣는다. 표의 머리와 표 수는 T-086이 고쳤고 `opa`는 T-094가 넣었다. 빠진 것이 있으면 여기서 채운다.
 - `make reset-ledger`(T-086의 명령을 구성에서 부른다).
 - `infra/README.md`: 도구 토큰의 키를 다시 만들면 게이트웨이와 `runtime`에 더해 **원장 MCP 서버**도 다시 띄운다. 컨텍스트 패키지를 바꾸면 **실행 서비스**도 다시 띄운다(`m3.md` 4절). 단계 1의 신원은 요청에 적힌 이름이므로 진입 API와 승인 창구를 루프백 밖에 열지 않는다는 것.
 - 네트워크 `policy`를 둘로 나눌지(OPA와 검사 서비스, OPA와 승인 창구) 정한다. 나누면 검사 서비스에서 단계 1의 승인 창구로 가는 길이 닫힌다. Docker의 네트워크 수 한계와 견준다. 나누지 않으면 까닭을 `infra/README.md`에 적는다.

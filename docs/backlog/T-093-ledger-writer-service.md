@@ -18,7 +18,7 @@ owns: [services/mcp-servers/expense-ledger/, contracts/db/README.md]
 - `contracts/approvals/writer.openapi.yaml`의 API. 신청 읽기와 목록, 승인(`pending → approved`를 조건부로 적고 이어서 실행), 거절.
 - 실행: 보내는 칸을 잠그고(권고 잠금), 기준 지표를 다시 계산하고, 전용 줄을 넣고 신청을 `executed`로 바꾸는 한 트랜잭션. 모자라면 `failed`와 `insufficient_balance`. 부른 쪽이 끊겨도 시작한 트랜잭션을 그만두지 않는다.
 - 다시 뜬 뒤 `approved`이고 `applied: false`인 신청의 남은 실행을 마친다. 사람이 다시 승인하지 않는다.
-- 시험용 멈춤(`TEST_WRITER_PAUSE`류). 쓰면 변수의 이름과 뜻을 "결과"에 적는다. `contracts/common.md`의 표와 `.env.example`에는 T-095가 넣는다.
+- 시험용 멈춤. 이름과 값은 계약이 정했다(`contracts/approvals/README.md`의 `TEST_WRITER_PAUSE`와 `TEST_WRITER_PAUSE_SECONDS`). `contracts/common.md`의 표와 `.env.example`에는 T-095가 넣는다.
 - 권고 잠금의 키를 만드는 법을 `contracts/db/README.md`에 적는다. 집행이나 약정을 고치는 쓰기가 생기면 같은 키를 잡아야 한다.
 
 ## 완료 기준

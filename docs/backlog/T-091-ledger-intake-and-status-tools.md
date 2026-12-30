@@ -6,7 +6,7 @@ status: todo
 phase: 4
 milestone: M3
 depends_on: [T-085, T-086, T-088]
-owns: [services/mcp-servers/expense-ledger/, contracts/tools/, contracts/pending/tools/, contracts/pending/README.md, contracts/gateway/reference-config.yaml, services/gateway/config.yaml, services/gateway/config.test.yaml, services/gateway/check_config.py, services/gateway/tests/, services/harness/tests/, infra/compose.yaml, infra/compose.e2e.yaml, infra/compose.cloud.yaml, infra/tools/make_secrets.py, infra/tests/test_compose.py, infra/tests/test_make_secrets.py, infra/tests/test_cloud.py, infra/README.md, .env.example, evals/e2e/base/, evals/e2e/contract/, evals/e2e/context/, evals/e2e/failure_boundary/, evals/e2e/main_path/, evals/e2e/smoke/, evals/src/, evals/tests/]
+owns: [services/mcp-servers/expense-ledger/, contracts/tools/, contracts/pending/tools/, contracts/pending/README.md, contracts/gateway/reference-config.yaml, services/gateway/config.yaml, services/gateway/config.test.yaml, services/gateway/check_config.py, services/gateway/tests/, services/harness/tests/, evals/e2e/conftest.py, infra/compose.yaml, infra/compose.e2e.yaml, infra/compose.cloud.yaml, infra/tools/make_secrets.py, infra/tests/test_compose.py, infra/tests/test_make_secrets.py, infra/tests/test_cloud.py, infra/README.md, .env.example, evals/e2e/base/, evals/e2e/contract/, evals/e2e/context/, evals/e2e/failure_boundary/, evals/e2e/main_path/, evals/e2e/smoke/, evals/src/, evals/tests/]
 ---
 
 ## 목표
@@ -18,7 +18,7 @@ owns: [services/mcp-servers/expense-ledger/, contracts/tools/, contracts/pending
 - `contracts/pending/tools/expense-ledger.json`을 제자리로 옮기고 원장 MCP 서버의 사본을 맞춘다.
 - 원장 MCP 서버: 도구 토큰 검증(`TOOL_TOKEN_JWKS_FILE`), 접수 도구(입력 검증, 가용 잔액을 스스로 읽기, `ledger_intake`로 신청 줄 넣기, 같은 세션의 같은 단계면 있던 번호 돌려주기), 상태 도구(토큰의 세션에서 접수된 신청과 지금의 상태, `applied`, 거절 사유).
 - **게이트웨이의 기준 설정과 두 설정에 `backendAuth: {passthrough: {}}`를 함께 넣는다**(`contracts/pending/gateway/reference-config.yaml`에서 그 항목만. 그 파일은 지우지 않는다). 빠지면 토큰이 닿지 않아 게이트웨이를 거친 전용 신청이 모두 실패한다. 대상이 하나임을 설정 검사가 본다(ADR-T083-02의 "받아들인 위험").
-- 구성: 원장 MCP 서버에 공개 키 파일을 읽기 전용으로 붙이고 `LEDGER_INTAKE_DATABASE_URL`을 준다. 없으면 서버가 `config.invalid`로 뜨지 않는다.
+- 구성: 원장 MCP 서버에 공개 키 파일을 읽기 전용으로 붙이고 `LEDGER_INTAKE_DATABASE_URL`을 준다. 없으면 서버가 `config.invalid`로 뜨지 않는다. `contracts/common.md`의 M3 표는 쓰는 곳을 "원장 MCP 서버"로 적었고 `infra/tests/test_compose.py`의 `USERS`는 `expense-ledger`를 "MCP 서버"로 적었다. 글자가 달라 구성 시험이 새 변수를 받지 않으므로 `USERS`를 맞춘다.
 - `contracts/pending/README.md`의 표를 남은 하나(게이트웨이의 기준 설정)에 맞춘다.
 
 ## 완료 기준
@@ -26,7 +26,7 @@ owns: [services/mcp-servers/expense-ledger/, contracts/tools/, contracts/pending
 - 원장 MCP 서버의 시험(MCP 클라이언트로 직접, 시험이 만든 키로 서명한 토큰, 진짜 PostgreSQL): 접수가 신청 한 줄을 만들고 원장의 값은 그대로다. 같은 단계의 재호출이 같은 번호를 받고 줄은 하나다. 토큰이 없거나, 서명이 틀리거나, 만료됐거나, 접수 키가 없으면 `isError`이고 줄이 없다. `X-Tool-Step-Id`가 둘 이상 온 호출을 거부한다. 입력에 다른 사람의 이름을 넣어도 신청한 사람은 토큰의 값이다. 상태 도구는 다른 세션의 신청을 보여 주지 않는다. 조회 도구는 토큰을 보지 않는다.
 - 같은 단계의 재호출이 돌려주는 `status: pending`은 지금의 상태가 아닐 수 있다. 접수 도구의 고정 문구가 이를 담는지 보고, 담지 않으면 `architect` 검토에서 정한다.
 - 진짜 agentgateway를 붙인 `integration` 시험: MCP 서버가 보낸 것과 같은 `Authorization`을 받는다. 검사 서비스에는 여전히 `Authorization`이 가지 않는다.
-- AC-M2-10의 종단 시험(`evals/e2e/contract/`)과 전용 신청의 옛 출력(`{recorded: true}`)에 기댄 시험을 새 출력에 맞춘다. 직접 보내는 호출에는 `X-Tool-Step-Id`를 더한다. 기준의 뜻은 무르게 하지 않는다. 고친 것을 PR에 적는다.
+- AC-M2-10의 종단 시험(`evals/e2e/contract/`)과 전용 신청의 옛 출력(`{recorded: true}`)에 기댄 시험을 새 출력에 맞춘다. 직접 보내는 호출에는 `X-Tool-Step-Id`를 더한다(헤더는 `evals/e2e/conftest.py`에서 만든다). 기준의 뜻은 무르게 하지 않는다. 고친 것을 PR에 적는다.
 - `make check`, `make check-integration`, `make e2e`가 통과한다. `architect`, `security-reviewer`, `code-reviewer` 검토를 받았다.
 
 ## 참고

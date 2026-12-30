@@ -5,8 +5,8 @@ role: db-dev
 status: todo
 phase: 4
 milestone: M3
-depends_on: [T-080]
-owns: [db/, contracts/db/, contracts/pending/db/, contracts/pending/context/, contracts/pending/README.md, contracts/context/bindings.json, libs/context/src/aiagenthub_context/bindings.json, services/mcp-servers/expense-ledger/src/, services/mcp-servers/expense-ledger/tests/, infra/compose.yaml, infra/compose.e2e.yaml, infra/compose.cloud.yaml, infra/tools/make_secrets.py, infra/tests/test_compose.py, infra/tests/test_make_secrets.py, infra/tests/test_cloud.py, infra/README.md, .env.example]
+depends_on: [T-085]
+owns: [db/, contracts/db/, contracts/pending/db/, contracts/pending/context/, contracts/pending/README.md, contracts/context/bindings.json, libs/context/src/aiagenthub_context/bindings.json, services/mcp-servers/expense-ledger/src/, services/mcp-servers/expense-ledger/tests/, infra/compose.yaml, infra/compose.e2e.yaml, infra/compose.cloud.yaml, infra/tools/make_secrets.py, infra/tests/test_compose.py, infra/tests/test_make_secrets.py, infra/tests/test_cloud.py, infra/README.md, .env.example, contracts/common.md, scripts/tests/test_env_example.py]
 ---
 
 ## 목표
@@ -18,7 +18,8 @@ owns: [db/, contracts/db/, contracts/pending/db/, contracts/pending/context/, co
 - `contracts/pending/db/ledger.sql`과 `contracts/pending/context/bindings.json`을 제자리로 옮기고 `pending`에서 지운다. `contracts/pending/README.md`의 표를 남은 둘에 맞춘다.
 - `db/`의 마이그레이션, 두 역할과 그 권한(`contracts/db/README.md`의 "전용"), 원장을 처음으로 되돌리는 명령(신청과 전용을 지운다. `docs/prd/prd-m3.md` 4.6절).
 - `libs/context/`의 `bindings.json` 사본, 원장 MCP 서버가 `budget_allocated`를 읽는 문장(`contracts/tools/README.md`의 "전용이 조회에 보이는 방법").
-- 구성: `migrate`에 `LEDGER_INTAKE_DB_PASSWORD`, `LEDGER_WRITER_DB_PASSWORD`를 준다. `make_secrets.py`가 두 비밀번호를 만든다. 다섯 역할의 비밀번호가 서로 다르다. 이 PR에서 구성에 넣는 것은 이것뿐이다.
+- 구성: `migrate`에 `LEDGER_INTAKE_DB_PASSWORD`, `LEDGER_WRITER_DB_PASSWORD`를 준다. `make_secrets.py`가 두 비밀번호를 만든다. 다섯 역할의 비밀번호가 서로 다르다. 구성에 넣는 변수는 이 둘뿐이다.
+- **M3의 변수를 구성에 처음 넣는 작업이 이것이다.** `contracts/common.md`의 M3 변수 표의 머리를 `| 변수 | 쓰는 곳 |`으로 고치고, `infra/tests/test_compose.py`의 표 수를 2에서 3으로 고친다(`contracts/common.md`의 "M3에서 더하는 것"). 그 시험은 서비스가 받은 변수가 머리가 그런 표에 있기를 요구하므로, 고치지 않으면 `make check-integration`이 실패한다. `scripts/tests/test_env_example.py`와 `.env.example`이 M3의 표 전체를 받게 맞춘다. 아직 없는 서비스의 줄은 `USERS`에 넣지 않는다. 새 서비스의 `USERS`는 그 서비스를 구성에 넣는 작업(T-094, T-095)이 더한다.
 - 검토에서 넘어온 것(`docs/backlog/inbox/`에 있던 T-083의 제안).
   - `guard_transfer`가 신청 줄을 `FOR UPDATE`로 읽게 하고, "전용 줄이 있으면 `failed`가 될 수 없다"와 커밋 때 "전용 줄이 있으면 `executed`다"를 보는 미뤄진 제약 방아쇠를 더한다. `pending`의 내용을 바꾸는 것이므로 이유를 PR 설명에 적고 `architect` 검토에서 본다. 더하지 않기로 하면 `contracts/db/README.md`의 "DB가 막지 못하는 것"에 적는다.
   - 거절 사유의 제약은 DB의 인코딩이 UTF-8일 때만 맞다. `db/`의 시험이 인코딩을 본다.
@@ -30,6 +31,7 @@ owns: [db/, contracts/db/, contracts/pending/db/, contracts/pending/context/, co
 - 전용이 없는 원장에서 M1의 도구와 M2의 조회가 내는 값이 이 변경 앞과 같다. 손으로 넣은 실행된 전용 한 건 뒤에 두 칸의 편성이 그만큼 늘고 준다(AC-M3-02의 값).
 - 되돌리는 명령 뒤에 원장이 처음과 같다.
 - `make check`, `make check-integration`, `make e2e`가 통과한다. `architect`, `security-reviewer`, `code-reviewer` 검토를 받았다.
+- `owns` 밖의 시험이 이 변경으로 깨지면(준비 명령을 부르는 곳은 T-085가 미리 맞췄다) 고치지 않고 조정자에게 알린다. `services/harness/`, `services/api/`, `evals/`는 함께 도는 T-088의 경로다.
 
 ## 참고
 

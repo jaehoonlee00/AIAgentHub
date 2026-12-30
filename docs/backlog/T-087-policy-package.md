@@ -26,7 +26,7 @@ owns: [packages/policy/, contracts/policy/, scripts/fetch-opa.sh, scripts/opa.en
 - `opa test`가 통과한다. 시험에 있는 것: 사용자 일곱의 신청과 승인과 목록(`docs/prd/prd-m3.md` 4.3절의 표 그대로), 자기 승인, 한도 3,000,000과 3,000,001, 금액이 수가 아닌 물음(Rego의 `null <= 3`은 참이다), `identity_source: policy_data`에서 물음에 끼운 역할을 읽지 않는 것, 자료의 한도를 2,000,000으로 바꾼 사본(AC-M3-05), 정책에 없는 이름.
 - `integration` 시험: 받은 바이너리로 `contracts/policy/README.md`대로 띄워 세 경로와 `GET /health`만 200이고, 자료와 정책을 읽거나 고치는 요청, `POST /v1/query`, `POST /v1/data`가 401이다.
 - 검사 여섯을 하나씩 어긴 사본이 각각 실패한다. 4번(허용된 쓰기 도구가 선언에 없다)은 지금의 설정에서는 통과하고(전용 신청은 시험용 에이전트에만 허용돼 있다. 선언에 있다), 선언에서 지운 사본에서 실패한다.
-- `make check`, `make check-integration`이 통과한다. `security-reviewer`, `code-reviewer` 검토를 받았다. `contracts/policy/`를 고쳤으면 `architect` 검토도 받는다(작성자와 다른 서브에이전트).
+- `make check`, `make check-integration`이 통과한다. `architect`(`contracts/policy/`의 예를 고친다. 작성자와 다른 서브에이전트), `security-reviewer`, `code-reviewer` 검토를 받았다.
 
 ## 참고
 
