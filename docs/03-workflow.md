@@ -78,8 +78,8 @@
 
 1. PR의 마지막 커밋(`gh api repos/{owner}/{repo}/pulls/PR번호 --jq .head.sha`)이 `code-reviewer`가 마지막으로 "병합 가능"을 낸 커밋과 같은지 본다. 다르면 병합하지 않고 다시 검토받는다.
 2. `security-reviewer`나 `architect` 검토가 필요한 PR이면, 그 역할의 마지막 판정이 "병합 가능"이고 그 역할이 본 커밋 뒤의 변경이 위 표에서 그 역할에 걸리지 않는지 본다. `code-reviewer`가 "추가로 필요한 검토"에 적은 역할의 검토도 필요한 것이다.
-3. `make check`와 CI의 결과도 그 커밋의 것을 본다.
-4. 브랜치가 담고 있는 `main` 뒤에 `main`이 나아갔는지 본다. 검토 뒤에 움직인 것만이 아니라 검토하는 중에, 또는 맞춘 뒤 검토를 청하기 전에 움직인 것도 여기에 든다. `git fetch origin main` 뒤 `git log --oneline 검토받은커밋..origin/main`이 브랜치에 없는 `main`의 커밋을, `git diff --name-only 검토받은커밋...origin/main`이 그 커밋들이 바꾼 파일을 보여 준다. GitHub가 충돌을 알리거나(`gh api repos/{owner}/{repo}/pulls/PR번호 --jq .mergeable`이 `false`), `main`에 새로 들어온 변경이 이 PR이 고친 파일이나 이 PR이 기대는 계약, 스키마, 검사를 바꿨으면 다시 맞추고, 그 커밋을 다시 검토받는다. 어느 쪽도 아니면 다시 맞추지 않고 병합한다. 애매하면 맞춘다.
+3. 그 커밋에서 CI를 돌린다. CI는 커밋마다 돌지 않는다(ADR-T070-01). 먼저 아래 4번대로 `main`에 다시 맞춰야 하는지 보고, 맞출 것이 없으면 `python3 scripts/ci.py run PR번호 검토받은커밋`으로 시작한다. 끝나면 `python3 scripts/ci.py verify PR번호 검토받은커밋`이 0으로 끝나는지 본다. 돌지 않았거나 건너뛰었거나 취소된 검사는 통과가 아니다. 실패해서 고쳤으면 그 커밋을 다시 검토받고 다시 돌린다. `make check`의 결과도 그 커밋의 것을 본다.
+4. CI를 시작하기 전과 병합 명령 직전에, 브랜치가 담고 있는 `main` 뒤에 `main`이 나아갔는지 본다. 검토 뒤에 움직인 것만이 아니라 검토하는 중에, 또는 맞춘 뒤 검토를 청하기 전에 움직인 것도 여기에 든다. `git fetch origin main` 뒤 `git log --oneline 검토받은커밋..origin/main`이 브랜치에 없는 `main`의 커밋을, `git diff --name-only 검토받은커밋...origin/main`이 그 커밋들이 바꾼 파일을 보여 준다. GitHub가 충돌을 알리거나(`gh api repos/{owner}/{repo}/pulls/PR번호 --jq .mergeable`이 `false`), `main`에 새로 들어온 변경이 이 PR이 고친 파일이나 이 PR이 기대는 계약, 스키마, 검사를 바꿨으면 다시 맞추고, 그 커밋을 다시 검토받는다. 어느 쪽도 아니면 다시 맞추지 않고 병합한다. 애매하면 맞춘다.
    - 다시 맞추지 않고 병합할 때는 병합 명령 앞에 PR 댓글 한 줄을 남긴다. 그때 본 `main`의 커밋(`git rev-parse origin/main`)과 맞추지 않은 이유(브랜치에 없는 커밋이 없다, 또는 새로 들어온 변경이 이 PR이 고친 파일과 겹치지 않고 기대는 계약, 스키마, 검사를 바꾸지 않는다)를 적는다. 이 확인은 작성자 혼자 하므로, 어떤 근거로 병합됐는지 나중에 볼 수 있게 하려는 것이다(ADR-0002).
 5. 병합 명령에 그 커밋을 `sha`로 준다(`CLAUDE.md`의 "명령"). 확인한 뒤에 커밋이 더해졌으면 GitHub가 병합을 거절한다.
 

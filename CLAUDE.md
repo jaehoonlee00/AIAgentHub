@@ -27,11 +27,11 @@
 
 오래 걸리는 작업은 중간에 커밋하고 푸시한다. 클라우드 세션은 중단 뒤 새로 복제된 상태에서 이어질 수 있어서, 푸시하지 않은 변경은 사라질 수 있다.
 
-## 병합 조건 (ADR-0002, ADR-T029-01)
+## 병합 조건 (ADR-0002, ADR-T029-01, ADR-T070-01)
 
 사람의 승인 없이 `main`에 병합해도 된다. 대신 아래를 모두 채운다.
 
-- `make check`가 통과하고, CI가 있으면 초록이다.
+- `make check`가 통과하고, 병합하는 커밋에서 CI가 통과했다. CI는 커밋마다 돌지 않으므로 병합 직전에 직접 시작하고, 통과했는지는 `python3 scripts/ci.py verify`로만 판단한다(ADR-T070-01). 결과가 없거나 건너뛰었거나 취소된 것은 통과가 아니다.
 - `code-reviewer` 서브에이전트가 diff를 검토했고 막는 지적(blocking)이 남아 있지 않다. 검토 결과는 PR에 남긴다.
 - 인증, 권한, 비밀, 샌드박스, 도구 경계에 닿는 변경이면 `security-reviewer` 검토도 받는다.
 - `contracts/`나 DB 스키마를 바꾸면 `architect` 검토도 받는다.
@@ -64,7 +64,9 @@
 클라우드 세션에서는 `gh pr create`, `gh pr list`, `gh pr merge`처럼 GraphQL을 쓰는 `gh` 명령이 막혀 있다. REST API를 쓴다. `{owner}`와 `{repo}`는 `gh`가 현재 저장소 값으로 채운다.
 
 - PR 열기: `gh api repos/{owner}/{repo}/pulls -f title='제목' -f head='브랜치' -f base='main' -f body='설명'`
-- CI 결과: `gh api repos/{owner}/{repo}/commits/커밋/check-runs --jq '.check_runs[] | {name, status, conclusion}'`
+- CI 시작: `python3 scripts/ci.py run PR번호 검토받은커밋` (라벨 `ci`를 붙인다. 검토가 끝난 뒤 한 번 부른다)
+- CI 통과 확인: `python3 scripts/ci.py verify PR번호 검토받은커밋` (0으로 끝나야 병합한다)
+- CI 결과 자세히 보기: `gh api repos/{owner}/{repo}/commits/커밋/check-runs --jq '.check_runs[] | {name, status, conclusion}'`
 - 검토 결과 남기기: `gh api repos/{owner}/{repo}/issues/PR번호/comments -f body='내용'`
 - PR의 마지막 커밋: `gh api repos/{owner}/{repo}/pulls/PR번호 --jq .head.sha`
 - 검토 뒤의 변경: `git diff 검토한커밋..HEAD` (PR만 볼 때는 `gh api repos/{owner}/{repo}/compare/검토한커밋...마지막커밋 --jq '.files[].filename'`)
