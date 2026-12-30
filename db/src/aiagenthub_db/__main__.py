@@ -15,6 +15,8 @@ from aiagenthub_db.prepare import MigrationError, prepare
 ROLE_VARIABLES = {
     "runtime": "RUNTIME_DB_PASSWORD",
     "ledger_reader": "LEDGER_READER_DB_PASSWORD",
+    "ledger_intake": "LEDGER_INTAKE_DB_PASSWORD",
+    "ledger_writer": "LEDGER_WRITER_DB_PASSWORD",
 }
 
 
@@ -39,7 +41,8 @@ def read_config() -> tuple[str, dict[str, str]] | None:
             )
         except (psycopg.Error, UnicodeError):
             problems["DATABASE_ADMIN_URL"] = "malformed"
-    # 비밀번호가 같으면 runtime이 다른 역할로 접속해 도구 경계를 거치지 않고 원장을 읽을 수 있다.
+    # 비밀번호가 같으면 한 역할의 접속을 쥔 쪽이 다른 역할로 접속한다. runtime은 도구 경계를
+    # 거치지 않고 원장을 읽고, 접수 도구는 승인과 실행을 적을 수 있게 된다.
     used = {admin_password}
     for role, name in ROLE_VARIABLES.items():
         if not passwords[role]:

@@ -34,6 +34,7 @@ owns: [infra/, .env.example, contracts/common.md, Makefile, scripts/tests/test_e
 - 권하는 모델: Opus. 계약이 붙일 곳과 주지 않을 것을 모두 적어 두었다.
 - 채우는 수용 기준: AC-M3-06(네트워크), 22(비밀). T-083이 확인하지 못한 "Docker로 띄운 구성"을 여기서 본다.
 - T-096과 함께 돈다. 경로가 겹치지 않는다.
+- AC-16 시험(`evals/e2e/failure_boundary/test_ac16_secrets.py`)이 뒤지는 출처는 서비스 로그만 저절로 늘어난다. 승인 창구와 실행 서비스를 구성에 넣을 때 두 서비스의 환경과 승인 기록(`APPROVAL_LOG_PATH`)을 그 시험의 출처에 손으로 더하는 것이 좋다(PR 99의 `security-reviewer` 제안. T-086이 전한다).
 
 ## 결과
 

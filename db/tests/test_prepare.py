@@ -1,13 +1,9 @@
 """빈 DB에 준비 명령을 돌리고 진짜 역할로 접속해 확인한다."""
 
 import json
-import os
 import re
 import secrets
 import subprocess
-import sys
-from collections.abc import Iterator
-from dataclasses import dataclass, field
 from hashlib import sha256
 from pathlib import Path
 from typing import Any
@@ -19,7 +15,9 @@ from aiagenthub_db.prepare import prepare
 from langgraph.checkpoint.postgres import PostgresSaver
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
-from psycopg.errors import CheckViolation, InsufficientPrivilege
+from psycopg.errors import CheckViolation
+
+from .conftest import ROLES, Database
 
 pytestmark = pytest.mark.integration
 
@@ -33,73 +31,10 @@ TABLES = [
     "ledger.budgets",
     "ledger.expenses",
     "ledger.policies",
+    "ledger.transfer_requests",
+    "ledger.transfers",
     "ledger.trips",
 ]
-
-
-@dataclass
-class Database:
-    admin_url: str = field(repr=False)
-    passwords: dict[str, str] = field(
-        default_factory=lambda: {r: secrets.token_hex(16) for r in ("runtime", "ledger_reader")},
-        repr=False,
-    )
-
-    def run(self, **changes: str) -> subprocess.CompletedProcess[str]:
-        env = {
-            "PATH": os.environ["PATH"],
-            "DATABASE_ADMIN_URL": self.admin_url,
-            "RUNTIME_DB_PASSWORD": self.passwords["runtime"],
-            "LEDGER_READER_DB_PASSWORD": self.passwords["ledger_reader"],
-            **changes,
-        }
-        return subprocess.run(
-            [sys.executable, "-m", "aiagenthub_db"], env=env, capture_output=True, text=True
-        )
-
-    def restore(self, *arguments: str, **env: str) -> subprocess.CompletedProcess[bytes]:
-        """판으로 패키지 내용을 되찾는 명령. runtime 역할로 접속한다."""
-        env = {"PATH": os.environ["PATH"], "DATABASE_URL": self.url("runtime"), **env}
-        command = [sys.executable, "-m", "aiagenthub_db.context_package", *arguments]
-        return subprocess.run(command, env=env, capture_output=True)
-
-    def url(self, role: str) -> str:
-        return make_conninfo(self.admin_url, user=role, password=self.passwords[role])
-
-    def rows(self, query: Any, role: str | None = None) -> list[tuple[Any, ...]]:
-        with psycopg.connect(self.url(role) if role else self.admin_url) as conn:
-            return conn.execute(query).fetchall()
-
-    def denied(self, role: str, statement: Any) -> bool:
-        with psycopg.connect(self.url(role)) as conn:
-            try:
-                conn.execute(statement)
-            except InsufficientPrivilege:
-                return True
-            finally:
-                conn.rollback()
-        return False
-
-
-@pytest.fixture
-def empty() -> Iterator[Database]:
-    server = os.environ["TEST_DATABASE_ADMIN_URL"]
-    name = f"db_{secrets.token_hex(4)}"
-    with psycopg.connect(server, autocommit=True) as conn:
-        conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
-        try:
-            yield Database(make_conninfo(server, dbname=name))
-        finally:
-            conn.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(name)))
-            # 역할은 DB가 아니라 서버에 속한다. 다른 시험에 남기지 않는다.
-            conn.execute("DROP ROLE IF EXISTS runtime, ledger_reader")
-
-
-@pytest.fixture
-def ready(empty: Database) -> Database:
-    result = empty.run()
-    assert result.returncode == 0, result.stdout + result.stderr
-    return empty
 
 
 def shape(database: Database) -> dict[str, list[tuple[Any, ...]]]:
@@ -117,6 +52,17 @@ def shape(database: Database) -> dict[str, list[tuple[Any, ...]]]:
         "indexes": database.rows(
             f"SELECT indexdef FROM pg_indexes WHERE schemaname IN {schemas} ORDER BY 1"
         ),
+        # 제약을 지키는 방아쇠(외래 키)는 위의 제약에서 본다.
+        "triggers": database.rows(
+            "SELECT tgrelid::regclass::text, tgname, tgenabled::text, pg_get_triggerdef(oid)"
+            f" FROM pg_trigger WHERE NOT tgisinternal"
+            f" AND tgrelid IN (SELECT oid FROM pg_class WHERE relnamespace::regnamespace::text"
+            f" IN {schemas}) ORDER BY 1, 2"
+        ),
+        "functions": database.rows(
+            "SELECT oid::regprocedure::text, prosecdef, pg_get_functiondef(oid) FROM pg_proc"
+            f" WHERE pronamespace::regnamespace::text IN {schemas} ORDER BY 1"
+        ),
     }
 
 
@@ -130,7 +76,15 @@ def test_result_matches_the_contracts(empty: Database) -> None:
     assert empty.run().returncode == 0
     actual = shape(empty)
     assert {f"{row[0]}.{row[1]}" for row in expected["columns"]} == set(TABLES)
+    assert [row[1] for row in expected["triggers"]] == [
+        "transfer_request_guard",
+        "transfer_guard",
+        "transfer_is_executed",
+    ]
+    assert len(expected["functions"]) == 3
     assert actual == expected
+    # 계약은 PostgreSQL 18의 것이다(contracts/db/ledger.sql의 첫 줄).
+    assert empty.rows("SELECT current_setting('server_version_num')::int / 10000") == [(18,)]
 
 
 def test_running_twice_changes_nothing(ready: Database) -> None:
@@ -167,8 +121,9 @@ def test_roles_have_no_special_powers(ready: Database) -> None:
             " rolbypassrls FROM pg_roles WHERE rolname = current_user",
             role,
         ) == [(role, False, False, False, False, False)]
-    members = "SELECT 1 FROM pg_auth_members WHERE member::regrole::text"
-    assert ready.rows(f"{members} IN ('runtime', 'ledger_reader')") == []
+    members = "SELECT 1 FROM pg_auth_members WHERE member::regrole::text = ANY(%s)"
+    with psycopg.connect(ready.admin_url) as conn:
+        assert conn.execute(members, (list(ROLES),)).fetchall() == []
     owners = ready.rows(
         "SELECT DISTINCT tableowner FROM pg_tables WHERE schemaname IN ('app', 'ledger')"
     )
@@ -179,24 +134,48 @@ def test_table_privileges(ready: Database) -> None:
     granted = ready.rows(
         "SELECT grantee, table_schema || '.' || table_name, string_agg(privilege_type, ' '"
         " ORDER BY privilege_type) FROM information_schema.role_table_grants"
-        " WHERE grantee IN ('runtime', 'ledger_reader', 'PUBLIC')"
+        " WHERE grantee IN ('runtime', 'ledger_reader', 'ledger_intake', 'ledger_writer', 'PUBLIC')"
         " AND table_schema IN ('app', 'checkpoint', 'ledger', 'public') GROUP BY 1, 2 ORDER BY 1, 2"
     )
+    ledger = [name for name in TABLES if name.startswith("ledger.")]
     assert granted == [
-        *[("ledger_reader", name, "SELECT") for name in TABLES if name.startswith("ledger.")],
+        ("ledger_intake", "ledger.transfer_requests", "SELECT"),
+        *[("ledger_reader", name, "SELECT") for name in ledger],
+        *[
+            ("ledger_writer", name, "INSERT SELECT" if name == "ledger.transfers" else "SELECT")
+            for name in ledger
+        ],
         ("runtime", "app.context_packages", "INSERT SELECT"),
         ("runtime", "app.events", "INSERT SELECT"),
         ("runtime", "app.runs", "INSERT SELECT"),
         ("runtime", "app.sessions", "INSERT SELECT"),
     ]
     columns = ready.rows(
-        "SELECT table_name, column_name FROM information_schema.column_privileges"
-        " WHERE grantee = 'runtime' AND privilege_type = 'UPDATE'"
-        " AND table_schema IN ('app', 'ledger') ORDER BY 2"
+        "SELECT grantee, table_name, privilege_type, string_agg(column_name, ' ' ORDER BY"
+        " column_name) FROM information_schema.column_privileges c"
+        " WHERE grantee IN ('runtime', 'ledger_reader', 'ledger_intake', 'ledger_writer', 'PUBLIC')"
+        " AND privilege_type IN ('INSERT', 'UPDATE') AND table_schema IN ('app', 'ledger')"
+        # 표 전체에 준 권한은 위에서 보았다. 열에만 준 것을 본다.
+        " AND NOT EXISTS (SELECT 1 FROM information_schema.role_table_grants t"
+        "  WHERE (t.grantee, t.table_schema, t.table_name, t.privilege_type)"
+        "   = (c.grantee, c.table_schema, c.table_name, c.privilege_type))"
+        " GROUP BY 1, 2, 3 ORDER BY 1, 2, 3"
+    )
+    intake = (
+        "agent amount available_at_intake call_id contract_package contract_version"
+        " expense_item from_department quarter request_id requested_by run_id session_id step_id"
+        " to_department"
+    )
+    decision = (
+        "decided_at decided_by decision_id failure_reason finished_at rejection_reason status"
     )
     assert columns == [
-        ("runs", name) for name in ("error_code", "finished_at", "status", "trace_id")
+        ("ledger_intake", "transfer_requests", "INSERT", intake),
+        ("ledger_writer", "transfer_requests", "UPDATE", decision),
+        ("runtime", "runs", "UPDATE", "error_code finished_at status trace_id"),
     ]
+    # 계약의 수: 접수의 열 15개, 결정의 열 7개(contracts/db/README.md의 "전용").
+    assert (len(intake.split()), len(decision.split())) == (15, 7)
 
 
 def test_runtime_stays_out_of_the_ledger(ready: Database) -> None:
@@ -350,12 +329,10 @@ def test_bad_settings_are_named_without_values(empty: Database) -> None:
         lines = assert_failed_quietly(empty, empty.run(**changes))
         return [(line["event"], line["variable"], line["reason"]) for line in lines]
 
-    assert problems(
-        DATABASE_ADMIN_URL="", RUNTIME_DB_PASSWORD="", LEDGER_READER_DB_PASSWORD=""
-    ) == [
+    names = [f"{role.upper()}_DB_PASSWORD" for role in ROLES]
+    assert problems(DATABASE_ADMIN_URL="", **dict.fromkeys(names, "")) == [
         ("config.invalid", "DATABASE_ADMIN_URL", "missing"),
-        ("config.invalid", "RUNTIME_DB_PASSWORD", "missing"),
-        ("config.invalid", "LEDGER_READER_DB_PASSWORD", "missing"),
+        *[("config.invalid", name, "missing") for name in names],
     ]
     assert problems(DATABASE_ADMIN_URL=f"{empty.passwords['runtime']} nonsense") == [
         ("config.invalid", "DATABASE_ADMIN_URL", "malformed")
@@ -366,6 +343,12 @@ def test_bad_settings_are_named_without_values(empty: Database) -> None:
     assert problems(LEDGER_READER_DB_PASSWORD=empty.passwords["runtime"]) == [
         ("config.invalid", "LEDGER_READER_DB_PASSWORD", "reused")
     ]
+    # 다섯 역할의 비밀번호가 서로 다르다. 어느 둘이 같아도 멈춘다.
+    admin_password = str(conninfo_to_dict(empty.admin_url)["password"])
+    used = [admin_password, *(empty.passwords[role] for role in ROLES)]
+    for index, name in enumerate(names):
+        for earlier in used[: index + 1]:
+            assert problems(**{name: earlier}) == [("config.invalid", name, "reused")]
     assert empty.rows("SELECT 1 FROM pg_roles WHERE rolname = 'runtime'") == []
 
 

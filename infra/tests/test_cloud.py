@@ -38,6 +38,7 @@ def config(*options: str) -> dict[str, Any]:
     env = os.environ | {"ENV_FILE": "", "LOCAL_DIR": "infra/.local/none", "MODEL_API_KEY": "k"}
     env |= {name: "x" for name in ("POSTGRES_PASSWORD", "RUNTIME_DB_PASSWORD", "SESSION_KEY")}
     env |= {name: "x" for name in ("LEDGER_READER_DB_PASSWORD", "TOOL_TOKEN_KEY_ID")}
+    env |= {name: "x" for name in ("LEDGER_INTAKE_DB_PASSWORD", "LEDGER_WRITER_DB_PASSWORD")}
     env |= {"RUNTIME_UID": "10001", "CLOUD_RELAY_PORT": "18443", "CLOUD_CA_FILE": "/tmp/ca.crt"}
     command = [ROOT / "infra/tools/compose.sh", *options, "config", "--format", "json"]
     done = subprocess.run(command, env=env, capture_output=True, text=True)

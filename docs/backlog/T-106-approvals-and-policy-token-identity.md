@@ -32,6 +32,7 @@ owns: [services/approvals/, packages/policy/, services/gateway/, contracts/gatew
 - 채우는 수용 기준: AC-M3-23(승인 창구), 25, 26.
 - T-105, T-107과 함께 돈다. 진입 API가 클레임을 싣는 것(T-105)을 기다리지 않고, 시험이 만든 토큰으로 시험한다.
 - T-087이 알린 것: `identity_source: token`의 규칙과 Rego 시험은 이미 있다(`packages/policy/`, ADR-T087-01). 물음에 실리지 않은 `roles`와 `owns`는 빈 목록으로 읽어 `not_requester`, `not_budget_owner`가 되고, 목록이 아닌 값과 빈 이름은 `not_permitted`다. 자기 승인은 `subject.id`와 `requested_by`를 글자 그대로 견준다. 토큰의 어느 클레임을 `subject.id`로 쓰는지, 신청할 때와 승인할 때 같은 글자(대소문자까지)로 오는지를 확인한다. 다르면 자기 승인이 허용된다.
+- `identity_source`가 `token`일 때 정책은 빈 글만 이름이 아니라고 본다. 공백 한 칸인 이름이나 빈 부서 이름은 걸러 내지 않는다. 승인 창구와 검사 서비스가 `subject.id`의 형식을 본 뒤에 정책에 묻게 한다(조정자가 전한 것).
 
 ## 결과
 

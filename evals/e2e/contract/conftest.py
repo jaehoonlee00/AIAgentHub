@@ -25,14 +25,19 @@ CLAUSES = (
     "sufficient_balance",
 )
 LEDGER_TABLES = {"ledger.budgets", "ledger.trips", "ledger.expenses", "ledger.policies"}
+# M3의 전용의 표(T-086). 신청도 전용도 없으면 비어 있다. 있으면 그 줄도 견준다.
+TRANSFER_TABLES = {"ledger.transfer_requests", "ledger.transfers"}
 COPIED = re.compile(r"^COPY (ledger\.\w+) \([^\n]*\) FROM stdin;\n(.*?)^\\\.$", re.M | re.S)
 
 
 def ledger_rows(dump: str) -> dict[str, str]:
     """pg_dump의 글에서 원장(ledger 스키마)의 표마다 든 줄."""
     found = dict(COPIED.findall(dump))
-    assert set(found) == LEDGER_TABLES, f"원장의 표가 다르다: {sorted(found)}"
-    assert all(rows.strip() for rows in found.values()), "빈 표가 있다"
+    tables = set(found)
+    assert LEDGER_TABLES <= tables <= LEDGER_TABLES | TRANSFER_TABLES, (
+        f"원장의 표가 다르다: {sorted(found)}"
+    )
+    assert all(found[name].strip() for name in LEDGER_TABLES), "빈 표가 있다"
     return found
 
 

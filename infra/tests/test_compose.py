@@ -158,6 +158,9 @@ def test_each_secret_reaches_only_its_users(
         project.secrets["POSTGRES_PASSWORD"]: {"postgres", "migrate"},
         project.secrets["RUNTIME_DB_PASSWORD"]: {"runtime", "migrate"},
         project.secrets["LEDGER_READER_DB_PASSWORD"]: {"expense-ledger", "migrate"},
+        # 역할만 만든다. 이 접속을 쓰는 서비스(접수 도구, 실행 서비스)는 아직 구성에 없다.
+        project.secrets["LEDGER_INTAKE_DB_PASSWORD"]: {"migrate"},
+        project.secrets["LEDGER_WRITER_DB_PASSWORD"]: {"migrate"},
         project.secrets["SESSION_KEY"]: {"gateway"},
         MODEL_KEY: {"runtime"},
         "tool-token.pem": {"runtime"},
@@ -173,9 +176,9 @@ def test_each_secret_reaches_only_its_users(
 
 def test_services_get_only_the_variables_in_the_contract(kind: str, config: dict[str, Any]) -> None:
     contract = (ROOT / "contracts/common.md").read_text(encoding="utf-8")
-    # M1의 표와 M2에서 더한 표
+    # M1의 표, M2에서 더한 표, M3에서 더한 표
     tables = [part.split("\n\n")[0] for part in contract.split("| 변수 | 쓰는 곳 |")[1:]]
-    assert len(tables) == 2
+    assert len(tables) == 3
     rows = [row.split("|")[1:3] for table in tables for row in table.splitlines()[2:]]
     for service, users in USERS.items():
         allowed = {
