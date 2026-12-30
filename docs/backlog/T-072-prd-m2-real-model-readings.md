@@ -43,7 +43,7 @@ AC-M2-14와 AC-M2-16의 글 두 곳이 두 가지로 읽힌다. T-051은 한쪽�
 
 **`owns` 밖에서 고친 것** (`docs/backlog/`는 기획자의 경로다)
 
-- `docs/backlog/T-068-measure-asked-metric-real-model.md`: 재기 전에 판정을 PRD에 맞추는 일을 더했다. T-068이 `evals/real_model/`을 맡고 T-054보다 먼저 끝난다.
+- `docs/backlog/T-068-measure-asked-metric-real-model.md`: 재기 전에 판정을 PRD에 맞추는 일을 더했다. T-068이 `evals/real_model/`을 맡고 T-054보다 먼저 끝난다. 가짜 모델의 대본도 함께 고쳐야 해서 `owns`에 `evals/src/aiagenthub_evals/scenarios.py`를, 완료 기준에 `make e2e`를 더했다.
 - `docs/backlog/inbox/T-051-review-follow-ups.md`: 정한 제안을 뺐다. 나머지 둘은 남겼다.
 
 **검증.** `make check` 통과. 문서만 고쳤다. 검토 결과는 PR에 있다.
