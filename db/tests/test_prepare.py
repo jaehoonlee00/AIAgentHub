@@ -1,13 +1,9 @@
 """빈 DB에 준비 명령을 돌리고 진짜 역할로 접속해 확인한다."""
 
 import json
-import os
 import re
 import secrets
 import subprocess
-import sys
-from collections.abc import Iterator
-from dataclasses import dataclass, field
 from hashlib import sha256
 from pathlib import Path
 from typing import Any
@@ -19,7 +15,7 @@ from aiagenthub_db.prepare import prepare
 from langgraph.checkpoint.postgres import PostgresSaver
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
-from psycopg.errors import CheckViolation, InsufficientPrivilege
+from psycopg.errors import CheckViolation
 
 from .conftest import ROLES, Database
 

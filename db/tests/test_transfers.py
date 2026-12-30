@@ -48,7 +48,7 @@ APPROVE = (
 )
 
 
-def transfer(**values: str) -> str:
+def transfer(**values: str) -> Any:
     """신청의 값을 그대로 옮긴 전용의 줄. values는 다르게 적을 열과 그 식이다."""
     names = ("from_department", "to_department", "expense_item", "quarter", "amount")
     copied = ", ".join(values.get(name, name) for name in names)
@@ -98,7 +98,7 @@ def submit(database: Database, number: int, **changes: Any) -> str:
 
 
 def refused(
-    database: Database, role: str | None, error: type[Exception], statement: Any, *parameters: Any
+    database: Database, role: str | None, error: Any, statement: Any, *parameters: Any
 ) -> bool:
     """그 역할의 문장 하나가 그 오류로 거절된다. role이 None이면 관리 역할이다."""
     with psycopg.connect(database.url(role) if role else database.admin_url) as conn:

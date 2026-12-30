@@ -16,7 +16,7 @@ import time
 from collections.abc import AsyncGenerator, Callable, Generator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, LiteralString
 
 import httpx
 import psycopg
@@ -974,7 +974,7 @@ T1_REQUEST = (
     " '영업2팀', '영업3팀', '국내출장비', '2026-Q4', 500000, 3900000, %s, %s)"
 )
 # 실행 서비스가 하는 차례: 승인을 적고, 한 트랜잭션에서 전용의 줄을 넣고 실행됨으로 바꾼다.
-T1_EXECUTE = [
+T1_EXECUTE: list[LiteralString] = [
     "UPDATE ledger.transfer_requests SET status = 'approved', decided_by = 'lead-park',"
     " decided_at = now(), decision_id = gen_random_uuid() WHERE request_id = %s",
     "INSERT INTO ledger.transfers SELECT request_id, from_department, to_department,"
