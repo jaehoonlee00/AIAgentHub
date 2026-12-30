@@ -171,7 +171,9 @@ def submitted_requests(completed: Iterable[Mapping[str, Any]]) -> list[dict[str,
         data = event["data"]
         try:
             result = json.loads(data["result"])
-        except (ValueError, RecursionError):  # JSON이 아니다. 조회 도구의 글이 대개 그렇다
+            origin = {"tool": data["tool"], "call_id": data["call_id"]}
+        # JSON이 아니다(조회 도구의 글이 대개 그렇다). 꼴이 틀린 이벤트도 조회를 깨뜨리지 않는다.
+        except (ValueError, RecursionError, TypeError, KeyError):
             continue
         if not isinstance(result, dict):
             continue
@@ -186,9 +188,9 @@ def submitted_requests(completed: Iterable[Mapping[str, Any]]) -> list[dict[str,
             {
                 "request_id": request_id,
                 "status_at_submission": status,
-                "tool": data["tool"],
+                "tool": origin["tool"],
                 "run_id": str(event["run_id"]),
-                "call_id": data["call_id"],
+                "call_id": origin["call_id"],
             },
         )
     return list(found.values())

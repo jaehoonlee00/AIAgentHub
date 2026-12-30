@@ -6,7 +6,7 @@ status: done
 phase: 4
 milestone: M3
 depends_on: [T-085]
-owns: [services/harness/, services/api/, contracts/harness/README.md, evals/e2e/conftest.py, evals/e2e/base/, evals/e2e/contract/, evals/e2e/context/, evals/e2e/failure_boundary/, evals/e2e/main_path/, evals/e2e/smoke/, evals/src/, evals/tests/, contracts/api/openapi.yaml, docs/architecture/m3.md, docs/backlog/T-095-compose-approvals-and-writer.md]
+owns: [services/harness/, services/api/, contracts/harness/README.md, evals/e2e/conftest.py, evals/e2e/base/, evals/e2e/contract/, evals/e2e/context/, evals/e2e/failure_boundary/, evals/e2e/main_path/, evals/e2e/smoke/, evals/src/, evals/tests/, contracts/api/openapi.yaml, docs/architecture/m3.md, docs/backlog/T-095-compose-approvals-and-writer.md, contracts/gateway/README.md]
 ---
 
 ## 목표
@@ -81,8 +81,16 @@ owns: [services/harness/, services/api/, contracts/harness/README.md, evals/e2e/
 - 고정 문구가 실제 모델에게 어떻게 읽히는지는 보지 않았다(T-096의 작은 회귀 묶음).
 - `submitted_requests`는 세션을 조회할 때마다 그 세션의 성공한 도구 결과를 모두 읽어 JSON으로 푼다. 긴 세션에서 느려질 수 있다. 재지 않았다.
 
-**경로 밖에서 고친 것** (조정자가 이 PR에서 고치라고 했다. 그래서 `owns`에 세 파일을 더했다. 모두 글 한두 줄이고 뜻을 바꾸지 않는다)
+**경로 밖에서 고친 것** (앞의 셋은 조정자가 이 PR에서 고치라고 했고 넷째는 `architect`의 검토가 요구했다. 그래서 `owns`에 네 파일을 더했다. 모두 글 한두 줄이고 뜻을 바꾸지 않는다)
 
 - `docs/backlog/T-095-compose-approvals-and-writer.md`의 "참고": `AGENT_HUMAN_TEXT_TOOLS`를 빈 글로 넘기면 하네스가 뜨지 않는다는 줄.
 - `docs/architecture/m3.md` 10절의 "확인하지 못한 것" 가운데 이 작업이 확인한 둘.
 - `contracts/api/openapi.yaml`의 `submitted_requests` 설명: "구현되기 전에는 이 항목이 없다"를 구현에 맞게(번호마다 한 번, 없으면 빈 목록).
+- `contracts/gateway/README.md`의 두 줄: 하네스를 거친 호출에서 모델이 거부의 글을 그대로 받는다는 것과, 검사 서비스가 내려간 때 `call_failed`라는 것을 "M2까지"로 고치고 M3의 동작을 적었다.
+
+**검토에서 고친 것** (첫 검토는 커밋 `5ece20e`)
+
+- `architect`: 위의 `contracts/gateway/README.md` 두 줄(막는 지적).
+- `security-reviewer`의 제안: JSON-RPC 오류의 글에서는 `guardrail check failed`만 찾는다. 다른 JSON-RPC 오류에 표의 낱말이 있어도 쓰기 호출에는 "알 수 없다"를 준다. 꼴이 틀린 이벤트가 세션 조회를 깨뜨리지 않게 했다. 설정의 주석을 사실에 맞췄다.
+- `code-reviewer`의 제안: M1의 시험 글에 잘못 끼어든 가져오기 한 줄을 뺐다.
+- 반영하지 않고 넘기는 것: 접수 도구와 상태 도구의 작업(T-091)은 오류 글에 입력을 그대로 싣지 않고, 상태 도구의 결과 맨 위에 `request_id`와 `status`를 두지 않는다(두면 `submitted_requests`에 실린다). `localRateLimit`에 걸린 전용 신청의 글(`rate limit exceeded …`)은 표에 없어 그대로 모델에게 간다. 게이트웨이의 설정을 옮기는 작업이 실제 꼴을 보고 표에 넣을지 `architect`가 정한다. 조회 도구가 경계에서 거부될 때도 "접수되지 않았다"가 간다. 실제 모델이 어떻게 읽는지는 T-096의 작은 회귀 묶음이 본다.

@@ -176,7 +176,7 @@ M3에서 시연 에이전트가 전용 신청(`request_budget_transfer`)을 부�
 
 - 문구는 하네스의 코드에 둔다. 사용자 이름, 부서 이름, 금액, 한도의 값을 넣지 않는다.
 - 모두 "접수되지 않았다"를 담는다. 모델이 거부된 신청을 접수됐다고 답하지 않게 하려는 것이다(AC-M3-04, AC-M3-21).
-- **게이트웨이를 거친 글이 오는 꼴**(T-088이 agentgateway 1.8.1에 하네스를 붙여 확인했다. `services/harness/tests/test_gateway.py`). 검사 서비스가 답한 거부는 도구의 오류 결과(`isError`)로, **앞에 붙는 글 없이** `reason` 그대로 온다. `mcp: mcpGuardrails rejected: `는 감사 기록에만 붙는다. `guardrail check failed`는 `isError`가 아니라 JSON-RPC 오류(`-32603`)의 글로 온다. 하네스는 두 자리에서 모두 낱말을 찾고, 낱말이 글의 어디에 있어도 찾는다. JSON-RPC 오류의 글은 낱말을 찾는 데만 쓰고 모델에게 주지 않는다("하네스가 지킬 것" 6번).
+- **게이트웨이를 거친 글이 오는 꼴**(T-088이 agentgateway 1.8.1에 하네스를 붙여 확인했다. `services/harness/tests/test_gateway.py`). 검사 서비스가 답한 거부는 도구의 오류 결과(`isError`)로, **앞에 붙는 글 없이** `reason` 그대로 온다. `mcp: mcpGuardrails rejected: `는 감사 기록에만 붙는다. `guardrail check failed`는 `isError`가 아니라 JSON-RPC 오류(`-32603`)의 글로 온다. 하네스는 `isError`의 글에서는 표의 낱말을 모두, 글의 어디에 있어도 찾는다. JSON-RPC 오류의 글에서는 `guardrail check failed` 하나만 찾는다. 그 자리로 오는 것이 확인된 낱말이 그것뿐이고, 다른 JSON-RPC 오류는 쓰기 호출이 닿은 뒤에 난 것일 수 있어 "접수되지 않았다"고 말할 수 없다(그런 것은 4번의 문구를 받는다). JSON-RPC 오류의 글은 낱말을 찾는 데만 쓰고 모델에게 주지 않는다("하네스가 지킬 것" 6번). `guardrail check failed`에서 "접수되지 않았다"가 참인 것은 검사가 요청에만 걸리기 때문이다(기준 설정의 `tools/call: request`). 응답에 검사를 거는 변경은 이 표를 함께 본다.
 - 표에 없는 `isError`의 글은 M1처럼 그대로 준다.
 - **MCP 서버가 스스로 낸 `isError`의 글에 표의 낱말이 있어도 고정 문구로 바뀐다.** 하네스는 그 글이 경계에서 왔는지 MCP 서버에서 왔는지 가릴 수 없다. 원장 MCP 서버의 오류 글은 이 낱말을 쓰지 않는다. 쓰게 되면 모델이 "접수되지 않았다"를 받는다. 접수 도구의 `isError`는 접수되지 않은 것이므로 틀린 말이 되지는 않는다.
 - 로그는 `tool.boundary_denied`(`info`) 한 줄에 `session_id`, `run_id`, `call_id`를 남긴다. 거부의 글은 넣지 않는다.

@@ -62,7 +62,8 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         return value
 
     def names(name: str, default: str) -> frozenset[str]:
-        # 끄는 길을 두지 않는다. 변수가 있는데 비었거나 빈 이름이 섞였으면 틀린 것이다.
+        # 변수가 있는데 비었거나 빈 이름이 섞였으면 틀린 것이다. 빈 값으로 규칙을 끌 수 없다.
+        # 이름이 도구 계약에 있는지는 여기서 견주지 않는다(contracts/harness/README.md의 5번).
         items = [item.strip() for item in env.get(name, default).split(",")]
         if not all(items):
             invalid.append(name)

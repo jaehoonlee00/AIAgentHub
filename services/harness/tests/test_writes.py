@@ -383,15 +383,23 @@ async def test_unchecked_call_from_the_gateway_becomes_a_fixed_phrase(
     assert NOT_CHECKED in told and "말하지 않는다" in told and "guardrail" not in told
 
 
-async def test_other_rpc_errors_are_not_shown(
-    env: dict, writer: str, model: Any, gateway: Any, ask: Ask
+@pytest.mark.parametrize(
+    "text", ["secret-detail", "policy_denied over_limit", "contract_violation x@y"]
+)
+async def test_other_rpc_errors_are_not_denials(
+    env: dict, writer: str, model: Any, gateway: Any, ask: Ask, text: str
 ) -> None:
-    gateway.rpc_error = "secret-detail"
-    model.reply = script(response(QUERY))
+    """JSON-RPC 오류에서는 guardrail check failed만 찾는다.
+
+    다른 오류는 쓰기 호출이 닿은 뒤에 난 것일 수 있다. 표의 낱말이 있어도 접수되지 않았다고
+    말하지 않고, 쓰기에는 "알 수 없다"를 준다. 오류의 글은 모델에게 가지 않는다.
+    """
+    gateway.rpc_error = text
+    model.reply = script(response(QUERY), response(TRANSFER))
     async with open_harness() as harness:
         events = await collect(harness, ask(agent=writer))
-    assert kinds(events) == [(QUERY, "call_failed")]
-    assert tool_messages(model) == [middleware.CALL_FAILED]
+    assert kinds(events) == [(QUERY, "call_failed"), (TRANSFER, "call_failed")]
+    assert tool_messages(model) == [middleware.CALL_FAILED, writes.WRITE_UNKNOWN]
 
 
 async def test_other_tool_errors_reach_the_model_as_they_are(

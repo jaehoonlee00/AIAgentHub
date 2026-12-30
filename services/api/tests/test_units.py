@@ -151,7 +151,6 @@ def test_unwritable_line_does_not_print_the_exception(redirect: str) -> None:
     code = """
 import logging
 from aiagenthub_api import logs
-from aiagenthub_api.app import submitted_requests
 logs.setup()
 try:
     raise RuntimeError("SECRET")
@@ -262,3 +261,19 @@ def test_submitted_requests_are_read_from_tool_results() -> None:
 )
 def test_other_tool_results_are_not_submitted_requests(result: object) -> None:
     assert submitted_requests([completed(result)]) == []
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"call_id": "c", "tool": "t", "status": "ok"},
+        {"call_id": "c", "tool": "t", "status": "ok", "result": None},
+        {"call_id": "c", "tool": "t", "status": "ok", "result": {"request_id": "T"}},
+        {"tool": "t", "status": "ok", "result": '{"request_id": "T", "status": "pending"}'},
+        {"call_id": "c", "status": "ok", "result": '{"request_id": "T", "status": "pending"}'},
+    ],
+)
+def test_a_malformed_event_does_not_break_the_session_view(data: dict[str, object]) -> None:
+    good = completed({"request_id": "TRQ-000001", "status": "pending"})
+    found = submitted_requests([{"run_id": uuid4(), "data": data}, good])
+    assert [item["request_id"] for item in found] == ["TRQ-000001"]

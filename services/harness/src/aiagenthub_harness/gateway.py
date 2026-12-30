@@ -51,6 +51,9 @@ def reported_error(error: Exception) -> str | None:
     return None
 
 
+UNCHECKED = "guardrail check failed"
+
+
 def rejection(error: Exception) -> str:
     """도구 경계가 JSON-RPC 오류로 거부한 글. 아니면 빈 글이다.
 
@@ -58,4 +61,8 @@ def rejection(error: Exception) -> str:
     (contracts/gateway/README.md의 "거부의 글"). 낱말을 찾는 데만 쓰고 모델에게 주지 않는다.
     """
     cause = error.__cause__
-    return cause.error.message if isinstance(cause, MCPError) else ""
+    # 이 자리로 오는 것이 확인된 낱말은 하나다. 다른 JSON-RPC 오류는 호출이 닿은 뒤에 난 것일
+    # 수 있어, 표의 다른 낱말이 들어 있어도 "접수되지 않았다"로 바꾸지 않는다.
+    if isinstance(cause, MCPError) and UNCHECKED in cause.error.message:
+        return UNCHECKED
+    return ""
