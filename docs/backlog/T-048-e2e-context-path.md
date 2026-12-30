@@ -76,4 +76,4 @@ owns: [evals/e2e/context/]
 
 **알릴 것**
 
-- GitHub CI의 `e2e` 작업이 두 번 실패했다(커밋 3cfaa44에서 17개, b5b2f6a에서 25개). 패키지를 읽는 서비스를 다시 띄울 때 컨테이너의 주소가 바뀌면 게이트웨이가 옛 주소로 계속 연결하는 결함이고, 클라우드 세션에서 재현했다. 이 작업의 시험이 틀린 것이 아니다. T-069가 게이트웨이의 설정에서 고친다. 본 것은 `docs/backlog/inbox/T-048-gateway-loses-the-ledger-after-reload-in-ci.md`에 있다.
+- GitHub CI의 `e2e` 작업이 두 번 실패했다(커밋 3cfaa44에서 17개, b5b2f6a에서 25개). 패키지를 읽는 서비스를 다시 띄울 때 컨테이너의 주소가 바뀌면 게이트웨이가 옛 주소로 계속 연결하는 결함이고, 클라우드 세션에서 재현했다. 이 작업의 시험이 틀린 것이 아니다. T-069(PR 73)가 게이트웨이의 설정에서 고쳤고, 이 브랜치는 그 수정을 받았다. 원인은 `docs/decisions/ADR-T069-01-gateway-resolves-names-every-time.md`에 있다.
