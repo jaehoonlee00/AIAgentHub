@@ -1,0 +1,37 @@
+---
+id: T-109
+title: 단계 2 종단 시험의 기반과 진짜 신원의 시험 (AC-M3-23~27)
+role: qa-engineer
+status: todo
+phase: 5
+milestone: M3
+depends_on: [T-108]
+owns: [evals/src/, evals/tests/, evals/e2e/conftest.py, evals/e2e/identity/, evals/e2e/main_path/, evals/e2e/failure_boundary/, infra/compose.e2e.yaml, scripts/e2e.sh]
+---
+
+## 목표
+
+단계 2의 구성에서 종단 시험이 화면 없이 Keycloak에서 토큰을 받아 돌게 하고, 진짜 신원의 기준 다섯을 확인한다.
+
+## 산출물
+
+- Keycloak에서 사용자의 토큰을 받는 도우미, Keycloak의 사용자 자료(역할, 부서)를 바꾸는 도우미. 종단 시험을 단계 1의 구성과 단계 2의 구성 가운데 골라 돌리는 길.
+- `evals/e2e/identity/`에 AC-M3-23, 24, 25, 26, 27의 시험.
+- 단계 2에서 뜻을 지켜 바뀌는 M1의 기준 셋(AC-06, AC-09, AC-15. `docs/prd/prd-m3.md` 5.1절)을 단계 2의 구성에서 도는 꼴로 더한다. 단계 1의 꼴은 그대로 둔다.
+- 기존의 종단 시험(M1, M2, 단계 1)이 단계 2의 구성에서 진짜 신원으로 도는 길(AC-M3-31의 준비). 시험마다 신원을 얻는 곳이 한 곳이게 한다.
+
+## 완료 기준
+
+- 기준마다 PRD의 "이것이 관찰된다"가 모두 단언으로 있다.
+- `make e2e`가 두 구성에서 모두 통과한다. CI가 어느 구성을 돌리는지 `evals/README.md`에 적는다. CI의 시간이 크게 늘면 조정자에게 알린다.
+- 구현의 틀린 곳을 찾았을 때는 T-098의 완료 기준과 같게 한다.
+- `make check`가 통과한다. `code-reviewer` 검토를 받았다.
+
+## 참고
+
+- 권하는 모델: Opus.
+- 실제 모델은 부르지 않는다. 단계 2에는 새 실모델 기준이 없다(PRD 5.2절).
+
+## 결과
+
+(끝낼 때 채운다)

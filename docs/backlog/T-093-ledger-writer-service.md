@@ -1,0 +1,46 @@
+---
+id: T-093
+title: 전용을 실행하는 서비스 (expense-ledger-writer)
+role: backend-dev
+status: todo
+phase: 4
+milestone: M3
+depends_on: [T-091]
+owns: [services/mcp-servers/expense-ledger/, contracts/db/README.md]
+---
+
+## 목표
+
+승인과 거절을 적고 전용을 원장에 한 번만 반영하는 서비스를 만든다(ADR-T083-03, ADR-T083-04). 쓰기 역할 `ledger_writer`를 가진 단 하나의 프로세스다. 원장 MCP 서버와 같은 코드 묶음의 다른 실행 파일(`python -m expense_ledger.writer`)이고 MCP 서버가 아니다.
+
+## 산출물
+
+- `contracts/approvals/writer.openapi.yaml`의 API. 신청 읽기와 목록, 승인(`pending → approved`를 조건부로 적고 이어서 실행), 거절.
+- 실행: 보내는 칸을 잠그고(권고 잠금), 기준 지표를 다시 계산하고, 전용 줄을 넣고 신청을 `executed`로 바꾸는 한 트랜잭션. 모자라면 `failed`와 `insufficient_balance`. 부른 쪽이 끊겨도 시작한 트랜잭션을 그만두지 않는다.
+- 다시 뜬 뒤 `approved`이고 `applied: false`인 신청의 남은 실행을 마친다. 사람이 다시 승인하지 않는다.
+- 시험용 멈춤. 이름과 값은 계약이 정했다(`contracts/approvals/README.md`의 `TEST_WRITER_PAUSE`와 `TEST_WRITER_PAUSE_SECONDS`). `contracts/common.md`의 표와 `.env.example`에는 T-095가 넣는다.
+- 권고 잠금의 키를 만드는 법을 `contracts/db/README.md`에 적는다. 집행이나 약정을 고치는 쓰기가 생기면 같은 키를 잡아야 한다.
+
+## 완료 기준
+
+진짜 PostgreSQL(`integration`)에서 HTTP로 직접 시험한다.
+
+- 같은 승인을 두 번 차례로, 둘을 동시에 보내도 전용 줄은 하나다(AC-M3-08).
+- 승인을 적은 뒤 전용 줄을 넣기 전, 전용 줄을 넣은 뒤 커밋 전, 커밋 뒤 답하기 전에 각각 죽였다 띄우면 실행 횟수가 정확히 1이고 `applied`가 원장의 실제와 맞는다(AC-M3-09, 13).
+- 같은 칸에서 보내는 신청 둘을 승인하면 앞의 것은 실행되고 뒤의 것은 잔액이 모자라 `failed`다. 보내는 칸의 가용 잔액이 0보다 작아지지 않는다(AC-M3-12). **같은 칸의 실행 둘을 동시에 돌려** 잠금과 다시 계산이 맞는지 본다. T-083은 한 접속으로 차례로만 보았다.
+- 거절은 사유와 함께 남고, 끝난 신청을 반대로 결정하면 409 `already_decided`다(AC-M3-03).
+- 승인을 적는 트랜잭션의 커밋 도중 접속이 끊기면 커밋됐는지 모른다. 그때 503 `ledger_unavailable`("바뀐 것 없음")로 답하지 않는다. 신청을 다시 읽어 답하거나, 답하지 않아 승인 창구가 `execution_unknown`을 주게 한다. 시험에 있다.
+- 쓰기 역할의 접속 주소가 없거나 패키지를 읽지 못하면 뜨지 않는다. DB에 닿지 못하면 503 `ledger_unavailable`이고 신청은 그대로다.
+- `make check`, `make check-integration`이 통과한다. `architect`(`contracts/db/README.md`), `security-reviewer`, `code-reviewer` 검토를 받았다.
+
+## 참고
+
+- 권하는 모델: Fable. 한 번만 실행되는지가 M3의 중심이다.
+- 채우는 수용 기준: AC-M3-02, 03, 08, 09, 12, 13.
+- 실행 서비스는 누가 승인해도 되는지를 보지 않는다. 사람의 인증도 하지 않는다. 승인 창구(T-092)의 일이다.
+- 원장 MCP 서버의 프로세스에는 `LEDGER_WRITER_DATABASE_URL`을 읽는 코드가 닿지 않게 한다.
+- T-094와 함께 돈다. 경로가 겹치지 않는다.
+
+## 결과
+
+(끝낼 때 채운다)

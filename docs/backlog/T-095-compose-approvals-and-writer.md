@@ -1,0 +1,40 @@
+---
+id: T-095
+title: 승인 창구와 실행 서비스를 구성에 넣기, 네트워크, 변수 표, make reset-ledger
+role: platform-dev
+status: todo
+phase: 4
+milestone: M3
+depends_on: [T-092, T-093, T-094]
+owns: [infra/, .env.example, contracts/common.md, Makefile, scripts/tests/test_env_example.py]
+---
+
+## 목표
+
+단계 1의 구성을 끝낸다. `approvals`와 `expense-ledger-writer` 컨테이너, 네트워크 `approval`과 `ledger-write`를 넣어 `make up` 하나로 신청, 승인, 실행이 끝까지 돈다. `docs/architecture/m3.md` 9절의 차례 3의 구성이다.
+
+## 산출물
+
+- 컨테이너 둘과 네트워크 둘(`contracts/common.md`의 "프로세스와 네트워크"). `approvals`는 `policy`와 `approval`에, 실행 서비스는 `approval`과 `ledger-write`에 붙는다. 실행 서비스를 `db-ledger`에 붙이지 않는다. 승인 창구는 호스트의 루프백 8010에만 연다. 승인 창구의 기록 볼륨.
+- 변수: `LEDGER_WRITER_DATABASE_URL`은 실행 서비스에만, `POLICY_URL`, `LEDGER_WRITER_URL`, `APPROVAL_LOG_PATH`는 승인 창구에. `runtime`에는 `AGENT_MAX_TOOL_CALLS_PER_RESPONSE`와 `AGENT_HUMAN_TEXT_TOOLS`만 준다. 실행 서비스의 시험용 변수(`contracts/approvals/README.md`)를 `contracts/common.md`의 표와 `.env.example`에 넣는다.
+- `infra/tests/test_compose.py`의 `USERS`에 승인 창구와 실행 서비스를 넣는다. 표의 머리와 표 수는 T-086이 고쳤다. `opa`는 변수를 받지 않아 `USERS`에 없다(T-094). 빠진 것이 있으면 여기서 채운다.
+- `make reset-ledger`(T-086의 명령을 구성에서 부른다).
+- `infra/README.md`: 도구 토큰의 키를 다시 만들면 게이트웨이와 `runtime`에 더해 **원장 MCP 서버**도 다시 띄운다. 컨텍스트 패키지를 바꾸면 **실행 서비스**도 다시 띄운다(`m3.md` 4절). 단계 1의 신원은 요청에 적힌 이름이므로 진입 API와 승인 창구를 루프백 밖에 열지 않는다는 것.
+- 네트워크 `policy`를 둘로 나눌지(OPA와 검사 서비스, OPA와 승인 창구) 정한다. 나누면 검사 서비스에서 단계 1의 승인 창구로 가는 길이 닫힌다. Docker의 네트워크 수 한계와 견준다. 나누지 않으면 까닭을 `infra/README.md`에 적는다.
+
+## 완료 기준
+
+- 구성 시험: `runtime`, 게이트웨이, 원장 MCP 서버의 컨테이너에서 `approvals`, `expense-ledger-writer`, `opa`의 이름이 풀리지 않는다. `LEDGER_WRITER_DATABASE_URL`을 받는 서비스가 하나다. 승인 창구와 검사 서비스, OPA에 DB의 비밀이 없다. OPA의 `system.authz`가 `aiagenthub/transfer/`의 세 경로만 연다.
+- 띄워서: `fin-kim`이 신청한 T1을 `lead-park`이 승인 창구에서 승인하면 영업3팀의 가용 잔액이 0이 된다. `make reset-ledger` 뒤에 처음 값이다. 클라우드 세션의 구성(`infra/tools/cloud.sh`)에서도 뜬다.
+- 띄우는 순서에 기대지 않는다. 어느 것이 늦게 떠도 통제를 건너뛰지 않는다.
+- `make check`, `make check-integration`, `make e2e`가 통과한다. `architect`(`contracts/common.md`), `security-reviewer`, `code-reviewer` 검토를 받았다.
+
+## 참고
+
+- 권하는 모델: Opus. 계약이 붙일 곳과 주지 않을 것을 모두 적어 두었다.
+- 채우는 수용 기준: AC-M3-06(네트워크), 22(비밀). T-083이 확인하지 못한 "Docker로 띄운 구성"을 여기서 본다.
+- T-096과 함께 돈다. 경로가 겹치지 않는다.
+
+## 결과
+
+(끝낼 때 채운다)
