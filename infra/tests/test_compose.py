@@ -75,7 +75,8 @@ READERS = ("runtime", "expense-ledger", "contract-check")
 # contracts/common.md 표의 "쓰는 곳"
 USERS = {
     "runtime": {"진입 API", "하네스"},
-    "expense-ledger": {"MCP 서버"},
+    # M1과 M2의 표는 "MCP 서버", M3의 표는 "원장 MCP 서버"라고 적는다.
+    "expense-ledger": {"MCP 서버", "원장 MCP 서버"},
     "gateway": {"게이트웨이"},
     "contract-check": {"검사 서비스"},
     "migrate": {"`migrate`"},
@@ -158,13 +159,15 @@ def test_each_secret_reaches_only_its_users(
         project.secrets["POSTGRES_PASSWORD"]: {"postgres", "migrate"},
         project.secrets["RUNTIME_DB_PASSWORD"]: {"runtime", "migrate"},
         project.secrets["LEDGER_READER_DB_PASSWORD"]: {"expense-ledger", "migrate"},
-        # 역할만 만든다. 이 접속을 쓰는 서비스(접수 도구, 실행 서비스)는 아직 구성에 없다.
-        project.secrets["LEDGER_INTAKE_DB_PASSWORD"]: {"migrate"},
+        # 신청 줄을 넣는 역할은 접수 도구가 든 원장 MCP 서버만 쓴다.
+        project.secrets["LEDGER_INTAKE_DB_PASSWORD"]: {"expense-ledger", "migrate"},
+        # 역할만 만든다. 이 접속을 쓰는 실행 서비스는 아직 구성에 없다.
         project.secrets["LEDGER_WRITER_DB_PASSWORD"]: {"migrate"},
         project.secrets["SESSION_KEY"]: {"gateway"},
         MODEL_KEY: {"runtime"},
         "tool-token.pem": {"runtime"},
-        "jwks.json": {"gateway"},
+        # 공개 키. 원장 MCP 서버는 넘겨받은 도구 토큰을 스스로 다시 검증한다(ADR-T083-02).
+        "jwks.json": {"gateway", "expense-ledger"},
     }
     if kind == "langfuse":
         otlp = (project.local / "langfuse/otlp.env").read_text(encoding="utf-8")
@@ -263,7 +266,14 @@ def test_mounts_and_privileges(project: Project, kind: str, config: dict[str, An
         "CONTRACT_LOOKUP_URL": "http://expense-ledger:9101/mcp",
         "CONTRACT_DECISION_LOG_PATH": "/var/log/contract-check/decisions.jsonl",
     }
-    assert len(mounts) == 10
+    # 원장 MCP 서버는 게이트웨이와 같은 공개 키 파일을 읽는다. 개인 키는 runtime에만 있다.
+    assert (
+        mounts["expense-ledger", "/etc/expense-ledger/jwks.json"]
+        == (mounts["gateway", "/etc/agentgateway/jwks.json"])
+    )
+    ledger = config["services"]["expense-ledger"]["environment"]
+    assert ledger["TOOL_TOKEN_JWKS_FILE"] == "/etc/expense-ledger/jwks.json"
+    assert len(mounts) == 11
     # 기록이 남는 볼륨은 쓰는 서비스에만 붙는다. 다른 컨테이너가 기록을 고치거나 지우지 못한다.
     named = {
         (name, volume["source"]): volume["target"]
@@ -627,6 +637,26 @@ def test_only_the_gateway_reaches_the_check_service(running: Project) -> None:
     assert running.compose("exec", "-T", "gateway", "bash", "-c", open_port).returncode == 0
     # 호스트에 연 포트가 없다.
     assert running.compose("port", "contract-check", "9103").returncode != 0
+
+
+def test_ledger_reads_the_public_keys_and_connects_as_the_intake_role(running: Project) -> None:
+    script = (
+        "import json, os, psycopg;"
+        "keys = json.load(open(os.environ['TOOL_TOKEN_JWKS_FILE']))['keys'];"
+        "assert all('d' not in key for key in keys);"
+        "conn = psycopg.connect(os.environ['LEDGER_INTAKE_DATABASE_URL']);"
+        "print(conn.execute('SELECT current_user').fetchone()[0], len(keys))"
+    )
+    output = running.run("exec", "-T", "expense-ledger", "python", "-c", script)
+    assert output.split() == ["ledger_intake", "1"]
+    # 공개 키는 고치지 못하고, 서명하는 개인 키는 이 컨테이너에 없다.
+    write = ": >> /etc/expense-ledger/jwks.json"
+    assert running.compose("exec", "-T", "expense-ledger", "sh", "-c", write).returncode != 0
+    environment = running.run("exec", "-T", "expense-ledger", "env")
+    assert "TOOL_TOKEN_PRIVATE_KEY_FILE" not in environment
+    assert running.secrets["LEDGER_WRITER_DB_PASSWORD"] not in environment
+    find = "find / -xdev -name tool-token.pem 2>/dev/null | wc -l"
+    assert running.run("exec", "-T", "expense-ledger", "sh", "-c", find).strip() == "0"
 
 
 def test_runtime_image_reads_its_key_and_definitions(running: Project) -> None:
