@@ -62,6 +62,7 @@ ACCEPTED = (
 # 같은 단계를 다시 불렀는데 그사이 결정이 난 신청. 접수한 때의 상태로 답하되 그렇다고 밝힌다.
 ACCEPTED_EARLIER = (
     "앞서 접수된 신청이다. 접수한 뒤에 결정이 있었다."
+    " 이 결과의 status는 접수한 때의 상태이고 지금의 상태가 아니다."
     " 지금의 상태는 get_transfer_requests로 확인한다."
 )
 REFUSED = "접수되지 않았다. 원장에 없는 부서, 비목, 분기가 있거나 두 부서가 같다."
@@ -73,6 +74,8 @@ UNKNOWN = (
     " 다시 신청하지 말고 get_transfer_requests로 확인한다."
 )
 BAD_TEXT = "입력에 쓸 수 없는 글자가 있다."
+TOO_LARGE = "접수되지 않았다. 금액이 다룰 수 있는 범위를 넘는다."
+LARGEST = 2**63 - 1  # 신청 줄의 금액 칸(bigint)에 드는 가장 큰 값
 
 
 @dataclass(frozen=True)
@@ -173,6 +176,8 @@ class LedgerTools:
         """신청 줄 하나를 넣는다. 원장의 값은 읽기만 한다. 통과와 거부는 여기서 가리지 않는다."""
         # JSON Schema의 integer는 1000.0도 받는다. 줄에 넣기 전에 정수로 바꾼다.
         values = {**arguments, "amount": int(arguments["amount"])}
+        if values["amount"] > LARGEST:
+            return _error(TOO_LARGE)
         who = caller.identity
         ids = {"session_id": who.session_id, "run_id": who.run_id}
         sending = False
@@ -212,7 +217,12 @@ class LedgerTools:
             return _error(UNKNOWN if sending else NOT_ACCEPTED)
         logger.info(
             "transfer.accepted",
-            extra={"request_id": accepted.request_id, "pending": accepted.pending, **ids},
+            extra={
+                "request_id": accepted.request_id,
+                "pending": accepted.pending,
+                "replayed": accepted.replayed,
+                **ids,
+            },
         )
         content = {
             "request_id": accepted.request_id,

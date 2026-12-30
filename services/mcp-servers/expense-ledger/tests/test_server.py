@@ -1212,6 +1212,7 @@ async def test_ac_m3_01_intake_adds_one_request_and_leaves_the_ledger(
     assert await read(desk, STATUS, TEAM2) == status
     [line] = [line for line in desk.lines() if line["event"] == "transfer.accepted"]
     assert (line["request_id"], line["pending"]) == (accepted["request_id"], True)
+    assert line["replayed"] is False
     assert (line["session_id"], line["run_id"]) == (token["sid"], token["run_id"])
     output = desk.output.read_text("utf-8")
     assert headers["Authorization"].split(".")[2] not in output and "fin-kim" not in output
@@ -1516,8 +1517,14 @@ async def test_ac_m3_02_03_09_status_follows_the_stored_request(
     [row] = [row for row in one(transfer_url, ROWS) if row["request_id"] == ids[1]]
     again = await read(desk, TRANSFER, T1 | {"amount": 200_000}, sent(sign(token), row["step_id"]))
     assert (again["request_id"], again["status"]) == (ids[1], "pending")
-    assert again["message"] != ACCEPTED and "get_transfer_requests" in again["message"]
-    assert "예산은 바뀌지 않았다" not in again["message"]
+    assert again["message"] == (
+        "앞서 접수된 신청이다. 접수한 뒤에 결정이 있었다."
+        " 이 결과의 status는 접수한 때의 상태이고 지금의 상태가 아니다."
+        " 지금의 상태는 get_transfer_requests로 확인한다."
+    )
+    # 기록은 새로 넣은 것과 있던 줄로 답한 것을 가른다.
+    last = [line for line in desk.lines() if line["event"] == "transfer.accepted"][-1]
+    assert (last["request_id"], last["pending"], last["replayed"]) == (ids[1], False, True)
 
     # 사유의 글과 금액, 부서는 로그에 없다.
     output = desk.output.read_text("utf-8")
@@ -1580,6 +1587,38 @@ async def test_intake_tells_not_accepted_when_the_database_is_away(
         output = server.output.read_text("utf-8")
         for secret in ("SECRET-PASSWORD", "영업2팀", "INSERT", "SELECT"):
             assert secret not in output
+    assert one(transfer_url, ROWS) == []
+
+
+async def test_intake_does_not_guess_when_the_insert_was_cut(
+    transfer_url: LedgerUrl, desk: Server
+) -> None:
+    """넣는 문장을 보낸 뒤 제한 시간을 넘기면 안 됐다고 답하지 않는다. 다시 부르면 하나만 남는다."""
+    headers = sent(sign(claims()))
+    with psycopg.connect(transfer_url.admin) as conn:
+        conn.execute("LOCK TABLE ledger.transfer_requests IN ACCESS EXCLUSIVE MODE")
+        result = await call(desk, TRANSFER, T1, headers=headers)
+        assert result.is_error and result.structured_content is None
+        assert result.content[0].text == (
+            "신청을 넣는 도중에 끊겼다. 접수됐는지 알 수 없다."
+            " 다시 신청하지 말고 get_transfer_requests로 확인한다."
+        )
+        conn.rollback()
+    [failed] = [line for line in desk.lines() if line["event"] == "tool.failed"]
+    assert (failed["tool"], failed["sending"]) == (TRANSFER, True)
+    assert one(transfer_url, ROWS) == []
+    # 잠금이 풀린 뒤 같은 단계를 다시 부르면 접수되고 줄은 하나다.
+    again = await read(desk, TRANSFER, T1, headers)
+    assert [row["request_id"] for row in one(transfer_url, ROWS)] == [again["request_id"]]
+
+
+async def test_intake_refuses_an_amount_the_row_cannot_hold(
+    transfer_url: LedgerUrl, desk: Server
+) -> None:
+    for amount in (2**63, 10**30, 1e300):
+        result = await call(desk, TRANSFER, T1 | {"amount": amount}, headers=sent(sign(claims())))
+        assert result.is_error, amount
+        assert result.content[0].text == "접수되지 않았다. 금액이 다룰 수 있는 범위를 넘는다."
     assert one(transfer_url, ROWS) == []
 
 
