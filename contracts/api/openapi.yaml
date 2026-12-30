@@ -195,6 +195,23 @@ components:
           type: array
           description: 시작한 순서
           items: { $ref: '#/components/schemas/Run' }
+        submitted_requests:
+          type: array
+          description: |
+            M3부터. 이 세션의 도구 호출이 접수한 신청. 접수한 순서다. 구현되기 전에는 이 항목이 없다.
+            세션의 이벤트에서 읽는다. `tool.completed`의 `status`가 `ok`이고 `result`가 JSON 객체이며 맨 위에
+            글자열 `request_id`와 `status`가 있는 것이다(contracts/tools/README.md의 "접수하고 끝나는 도구의 결과").
+            **접수한 때의 상태다.** 진입 API는 원장에 닿지 않으므로 지금의 상태(승인됐는지, 실행됐는지)를 모른다.
+            지금의 상태는 같은 세션에서 에이전트에게 묻거나 승인 창구에서 본다.
+          items:
+            type: object
+            required: [request_id, status_at_submission, tool, run_id, call_id]
+            properties:
+              request_id: { type: string, maxLength: 64 }
+              status_at_submission: { type: string, maxLength: 32, description: '도구가 돌려준 status. 전용 신청은 pending이다' }
+              tool: { type: string }
+              run_id: { type: string, format: uuid }
+              call_id: { type: string, format: uuid }
     Run:
       type: object
       required: [run_id, resumes_run_id, message, subject, requested_by, status, error_code, answer, trace_id, started_at, finished_at]

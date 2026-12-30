@@ -19,7 +19,7 @@ PostgreSQL 데이터베이스 하나에 스키마 셋을 둔다. `app.sql`과 `l
 - 하네스는 접속의 `search_path`를 `checkpoint`로 두어 LangGraph의 테이블을 그 스키마에 넣는다. 비동기 체크포인터로 확인했다.
 - 세션의 상태는 열로 두지 않는다. 가장 최근 실행의 상태다.
 - `events.seq`는 세션의 마지막 번호에 1을 더한다. 세션의 이벤트는 실행을 맡은 프로세스 하나만 쓴다.
-- `ledger`의 표는 M2에서 바뀌지 않는다. 교육훈련비의 지출도 `trips`와 `expenses`에 담는다(`docs/architecture/m2.md` 5절). 합성 데이터는 `docs/prd/prd-v0.md` 4.4절과 `docs/prd/prd-m2.md` 4.6절의 33칸이다.
+- `ledger`의 표는 M2에서 바뀌지 않는다. M3에서 전용의 표 둘과 접속 역할 둘이 생긴다(아래 "전용"). 교육훈련비의 지출도 `trips`와 `expenses`에 담는다(`docs/architecture/m2.md` 5절). 합성 데이터는 `docs/prd/prd-v0.md` 4.4절과 `docs/prd/prd-m2.md` 4.6절의 33칸이다.
 
 ## 읽은 컨텍스트 패키지의 판
 
@@ -27,7 +27,7 @@ PostgreSQL 데이터베이스 하나에 스키마 셋을 둔다. `app.sql`과 `l
 
 - `runtime`에는 `app`의 다른 표처럼 읽기와 추가만 있다. 하네스는 `INSERT ... ON CONFLICT (version) DO NOTHING`으로 넣는다. 그 판의 줄이 이미 있으면 내용이 같든 다르든 그 줄이 그대로 남고 오류가 나지 않는다.
 - 표는 `content`의 SHA-256이 `version`과 같은지 보지 않는다. 넣는 쪽이 맞게 넣고, 읽는 쪽이 아래 명령으로 확인한다. `package_id`와 `recorded_at`도 넣는 쪽이 적은 값이다. 해시가 보증하는 것은 `content`뿐이다.
-- 판으로 그때의 내용을 되찾는 명령은 `python -m aiagenthub_db.context_package <판>`이다. 판은 64자를 모두 준다. 접속 주소는 `DATABASE_URL`(`runtime` 역할)로 받는다. 읽기만 한다. 로컬 구성에서는 `runtime` 컨테이너에서 돌린다. 그 이미지에 `aiagenthub_db`가 들어 있고 `DATABASE_URL`이 그 컨테이너에 있다. 구성을 띄워 직접 돌려 본 것은 아니다. 종단 시험의 기반(T-047)이 확인한다.
+- 판으로 그때의 내용을 되찾는 명령은 `python -m aiagenthub_db.context_package <판>`이다. 판은 64자를 모두 준다. 접속 주소는 `DATABASE_URL`(`runtime` 역할)로 받는다. 읽기만 한다. 로컬 구성에서는 `runtime` 컨테이너에서 돌린다. 그 이미지에 `aiagenthub_db`가 들어 있고 `DATABASE_URL`이 그 컨테이너에 있다. 종단 시험의 기반(T-047, `evals/e2e/`)이 구성을 띄워 이 명령을 돌린다.
 
 | 끝나는 코드 | 뜻 | 표준 출력 |
 |---|---|---|
@@ -49,3 +49,50 @@ PostgreSQL 데이터베이스 하나에 스키마 셋을 둔다. `app.sql`과 `l
 - 틀린 내용이 맞는 것처럼 나오지는 않는다. 되찾는 명령은 해시가 맞을 때만 내놓는다.
 
 표는 여전히 `content`의 해시를 직접 보지 않는다. 표에 `CHECK`를 두는 것은 M2에서 하지 않는다. 다시 볼 때는 통제 계층이다(ADR-T057-01).
+
+## 전용 (M3부터)
+
+M3에서 `ledger`에 표 둘과 접속 역할 둘이 생긴다. 표의 정의는 `contracts/pending/db/ledger.sql`에 있고, 마이그레이션을 넣는 PR이 제자리로 옮긴다. 이유는 `docs/decisions/ADR-T083-03-ledger-write-model-and-roles.md`에 있다.
+
+| 표 | 줄 하나가 | 넣는 쪽 | 바꾸는 쪽 |
+|---|---|---|---|
+| `ledger.transfer_requests` | 전용 신청 하나. 신청의 상태는 이 줄에서만 읽는다 | 접수 도구(`ledger_intake`) | 실행 서비스(`ledger_writer`)가 결정의 열만 |
+| `ledger.transfers` | 원장에 반영된 전용 하나 | 실행 서비스(`ledger_writer`) | 없다. 넣기만 한다 |
+
+**편성은 그 자리에서 고치지 않는다.** `ledger.budgets.allocated`는 처음의 편성으로 남고, 지금의 편성은 `allocated + 받은 전용의 합 − 보낸 전용의 합`이다. 전용의 줄 하나가 두 칸을 함께 바꾸므로 한 칸만 바뀐 때가 없다. 그 줄이 있으면 반영된 것이고 없으면 반영되지 않은 것이다.
+
+| 접속 역할 | 권한 | 갖는 프로세스 |
+|---|---|---|
+| `ledger_reader` | `ledger`의 읽기만(새 표 둘 포함) | 원장 MCP 서버(조회, 접수할 때의 값 읽기, 상태 읽기), 검사 서비스는 DB에 닿지 않는다 |
+| `ledger_intake` | `ledger.transfer_requests`의 읽기와, 접수의 열 15개만 넣기(`request_id`부터 `contract_version`까지. `requested_at`과 `status`는 기본값이 정한다). 다른 표에는 권한이 없다 | 원장 MCP 서버(`request_budget_transfer`만 이 접속을 쓴다) |
+| `ledger_writer` | `ledger`의 읽기. `ledger.transfer_requests`의 결정의 열 7개만 고치기(`status`, `decided_by`, `decided_at`, `decision_id`, `rejection_reason`, `failure_reason`, `finished_at`). `ledger.transfers`에 넣기 | 실행 서비스(`expense-ledger-writer`) 하나 |
+
+- 세 역할 모두 `DELETE`와 `TRUNCATE`가 없고, `ledger.budgets`, `trips`, `expenses`, `policies`를 고치지 못한다. `runtime`은 여전히 `ledger`에 권한이 없다. 세 역할은 슈퍼유저도 테이블 소유자도 아니다.
+- 비밀번호는 역할마다 다르다. `migrate`가 `LEDGER_INTAKE_DB_PASSWORD`와 `LEDGER_WRITER_DB_PASSWORD`를 더 받는다. 관리 역할, `runtime`, `ledger_reader`의 것까지 다섯이 서로 달라야 한다.
+- **코드가 틀려도 DB가 막는 것.** 표의 제약과 방아쇠가 아래를 거절한다. 실행 서비스나 접수 도구의 조건문에만 기대지 않는다.
+  - 같은 세션의 같은 단계로 두 번째 신청(`UNIQUE (session_id, step_id)`)
+  - 없는 칸, 같은 부서 사이의 신청
+  - 접수의 열을 고치는 것, 접수하면서 상태를 정하는 것
+  - 자기가 낸 신청의 결정(`decided_by <> requested_by`)
+  - 정해진 길 밖의 상태 변화. `pending → approved | rejected`, `approved → executed | failed`만 된다. 끝난 신청은 바뀌지 않는다
+  - 승인되지 않은 신청의 전용 줄, 신청과 값이 다른 전용 줄, 같은 신청의 두 번째 전용 줄, 전용 줄 없이 `executed`가 되는 것
+- DB가 막지 **못하는** 것은 둘이다. 보내는 부서의 책임자가 아닌 사람의 승인(정책이 본다. DB는 조직을 모른다)과, 실행할 때 잔액이 모자란 전용(값을 계산하는 식이 패키지에 있어 DB가 모른다. `available_before >= amount`는 실행 서비스가 적은 값을 볼 뿐이다).
+
+### 실행 서비스가 쓰는 방법
+
+1. **승인을 적는다**(트랜잭션 하나). `UPDATE … SET status = 'approved', decided_by, decided_at, decision_id WHERE request_id = … AND status = 'pending'`. 바뀐 줄이 없으면 지금의 상태를 읽어 `contracts/approvals/writer.openapi.yaml`대로 답한다.
+2. **실행한다**(트랜잭션 하나. `READ COMMITTED`).
+   1. 보내는 칸을 잠근다. `pg_advisory_xact_lock`에 보내는 칸(부서, 비목, 분기)에서 만든 키를 준다. 같은 칸에서 보내는 실행은 한 번에 하나만 돈다. 기다리는 시간은 5초(`lock_timeout`)다.
+   2. 신청 줄을 `FOR UPDATE`로 읽는다. `approved`가 아니면 아무것도 하지 않고 끝낸다.
+   3. 보내는 칸에서 계약의 기준 지표를 다시 계산한다. 접수 도구와 같은 코드, 같은 패키지의 식이다. 잠근 뒤에 새 문장으로 읽어야 앞선 실행이 커밋한 전용이 보인다.
+   4. 값이 금액 이상이면 `ledger.transfers`에 줄을 넣고 신청을 `executed`로 바꾼다. 모자라면 줄을 넣지 않고 `failed`, `insufficient_balance`로 바꾼다.
+- 1번과 2번을 나눈 까닭은 승인(사람의 결정)이 실행의 성패와 따로 남아야 해서다. 2번이 끊겨도 승인은 남고, 다시 띄운 실행 서비스나 같은 승인의 재요청이 사람 없이 2번을 마친다.
+- 2번의 넣기와 상태 바꾸기는 한 트랜잭션이라, 커밋되기 전에 죽으면 둘 다 없고 커밋된 뒤에 죽으면 둘 다 있다. "원장에는 반영됐는데 결과를 적지 못한" 때가 없다.
+- 실행 서비스는 시작할 때 `approved`로 남은 신청을 모두 찾아 2번을 한다. 도는 동안에는 30초마다 같은 것을 한다.
+- 트랜잭션의 시간은 10초(`statement_timeout`)로 묶는다. 부른 쪽(승인 창구)은 15초를 기다린다.
+- 잠금의 키는 받는 칸에는 걸지 않는다. 받는 쪽은 늘기만 하므로 다른 실행의 잔액 확인을 틀리게 하지 않는다.
+- 집행과 약정을 고치는 프로세스는 M3에 없다. 생기면 그것도 같은 잠금을 잡아야 2번의 확인이 맞다.
+
+### 원장을 처음으로 되돌리기
+
+`python -m aiagenthub_db.reset_transfers`가 두 표를 비운다(`TRUNCATE ledger.transfers, ledger.transfer_requests`). 접속 주소는 `DATABASE_ADMIN_URL`(관리 역할)로 받는다. 세 접속 역할로는 하지 못한다. 전용이 한 건도 없는 원장이 처음의 원장이다(`docs/prd/prd-m3.md` 4.6절). `budgets`와 그 밖의 표는 건드리지 않는다. 로컬 구성에서는 `migrate` 컨테이너의 이미지로 돌리고, `infra/`가 명령 하나(`make reset-ledger`)로 감싼다. 운영에서 쓰는 명령이 아니다. 시험과 시연에만 쓴다.

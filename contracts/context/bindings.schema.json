@@ -25,7 +25,7 @@
     },
     "tool_outputs": {
       "type": "object",
-      "description": "도구의 출력 항목이 따르는 지표의 키. 도구는 이 지표를 패키지의 정의로 계산한다. 패키지에 이 지표가 없으면 그 MCP 서버는 시작하지 않는다.",
+      "description": "도구의 출력 항목이 따르는 지표의 키. 도구는 이 지표를 패키지의 정의로 계산한다. 패키지에 이 지표가 없으면 그 MCP 서버는 시작하지 않는다. 하네스도 읽는다(T-080부터). 사용자가 물은 지표가 이 도구가 주는 지표에 모두 들지 않으면 그 호출을 보내지 않는다(contracts/harness/README.md의 '컨텍스트 패키지' 8번). 값은 접두사가 없는 지표의 키다. 하네스가 셈하는 물은 지표는 metric.<키>의 꼴이라 견줄 때 접두사를 뗀다.",
       "propertyNames": { "pattern": "^[a-z0-9_]{1,64}$" },
       "additionalProperties": {
         "type": "object",
