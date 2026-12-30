@@ -24,15 +24,16 @@ DEFINED = "defined-marker-4be81d07"
 # 로그를 남기지 않는 시험용 컨테이너. 다른 서비스의 로그가 비어 있으면 find_secrets가 오류를 낸다.
 SILENT = {"fake-model", "fake-model-2", "fake-otlp", "boundary-client"}
 
-LOCAL_SECRETS = {
+# secrets.env에 반드시 있어야 하는 비밀. 찾는 목록은 파일에서 얻으므로 이보다 많을 수 있다.
+REQUIRED_SECRETS = {
     "POSTGRES_PASSWORD",
     "RUNTIME_DB_PASSWORD",
     "LEDGER_READER_DB_PASSWORD",
     "SESSION_KEY",
 }
-# secrets.env의 비밀이 아닌 값과 키 디렉터리의 파일. 여기에 없는 것이 생기면 시험이 실패한다.
-# 새 자격증명이면 찾는 목록에 넣는다.
+# secrets.env의 비밀이 아닌 값. 여기에 없는 이름은 모두 비밀로 보고 찾는다.
 NOT_SECRET = {"TOOL_TOKEN_KEY_ID", "RUNTIME_UID"}
+# 키 디렉터리의 파일. 여기에 없는 것이 생기면 시험이 실패한다. 새 비밀이면 찾는 목록에 넣는다.
 KEY_FILES = {"tool-token.pem", "jwks.json"}
 # 자격증명을 담는 환경 변수의 이름에 드는 말
 CREDENTIAL_NAME = re.compile(r"PASSWORD|SECRET|TOKEN|KEY|CREDENTIAL|DATABASE|AUTH|DSN")
@@ -210,10 +211,11 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
     local_dir = stack.private_key_file.parents[1]
     made_secrets = (local_dir / "secrets.env").read_text(encoding="utf-8")
     settings = dict(line.split("=", 1) for line in made_secrets.splitlines() if "=" in line)
-    local = {name: value for name, value in settings.items() if name in LOCAL_SECRETS}
-    assert set(local) == LOCAL_SECRETS
-    # M2가 자격증명을 더하지 않았다. 더했으면 여기서 걸려 찾는 목록에 넣게 된다.
-    assert settings.keys() - LOCAL_SECRETS == NOT_SECRET
+    # 비밀이 아니라고 적은 것만 뺀다. 새 비밀은 저절로 찾는 목록에 든다.
+    # 새로 생긴 짧은 값은 find_secrets가 ValueError를 내므로 조용히 지나가지 않는다.
+    local = {name: value for name, value in settings.items() if name not in NOT_SECRET}
+    assert local.keys() >= REQUIRED_SECRETS
+    assert settings.keys() >= NOT_SECRET
     assert {file.name for file in (local_dir / "keys").iterdir()} == KEY_FILES
     assert {file.name for file in local_dir.iterdir()} == {"secrets.env", "keys"}
     secrets = {

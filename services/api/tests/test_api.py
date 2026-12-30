@@ -200,6 +200,9 @@ def database() -> Iterator[Database]:
                     "DATABASE_ADMIN_URL": admin_url,
                     "RUNTIME_DB_PASSWORD": password,
                     "LEDGER_READER_DB_PASSWORD": secrets.token_hex(16),
+                    # M3의 역할 둘. 준비 명령이 아직 읽지 않으면 무시된다.
+                    "LEDGER_INTAKE_DB_PASSWORD": secrets.token_hex(16),
+                    "LEDGER_WRITER_DB_PASSWORD": secrets.token_hex(16),
                 },
                 capture_output=True,
                 text=True,
@@ -209,7 +212,9 @@ def database() -> Iterator[Database]:
         finally:
             owner.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(name)))
             # 역할은 DB가 아니라 서버에 속한다. 다른 시험에 남기지 않는다.
-            owner.execute("DROP ROLE IF EXISTS runtime, ledger_reader")
+            owner.execute(
+                "DROP ROLE IF EXISTS runtime, ledger_reader, ledger_intake, ledger_writer"
+            )
 
 
 @pytest.fixture

@@ -6,6 +6,7 @@ requires-python = "==3.13.*"
 members = [
     "aiagenthub",
     "aiagenthub-api",
+    "aiagenthub-approvals",
     "aiagenthub-context",
     "aiagenthub-contract-check",
     "aiagenthub-db",
@@ -79,6 +80,25 @@ requires-dist = [
     { name = "psycopg-pool", specifier = "==3.3.4" },
     { name = "pydantic", specifier = "==2.14.4" },
     { name = "pyjwt", extras = ["crypto"], specifier = "==2.15.1" },
+    { name = "uvicorn", specifier = "==0.58.0" },
+]
+
+[[package]]
+name = "aiagenthub-approvals"
+version = "0.0.0"
+source = { editable = "services/approvals" }
+dependencies = [
+    { name = "fastapi" },
+    { name = "httpx2" },
+    { name = "pydantic" },
+    { name = "uvicorn" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastapi", specifier = "==0.170.1" },
+    { name = "httpx2", specifier = "==2.18.4" },
+    { name = "pydantic", specifier = "==2.14.4" },
     { name = "uvicorn", specifier = "==0.58.0" },
 ]
 
@@ -578,6 +598,7 @@ dependencies = [
     { name = "psycopg", extra = ["binary"] },
     { name = "psycopg-pool" },
     { name = "pydantic" },
+    { name = "pyjwt", extra = ["crypto"] },
     { name = "starlette" },
     { name = "uvicorn" },
 ]
@@ -590,6 +611,7 @@ requires-dist = [
     { name = "psycopg", extras = ["binary"], specifier = "==3.3.11" },
     { name = "psycopg-pool", specifier = "==3.3.4" },
     { name = "pydantic", specifier = "==2.14.4" },
+    { name = "pyjwt", extras = ["crypto"], specifier = "==2.15.1" },
     { name = "starlette", specifier = "==1.11.2" },
     { name = "uvicorn", specifier = "==0.58.0" },
 ]
