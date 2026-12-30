@@ -34,4 +34,4 @@ owns: [.github/workflows/, scripts/ci.py, scripts/tests/test_ci.py, docs/decisio
 - 12월 29일의 기록에 대면 약 2,030분이 약 800분으로 준다. 방법별 어림과 근거는 ADR-T070-01에 있다.
 - `e2e`의 제한 시간을 20분에서 30분으로 늘렸다. 그날 끝 무렵에 17분까지 걸렸다.
 - `CLAUDE.md`, `README.md`, `docs/03-workflow.md`는 원래 `architect`의 경로다. 병합 절차가 함께 바뀌어야 해서 이 작업이 고쳤고 `architect` 검토를 받는다.
-- 검증: `make check`와 `scripts/tests/test_ci.py`. 새 워크플로는 이 PR에서 라벨을 붙여 돌려 본다. 결과는 PR에 남긴다.
+- 검증: `make check`와 `scripts/tests/test_ci.py`. 새 워크플로는 이 PR에서 라벨을 붙여 돌려 네 작업이 모두 통과하는 것을 보았다. 커밋을 올리는 것만으로는 돌지 않고, 다른 라벨은 필수 검사를 채우지 않는 것도 확인했다.
