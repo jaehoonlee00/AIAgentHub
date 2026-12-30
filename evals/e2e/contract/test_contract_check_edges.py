@@ -42,7 +42,12 @@ def test_question_goes_on_while_the_check_is_down(stack) -> None:
     assert session["status"] == "completed" and session["runs"][0]["answer"]
 
     done = [e["data"] for e in api.events(session_id) if e["type"] == "tool.completed"]
-    assert [(call["status"], call["error_kind"]) for call in done] == [("error", "call_failed")] * 3
+    # M3부터 하네스는 경계가 거부한 호출에 고정 문구를 준다(contracts/harness/README.md의
+    # "경계가 거부한 호출의 글"). 검사하지 못한 것은 권한이나 규칙의 문제라고 말하지 않는다.
+    kinds = [(call["status"], call["error_kind"]) for call in done]
+    assert kinds == [("error", "boundary_denied")] * 3
+    assert all("지금은 확인할 수 없어 접수되지 않았다" in call["result"] for call in done)
+    assert not any("guardrail" in call["result"] for call in done)
     records = stack.audit(session_id, at_least=3)
     assert len(records) == 3
     assert {(r.allowed, r.outcome) for r in records} == {(False, "not_executed")}

@@ -137,14 +137,14 @@
             "failed",
             "unknown"
           ],
-          "description": "실행 서비스가 답한 신청의 상태. unknown은 답을 받지 못한 것이다(시간 초과, 연결 끊김). 이때 원장에 반영됐는지는 신청을 다시 읽어야 안다"
+          "description": "실행 서비스가 답한 신청의 상태. 실행 서비스가 바뀐 것이 없다고 답했으면(409, 503 ledger_unavailable 등. README.md의 \"실행 서비스의 답을 읽는 방법\") 승인 창구가 결정에 앞서 읽은 상태다. unknown은 답을 받지 못한 것이다(시간 초과, 연결 끊김). 이때 원장에 반영됐는지는 신청을 다시 읽어야 안다"
         },
         "applied": {
           "type": [
             "boolean",
             "null"
           ],
-          "description": "원장에 반영됐는지. unknown이면 null"
+          "description": "원장에 반영됐는지. status와 같은 곳에서 온 값이다. unknown이면 null"
         },
         "conflict": {
           "type": "boolean",
@@ -169,7 +169,7 @@
       "user": "lead-park",
       "policy": {
         "outcome": "allow",
-        "data_version": "303d21cf8e9df3c12ab03a88dcb5cafbbb1dee268b1428f510ac416c82fb2684"
+        "data_version": "b17ab522cdc281da8768f38cf9bf25c2c2797b4f9ac10b972cbdf8ab73fd4f29"
       }
     },
     {
@@ -192,7 +192,7 @@
       "policy": {
         "outcome": "deny",
         "reason": "not_budget_owner",
-        "data_version": "303d21cf8e9df3c12ab03a88dcb5cafbbb1dee268b1428f510ac416c82fb2684"
+        "data_version": "b17ab522cdc281da8768f38cf9bf25c2c2797b4f9ac10b972cbdf8ab73fd4f29"
       }
     },
     {

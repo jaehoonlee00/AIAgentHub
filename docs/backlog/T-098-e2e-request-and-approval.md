@@ -29,6 +29,8 @@ owns: [evals/e2e/control/]
 
 - 권하는 모델: Opus.
 - T-099, T-100과 함께 돈다. 경로가 겹치지 않는다. `evals/src/`의 도우미가 모자라면 고치지 않고 자기 디렉터리의 `conftest.py`에 둔다.
+- T-092가 알린 것: AC-M3-15의 (나)에서 승인 창구의 기록을 쓸 수 없게 하려면, 승인 창구는 줄을 쓸 때마다 파일을 열므로 기록 파일을 지우고 같은 이름의 디렉터리를 만들거나 기록의 디렉터리를 지운다. 컨테이너가 root로 돌면 권한(`chmod`)으로는 막히지 않는다. 되돌리면 다시 띄우지 않아도 이어 쓴다. 이때 승인과 거절은 권한이 없는 사람에게도 503 `record_failed`다.
+- T-092가 알린 것: AC-M3-06의 "에이전트의 신원(도구 토큰)으로 승인 창구를 부른다"는 401 `missing_identity`로 끝난다. `Authorization` 헤더가 있으면 `X-User-Id`가 함께 있어도 같다. 정책에 없는 이름의 승인은 `reason`이 `not_permitted`, 책임지는 부서가 다른 사람은 `not_budget_owner`, 자기 신청은 `self_approval`이다. AC-M3-16의 "명령 하나"는 `python -m aiagenthub_approvals.cli --user <이름> list`다.
 
 ## 결과
 

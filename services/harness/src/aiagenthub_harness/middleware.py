@@ -25,7 +25,7 @@ from aiagenthub_harness.context import (
     definition_attributes,
 )
 from aiagenthub_harness.contract import HarnessError, HarnessEvent, RunRequest
-from aiagenthub_harness.gateway import gateway_tool, reported_error
+from aiagenthub_harness.gateway import gateway_tool, rejection, reported_error
 from aiagenthub_harness.model import error_code, is_usable
 from aiagenthub_harness.settings import Settings
 from aiagenthub_harness.telemetry import (
@@ -34,6 +34,18 @@ from aiagenthub_harness.telemetry import (
     input_messages,
     output_message,
     to_json,
+)
+from aiagenthub_harness.writes import (
+    ONE_WRITE_PER_RESPONSE,
+    WRITE_AFTER_HUMAN_TEXT,
+    WRITE_UNKNOWN,
+    boundary_phrase,
+    human_text_given,
+    is_write,
+    response_calls,
+    step_id,
+    too_many_calls,
+    write_calls,
 )
 
 logger = logging.getLogger(__name__)
@@ -176,19 +188,27 @@ class BoundaryMiddleware(AgentMiddleware):
     ) -> tuple[str | None, str]:
         """게이트웨이로 부르고 (error_kind, 모델에게 돌려줄 글)을 준다."""
         name = request.tool_call["name"]
-        definition = self._definitions.get(name)
-        if definition is None:
-            return "not_available", NOT_AVAILABLE
+        fields = self._log_fields | {"call_id": call_id}
         refused = self._refused(request, call_id)
         if refused is not None:
             return refused
+        definition = self._definitions[name]
         timeout = self._settings.tool_timeout
         try:
+            step = step_id(request.runtime.config)
+            if step is None:
+                raise LookupError("도구 단계의 id를 얻지 못했다")
             headers = {
                 "Authorization": f"Bearer {self._run.tool_token()}",
                 "X-Tool-Call-Id": call_id,
+                "X-Tool-Step-Id": step,
             }
             TraceContextTextMapPropagator().inject(headers)
+        except Exception as error:
+            # 아직 보내지 않았다. 쓰기 도구여도 반영되지 않은 것이 분명하다.
+            logger.warning("tool.failed", extra=fields | {"error_type": type(error).__name__})
+            return "call_failed", CALL_FAILED
+        try:
             # 연결을 여는 시간까지 합쳐 제한한다.
             async with asyncio.timeout(timeout):
                 tool = await gateway_tool(definition, self._settings.gateway_url, headers, timeout)
@@ -198,32 +218,59 @@ class BoundaryMiddleware(AgentMiddleware):
             return None, message.text
         except Exception as error:
             reported = reported_error(error)
+            denied = boundary_phrase(reported if reported is not None else rejection(error))
+            if denied is not None:
+                # 조항, 해시, 판은 감사 기록과 판정 기록에 있다. 모델에게 주지 않는다.
+                logger.info("tool.boundary_denied", extra=fields)
+                return "boundary_denied", denied
             if reported is not None:
                 return "call_failed", reported
-            fields = {"call_id": call_id, "error_type": type(error).__name__}
-            logger.warning("tool.failed", extra=self._log_fields | fields)
-            return "call_failed", CALL_FAILED
+            logger.warning("tool.failed", extra=fields | {"error_type": type(error).__name__})
+            # 쓰기 호출이 결과 없이 끝났다. 반영됐는지 알 수 없다.
+            return "call_failed", WRITE_UNKNOWN if is_write(definition) else CALL_FAILED
 
     def _refused(self, request: ToolCallRequest, call_id: str) -> tuple[str, str] | None:
         """게이트웨이로 보내지 않을 호출이면 (error_kind, 모델에게 돌려줄 글)을 준다.
 
-        계약의 "컨텍스트 패키지" 6번과 8번이다. 사용자의 메시지를 모으거나 물은 지표를
-        셈하다 예외가 나도 보내지 않는다. 예외의 글과 지표의 이름은 로그에 넣지 않는다.
+        계약의 "쓰기 도구를 부를 때" 2, 3, 5번과 "컨텍스트 패키지" 6, 8번이다. 차례는 응답의
+        호출 수, 없는 도구, 쓰기 호출의 수, 사람이 쓴 글 뒤의 쓰기, 6번, 8번이다. 대화를 읽거나
+        물은 지표를 셈하다 예외가 나도 보내지 않는다. 예외의 글과 지표의 이름은 로그에 넣지 않는다.
         """
-        if self._context is None:
-            return None
         name = request.tool_call["name"]
         fields = self._log_fields | {"call_id": call_id}
+        definition = self._definitions.get(name)
+        writes = definition is not None and is_write(definition)
         try:
-            asked = _user_messages(request.state.get("messages", []))
-            not_asked = not self._context.asks_for(name, request.tool_call["args"], asked)
-            # 6번이 먼저다. 6번에 걸린 호출에는 8번을 보지 않는다.
-            not_provided = not not_asked and not self._context.provides(
-                name, self._definitions, asked
+            messages = request.state.get("messages", [])
+            response = response_calls(messages)
+            too_many = len(response) > self._settings.max_tool_calls_per_response
+            many_writes = writes and write_calls(response, self._definitions) > 1
+            after_human_text = writes and human_text_given(
+                messages, self._settings.human_text_tools
             )
+            not_asked = not_provided = False
+            if self._context is not None and definition is not None:
+                asked = _user_messages(messages)
+                not_asked = not self._context.asks_for(name, request.tool_call["args"], asked)
+                # 6번이 먼저다. 6번에 걸린 호출에는 8번을 보지 않는다.
+                not_provided = not not_asked and not self._context.provides(
+                    name, self._definitions, asked
+                )
         except Exception as error:
             logger.warning("tool.failed", extra=fields | {"error_type": type(error).__name__})
             return "call_failed", CALL_FAILED
+        if too_many:
+            logger.warning("tool.too_many_calls", extra=fields)
+            limit = self._settings.max_tool_calls_per_response
+            return "too_many_calls", too_many_calls(limit)
+        if definition is None:
+            return "not_available", NOT_AVAILABLE
+        if many_writes:
+            logger.warning("tool.one_write_per_response", extra=fields)
+            return "one_write_per_response", ONE_WRITE_PER_RESPONSE
+        if after_human_text:
+            logger.warning("tool.write_after_human_text", extra=fields)
+            return "write_after_human_text", WRITE_AFTER_HUMAN_TEXT
         if not_asked:
             logger.info("tool.not_asked", extra=fields)
             return "not_asked", NOT_ASKED
