@@ -279,3 +279,66 @@ def test_load_context_logs_the_kind_of_an_unexpected_error(
     for hidden in (marker, str(tmp_path), "가용 잔액", "schema_version"):
         assert hidden not in everything
     assert caught.value.__cause__ is None and caught.value.__context__ is None
+
+
+# 물은 지표와 견주기 (계약의 "컨텍스트 패키지" 6번)
+
+QUERY = "query_budget_metric"
+# 정의된 이름을 품지 않은 말이다. "미집행액"처럼 품은 말은 정한 한계다(ADR의 "남는 틈" 다).
+UNDEFINED_WORDS = ["불용액", "이월액", "소진율", "쓴 돈", "현황", "여유 재원", "예산 여유"]
+
+
+@pytest.mark.parametrize("word", UNDEFINED_WORDS)
+def test_no_defined_metric_is_asked_by_an_undefined_word(package: Package, word: str) -> None:
+    """낱말을 코드에 적지 않고 막는다. 정의에 없는 어떤 말이든 정의된 지표는 모두 막힌다."""
+    context = AgentContext(package, ("metric.available_balance",))  # always는 물은 것이 아니다
+    asked = [f"영업본부 2026년 하반기 출장비 {word} 얼마야?"]
+    for key in package.metric_keys():
+        body = package.metric(key)
+        for name in (key, body["label"], *body.get("aliases", [])):
+            assert not context.asks_for(QUERY, {"metric": name}, asked), name
+    for name in ("잔액", "남은 예산", "balance"):
+        assert not context.asks_for(QUERY, {"metric": name}, asked), name
+    # 풀리지 않는 말은 견주지 않는다. 도구가 undefined로 답한다.
+    assert context.asks_for(QUERY, {"metric": word}, asked)
+
+
+def test_only_tools_in_the_bindings_are_compared(package: Package) -> None:
+    context = AgentContext(package, ())
+    assert context.asks_for("get_budget_status", {"metric": "잔액"}, ["불용액은?"])
+    assert context.asks_for(QUERY, {}, ["불용액은?"])
+    assert context.asks_for(QUERY, "잔액", ["불용액은?"])
+    assert context.asks_for(QUERY, {"metric": 3}, ["불용액은?"])
+    assert not context.asks_for(QUERY, {"metric": "잔액"}, [])
+
+
+def test_asking_follows_a_renamed_package(tmp_path: Path) -> None:
+    """이름을 모두 바꾼 다른 패키지로도 같다."""
+    source = ROOT / "packages/context" / PACKAGE / "package.yaml"
+    text = source.read_text(encoding="utf-8")
+    for old, new in [
+        ("id: finance-budget", "id: renamed"),
+        ("label: 잔액", "label: 여유"),
+        ("aliases: [남은 예산, 남았, 남은, 남아]", "aliases: [여윳돈]"),
+        ("label: 가용 잔액", "label: 쓸 수 있는 돈"),
+        ("label: 집행률", "label: 소진율"),
+    ]:
+        assert old in text
+        text = text.replace(old, new)
+    (tmp_path / "renamed").mkdir()
+    (tmp_path / "renamed/package.yaml").write_text(text, encoding="utf-8")
+    context = AgentContext(load_packages(tmp_path)["renamed"], ())
+    # 저장소의 패키지에서 통하던 말이 여기서는 정의에 없다.
+    for asked in (["잔액은 얼마야?"], ["얼마나 남았어?"], ["집행률은?"]):
+        assert not context.asks_for(QUERY, {"metric": "여유"}, asked)
+        assert not context.asks_for(QUERY, {"metric": "소진율"}, asked)
+    assert context.asks_for(QUERY, {"metric": "쓸 수 있는 돈"}, ["여윳돈이 얼마야?"])
+    assert context.asks_for(QUERY, {"metric": "소진율"}, ["소진율은?"])
+    assert not context.asks_for(QUERY, {"metric": "여유"}, ["소진율은?"])
+
+
+def test_an_undefined_word_that_holds_a_defined_name_is_not_blocked(package: Package) -> None:
+    """정한 한계(ADR-T066-01의 "남는 틈" 다). 코드가 둘을 가리지 못한다."""
+    context = AgentContext(package, ())
+    assert context.asks_for(QUERY, {"metric": "집행"}, ["영업본부 미집행액은 얼마야?"])
+    assert context.asks_for(QUERY, {"metric": "잔액"}, ["이월 잔액은 얼마야?"])

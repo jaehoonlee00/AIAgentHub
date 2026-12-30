@@ -53,12 +53,13 @@ def ask(stack) -> Callable[..., Asked]:
 def lookup(ask) -> Callable[..., dict[str, Any]]:
     """시맨틱 조회를 한 번 부르고 그 결과를 준다. 인자는 scenarios.query와 같다.
 
-    하네스와 진짜 게이트웨이를 거친다. 질문의 글에는 용어를 넣지 않는다.
+    하네스와 진짜 게이트웨이를 거친다. 질문의 글에는 조회할 지표의 말만 넣는다. 하네스는
+    사용자가 묻지 않은 지표의 조회를 게이트웨이로 보내지 않는다(ADR-T066-01).
     """
 
     def run(metric: str, *scope: Any, **more: Any) -> dict[str, Any]:
         turn = {"steps": [[query(metric, *scope, **more)]], "answer": "조회했습니다."}
-        asked = ask("조회해 줘.", script={"turns": [turn]})
+        asked = ask(f"{metric} 조회해 줘.", script={"turns": [turn]})
         done = [e["data"] for e in asked.events if e["type"] == "tool.completed"]
         assert [(call["tool"], call["status"]) for call in done] == [(QUERY, "ok")]
         [result] = asked.results

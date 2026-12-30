@@ -16,18 +16,37 @@ from .loader import (
     load_packages,
     load_tools,
 )
+from .mentions import Mention, mentioned_refs, mentions
 from .names import normalize
 from .package import MetricMatch, MetricValue, Package, PeriodMatch, ScopeMatch
-from .select import Selection, UnknownDefinitionError, render, render_line, select, select_refs
+from .scope import SCOPE_HEADING, conversation_scope
+from .select import (
+    Selection,
+    UnknownDefinitionError,
+    asked_metrics,
+    asked_words,
+    render,
+    render_line,
+    select,
+    select_refs,
+)
 from .validate import (
     Problem,
     default_bindings,
+    metric_arguments,
     package_schema,
     tool_output_metrics,
     validate_document,
 )
 
 __all__ = [
+    "mentions",
+    "mentioned_refs",
+    "conversation_scope",
+    "asked_words",
+    "asked_metrics",
+    "SCOPE_HEADING",
+    "Mention",
     "CheckReport",
     "ContextDirectoryError",
     "Formula",
@@ -56,6 +75,7 @@ __all__ = [
     "render_line",
     "select",
     "select_refs",
+    "metric_arguments",
     "tool_output_metrics",
     "validate_document",
 ]

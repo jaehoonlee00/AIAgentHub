@@ -7,7 +7,13 @@ from typing import Any
 
 import pytest
 import yaml
-from aiagenthub_context import default_bindings, load_packages, package_schema
+from aiagenthub_context import (
+    default_bindings,
+    load_packages,
+    load_tools,
+    metric_arguments,
+    package_schema,
+)
 from jsonschema import Draft202012Validator
 
 from .conftest import PACKAGES_DIR, ROOT
@@ -26,6 +32,15 @@ def test_schema_copy_matches_the_contract() -> None:
 def test_bindings_copy_matches_the_contract_and_its_schema() -> None:
     assert default_bindings() == _json("bindings.json")
     Draft202012Validator(_json("bindings.schema.json")).validate(default_bindings())
+
+
+def test_metric_arguments_name_an_input_of_a_tool_in_the_contract() -> None:
+    """하네스가 견주는 항목이 도구 파일에 있다. 이름이 어긋나면 조용히 견주지 않게 된다."""
+    tools = load_tools(ROOT / "contracts/tools")
+    arguments = metric_arguments()
+    assert arguments == _json("bindings.json")["metric_arguments"] != {}
+    for tool, argument in arguments.items():
+        assert argument in tools[tool], tool
 
 
 def test_version_and_hashes_follow_the_written_rule() -> None:

@@ -18,6 +18,7 @@ from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapProp
 
 from aiagenthub_harness.context import (
     CONTEXT_MISMATCH,
+    NOT_ASKED,
     AgentContext,
     check_result,
     definition_attributes,
@@ -173,9 +174,16 @@ class BoundaryMiddleware(AgentMiddleware):
         call_id: str,
     ) -> tuple[str | None, str]:
         """게이트웨이로 부르고 (error_kind, 모델에게 돌려줄 글)을 준다."""
-        definition = self._definitions.get(request.tool_call["name"])
+        name = request.tool_call["name"]
+        definition = self._definitions.get(name)
         if definition is None:
             return "not_available", NOT_AVAILABLE
+        if self._context is not None:
+            asked = _user_messages(request.state.get("messages", []))
+            if not self._context.asks_for(name, request.tool_call["args"], asked):
+                # 게이트웨이로 보내지 않는다. 지표의 이름은 로그에 넣지 않는다.
+                logger.info("tool.not_asked", extra=self._log_fields | {"call_id": call_id})
+                return "not_asked", NOT_ASKED
         timeout = self._settings.tool_timeout
         try:
             headers = {
@@ -199,20 +207,27 @@ class BoundaryMiddleware(AgentMiddleware):
             return "call_failed", CALL_FAILED
 
 
+def _user_messages(messages: Any) -> list[str]:
+    """그 세션의 사용자 메시지. 모델의 답과 도구 결과는 넣지 않는다."""
+    return [str(m.text) for m in messages if isinstance(m, HumanMessage)]
+
+
 def _with_definitions(
     request: ModelRequest[Any], context: AgentContext
 ) -> tuple[ModelRequest[Any], tuple[str, ...]]:
-    """그 세션의 사용자 메시지에서 정의를 골라 지침 뒤에 붙인다.
+    """그 세션의 사용자 메시지에서 정의를 골라 지침 뒤에 붙이고, 그 뒤에 대화의 조회 조건을 붙인다.
 
     시스템 메시지에만 넣는다. 대화에 넣지 않으므로 체크포인트에 남지 않고 호출마다 새로 만든다.
     모델의 답과 도구 결과에서는 찾지 않는다.
     """
-    asked = [str(m.text) for m in request.messages if isinstance(m, HumanMessage)]
+    asked = _user_messages(request.messages)
     chosen = context.select(asked)
-    if not chosen.text:
+    # 조회 조건은 고른 정의가 없어도 붙는다. 스팬의 정의 목록에는 넣지 않는다.
+    parts = [part for part in (chosen.text, context.scope(asked)) if part]
+    if not parts:
         return request, chosen.stamps
     instructions = str(request.system_message.text) if request.system_message else ""
-    text = f"{instructions}\n\n{chosen.text}" if instructions else chosen.text
+    text = "\n\n".join([instructions, *parts] if instructions else parts)
     return request.override(system_message=SystemMessage(text)), chosen.stamps
 
 
