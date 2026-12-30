@@ -1,0 +1,177 @@
+"""받은 OPA 실행 파일과 진짜 정책(packages/policy/)을 승인 창구에 붙여 본다.
+
+사용자 일곱과 정책에 없는 이름의 decide와 list가 docs/prd/prd-m3.md 4.3절과 같은지 확인한다.
+실행 서비스는 가짜다. make check-integration이 OPA_BIN을 넘겨준다.
+"""
+
+import hashlib
+import http.client
+import json
+import os
+import subprocess
+import time
+from collections.abc import AsyncIterator, Iterator
+from pathlib import Path
+
+import pytest
+
+from .conftest import ROOT, Desk, closed_port, open_desk, refusal
+from .fakes import FakeWriter
+
+pytestmark = pytest.mark.integration
+
+POLICY = ROOT / "packages/policy"
+# contracts/policy/README.md의 "OPA를 띄우는 방법". 정책 디렉터리 전체가 아니라 이 셋만 넘긴다.
+POLICY_PATHS = ("transfer.rego", "authz.rego", "data")
+START_SECONDS = 20
+LIST = "/v1/transfer-requests"
+NOBODY = "ops-han"  # 정책의 자료에 없는 이름
+
+# 사용자: (책임지는 부서, 그 부서가 없을 때 목록의 사유). PRD 4.3절의 표다.
+USERS = {
+    "fin-kim": (None, "not_budget_owner"),
+    "lead-choi": ("영업1팀", None),
+    "lead-park": ("영업2팀", None),
+    "lead-yoon": ("영업3팀", None),
+    "lead-seo": ("개발1팀", None),
+    "lead-moon": ("개발2팀", None),
+    "staff-jung": (None, "not_budget_owner"),
+    NOBODY: (None, "not_permitted"),
+}
+
+
+@pytest.fixture(scope="module")
+def opa_url() -> Iterator[str]:
+    port = closed_port()
+    command = [
+        os.environ["OPA_BIN"],
+        "run",
+        "--server",
+        "--addr",
+        f"127.0.0.1:{port}",
+        "--authorization=basic",
+        "--log-format=json",
+        "--skip-version-check",
+        *POLICY_PATHS,
+    ]
+    process = subprocess.Popen(
+        command, cwd=POLICY, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE
+    )
+    try:
+        deadline = time.monotonic() + START_SECONDS
+        while True:
+            if process.poll() is not None:
+                assert process.stderr is not None
+                pytest.fail(f"OPA가 뜨지 않았다: {process.stderr.read().decode()[-2000:]}")
+            try:
+                # 세션의 프록시 설정을 타지 않게 http.client로 직접 붙는다.
+                connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                connection.request("GET", "/health")
+                healthy = connection.getresponse().status == 200
+                connection.close()
+                if healthy:
+                    break
+            except OSError:
+                pass
+            if time.monotonic() > deadline:
+                pytest.fail("OPA가 20초 안에 뜨지 않았다")
+            time.sleep(0.1)
+        yield f"http://127.0.0.1:{port}"
+    finally:
+        process.terminate()
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+@pytest.fixture
+async def desk(opa_url: str, writer: FakeWriter, tmp_path: Path) -> AsyncIterator[Desk]:
+    async for opened in open_desk(opa_url, writer.url, tmp_path / "records" / "approvals.jsonl"):
+        yield opened
+
+
+def data_version() -> str:
+    org = json.loads((POLICY / "data/aiagenthub/org/data.json").read_text("utf-8"))
+    text = json.dumps(org, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def test_the_table_covers_every_user_in_the_policy_data() -> None:
+    org = json.loads((POLICY / "data/aiagenthub/org/data.json").read_text("utf-8"))
+    assert set(org["users"]) == set(USERS) - {NOBODY}
+    expected = {user: [owns] if owns else [] for user, (owns, _) in USERS.items()}
+    del expected[NOBODY]
+    assert {user: entry["owns"] for user, entry in org["users"].items()} == expected
+
+
+@pytest.mark.parametrize("user", USERS)
+async def test_everyone_lists_only_what_their_department_sends(
+    desk: Desk, writer: FakeWriter, user: str
+) -> None:
+    by_department = {
+        department: writer.add(from_department=department, to_department="영업3팀")
+        for department in ("영업1팀", "영업2팀", "개발1팀", "개발2팀")
+    }
+    by_department["영업3팀"] = writer.add(from_department="영업3팀", to_department="영업1팀")
+    department, reason = USERS[user]
+    response = await desk.call("GET", LIST, user)
+    if department is None:
+        assert refusal(response) == (403, "not_permitted", reason)
+        assert writer.calls == []
+    else:
+        assert response.json() == {"requests": [by_department[department]]}
+
+
+@pytest.mark.parametrize("action", ["approve", "reject"])
+@pytest.mark.parametrize("user", USERS)
+async def test_only_the_owner_of_the_sending_department_decides(
+    desk: Desk, writer: FakeWriter, user: str, action: str
+) -> None:
+    """fin-kim이 낸 신청을 보내는 부서마다 하나씩 두고, 사용자 하나가 모두 결정해 본다."""
+    department, _ = USERS[user]
+    for sending in ("영업1팀", "영업2팀", "영업3팀", "개발1팀", "개발2팀"):
+        receiving = "영업1팀" if sending == "영업3팀" else "영업3팀"
+        stored = writer.add(from_department=sending, to_department=receiving)
+        response = await desk.decide(action, stored["request_id"], user)
+        if sending == department:
+            assert response.status_code == 200, (sending, response.text)
+            assert response.json()["decided_by"] == user
+        else:
+            denial = "not_permitted" if user == NOBODY else "not_budget_owner"
+            assert refusal(response) == (403, "not_permitted", denial), sending
+            assert writer.requests[stored["request_id"]]["status"] == "pending"
+    assert len(writer.decisions) == (0 if department is None else 1)
+    attempts = [record for record in desk.records() if record["kind"] == "attempt"]
+    assert len(attempts) == 5
+    # 자료의 판은 OPA가 준 것을 옮겨 적는다. 파일에서 계산한 값과 같다.
+    assert {attempt["policy"]["data_version"] for attempt in attempts} == {data_version()}
+
+
+@pytest.mark.parametrize("action", ["approve", "reject"])
+async def test_nobody_decides_their_own_request(
+    desk: Desk, writer: FakeWriter, action: str
+) -> None:
+    """AC-M3-06. lead-choi가 영업1팀에서 보내는 신청을 스스로 내면 자기는 결정하지 못한다."""
+    cell = {"from_department": "영업1팀", "expense_item": "해외출장비", "amount": 400000}
+    own = writer.add(requested_by="lead-choi", **cell)
+    others = writer.add(requested_by="fin-kim", **cell)
+    response = await desk.decide(action, own["request_id"], "lead-choi")
+    assert refusal(response) == (403, "not_permitted", "self_approval")
+    assert writer.decisions == []
+    # 책임자가 아닌 사람에게는 자기 신청이라는 것보다 책임자가 아니라는 것이 먼저다.
+    mine = writer.add(requested_by="fin-kim")
+    response = await desk.decide(action, mine["request_id"], "fin-kim")
+    assert refusal(response) == (403, "not_permitted", "not_budget_owner")
+    response = await desk.decide(action, others["request_id"], "lead-choi")
+    assert response.status_code == 200
+    assert response.json()["status"] == ("executed" if action == "approve" else "rejected")
+
+
+async def test_a_request_that_does_not_exist_with_the_real_policy(desk: Desk) -> None:
+    missing = f"{LIST}/TRQ-ZZZZZZZZ"
+    assert refusal(await desk.call("GET", missing, "lead-seo")) == (404, "request_not_found", None)
+    for user, reason in (("staff-jung", "not_budget_owner"), (NOBODY, "not_permitted")):
+        response = await desk.call("POST", f"{missing}/approve", user)
+        assert refusal(response) == (403, "not_permitted", reason)
