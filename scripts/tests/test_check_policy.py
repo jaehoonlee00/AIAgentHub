@@ -142,6 +142,23 @@ def test_missing_file_fails(root: Path, opa: str, file: str) -> None:
     fails_with(check(root, opa), f"{file}: 파일이 없다")
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "aiagenthub/extra.json",
+        "aiagenthub/org/more.yaml",
+        "open.rego",
+        "aiagenthub/org/x/data.json",
+    ],
+)
+def test_second_file_under_data_fails(root: Path, opa: str, name: str) -> None:
+    """OPA는 data/ 아래의 모든 파일을 읽는다. 판정에 닿지 않는 파일도 받지 않는다."""
+    path = root / "packages/policy/data" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{}", encoding="utf-8")
+    fails_with(check(root, opa), f"packages/policy/data/{name}", "data.json 하나여야 한다")
+
+
 # --- 2. 부서의 이름
 
 

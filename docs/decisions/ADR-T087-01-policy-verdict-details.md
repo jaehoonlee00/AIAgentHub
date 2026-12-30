@@ -11,10 +11,10 @@
 
 ## 결정
 
-1. **아는 사용자에게만 구체적인 사유를 준다.** 자료에 있는데 역할이 없는 사람의 신청은 `not_requester`, 책임지는 부서가 없는 사람의 승인과 목록은 `not_budget_owner`다. 자료에 없는 이름은 셋 다 `not_permitted`다. `identity_source: token`에서는 물음에 `subject.roles`(신청), `subject.owns`(승인, 목록)가 목록으로 실려 있어야 아는 사용자다.
+1. **아는 사용자에게만 구체적인 사유를 준다.** 자료에 있는데 역할이 없는 사람의 신청은 `not_requester`, 책임지는 부서가 없는 사람의 승인과 목록은 `not_budget_owner`다. 자료에 없는 이름은 셋 다 `not_permitted`다. `identity_source: token`에서는 토큰이 사용자를 이미 증명했으므로 이름이 있으면 아는 사용자다. 물음에 `subject.roles`나 `subject.owns`가 실리지 않았으면 빈 목록으로 읽어, 신청은 `not_requester`, 승인과 목록은 `not_budget_owner`다. 운영자가 재개해 역할 없이 나간 신청이 `not_requester`라는 ADR-T083-08의 결정 5와 T-106의 완료 기준이 그대로 선다. 실린 값이 목록이 아니면 `not_permitted`다. `subject.id`가 글이 아니거나 빈 글이면 어느 쪽 자료에서든 `not_permitted`다.
 2. **물음의 `rule`이 경로의 규칙과 다르면 `not_permitted`다.**
 3. **금액은 값이 1 이상의 정수인 수여야 한다.** `500000.0`은 받는다. 승인과 거절에서도 저장된 신청의 금액이 그렇지 않으면 `not_permitted`다(`input.schema.json`의 `amount` 설명). 승인에서 한도는 다시 보지 않는다.
-4. **승인에서 사유의 차례는 `not_budget_owner`, `self_approval`, `not_permitted`다.** 책임자가 아닌 사람의 자기 신청은 `not_budget_owner`다. `action`이 `approve`나 `reject`가 아니면 책임자여도 `not_permitted`다.
+4. **승인에서 사유의 차례는 `not_budget_owner`, `self_approval`, `not_permitted`다.** 책임자가 아닌 사람의 자기 신청은 `not_budget_owner`다. `action`이 `approve`나 `reject`가 아니면 허용하지 않는다. 사유는 같은 차례로 정해지므로, 남의 신청을 보는 책임자면 `not_permitted`다.
 5. **자료가 틀렸으면 허용하지 않는다.** 한도가 1 이상의 정수가 아니거나, `token`인데 `users`가 남아 있거나, `identity_source`가 모르는 값이면 모두 거부다. `make check`가 먼저 잡지만 Rego도 스스로 본다.
 6. **질의 인자가 붙은 요청은 열어 둔 경로여도 401이다.** `?explain=full`은 판정에 쓰인 자료를 답에 싣는다.
 7. **자료를 읽지 못한 OPA의 답에는 `data_version`이 없다.** 기본값 `{"allow": false, "reason": "not_permitted"}`가 그대로 오고, `result.schema.json`에 맞지 않으므로 묻는 쪽은 `policy_invalid`로 읽는다.
@@ -30,4 +30,5 @@
 - 묻는 쪽은 사유를 그대로 옮겨 적는다. 사유로 사용자가 있는지를 미루어 다른 동작을 하지 않는다.
 - 묻는 쪽은 주소에 질의 인자를 붙이지 않는다.
 - 시험은 `packages/policy/tests/`에 있다. Rego의 시험에서 `규칙 with input as 물음 == 기대`는 언제나 통과하므로 판정을 먼저 변수에 받는다.
-- OPA에는 `transfer.rego`, `authz.rego`, `data/` 셋만 넘긴다(`packages/policy/README.md`).
+- OPA에는 `transfer.rego`, `authz.rego`, `data` 셋만 넘긴다(`contracts/policy/README.md`의 "OPA를 띄우는 방법").
+- 자기 승인은 `subject.id`와 `requested_by`를 글자 그대로 견준다. 단계 2에서 두 값이 같은 클레임에서 같은 글자로 오게 하는 것은 T-106이 확인한다.

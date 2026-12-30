@@ -23,7 +23,11 @@ list := object.union(list_verdict, {"data_version": data_version})
 
 # --- 신원. 역할과 책임지는 부서를 어디서 읽는지는 자료의 identity_source가 정한다. 둘을 섞지 않는다.
 
-subject_id := input.subject.id if is_string(input.subject.id)
+# 빈 글은 이름이 아니다.
+subject_id := input.subject.id if {
+	is_string(input.subject.id)
+	input.subject.id != ""
+}
 
 # 단계 1. 자료의 users에서만 읽는다. 물음의 subject.roles와 subject.owns는 읽지 않는다.
 raw_roles := org.users[subject_id].roles if org.identity_source == "policy_data"
@@ -36,9 +40,11 @@ token_source if {
 	count(org.users) == 0
 }
 
-raw_roles := input.subject.roles if token_source
+# 실리지 않은 값은 빈 목록으로 읽는다. 토큰이 사용자를 이미 증명했으므로 역할이 없는 사람이다.
+# 운영자가 재개한 실행은 역할 없이 나가고 그 신청은 not_requester다(ADR-T083-08의 결정 5).
+raw_roles := object.get(input.subject, "roles", []) if token_source
 
-raw_owns := input.subject.owns if token_source
+raw_owns := object.get(input.subject, "owns", []) if token_source
 
 # 아는 사용자만 정의된다. 자료에 없는 이름, 목록이 아닌 값은 여기서 빠져 기본값으로 간다.
 roles := {role | some role in raw_roles} if {

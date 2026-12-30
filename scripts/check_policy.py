@@ -111,6 +111,11 @@ class Checker:
 
     def check_data(self) -> Any:
         """검사 1(자료), 2, 3. 형식에 맞는 자료를 돌려준다."""
+        # OPA는 data/ 아래의 모든 파일을 읽는다. 자료는 한 파일이어야 한다.
+        directory = self.root / POLICY / "data"
+        for extra in sorted(path for path in directory.rglob("*") if path.is_file()):
+            if extra != self.root / DATA:
+                self.err(extra.relative_to(self.root), "정책의 자료는 data.json 하나여야 한다")
         org = self.load(DATA)
         if org is None or not self.conforms(DATA, org, "org.schema.json"):
             return None
@@ -253,7 +258,8 @@ class Checker:
                 self.err(POLICY, f"{name} 실패:\n{indent(output)}")
                 return
             if name == "opa test":
-                self.rego_tests = result.stdout.strip().splitlines()[-1]
+                lines = result.stdout.strip().splitlines()
+                self.rego_tests = lines[-1] if lines else ""
 
     rego_tests = ""
 

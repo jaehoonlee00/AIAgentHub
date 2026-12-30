@@ -356,22 +356,67 @@ test_token_reads_owns_from_the_input if {
 	listed == {"allow": true, "departments": ["영업2팀"], "data_version": token_version}
 }
 
-# 토큰에 역할이나 부서가 실리지 않았으면 아는 사용자가 아니다.
-test_token_without_roles_or_owns_is_denied if {
+# 토큰에 역할이나 부서가 실리지 않았으면 역할도 부서도 없는 사람이다(ADR-T083-08의 결정 5).
+test_token_without_roles_or_owns_has_none if {
 	bare := request_input("fin-kim", 500000)
 	result := transfer.request with input as bare with data.aiagenthub.org as token_org
-	result.reason == "not_permitted"
+	result == {"allow": false, "reason": "not_requester", "data_version": token_version}
+	over := transfer.request with input as request_input("fin-kim", 3000001) with data.aiagenthub.org as token_org
+	over.reason == "not_requester"
 	decide := decide_input("lead-park", "approve", "fin-kim", "영업2팀")
 	refused := transfer.decide with input as decide with data.aiagenthub.org as token_org
-	refused.reason == "not_permitted"
+	refused == {"allow": false, "reason": "not_budget_owner", "data_version": token_version}
 	listed := transfer.list with input as list_input("lead-park") with data.aiagenthub.org as token_org
-	listed.reason == "not_permitted"
-	malformed := object.union(bare, {"subject": {"id": "fin-kim", "roles": "finance_officer"}})
-	odd := transfer.request with input as malformed with data.aiagenthub.org as token_org
-	odd.reason == "not_permitted"
+	listed == {"allow": false, "reason": "not_budget_owner", "data_version": token_version}
+}
+
+# 한쪽만 실린 물음. 실린 쪽은 그대로 읽고 빠진 쪽은 없는 것으로 읽는다.
+test_token_with_only_roles_or_only_owns if {
+	officer := json.patch(request_input("fin-kim", 500000), [{"op": "add", "path": "/subject/roles", "value": ["finance_officer"]}])
+	requested := transfer.request with input as officer with data.aiagenthub.org as token_org
+	requested.allow == true
+	listed := transfer.list with input as {"rule": "list", "subject": officer.subject} with data.aiagenthub.org as token_org
+	listed.reason == "not_budget_owner"
+	owner := {"id": "lead-park", "owns": ["영업2팀"]}
+	owned := transfer.list with input as {"rule": "list", "subject": owner} with data.aiagenthub.org as token_org
+	owned.departments == ["영업2팀"]
+	request := json.patch(request_input("lead-park", 500000), [{"op": "replace", "path": "/subject", "value": owner}])
+	refused := transfer.request with input as request with data.aiagenthub.org as token_org
+	refused.reason == "not_requester"
+}
+
+# 목록이 아닌 값이 실렸으면 읽지 않는다.
+test_token_with_malformed_roles_or_owns_is_denied if {
+	bare := request_input("fin-kim", 500000)
+	every roles in ["finance_officer", null, {"finance_officer": true}, 7] {
+		malformed := json.patch(bare, [{"op": "add", "path": "/subject/roles", "value": roles}])
+		odd := transfer.request with input as malformed with data.aiagenthub.org as token_org
+		odd.reason == "not_permitted"
+	}
+	every owns in ["영업2팀", null, {"영업2팀": true}] {
+		who := {"id": "lead-park", "owns": owns}
+		decide := json.patch(decide_input("lead-park", "approve", "fin-kim", "영업2팀"), [{"op": "replace", "path": "/subject", "value": who}])
+		decided := transfer.decide with input as decide with data.aiagenthub.org as token_org
+		decided.reason == "not_permitted"
+		listed := transfer.list with input as {"rule": "list", "subject": who} with data.aiagenthub.org as token_org
+		listed.reason == "not_permitted"
+	}
 	numbers := {"rule": "list", "subject": subject("lead-park", [], [7])}
 	strange := transfer.list with input as numbers with data.aiagenthub.org as token_org
 	strange.reason == "not_permitted"
+}
+
+# 빈 글은 이름이 아니다. 부서가 실려 있어도 허용하지 않는다.
+test_token_with_an_empty_name_is_denied if {
+	nameless := subject("", ["finance_officer"], ["영업2팀"])
+	request := json.patch(request_input("x", 500000), [{"op": "replace", "path": "/subject", "value": nameless}])
+	requested := transfer.request with input as request with data.aiagenthub.org as token_org
+	requested.reason == "not_permitted"
+	decide := json.patch(decide_input("x", "approve", "fin-kim", "영업2팀"), [{"op": "replace", "path": "/subject", "value": nameless}])
+	decided := transfer.decide with input as decide with data.aiagenthub.org as token_org
+	decided.reason == "not_permitted"
+	listed := transfer.list with input as {"rule": "list", "subject": nameless} with data.aiagenthub.org as token_org
+	listed.reason == "not_permitted"
 }
 
 # 둘을 섞어 읽지 않는다. token인데 users가 남아 있는 자료로는 아무도 허용하지 않는다.

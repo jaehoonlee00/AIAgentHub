@@ -22,7 +22,7 @@ cd packages/policy
 opa run --server --addr :8181 --authorization=basic --log-format=json --skip-version-check transfer.rego authz.rego data
 ```
 
-`--skip-version-check`는 계약의 명령에 없는 것이다. OPA 1.23.3의 `opa run`은 뜰 때 GitHub에 새 판이 있는지 묻는다(`opa run --help`). 판정에는 영향이 없지만 모델 엔드포인트 말고는 바깥을 부르지 않는다는 규칙(`CLAUDE.md`의 "보안")에 걸리므로 끄고 띄운다. 계약과 구성에 넣는 일은 `docs/backlog/inbox/T-087-opa-skip-version-check.md`에 제안해 두었다.
+계약(`contracts/policy/README.md`의 "OPA를 띄우는 방법")의 명령과 같다. `--skip-version-check`가 없으면 OPA 1.23.3의 `opa run`은 뜰 때 GitHub에 새 판이 있는지 묻는다. 구성(`infra/`)에 넣는 일은 T-094의 "참고"와 `docs/backlog/inbox/T-087-opa-skip-version-check.md`에 적어 두었다.
 
 컨테이너에 붙일 때도 이 셋만 읽기 전용으로 붙인다. 열리는 것은 `POST /v1/data/aiagenthub/transfer/request`, `…/decide`, `…/list`와 `GET /health`뿐이고, 질의 인자(`?explain=full` 등)가 붙은 요청은 그 경로여도 401이다.
 
@@ -31,12 +31,13 @@ opa run --server --addr :8181 --authorization=basic --log-format=json --skip-ver
 `contracts/policy/README.md`의 "규칙"을 옮긴 것이고, 글이 정하지 않은 곳은 아래처럼 읽었다.
 
 - **아는 사용자와 모르는 사용자를 가른다.** 자료에 있는데 역할이 없는 사람의 신청은 `not_requester`, 책임지는 부서가 없는 사람의 승인과 목록은 `not_budget_owner`다. 자료에 없는 이름은 셋 다 `not_permitted`다.
+- **`subject.id`가 글이 아니거나 빈 글이면** `not_permitted`다.
 - **물음의 `rule`이 경로의 규칙과 다르면** `not_permitted`다. 다른 사유를 알려 주지 않는다.
 - **금액은 1 이상의 정수여야 한다.** `500000.0`처럼 값이 정수인 수는 받는다. `null`, 글, 참거짓, 소수는 `not_permitted`다. 승인과 거절에서도 저장된 신청의 금액이 그렇지 않으면 `not_permitted`다.
 - **승인에서는 한도를 다시 보지 않는다.** 한도는 접수할 때의 규칙이다.
 - **승인에서 사유의 차례**는 책임지는 부서가 아니다(`not_budget_owner`), 자기 신청이다(`self_approval`), 그 밖(`not_permitted`)이다. 책임자가 아닌 사람의 자기 신청은 `not_budget_owner`다.
 - **자료의 한도가 1 이상의 정수가 아니면** 모든 신청이 `not_permitted`다. Rego에서 `수 <= "글"`이 참이라 한도도 수인지 본다.
-- **`identity_source: token`** (단계 2)에서는 물음의 `subject.roles`, `subject.owns`를 읽는다. 그 값이 목록으로 실려 있지 않으면 모르는 사용자다. `token`인데 자료의 `users`가 비어 있지 않으면 아무도 허용하지 않는다. 자료를 `token`으로 바꾸는 것은 T-106이다.
+- **`identity_source: token`** (단계 2)에서는 물음의 `subject.roles`, `subject.owns`를 읽는다. 실리지 않은 값은 빈 목록으로 읽어 역할도 부서도 없는 사람이 된다(ADR-T083-08의 결정 5). 목록이 아닌 값이 실렸으면 `not_permitted`다. `token`인데 자료의 `users`가 비어 있지 않으면 아무도 허용하지 않는다. 자료를 `token`으로 바꾸는 것은 T-106이다.
 - **자료를 읽지 못한 OPA**는 판(`data_version`)이 없는 `{"allow": false, "reason": "not_permitted"}`를 준다. `result.schema.json`에 맞지 않으므로 묻는 쪽은 판정을 받지 못한 것(`policy_invalid`)으로 읽는다.
 
 ## 검사
