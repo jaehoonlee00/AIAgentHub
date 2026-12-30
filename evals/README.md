@@ -53,7 +53,9 @@
 
 - AC-M2-19의 자동 쪽은 M1의 자동 기준 13개의 시험 전부다. 표에는 찾는 곳이 넓어지는 AC-16의 파일을 적었다. 실모델 쪽은 `evals/real_model/`이고 T-051이 만든 도구를 T-054가 돌린다.
 
-시연에만 쓰는 것(가짜 모델을 띄우는 구성, 도구 지연, 이벤트와 감사 기록 보기)은 `evals/demo/`에 있다. 쓰는 법은 `docs/prd/m1-demo.md`에 있다.
+시연에만 쓰는 것(가짜 모델을 띄우는 구성, 도구 지연, 이벤트와 감사 기록 보기)은 `evals/demo/`에 있다. 쓰는 법은 `docs/prd/m1-demo.md`와 `docs/prd/m2-demo.md`에 있다.
+
+기준 하나에 묶이지 않는 시험도 있다. `evals/e2e/context/test_answer_values.py`는 PRD 4.7절의 값을 두 판에서 모두 견준다.
 
 ## 도구
 
