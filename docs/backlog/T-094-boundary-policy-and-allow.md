@@ -43,6 +43,8 @@ owns: [services/gateway/, contracts/gateway/, contracts/pending/, infra/images/,
 - T-087이 알린 것: OPA에는 `packages/policy/` 전체가 아니라 `transfer.rego`, `authz.rego`, `data` 셋만 넘긴다. 전체를 넘기면 `controls.yaml`이 자료로 읽히고 모든 판정이 `data_version` 없는 기본값이 되어 `policy_invalid`가 된다(`packages/policy/README.md`). 묻는 주소에 질의 인자를 붙이면 401이다. 명령은 `contracts/policy/README.md`의 "OPA를 띄우는 방법"에 있다.
 - T-087의 보안 검토가 알린 것: OPA는 같은 키가 두 번 든 JSON에서 뒤의 값을 읽는다(`"arguments": {"amount": 5000000, "amount": 5}`는 허용). 검사 서비스는 한 번 읽은 `arguments`로 정책에 묻고 같은 값으로 계약을 본다. 받은 바이트를 그대로 넘기지 않는다. 정책은 `3e6`과 `3000000.0`도 정수로 받으므로(ADR-T087-01) 도구의 입력이 받는 수의 형식과 맞는지도 본다.
 - T-087이 알린 것: `contracts/gateway/README.md`의 판정 기록 예에 든 `data_version`(`303d21cf…`)이 진짜 자료의 판(`b17ab522…`. `contracts/policy/result.schema.json`의 예)과 다르다. 이 디렉터리를 고칠 때 맞춘다.
+- T-091이 알린 것: `backendAuth: {passthrough: {}}`는 기준 설정과 두 설정에 이미 들어 있다. `check_config.py`는 `contracts/gateway/README.md` "설정 검사가 더 보는 것 (M3부터)"의 1번과 2번(토큰을 넘기는 대상이 `expense-ledger` 하나이고 값이 기준과 같다)만 본다(`check_token_passthrough`). 3번부터 6번은 여기서 넣는다. `contracts/pending/`에는 게이트웨이의 기준 설정 하나가 남아 있다.
+- T-091이 알린 것: 접수 도구는 신원을 입력 검증보다 먼저 본다. 토큰이 없거나 틀리면 입력이 맞든 틀리든 같은 고정 문구로 답하고 원장의 기록에는 `tool.received`와, `tool.identity_rejected`에 사유의 이름만 남는다.
 
 ## 결과
 

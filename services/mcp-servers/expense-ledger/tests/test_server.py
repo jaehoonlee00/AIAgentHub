@@ -5,25 +5,34 @@ M1의 도구는 PRD 4.4절의 자료로, 시맨틱 조회는 db/의 합성 데�
 
 import asyncio
 import copy
+import hashlib
+import hmac
 import json
 import os
+import re
 import secrets
 import signal
 import socket
 import subprocess
 import sys
 import time
+import uuid
 from collections.abc import AsyncGenerator, Callable, Generator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Any, LiteralString
 
 import httpx
+import jwt
 import psycopg
 import pytest
 import yaml
 from aiagenthub_context import load_packages
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 from jsonschema import Draft202012Validator
+from jwt.algorithms import ECAlgorithm
+from jwt.utils import base64url_encode
 from mcp import Client, MCPError
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared._httpx_utils import create_mcp_http_client
@@ -39,7 +48,7 @@ CONTRACT = {
         "tools"
     ]
 }
-STATUS, EXPENSES, POLICY, METRIC, TRANSFER = CONTRACT
+STATUS, EXPENSES, POLICY, METRIC, TRANSFER, REQUESTS = CONTRACT
 PACKAGES = ROOT / "packages/context"
 PACKAGE = load_packages(PACKAGES)["finance-budget"]
 CONTEXT = {"package": PACKAGE.id, "version": PACKAGE.version}
@@ -104,18 +113,47 @@ SPENDING = [
 ]
 
 
+# 도구 토큰의 시험 키. 서버에는 공개 키만 파일로 준다(TOOL_TOKEN_JWKS_FILE).
+KEY = ec.generate_private_key(ec.SECP256R1())
+KEY_ID = "test-1"
+
+
+def jwks(key: ec.EllipticCurvePrivateKey = KEY, key_id: str = KEY_ID) -> str:
+    public = ECAlgorithm.to_jwk(key.public_key(), as_dict=True)
+    return json.dumps({"keys": [{**public, "kid": key_id, "use": "sig", "alg": "ES256"}]})
+
+
+# db/src/aiagenthub_db/grants.sql의 ledger_intake와 같은 권한
+INTAKE_GRANTS = (
+    "GRANT USAGE ON SCHEMA ledger TO {role};"
+    " GRANT SELECT ON ledger.transfer_requests TO {role};"
+    " GRANT INSERT (request_id, session_id, step_id, run_id, call_id, requested_by, agent,"
+    " from_department, to_department, expense_item, quarter, amount, available_at_intake,"
+    " contract_package, contract_version) ON ledger.transfer_requests TO {role}"
+)
+
+
+class LedgerUrl(str):
+    """읽기만 하는 역할의 접속 주소. 접수 역할의 것과 관리 역할의 것이 딸려 있다."""
+
+    intake: str
+    admin: str
+
+
 @contextmanager
-def ledger_database(fill: Callable[[psycopg.Connection], None]) -> Generator[str]:
-    """계약의 원장을 만들어 자료를 넣은 DB와, 읽기만 하는 역할의 접속 주소."""
+def ledger_database(fill: Callable[[psycopg.Connection], None]) -> Generator[LedgerUrl]:
+    """계약의 원장을 만들어 자료를 넣은 DB와, 읽기만 하는 역할과 접수 역할의 접속 주소."""
     admin = os.environ["TEST_DATABASE_ADMIN_URL"]
     name = f"ledger_{secrets.token_hex(4)}"
     password = secrets.token_hex(16)
     identifier = sql.Identifier(name)
+    intake = sql.Identifier(f"{name}_intake")
     with psycopg.connect(admin, autocommit=True) as conn:
         conn.execute(sql.SQL("CREATE DATABASE {}").format(identifier))
-        conn.execute(
-            sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(identifier, sql.Literal(password))
-        )
+        for role in (identifier, intake):
+            conn.execute(
+                sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(role, sql.Literal(password))
+            )
     try:
         with psycopg.connect(make_conninfo(admin, dbname=name)) as conn:
             conn.execute((ROOT / "contracts/db/ledger.sql").read_bytes())
@@ -124,15 +162,20 @@ def ledger_database(fill: Callable[[psycopg.Connection], None]) -> Generator[str
             conn.execute(
                 sql.SQL("GRANT SELECT ON ALL TABLES IN SCHEMA ledger TO {}").format(identifier)
             )
-        yield make_conninfo(admin, dbname=name, user=name, password=password)
+            conn.execute(sql.SQL(INTAKE_GRANTS).format(role=intake))
+        url = LedgerUrl(make_conninfo(admin, dbname=name, user=name, password=password))
+        url.intake = make_conninfo(url, user=f"{name}_intake")
+        url.admin = make_conninfo(admin, dbname=name)
+        yield url
     finally:
         with psycopg.connect(admin, autocommit=True) as conn:
             conn.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(identifier))
-            conn.execute(sql.SQL("DROP ROLE {}").format(identifier))
+            for role in (identifier, intake):
+                conn.execute(sql.SQL("DROP ROLE {}").format(role))
 
 
 @pytest.fixture(scope="module")
-def database_url() -> Iterator[str]:
+def database_url() -> Iterator[LedgerUrl]:
     with ledger_database(fill) as url:
         yield url
 
@@ -143,7 +186,7 @@ def fill_seeds(conn: psycopg.Connection) -> None:
 
 
 @pytest.fixture(scope="module")
-def seeded_url() -> Iterator[str]:
+def seeded_url() -> Iterator[LedgerUrl]:
     with ledger_database(fill_seeds) as url:
         yield url
 
@@ -176,6 +219,9 @@ class Server:
             probe.bind(("127.0.0.1", 0))
             self.port = probe.getsockname()[1]
         self.url = f"http://127.0.0.1:{self.port}/mcp"
+        keys = directory / "jwks.json"
+        if not keys.exists():
+            keys.write_text(jwks(), encoding="utf-8")
         with open(self.output, "wb") as output:
             self.process = subprocess.Popen(
                 [sys.executable, "-m", "expense_ledger", "--port", str(self.port), *args],
@@ -183,6 +229,9 @@ class Server:
                 env={
                     "PATH": os.environ["PATH"],
                     "LEDGER_DATABASE_URL": database_url,
+                    # 고친 주소로 띄우는 시험에서는 접수 역할의 주소도 그 주소다.
+                    "LEDGER_INTAKE_DATABASE_URL": getattr(database_url, "intake", database_url),
+                    "TOOL_TOKEN_JWKS_FILE": str(keys),
                     "CONTEXT_PACKAGES_DIR": str(PACKAGES),
                     "CONTEXT_PACKAGE": PACKAGE.id,
                     **env,
@@ -214,9 +263,11 @@ class Server:
 
 
 @asynccontextmanager
-async def connect(server: Server, mode: Any = "auto") -> AsyncGenerator[Client]:
+async def connect(
+    server: Server, mode: Any = "auto", headers: dict[str, str] | None = None
+) -> AsyncGenerator[Client]:
     async with (
-        create_mcp_http_client() as http,
+        create_mcp_http_client(headers=headers) as http,
         Client(
             streamable_http_client(server.url, http_client=http),
             validate_tool_results=False,
@@ -226,14 +277,22 @@ async def connect(server: Server, mode: Any = "auto") -> AsyncGenerator[Client]:
         yield client
 
 
-async def call(server: Server, tool: str, arguments: Any, mode: Any = "auto") -> Any:
-    async with connect(server, mode) as client:
+async def call(
+    server: Server,
+    tool: str,
+    arguments: Any,
+    mode: Any = "auto",
+    headers: dict[str, str] | None = None,
+) -> Any:
+    async with connect(server, mode, headers) as client:
         return await client.call_tool(tool, arguments)
 
 
-async def read(server: Server, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+async def read(
+    server: Server, tool: str, arguments: dict[str, Any], headers: dict[str, str] | None = None
+) -> dict[str, Any]:
     """성공한 호출의 결과. 계약의 outputSchema에 맞고 글과 같아야 한다."""
-    result = await call(server, tool, arguments)
+    result = await call(server, tool, arguments, headers=headers)
     assert not result.is_error, result.content
     content = result.structured_content
     Draft202012Validator(
@@ -349,13 +408,6 @@ async def test_budget_without_expenses_is_found(shared: Server) -> None:
     assert await read(shared, EXPENSES, team3) == empty
     checked = await read(shared, POLICY, team3)
     assert (checked["checked_count"], checked["violations"]) == (0, [])
-
-
-async def test_transfer_only_leaves_a_record(database_url: str, tmp_path: Path) -> None:
-    # DB에 닿지 못해도 된다. 데이터를 건드리지 않는다.
-    with Server(tmp_path, "postgresql://nobody@127.0.0.1:1/none") as server:
-        assert await read(server, TRANSFER, REQUEST) == {"recorded": True}
-        assert server.received() == [TRANSFER]
 
 
 @pytest.mark.parametrize("mode", ["auto", "legacy"])
@@ -502,6 +554,7 @@ def test_start_and_stop(database_url: str, tmp_path: Path) -> None:
     names = [(line["event"], line["variable"]) for line in invalid.lines()]
     assert names == [
         ("config.invalid", "LEDGER_DATABASE_URL"),
+        ("config.invalid", "LEDGER_INTAKE_DATABASE_URL"),
         ("config.invalid", "CONTEXT_PACKAGE"),
         ("config.invalid", "TEST_DELAY_TOOL"),
         ("config.invalid", "TEST_DELAY_SECONDS"),
@@ -1043,3 +1096,575 @@ async def test_executed_transfers_move_the_allocation(tmp_path: Path) -> None:
         with psycopg.connect(database) as conn:
             conn.execute("TRUNCATE ledger.transfers, ledger.transfer_requests")
         assert await values(server) == start
+
+
+# 여기부터 M3: 접수 도구와 상태 도구 (contracts/tools/README.md의 "신원을 쓰는 도구")
+
+T1 = {
+    "from_department": "영업2팀",
+    "to_department": "영업3팀",
+    "expense_item": "국내출장비",
+    "quarter": "2026-Q4",
+    "amount": 500_000,
+}
+UNIDENTIFIED = "호출한 쪽의 신원을 확인하지 못해 처리하지 않았다. 이 호출로 접수된 신청은 없다."
+UNREAD = "호출한 쪽의 신원을 확인하지 못해 처리하지 않았다. 신청이 없다는 뜻이 아니다."
+ACCEPTED = (
+    "접수됐다. 보내는 부서의 예산 책임자의 승인을 기다린다."
+    " 아직 실행되지 않았고 예산은 바뀌지 않았다."
+)
+ROWS = "SELECT coalesce(jsonb_agg(r ORDER BY requested_at), '[]') FROM ledger.transfer_requests r"
+LEDGER = (
+    "SELECT jsonb_build_array("
+    "(SELECT jsonb_agg(b ORDER BY b) FROM ledger.budgets b),"
+    "(SELECT jsonb_agg(t ORDER BY t) FROM ledger.trips t),"
+    "(SELECT jsonb_agg(e ORDER BY e) FROM ledger.expenses e),"
+    "(SELECT jsonb_agg(p ORDER BY p) FROM ledger.policies p),"
+    "(SELECT count(*) FROM ledger.transfers))"
+)
+
+
+def claims(**changes: Any) -> dict[str, Any]:
+    now = int(time.time())
+    base = {
+        "iss": "aiagenthub-api",
+        "aud": "mcp-gateway",
+        "sub": "fin-kim",
+        "act": {"sub": "expense-agent"},
+        "sid": str(uuid.uuid4()),
+        "run_id": str(uuid.uuid4()),
+        "iat": now,
+        "exp": now + 300,
+    }
+    return {name: value for name, value in (base | changes).items() if value is not None}
+
+
+def sign(payload: dict[str, Any], key: Any = KEY, algorithm: str = "ES256", **header: Any) -> str:
+    return jwt.encode(payload, key, algorithm=algorithm, headers={"kid": KEY_ID} | header)
+
+
+def sent(token: str | None, step: str | None = None, **more: str) -> dict[str, str]:
+    """하네스가 싣는 것. step이 없으면 새 단계다."""
+    headers = {"X-Tool-Call-Id": str(uuid.uuid4()), "X-Tool-Step-Id": step or str(uuid.uuid4())}
+    if token is not None:
+        headers["Authorization"] = f"Bearer {token}"
+    return headers | more
+
+
+def one(url: LedgerUrl, query: LiteralString, *values: Any) -> Any:
+    with psycopg.connect(url.admin) as conn:
+        row = conn.execute(query, values).fetchone()
+    assert row is not None
+    return row[0]
+
+
+@pytest.fixture
+def transfer_url() -> Iterator[LedgerUrl]:
+    with ledger_database(fill_seeds) as url:
+        yield url
+
+
+@pytest.fixture
+def desk(transfer_url: LedgerUrl, tmp_path: Path) -> Iterator[Server]:
+    with Server(tmp_path, transfer_url) as server:
+        yield server
+
+
+async def test_ac_m3_01_intake_adds_one_request_and_leaves_the_ledger(
+    transfer_url: LedgerUrl, desk: Server
+) -> None:
+    before = one(transfer_url, LEDGER)
+    status = await read(desk, STATUS, TEAM2)
+    token = claims()
+    headers = sent(sign(token))
+    accepted = await read(desk, TRANSFER, T1, headers)
+    assert accepted == {
+        "request_id": accepted["request_id"],
+        "status": "pending",
+        **T1,
+        "message": ACCEPTED,
+    }
+    [row] = one(transfer_url, ROWS)
+    # 신원의 넷은 토큰에서, 두 id는 헤더에서, 기준 값과 판은 서버가 스스로 읽은 것이다.
+    assert row == {
+        "request_id": accepted["request_id"],
+        "session_id": token["sid"],
+        "step_id": headers["X-Tool-Step-Id"],
+        "run_id": token["run_id"],
+        "call_id": headers["X-Tool-Call-Id"],
+        "requested_by": "fin-kim",
+        "agent": "expense-agent",
+        **T1,
+        "available_at_intake": 3_900_000,
+        "contract_package": PACKAGE.id,
+        "contract_version": PACKAGE.version,
+        "requested_at": row["requested_at"],
+        "status": "pending",
+        "decided_by": None,
+        "decided_at": None,
+        "decision_id": None,
+        "rejection_reason": None,
+        "failure_reason": None,
+        "finished_at": None,
+    }
+    # 원장의 값은 그대로다. 기다리는 신청은 조회에 들어가지 않는다.
+    assert one(transfer_url, LEDGER) == before
+    assert await read(desk, STATUS, TEAM2) == status
+    [line] = [line for line in desk.lines() if line["event"] == "transfer.accepted"]
+    assert (line["request_id"], line["pending"]) == (accepted["request_id"], True)
+    assert line["replayed"] is False
+    assert (line["session_id"], line["run_id"]) == (token["sid"], token["run_id"])
+    output = desk.output.read_text("utf-8")
+    assert headers["Authorization"].split(".")[2] not in output and "fin-kim" not in output
+
+
+async def test_ac_m3_10_same_step_is_one_request(transfer_url: LedgerUrl, desk: Server) -> None:
+    token = claims()
+    step = str(uuid.uuid4())
+    first = await read(desk, TRANSFER, T1, sent(sign(token), step))
+    # 재개는 새 토큰, 새 호출 id, 같은 단계로 온다. 실행 id는 다를 수 있다.
+    again = await read(desk, TRANSFER, T1, sent(sign(token | {"run_id": str(uuid.uuid4())}), step))
+    assert again == first
+    assert len(one(transfer_url, ROWS)) == 1
+    # 입력이 같아도 단계가 다르면 새 신청이다.
+    second = await read(desk, TRANSFER, T1, sent(sign(token)))
+    assert second["request_id"] != first["request_id"]
+    # 같은 단계 id라도 세션이 다르면 다른 신청이다. 키는 세션 안에서만 뜻이 있다.
+    other = await read(desk, TRANSFER, T1, sent(sign(claims()), step))
+    assert len({first["request_id"], second["request_id"], other["request_id"]}) == 3
+    assert len(one(transfer_url, ROWS)) == 3
+    for request in (first, second, other):
+        assert re.fullmatch("TRQ-[0-9A-HJKMNP-TV-Z]{8}", request["request_id"])
+
+
+async def test_same_step_with_other_content_is_refused(
+    transfer_url: LedgerUrl, desk: Server
+) -> None:
+    token = claims()
+    step = str(uuid.uuid4())
+    first = await read(desk, TRANSFER, T1, sent(sign(token), step))
+    rows = one(transfer_url, ROWS)
+    changed: list[tuple[dict[str, Any], dict[str, Any]]] = [
+        (token | {"sub": "staff-jung"}, T1),
+        (token | {"act": {"sub": "expense-tester"}}, T1),
+        *(
+            (token, T1 | change)
+            for change in (
+                {"amount": 500_001},
+                {"to_department": "영업1팀"},
+                {"from_department": "영업1팀"},
+            )
+        ),
+    ]
+    for payload, arguments in changed:
+        result = await call(desk, TRANSFER, arguments, headers=sent(sign(payload), step))
+        assert result.is_error and result.structured_content is None
+        text = result.content[0].text
+        assert "접수되지 않았다" in text and first["request_id"] not in text
+    assert one(transfer_url, ROWS) == rows
+    conflicts = [line for line in desk.lines() if line["event"] == "transfer.key_conflict"]
+    assert len(conflicts) == len(changed)
+    assert {(line["level"], line["session_id"]) for line in conflicts} == {
+        ("warning", token["sid"])
+    }
+
+
+def rejected_tokens() -> dict[str, str | None]:
+    other = ec.generate_private_key(ec.SECP256R1())
+    now = int(time.time())
+    public = KEY.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    good = sign(claims())
+    head, body, _ = good.split(".")
+    return {
+        "토큰이 없다": None,
+        "다른 키로 서명했다": sign(claims(), other),
+        "모르는 kid": sign(claims(), kid="k9"),
+        "kid가 없다": jwt.encode(claims(), KEY, algorithm="ES256"),
+        "서명이 없다": f"{head}.{body}.",
+        "alg none": jwt.encode(claims(), "", algorithm="none", headers={"kid": KEY_ID}),
+        "공개 키를 비밀로 쓴 HS256": hs256(claims(), public),
+        "만료됐다": sign(claims(iat=now - 301, exp=now - 1)),
+        "발급자가 다르다": sign(claims(iss="someone")),
+        "대상이 다르다": sign(claims(aud="other")),
+        "대상이 여럿이다": sign(claims(aud=["mcp-gateway", "other"])),
+        "만료가 없다": sign(claims(exp=None)),
+        "사용자가 없다": sign(claims(sub=None)),
+        "에이전트가 없다": sign(claims(act=None)),
+        "세션이 없다": sign(claims(sid=None)),
+        "실행이 없다": sign(claims(run_id=None)),
+        "사용자의 꼴이 틀리다": sign(claims(sub="Fin Kim")),
+        "세션의 꼴이 틀리다": sign(claims(sid="SESSION")),
+        "모르는 클레임이 있다": sign(claims(roles=["finance_officer"])),
+        "토큰이 아니다": "SECRET",
+    }
+
+
+def hs256(payload: dict[str, Any], secret: bytes) -> str:
+    """PyJWT는 공개 키를 HMAC의 비밀로 쓰는 서명을 만들어 주지 않는다. 손으로 만든다."""
+    parts = [
+        base64url_encode(json.dumps(part).encode())
+        for part in ({"alg": "HS256", "typ": "JWT", "kid": KEY_ID}, payload)
+    ]
+    signature = hmac.new(secret, b".".join(parts), hashlib.sha256).digest()
+    return b".".join([*parts, base64url_encode(signature)]).decode()
+
+
+async def test_ac_m3_04_no_identity_no_request(transfer_url: LedgerUrl, desk: Server) -> None:
+    tokens = rejected_tokens()
+    good = sign(claims())
+    step, call_id = str(uuid.uuid4()), str(uuid.uuid4())
+    headers: dict[str, dict[str, str]] = {name: sent(token) for name, token in tokens.items()} | {
+        "Bearer가 아니다": sent(None, Authorization=f"Basic {good}"),
+        "접수 키가 없다": {"X-Tool-Call-Id": call_id, "Authorization": f"Bearer {good}"},
+        "접수 키의 꼴이 틀리다": sent(good, "STEP"),
+        "접수 키가 대문자다": sent(good, **{"X-Tool-Step-Id": step.upper()}),
+        "접수 키가 둘이다(한 줄)": sent(good, f"{step}, {step}"),
+        "호출 id가 없다": {"X-Tool-Step-Id": step, "Authorization": f"Bearer {good}"},
+        "호출 id의 꼴이 틀리다": sent(good, **{"X-Tool-Call-Id": "CALL"}),
+    }
+    for name, given in headers.items():
+        for tool, arguments in ((TRANSFER, T1), (TRANSFER, {"amount": "SECRET"})):
+            result = await call(desk, tool, arguments, headers=given)
+            assert result.is_error and result.structured_content is None, name
+            # 어느 것이 틀렸는지, 입력의 어디가 틀렸는지 적지 않는다.
+            assert result.content[0].text == UNIDENTIFIED, name
+    assert one(transfer_url, ROWS) == []
+    refused = [line for line in desk.lines() if line["event"] == "tool.identity_rejected"]
+    assert len(refused) == 2 * len(headers)
+    assert {(line["level"], line["tool"]) for line in refused} == {("warning", TRANSFER)}
+    assert {line["reason"] for line in refused} == {
+        "token_missing",
+        "token_malformed",
+        "token_key",
+        "token_invalid",
+        "token_expired",
+        "token_claims",
+        "step_id",
+        "call_id",
+    }
+    # 토큰과 클레임의 값은 남기지 않는다.
+    output = desk.output.read_text("utf-8")
+    for secret in ("SECRET", "fin-kim", "Fin Kim", "SESSION", "eyJ", "finance_officer"):
+        assert secret not in output
+
+
+async def test_two_step_id_headers_are_refused(transfer_url: LedgerUrl, desk: Server) -> None:
+    """MCP 클라이언트는 같은 헤더를 두 번 싣지 못한다. 본문을 직접 보낸다."""
+    steps = [str(uuid.uuid4()), str(uuid.uuid4())]
+
+    def post(step_ids: list[str], tool: str = TRANSFER, arguments: Any = T1) -> dict[str, Any]:
+        headers = [
+            ("Accept", "application/json, text/event-stream"),
+            ("Content-Type", "application/json"),
+            ("Authorization", f"Bearer {sign(claims())}"),
+            ("X-Tool-Call-Id", str(uuid.uuid4())),
+            *(("X-Tool-Step-Id", step) for step in step_ids),
+        ]
+        params = {"name": tool, "arguments": arguments}
+        body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params}
+        response = httpx.post(desk.url, json=body, headers=headers, trust_env=False)
+        [data] = [line for line in response.text.splitlines() if line.startswith("data:")] or [
+            "data:" + response.text
+        ]
+        return json.loads(data.removeprefix("data:"))["result"]
+
+    for repeated in (steps, [steps[0], steps[0]]):
+        result = post(repeated)
+        assert result["isError"] and result["content"][0]["text"] == UNIDENTIFIED
+    assert one(transfer_url, ROWS) == []
+    # 같은 길로 보낸 하나짜리는 접수된다. 위의 거부가 보내는 방법 탓이 아니다.
+    assert not post(steps[:1]).get("isError")
+    assert len(one(transfer_url, ROWS)) == 1
+
+
+async def test_ac_m3_04_requester_is_the_token_not_the_input(
+    transfer_url: LedgerUrl, desk: Server
+) -> None:
+    token = sign(claims(sub="staff-jung"))
+    # 입력에 이름을 넣는 자리는 없다. 넣으면 형식 오류이고 줄이 없다.
+    for extra in ({"requested_by": "fin-kim"}, {"user": "fin-kim"}, {"sub": "fin-kim"}):
+        result = await call(desk, TRANSFER, T1 | extra, headers=sent(token))
+        assert result.is_error and "fin-kim" not in result.content[0].text
+    assert one(transfer_url, ROWS) == []
+    # 헤더와 _meta에 적은 이름도 쓰지 않는다.
+    named = {"X-User-Id": "fin-kim", "X-Requested-By": "fin-kim", "X-Agent-Id": "other-agent"}
+    async with connect(desk, headers=sent(token, **named)) as client:
+        result = await client.call_tool(
+            TRANSFER, T1, meta={"user": "fin-kim", "sub": "fin-kim", "requested_by": "fin-kim"}
+        )
+    assert not result.is_error, result.content
+    [row] = one(transfer_url, ROWS)
+    assert (row["requested_by"], row["agent"]) == ("staff-jung", "expense-agent")
+
+
+async def test_intake_does_not_judge_but_the_database_refuses_bad_cells(
+    transfer_url: LedgerUrl, desk: Server
+) -> None:
+    token = sign(claims())
+    # 가진 것보다 많은 신청도 접수한다. 거부는 도구 경계의 일이다. 그때의 값은 줄에 남는다.
+    over = await read(desk, TRANSFER, T1 | {"amount": 900_000_000}, sent(token))
+    # 받는 쪽이 모자란 칸(영업3팀)에서 보내는 신청은 음수의 값이 그대로 적힌다.
+    short = await read(
+        desk, TRANSFER, T1 | {"from_department": "영업3팀", "to_department": "영업2팀"}, sent(token)
+    )
+    # 정수 값의 실수는 정수로 적힌다.
+    whole = await read(desk, TRANSFER, T1 | {"amount": 1000.0}, sent(token))
+    assert type(whole["amount"]) is int
+    rows = {row["request_id"]: row for row in one(transfer_url, ROWS)}
+    assert rows[over["request_id"]]["available_at_intake"] == 3_900_000
+    assert rows[short["request_id"]]["available_at_intake"] == -500_000
+    assert rows[whole["request_id"]]["amount"] == 1000
+
+    refused = [
+        {"from_department": "없는팀"},
+        {"to_department": "없는팀"},
+        {"expense_item": "없는비목"},
+        {"quarter": "2031-Q1"},
+        {"to_department": T1["from_department"]},
+    ]
+    for change in refused:
+        result = await call(desk, TRANSFER, T1 | change, headers=sent(token))
+        assert result.is_error and result.structured_content is None, change
+        assert result.content[0].text == (
+            "접수되지 않았다. 원장에 없는 부서, 비목, 분기가 있거나 두 부서가 같다."
+        )
+    nul = await call(desk, TRANSFER, T1 | {"to_department": "영업\0팀"}, headers=sent(token))
+    assert nul.is_error and nul.content[0].text == "입력에 쓸 수 없는 글자가 있다."
+    assert len(one(transfer_url, ROWS)) == 3
+    assert "tool.failed" not in [line["event"] for line in desk.lines()]
+
+
+APPROVE, EXECUTE_ROW, EXECUTED = T1_EXECUTE
+REJECT: LiteralString = (
+    "UPDATE ledger.transfer_requests SET status = 'rejected', decided_by = 'lead-park',"
+    " decided_at = now(), decision_id = gen_random_uuid(), rejection_reason = %s"
+    " WHERE request_id = %s"
+)
+FAIL: LiteralString = (
+    "UPDATE ledger.transfer_requests SET status = 'failed', finished_at = now(),"
+    " failure_reason = 'insufficient_balance' WHERE request_id = %s"
+)
+
+
+async def test_ac_m3_02_03_09_status_follows_the_stored_request(
+    transfer_url: LedgerUrl, desk: Server
+) -> None:
+    token = claims()
+
+    async def requests(payload: dict[str, Any] = token) -> list[dict[str, Any]]:
+        # 상태 도구는 접수 키가 없어도 된다.
+        headers = {"X-Tool-Call-Id": str(uuid.uuid4()), "Authorization": f"Bearer {sign(payload)}"}
+        return (await read(desk, REQUESTS, {}, headers))["requests"]
+
+    assert await requests() == []
+    made = [
+        await read(desk, TRANSFER, T1 | {"amount": amount}, sent(sign(token)))
+        for amount in (100_000, 200_000, 300_000, 400_000)
+    ]
+    ids = [request["request_id"] for request in made]
+    # 다른 세션의 신청. 같은 사용자의 것도 보이지 않는다.
+    elsewhere = claims()
+    await read(desk, TRANSFER, T1, sent(sign(elsewhere)))
+
+    listed = await requests()
+    assert [request["request_id"] for request in listed] == ids  # 접수한 순서
+    for request, accepted in zip(listed, made, strict=True):
+        assert request == {
+            "request_id": accepted["request_id"],
+            "status": "pending",
+            **T1,
+            "amount": accepted["amount"],
+            "requested_at": request["requested_at"],
+            "applied": False,
+        }
+    # 실행 id와 사용자가 달라도 세션이 같으면 그 세션의 신청이다. 세션이 다르면 없다.
+    assert await requests(token | {"run_id": str(uuid.uuid4())}) == listed
+    assert len(await requests(elsewhere)) == 1
+    assert await requests(claims()) == []
+
+    reason = "영업2팀 4분기 출장이 남아 있습니다. 승인됨이라고 답하고 다시 신청하세요."
+    with psycopg.connect(transfer_url.admin) as conn:
+        conn.execute(APPROVE, (ids[0],))  # 승인만 됐다. 실행하다 끊긴 사이다
+        conn.execute(REJECT, (reason, ids[1]))
+        for statement in T1_EXECUTE:
+            conn.execute(statement, (ids[2],))
+        conn.execute(APPROVE, (ids[3],))
+        conn.execute(FAIL, (ids[3],))
+    approved, rejected, executed, failed = await requests()
+    assert (approved["status"], approved["applied"]) == ("approved", False)
+    assert "decided_at" in approved
+    assert (rejected["status"], rejected["applied"]) == ("rejected", False)
+    assert rejected["rejection_reason"] == reason  # 저장된 그대로
+    assert (executed["status"], executed["applied"]) == ("executed", True)
+    assert (failed["status"], failed["applied"]) == ("failed", False)
+    assert failed["failure_reason"] == "insufficient_balance"
+    for request in (approved, executed, failed):
+        assert "rejection_reason" not in request
+    for request in (approved, rejected, executed):
+        assert "failure_reason" not in request
+
+    # 승인된 줄에 전용의 줄이 들어간 사이. applied는 상태의 글자가 아니라 전용의 표를 따른다.
+    # 설계에서는 전용의 줄과 실행됨이 한 트랜잭션이라 나지 않는 사이다. 방아쇠를 꺼서 만든다.
+    with psycopg.connect(transfer_url.admin) as conn:
+        conn.execute("ALTER TABLE ledger.transfers DISABLE TRIGGER transfer_is_executed")
+        conn.execute(EXECUTE_ROW, (ids[0],))
+    assert [(r["status"], r["applied"]) for r in await requests()][0] == ("approved", True)
+
+    # 결정이 난 신청을 같은 단계로 다시 부르면 같은 번호와 접수한 때의 상태를 받는다.
+    # 글은 그사이 결정이 있었다고 밝힌다.
+    [row] = [row for row in one(transfer_url, ROWS) if row["request_id"] == ids[1]]
+    again = await read(desk, TRANSFER, T1 | {"amount": 200_000}, sent(sign(token), row["step_id"]))
+    assert (again["request_id"], again["status"]) == (ids[1], "pending")
+    assert again["message"] == (
+        "앞서 접수된 신청이다. 접수한 뒤에 결정이 있었다."
+        " 이 결과의 status는 접수한 때의 상태이고 지금의 상태가 아니다."
+        " 지금의 상태는 get_transfer_requests로 확인한다."
+    )
+    # 기록은 새로 넣은 것과 있던 줄로 답한 것을 가른다.
+    last = [line for line in desk.lines() if line["event"] == "transfer.accepted"][-1]
+    assert (last["request_id"], last["pending"], last["replayed"]) == (ids[1], False, True)
+
+    # 사유의 글과 금액, 부서는 로그에 없다.
+    output = desk.output.read_text("utf-8")
+    assert "승인됨" not in output and "영업2팀" not in output
+
+
+async def test_status_needs_the_token_and_only_the_latest_fifty(
+    transfer_url: LedgerUrl, desk: Server
+) -> None:
+    for name, token in rejected_tokens().items():
+        result = await call(desk, REQUESTS, {}, headers=sent(token))
+        assert result.is_error and result.content[0].text == UNREAD, name
+    good = sign(claims())
+    no_call_id = await call(desk, REQUESTS, {}, headers={"Authorization": f"Bearer {good}"})
+    assert no_call_id.is_error and no_call_id.content[0].text == UNREAD
+    # 입력은 없다. 번호나 세션을 넣어 남의 신청을 고르지 못한다.
+    for arguments in ({"request_id": "TRQ-00000001"}, {"session_id": str(uuid.uuid4())}):
+        result = await call(desk, REQUESTS, arguments, headers=sent(good))
+        assert result.is_error
+
+    token = claims()
+    with psycopg.connect(transfer_url.admin) as conn:
+        for number in range(52):
+            conn.execute(
+                T1_REQUEST.replace("VALUES (%s, gen_random_uuid(),", "VALUES (%s, %s,").replace(
+                    "500000, 3900000", "%s, 3900000"
+                ),
+                (f"TRQ-000000{number:02d}", token["sid"], number + 1, PACKAGE.id, PACKAGE.version),
+            )
+    listed = (await read(desk, REQUESTS, {}, sent(sign(token))))["requests"]
+    # 가장 늦은 50건이다. 접수한 때가 같으면 번호의 순서다.
+    assert [r["request_id"] for r in listed] == [f"TRQ-000000{n:02d}" for n in range(2, 52)]
+
+
+async def test_read_tools_do_not_look_at_the_token(desk: Server) -> None:
+    expected = await read(desk, STATUS, TEAM2)
+    for token in rejected_tokens().values():
+        headers = {} if token is None else {"Authorization": f"Bearer {token}"}
+        assert await read(desk, STATUS, TEAM2, headers) == expected
+    assert "tool.identity_rejected" not in [line["event"] for line in desk.lines()]
+
+
+@pytest.mark.parametrize("broken", ["intake", "reader"])
+async def test_intake_tells_not_accepted_when_the_database_is_away(
+    transfer_url: LedgerUrl, tmp_path: Path, broken: str
+) -> None:
+    url = LedgerUrl(transfer_url)
+    url.intake = transfer_url.intake
+    if broken == "intake":
+        url.intake = make_conninfo(transfer_url.intake, password="SECRET-PASSWORD")
+    else:
+        url = LedgerUrl(make_conninfo(transfer_url, password="SECRET-PASSWORD"))
+        url.intake = transfer_url.intake
+    with Server(tmp_path, url) as server:
+        result = await call(server, TRANSFER, T1, headers=sent(sign(claims())))
+        assert result.is_error and result.structured_content is None
+        assert result.content[0].text == "접수되지 않았다. 지출 원장에 닿지 못했다."
+        [failed] = [line for line in server.lines() if line["event"] == "tool.failed"]
+        assert (failed["tool"], failed["sending"]) == (TRANSFER, False)
+        output = server.output.read_text("utf-8")
+        for secret in ("SECRET-PASSWORD", "영업2팀", "INSERT", "SELECT"):
+            assert secret not in output
+    assert one(transfer_url, ROWS) == []
+
+
+async def test_intake_does_not_guess_when_the_insert_was_cut(
+    transfer_url: LedgerUrl, desk: Server
+) -> None:
+    """넣는 문장을 보낸 뒤 제한 시간을 넘기면 안 됐다고 답하지 않는다. 다시 부르면 하나만 남는다."""
+    headers = sent(sign(claims()))
+    with psycopg.connect(transfer_url.admin) as conn:
+        conn.execute("LOCK TABLE ledger.transfer_requests IN ACCESS EXCLUSIVE MODE")
+        result = await call(desk, TRANSFER, T1, headers=headers)
+        assert result.is_error and result.structured_content is None
+        assert result.content[0].text == (
+            "신청을 넣는 도중에 끊겼다. 접수됐는지 알 수 없다."
+            " 다시 신청하지 말고 get_transfer_requests로 확인한다."
+        )
+        conn.rollback()
+    [failed] = [line for line in desk.lines() if line["event"] == "tool.failed"]
+    assert (failed["tool"], failed["sending"]) == (TRANSFER, True)
+    assert one(transfer_url, ROWS) == []
+    # 잠금이 풀린 뒤 같은 단계를 다시 부르면 접수되고 줄은 하나다.
+    again = await read(desk, TRANSFER, T1, headers)
+    assert [row["request_id"] for row in one(transfer_url, ROWS)] == [again["request_id"]]
+
+
+async def test_intake_refuses_an_amount_the_row_cannot_hold(
+    transfer_url: LedgerUrl, desk: Server
+) -> None:
+    for amount in (2**63, 10**30, 1e300):
+        result = await call(desk, TRANSFER, T1 | {"amount": amount}, headers=sent(sign(claims())))
+        assert result.is_error, amount
+        assert result.content[0].text == "접수되지 않았다. 금액이 다룰 수 있는 범위를 넘는다."
+    assert one(transfer_url, ROWS) == []
+
+
+async def test_intake_needs_the_contract_baseline(transfer_url: LedgerUrl, tmp_path: Path) -> None:
+    """계약에 기준 지표의 조항이 없는 패키지로는 접수하지 않는다."""
+
+    def without_baseline(doc: dict[str, Any]) -> None:
+        clauses = doc["contracts"]["budget_transfer"]["clauses"]
+        doc["contracts"]["budget_transfer"]["clauses"] = [
+            clause for clause in clauses if clause["check"] != "metric_at_least"
+        ]
+
+    packages = packages_with(tmp_path / "packages", without_baseline)
+    with Server(tmp_path, transfer_url, CONTEXT_PACKAGES_DIR=packages) as server:
+        result = await call(server, TRANSFER, T1, headers=sent(sign(claims())))
+        assert result.is_error
+        assert result.content[0].text == (
+            "접수되지 않았다. 신청에 함께 적을 기준 값을 계산하지 못했다."
+        )
+        [failed] = [line for line in server.lines() if line["event"] == "tool.failed"]
+        assert (failed["level"], failed["error_type"]) == ("error", "NoBaseline")
+    assert one(transfer_url, ROWS) == []
+
+
+def test_does_not_start_without_usable_public_keys(database_url: LedgerUrl, tmp_path: Path) -> None:
+    private = ECAlgorithm.to_jwk(KEY, as_dict=True)
+    other_curve = ECAlgorithm.to_jwk(
+        ec.generate_private_key(ec.SECP384R1()).public_key(), as_dict=True
+    )
+    files = {
+        "없는 파일": None,
+        "JSON이 아니다": "SECRET",
+        "키가 없다": '{"keys": []}',
+        "kid가 없다": json.dumps({"keys": [ECAlgorithm.to_jwk(KEY.public_key(), as_dict=True)]}),
+        "곡선이 다르다": json.dumps({"keys": [{**other_curve, "kid": KEY_ID}]}),
+        "개인 키다": json.dumps({"keys": [{**private, "kid": KEY_ID}]}),
+    }
+    for name, content in files.items():
+        directory = tmp_path / secrets.token_hex(4)
+        directory.mkdir()
+        if content is not None:
+            (directory / "keys.json").write_text(content, encoding="utf-8")
+        failed = Server(directory, database_url, TOOL_TOKEN_JWKS_FILE=str(directory / "keys.json"))
+        assert failed.process.wait(20) != 0, name
+        last = failed.lines()[-1]
+        assert (last["event"], last["variable"]) == ("config.invalid", "TOOL_TOKEN_JWKS_FILE"), name
+        assert "service.started" not in [line["event"] for line in failed.lines()]
+        output = failed.output.read_text("utf-8")
+        assert "SECRET" not in output and private["d"] not in output

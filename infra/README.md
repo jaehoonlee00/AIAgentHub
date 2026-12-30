@@ -64,7 +64,7 @@ infra/tools/compose.sh exec contract-check tail -f /var/log/contract-check/decis
 |---|---|
 | `secrets.env` | DB 비밀번호 다섯(관리 역할, `runtime`, `ledger_reader`, `ledger_intake`, `ledger_writer`. 서로 달라야 한다. 같으면 `migrate`가 멈춘다), `SESSION_KEY`, `TOOL_TOKEN_KEY_ID`, `RUNTIME_UID` |
 | `keys/tool-token.pem` | 도구 토큰의 개인 키. `runtime`에만 붙는다 |
-| `keys/jwks.json` | 공개 키. `gateway`에만 붙는다 |
+| `keys/jwks.json` | 공개 키. `gateway`와 `expense-ledger`에 읽기 전용으로 붙는다. 원장 MCP 서버는 게이트웨이가 넘긴 도구 토큰을 이 키로 스스로 다시 검증한다(ADR-T083-02). 키를 다시 만들면 `gateway`, `runtime`, `expense-ledger`를 함께 다시 띄운다 |
 
 - 다른 디렉터리에 만들려면 인자로 준다. 종단 시험은 `infra/.local/test-keys`에 따로 만든 키와 프로젝트 이름 `aiagenthub-e2e`를 쓴다. 손으로 그렇게 띄우려면 `LOCAL_DIR=... infra/tools/compose.sh -p 다른이름 ...`처럼 준다. `-p`로 프로젝트 이름을 나누지 않으면 개발용 컨테이너와 감사 기록, DB 볼륨을 함께 쓰게 된다.
 - `.env`에 같은 이름의 값을 적어도 만들어 둔 값이 앞선다. 값을 바꾸려면 `secrets.env`를 고친다.

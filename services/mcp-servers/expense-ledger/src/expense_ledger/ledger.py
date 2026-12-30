@@ -154,20 +154,31 @@ async def read_cells(
     예산이 없는 칸은 결과에 없다. 0원이 아니다. 예산은 있고 그 자료의 줄이 없으면 0이다.
     문장 여럿이 한 트랜잭션(REPEATABLE READ)에서 돌아 같은 시점의 자료를 본다.
     """
-    scope = (list(departments), list(expense_items), list(quarters))
     async with pool.connection() as conn:
-        cursor = await conn.execute(_CELLS, scope)
-        cells: dict[Cell, dict[str, int]] = {
-            (row[0], row[1], row[2]): dict.fromkeys(sources, 0) for row in await cursor.fetchall()
-        }
-        if not cells:
-            return cells
-        for source in sorted(sources):
-            cursor = await conn.execute(SOURCE_SQL[source], scope)
-            for department, expense_item, quarter, value in await cursor.fetchall():
-                # sum()은 numeric이다. 금액은 원 단위 정수라 잃는 것이 없다.
-                # 출장은 예산이 있는 칸에만 딸리고(외래 키) 같은 시점을 읽으므로 칸은 위에 있다.
-                cells[department, expense_item, quarter][source] = int(value)
+        return await read_cells_on(conn, departments, expense_items, quarters, sources)
+
+
+async def read_cells_on(
+    conn: AsyncConnection,
+    departments: Sequence[str],
+    expense_items: Sequence[str],
+    quarters: Sequence[str],
+    sources: Collection[str],
+) -> dict[Cell, dict[str, int]]:
+    """read_cells를 받은 접속에서 한다. 같은 시점을 보게 하는 것은 부른 쪽의 트랜잭션이다."""
+    scope = (list(departments), list(expense_items), list(quarters))
+    cursor = await conn.execute(_CELLS, scope)
+    cells: dict[Cell, dict[str, int]] = {
+        (row[0], row[1], row[2]): dict.fromkeys(sources, 0) for row in await cursor.fetchall()
+    }
+    if not cells:
+        return cells
+    for source in sorted(sources):
+        cursor = await conn.execute(SOURCE_SQL[source], scope)
+        for department, expense_item, quarter, value in await cursor.fetchall():
+            # sum()은 numeric이다. 금액은 원 단위 정수라 잃는 것이 없다.
+            # 출장은 예산이 있는 칸에만 딸리고(외래 키) 같은 시점을 읽으므로 칸은 위에 있다.
+            cells[department, expense_item, quarter][source] = int(value)
     return cells
 
 

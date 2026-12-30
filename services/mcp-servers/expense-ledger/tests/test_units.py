@@ -16,7 +16,12 @@ ROOT = Path(__file__).resolve().parents[4]
 PACKAGE = Path(ledger.__file__).parent
 KEY = {"department": "영업1팀", "expense_item": "국내출장비", "quarter": "2026-Q4"}
 URL = "postgresql://ledger_reader:SECRET@db/x"
-BASE = {"LEDGER_DATABASE_URL": URL, "CONTEXT_PACKAGE": "finance-budget"}
+BASE = {
+    "LEDGER_DATABASE_URL": URL,
+    "LEDGER_INTAKE_DATABASE_URL": "postgresql://ledger_intake:SECRET@db/x",
+    "TOOL_TOKEN_JWKS_FILE": "/keys/jwks.json",
+    "CONTEXT_PACKAGE": "finance-budget",
+}
 
 
 def test_packaged_definitions_match_the_contract() -> None:
@@ -119,6 +124,9 @@ def test_config() -> None:
     [
         ({"LEDGER_DATABASE_URL": ""}, ["LEDGER_DATABASE_URL"]),
         ({"LEDGER_DATABASE_URL": "SECRET"}, ["LEDGER_DATABASE_URL"]),
+        ({"LEDGER_INTAKE_DATABASE_URL": ""}, ["LEDGER_INTAKE_DATABASE_URL"]),
+        ({"LEDGER_INTAKE_DATABASE_URL": "SECRET"}, ["LEDGER_INTAKE_DATABASE_URL"]),
+        ({"TOOL_TOKEN_JWKS_FILE": ""}, ["TOOL_TOKEN_JWKS_FILE"]),
         ({"CONTEXT_PACKAGE": ""}, ["CONTEXT_PACKAGE"]),
         ({"TEST_DELAY_TOOL": "other"}, ["TEST_DELAY_TOOL"]),
         ({"TEST_DELAY_SECONDS": ""}, ["TEST_DELAY_SECONDS"]),
