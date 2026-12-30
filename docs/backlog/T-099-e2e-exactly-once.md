@@ -31,6 +31,7 @@ owns: [evals/e2e/once/]
 
 - 권하는 모델: Opus.
 - T-098, T-100과 함께 돈다.
+- T-093이 알린 것: 실행 서비스는 `TEST_WRITER_PAUSE`의 자리에 닿으면 로그에 `test_pause.waiting`(`point`)을 남기고 `TEST_WRITER_PAUSE_SECONDS`초를 기다린다(`contracts/approvals/README.md`의 "실행 서비스"). 시험은 그 줄을 보고 컨테이너를 죽인다. 다시 띄울 때 이 변수를 빼지 않으면 남은 실행도 같은 자리에서 멈춘다. 실행 서비스의 답이 500 `internal_error`면 승인 창구는 `execution_unknown`을 준다. 서비스 단위의 같은 시험은 `services/mcp-servers/expense-ledger/tests/test_writer.py`에 있다.
 
 ## 결과
 

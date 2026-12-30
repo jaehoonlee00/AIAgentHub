@@ -15,12 +15,16 @@ _STANDARD = {*vars(logging.makeLogRecord({})), "message", "asctime"}
 
 
 class JsonFormatter(logging.Formatter):
+    def __init__(self, service: str = "expense-ledger") -> None:
+        super().__init__()
+        self._service = service
+
     def format(self, record: logging.LogRecord) -> str:
         moment = datetime.fromtimestamp(record.created, UTC)
         line = {
             "time": moment.isoformat(timespec="milliseconds").replace("+00:00", "Z"),
             "level": "error" if record.levelno > logging.ERROR else record.levelname.lower(),
-            "service": "expense-ledger",
+            "service": self._service,
         }
         if record.name.split(".")[0] == OWN:
             line["event"] = record.msg
@@ -48,10 +52,10 @@ def _short(path: str) -> str:
     return "/".join(Path(path).parts[-2:])
 
 
-def setup() -> None:
+def setup(service: str = "expense-ledger") -> None:
     # 줄을 쓰지 못하면 표준 logging이 예외의 글을 표준 오류에 찍는다. 그 줄을 버리는 쪽을 고른다.
     logging.raiseExceptions = False
     handler = logging.StreamHandler(sys.stdout)
-    handler.setFormatter(JsonFormatter())
+    handler.setFormatter(JsonFormatter(service))
     logging.basicConfig(level=logging.WARNING, handlers=[handler], force=True)
     logging.getLogger(OWN).setLevel(logging.INFO)
