@@ -83,6 +83,10 @@ def test_passes_without_agent_definitions(root: Path) -> None:
         ("backendRequestTimeout: 25s", "backendRequestTimeout: 25", "backendRequestTimeout가 25s"),
         ("responseIdleTimeout: 25s", "responseIdleTimeout: 0s", "responseIdleTimeout가 25s"),
         ("      responseIdleTimeout: 25s\n", "", "responseIdleTimeout가 25s"),
+        ("maxTtl: 0s", "maxTtl: 600s", "config.dns.maxTtl이 0s가 아니다"),
+        ("    maxTtl: 0s\n", "    edns0: true\n", "config.dns.maxTtl이 0s가 아니다"),
+        # 따옴표 없는 0은 글자열이 아니다. agentgateway가 받는 꼴은 단위가 붙은 글이다.
+        ("maxTtl: 0s", "maxTtl: 0", "config.dns.maxTtl이 0s가 아니다"),
         ("- require: >-", "- allow: >-", "require 규칙은 하나여야 한다. 지금 0개다"),
         (AGENT_RULE, "      - require: 'true'\n" + AGENT_RULE, "지금 2개다"),
         (AGENT_RULE, "      - deny: 'false'\n" + AGENT_RULE, "deny 규칙은 쓰지 않는다"),
@@ -172,6 +176,21 @@ def test_timeout_must_match_the_contract_even_if_reference_changes(root: Path, k
     assert code == 1, output
     assert f"config.yaml: mcp.policies.timeout.{key}가 25s가 아니다" in output
     assert f"config.test.yaml: mcp.policies.timeout.{key}가 25s가 아니다" in output
+    assert "기준 설정과 다른 곳" not in output
+
+
+@pytest.mark.parametrize("new", ["    maxTtl: 600s\n", "    edns0: true\n"])
+def test_addresses_must_not_be_kept_even_if_reference_changes(root: Path, new: str) -> None:
+    """기준 설정과 두 설정에서 함께 바꾸거나 지워도 주소를 담아 두는 설정은 실패한다."""
+    for name in FILES:
+        path = root / name
+        text = path.read_text(encoding="utf-8")
+        assert text.count("    maxTtl: 0s\n") == 1, name
+        path.write_text(text.replace("    maxTtl: 0s\n", new), encoding="utf-8")
+    code, output = check(root)
+    assert code == 1, output
+    assert "config.yaml: config.dns.maxTtl이 0s가 아니다" in output
+    assert "config.test.yaml: config.dns.maxTtl이 0s가 아니다" in output
     assert "기준 설정과 다른 곳" not in output
 
 
