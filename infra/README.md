@@ -47,7 +47,7 @@ Langfuse의 서비스를 다룰 때는 `Makefile`의 `LANGFUSE`에 있는 옵션
 - **`make up`은 `gateway`와 `contract-check`를 부를 때마다 함께 새로 만든다**(`tools/up.sh`. `make up-langfuse`와 `tools/cloud.sh up`도 이것을 부른다). `docker compose up`은 붙인 파일의 내용이 바뀐 것을 변경으로 보지 않아, 그대로 두면 바꿔치기된 설정을 한쪽만 새로 보게 된다. 그래서 이미지를 만든 다음 `gateway`를 먼저 멈추고 둘을 지운 뒤에 띄운다. 옛 규칙의 `gateway`가 새 규칙의 `contract-check`에 묻는 순간이 없다. 띄우기가 끝나면(다른 서비스가 뜨지 못해 실패한 때에도) 두 컨테이너가 보는 설정 파일의 내용이 같은지 견주고, 다르거나 읽지 못하면(둘을 만드는 사이에 파일이 또 바꿔치기된 때다) `gateway`를 멈추고 실패한다. 같은 명령을 다시 부르면 된다. 멈춘 `gateway`만 손으로 띄우지 않는다.
 - **둘 가운데 하나만 손으로 다시 만들거나 다시 시작하지 않는다**(`docker restart`, `infra/tools/compose.sh up gateway`, `restart contract-check` 같은 것). 설정이 바꿔치기된 뒤라면 다른 하나는 옛 파일을 계속 보고 있어 둘의 규칙이 갈리고, 검사 서비스는 이것을 잡지 못한다. 둘을 다시 띄울 일이 있으면 띄울 때 쓴 명령을 다시 부른다. 둘만 손으로 다시 만들어야 하면 `infra/tools/compose.sh up --detach --wait --force-recreate contract-check gateway`처럼 둘을 한 명령에 적는다(Compose 5.8.1은 옛 것 둘을 지운 뒤에 새 것을 띄운다. 띄울 때 쓴 `-f`, `--env-file`을 함께 준다).
 
-- 패키지를 고쳤을 때는 `runtime`, `expense-ledger`, `contract-check`를 다시 띄운다(`docs/architecture/m2.md` 4절). 마지막으로 띄운 뒤 게이트웨이의 설정 파일이 바뀌지 않았으면(`git pull`로 바뀐 것도 바뀐 것이다) `gateway`는 다시 띄우지 않아도 된다. 다시 뜬 컨테이너의 주소가 바뀌어도 `gateway`가 요청마다 이름을 다시 풀어 따라간다(ADR-T069-01).
+- 패키지를 고쳤을 때는 `runtime`, `expense-ledger`, `contract-check`를 다시 띄운다(`docs/architecture/m2.md` 4절). 마지막으로 띄운 뒤 게이트웨이의 설정 파일이 바뀌지 않았으면(`git pull`로 바뀐 것도 바뀐 것이다) `gateway`는 다시 띄우지 않아도 된다. 다시 뜬 컨테이너의 주소가 바뀌어도 `gateway`가 요청마다 이름을 다시 풀어 따라간다(ADR-T069-01). 이때만 위의 "둘 가운데 하나만"의 예외다. 설정이 바뀌었는지 모르면 띄울 때 쓴 명령을 다시 부른다.
 - 판정 기록은 볼륨 `contract-decisions`의 `/var/log/contract-check/decisions.jsonl`에 쌓인다. `make down`으로는 지워지지 않는다. 이 볼륨은 `contract-check`에만 붙는다.
 
 ```

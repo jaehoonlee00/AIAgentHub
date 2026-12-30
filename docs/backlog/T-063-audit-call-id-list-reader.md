@@ -17,7 +17,7 @@ owns: [evals/src/aiagenthub_evals/audit.py, evals/tests/test_helpers.py, service
 
 - `read_audit`: `audit.call_id`가 글자열이 아니면 `call_id`를 `None`으로 둔다. 원문은 `raw`에 남는다.
 - `services/gateway/tests/test_gateway.py`의 `test_two_call_id_headers_are_denied`: 진짜 agentgateway가 남긴 그 기록이 스키마에 맞는지도 본다.
-- `contracts/gateway/README.md`의 "감사 기록"에서 "`evals/`의 코드는 T-063이 따라온다."를 지운다.
+- `contracts/gateway/README.md`의 "감사 기록"에서 "`evals/`의 코드는 T-063이 따라온다."를 지운다. 같은 파일의 "허용"에서 `config.dns.maxTtl` 항목에 두 번 나오는 "MCP 서버와 검사 서비스"도 한 번으로 줄인다(PR 73의 검토).
 
 ## 완료 기준
 
