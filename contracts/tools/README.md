@@ -81,7 +81,7 @@ M2에서 더했다(T-042). 패키지의 형식과 이름을 푸는 규칙, 식�
 | `get_budget_status` | 다섯 값을 `bindings.json`의 `tool_outputs`가 가리키는 지표로, 패키지의 식으로 계산한다. `found`가 `true`면 `context`와 `definitions`를 돌려준다. 입력은 그대로다. 부서, 비목, 분기는 M1처럼 원장의 칸과 글자 그대로 견준다 | 가용 잔액과 초과 집행액의 식이 코드와 도구 설명에도 있었다. 이제 패키지에만 있다 |
 | `list_expenses` | 그대로 | 지출 건을 늘어놓고 출장별로 더한 것이다. 지표가 아니다 |
 | `check_expense_policy` | 그대로 | 규정 초과액의 계산은 건마다의 규칙이라 식의 문법 밖이다. 패키지에는 뜻풀이만 둔다(`prd-m2.md` 4.3절) |
-| `request_budget_transfer` | 그대로. 기록만 남기는 모의 도구다. M3에서 진짜 접수 도구가 된다(아래 "신원을 쓰는 도구") | 행동 계약은 서버가 아니라 도구 경계가 본다(`contracts/gateway/README.md`) |
+| `request_budget_transfer` | M2까지는 기록만 남기는 모의 도구였다. M3에서 진짜 접수 도구가 됐다(아래 "신원을 쓰는 도구") | 행동 계약은 서버가 아니라 도구 경계가 본다(`contracts/gateway/README.md`) |
 
 - `get_budget_status`의 `available`은 말(`term.balance`)이 아니라 지표 `available_balance`에 묶여 있다. "잔액"의 뜻을 바꿔도 이 값은 바뀌지 않는다. 지표의 식을 바꾸면 바뀐다.
 - `get_budget_status`는 이름을 패키지로 풀지 않는다. 패키지의 축에 없는 부서나 비목이어도 원장에 그 칸이 있으면 답한다. 본부나 비목군의 이름은 원장의 칸이 아니라서 `found: false`다. 묶은 이름으로 묻는 것은 `query_budget_metric`의 일이다.
@@ -89,7 +89,7 @@ M2에서 더했다(T-042). 패키지의 형식과 이름을 푸는 규칙, 식�
 
 ## 신원을 쓰는 도구 (M3부터)
 
-M3에서 원장 MCP 서버에 신원을 읽는 도구 둘이 생긴다. 전용을 접수하는 `request_budget_transfer`와 신청의 상태를 읽는 `get_transfer_requests`다. 도구의 정의는 구현하는 PR이 `contracts/pending/tools/expense-ledger.json`을 제자리로 옮기면서 바뀐다. 이유는 `docs/decisions/ADR-T083-01-transfer-waits-as-stored-request.md`와 `ADR-T083-02-identity-and-intake-key-reach-the-tool.md`에 있다.
+M3에서 원장 MCP 서버에 신원을 읽는 도구 둘이 생긴다. 전용을 접수하는 `request_budget_transfer`와 신청의 상태를 읽는 `get_transfer_requests`다. 도구의 정의는 구현하는 PR(T-091)이 `contracts/pending/`에 정해 둔 파일을 제자리(`expense-ledger.json`)로 옮기면서 바뀌었다. 이유는 `docs/decisions/ADR-T083-01-transfer-waits-as-stored-request.md`와 `ADR-T083-02-identity-and-intake-key-reach-the-tool.md`에 있다.
 
 ### 신원을 읽는 방법
 

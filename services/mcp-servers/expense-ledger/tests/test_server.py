@@ -32,6 +32,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from jsonschema import Draft202012Validator
 from jwt.algorithms import ECAlgorithm
+from jwt.utils import base64url_encode
 from mcp import Client, MCPError
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared._httpx_utils import create_mcp_http_client
@@ -1280,7 +1281,7 @@ def rejected_tokens() -> dict[str, str | None]:
         "모르는 kid": sign(claims(), kid="k9"),
         "kid가 없다": jwt.encode(claims(), KEY, algorithm="ES256"),
         "서명이 없다": f"{head}.{body}.",
-        "alg none": jwt.encode(claims(), None, algorithm="none", headers={"kid": KEY_ID}),
+        "alg none": jwt.encode(claims(), "", algorithm="none", headers={"kid": KEY_ID}),
         "공개 키를 비밀로 쓴 HS256": hs256(claims(), public),
         "만료됐다": sign(claims(iat=now - 301, exp=now - 1)),
         "발급자가 다르다": sign(claims(iss="someone")),
@@ -1301,11 +1302,11 @@ def rejected_tokens() -> dict[str, str | None]:
 def hs256(payload: dict[str, Any], secret: bytes) -> str:
     """PyJWT는 공개 키를 HMAC의 비밀로 쓰는 서명을 만들어 주지 않는다. 손으로 만든다."""
     parts = [
-        jwt.utils.base64url_encode(json.dumps(part).encode())
+        base64url_encode(json.dumps(part).encode())
         for part in ({"alg": "HS256", "typ": "JWT", "kid": KEY_ID}, payload)
     ]
     signature = hmac.new(secret, b".".join(parts), hashlib.sha256).digest()
-    return b".".join([*parts, jwt.utils.base64url_encode(signature)]).decode()
+    return b".".join([*parts, base64url_encode(signature)]).decode()
 
 
 async def test_ac_m3_04_no_identity_no_request(transfer_url: LedgerUrl, desk: Server) -> None:

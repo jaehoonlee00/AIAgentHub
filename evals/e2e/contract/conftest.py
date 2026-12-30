@@ -98,7 +98,7 @@ class Judged:
         content = getattr(self.call, "content", None)
         if content is not None:
             assert REQUEST_ID.fullmatch(content["request_id"]) and content["status"] == "pending"
-            assert content["amount"] == record.arguments["amount"]
+            assert content["amount"] == (record.arguments or {})["amount"]
 
     def violated(self, clause: str, reason: str, version: str) -> None:
         """계약 위반으로 실행되지 않았다. 어긴 조항과 판이 두 기록에 같은 값으로 남는다."""
