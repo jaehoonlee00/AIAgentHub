@@ -1,13 +1,16 @@
-"""도구 다섯을 Streamable HTTP로 내놓는다(contracts/tools/README.md)."""
+"""도구 여섯을 Streamable HTTP로 내놓는다(contracts/tools/README.md)."""
 
 import asyncio
 import json
 import logging
 import signal
+from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any
 
 import uvicorn
 from aiagenthub_context import Package
+from cryptography.hazmat.primitives.asymmetric import ec
 from mcp import MCPError
 from mcp.server.context import CallNext, ServerRequestContext
 from mcp.server.lowlevel import Server
@@ -22,7 +25,7 @@ from mcp.types import (
 from psycopg import DataError
 from psycopg_pool import AsyncConnectionPool
 
-from expense_ledger import ledger, metrics
+from expense_ledger import baseline, identity, ledger, metrics, transfers
 from expense_ledger.config import Settings
 from expense_ledger.contract import TOOLS, input_problems, output_fits
 
@@ -41,12 +44,61 @@ READERS = {
 }
 MISSING = "부서, 비목, 분기가 모두 일치하는 예산을 찾지 못했다."
 
+# 신원을 읽는 도구(contracts/tools/README.md의 "신원을 쓰는 도구"). 나머지는 토큰을 보지 않는다.
+TRANSFER = baseline.TRANSFER_TOOL
+REQUESTS = "get_transfer_requests"
+IDENTIFIED = (TRANSFER, REQUESTS)
+# 모델에게 가는 고정 문구. 어느 것이 틀렸는지, 받은 값이 무엇인지 적지 않는다.
+# 상태 도구의 글은 "신청이 없다"로 읽히지 않게 따로 둔다.
+_UNIDENTIFIED = "호출한 쪽의 신원을 확인하지 못해 처리하지 않았다. "
+UNIDENTIFIED = {
+    TRANSFER: _UNIDENTIFIED + "이 호출로 접수된 신청은 없다.",
+    REQUESTS: _UNIDENTIFIED + "신청이 없다는 뜻이 아니다.",
+}
+ACCEPTED = (
+    "접수됐다. 보내는 부서의 예산 책임자의 승인을 기다린다."
+    " 아직 실행되지 않았고 예산은 바뀌지 않았다."
+)
+# 같은 단계를 다시 불렀는데 그사이 결정이 난 신청. 접수한 때의 상태로 답하되 그렇다고 밝힌다.
+ACCEPTED_EARLIER = (
+    "앞서 접수된 신청이다. 접수한 뒤에 결정이 있었다."
+    " 지금의 상태는 get_transfer_requests로 확인한다."
+)
+REFUSED = "접수되지 않았다. 원장에 없는 부서, 비목, 분기가 있거나 두 부서가 같다."
+KEY_CONFLICT = "접수되지 않았다. 같은 단계에서 내용이 다른 신청이 이미 접수돼 있다."
+NO_BASELINE = "접수되지 않았다. 신청에 함께 적을 기준 값을 계산하지 못했다."
+NOT_ACCEPTED = "접수되지 않았다. 지출 원장에 닿지 못했다."
+UNKNOWN = (
+    "신청을 넣는 도중에 끊겼다. 접수됐는지 알 수 없다."
+    " 다시 신청하지 말고 get_transfer_requests로 확인한다."
+)
+BAD_TEXT = "입력에 쓸 수 없는 글자가 있다."
+
+
+@dataclass(frozen=True)
+class Caller:
+    """신원을 읽는 도구를 부른 쪽. 신원은 토큰에서, 두 id는 헤더에서 읽었다."""
+
+    identity: identity.Identity
+    call_id: str
+    step_id: str | None  # 접수 도구에만 있다
+
 
 class LedgerTools:
-    def __init__(self, pool: AsyncConnectionPool, settings: Settings, package: Package) -> None:
+    def __init__(
+        self,
+        pool: AsyncConnectionPool,
+        intake_pool: AsyncConnectionPool,
+        settings: Settings,
+        package: Package,
+        keys: Mapping[str, ec.EllipticCurvePublicKey],
+    ) -> None:
         self._pool = pool
+        self._intake_pool = intake_pool  # 접수 도구만 쓴다
         self._settings = settings
         self._package = package  # 시작할 때 읽은 것. 도는 동안 바뀌지 않는다
+        self._verifier = identity.Verifier(keys)
+        self._baseline = baseline.of(package)
 
     async def receive(self, ctx: ServerRequestContext[Any, Any], call_next: CallNext) -> Any:
         """SDK가 입력을 보기 전에 돈다. 형식이 틀린 호출도 센다."""
@@ -65,15 +117,28 @@ class LedgerTools:
     async def call(self, ctx: Any, params: CallToolRequestParams) -> CallToolResult:
         if params.name not in TOOLS:
             raise MCPError(code=INVALID_PARAMS, message="그런 도구가 없다")
+        caller = None
+        if params.name in IDENTIFIED:
+            # 입력보다 신원을 먼저 본다. 확인되지 않은 쪽에는 입력의 틀린 곳도 알리지 않는다.
+            try:
+                caller = self._caller(ctx, params.name)
+            except identity.RejectedError as rejected:
+                logger.warning(
+                    "tool.identity_rejected", extra={"tool": params.name, "reason": rejected.reason}
+                )
+                return _error(UNIDENTIFIED[params.name])
         arguments = params.arguments or {}
         if problems := input_problems(params.name, arguments):
             return _error("입력이 형식에 맞지 않는다. " + " / ".join(problems))
+        if params.name == TRANSFER:
+            assert caller is not None and caller.step_id is not None
+            return await self._accept(caller, caller.step_id, arguments)
         try:
             async with asyncio.timeout(READ_SECONDS):
-                content = await self._read(params.name, arguments)
+                content = await self._read(params.name, arguments, caller)
         except (DataError, UnicodeEncodeError):
             # inputSchema는 지나지만 DB의 글이 될 수 없는 것(NUL 같은 글자)
-            return _error("입력에 쓸 수 없는 글자가 있다.")
+            return _error(BAD_TEXT)
         except metrics.NotComputableError:
             # 패키지의 식 탓이다. 운영자가 알 수 있게 남긴다.
             logger.error("tool.failed", extra={"tool": params.name, "error_type": "NotComputable"})
@@ -82,19 +147,93 @@ class LedgerTools:
             # 예외의 글에는 접속 정보나 SQL이 있을 수 있다.
             logger.exception("tool.failed", extra={"tool": params.name})
             return _error("지출 원장을 조회하지 못했다. 자료가 없다는 뜻이 아니다.")
-        if not output_fits(params.name, content):
-            # 패키지의 식이 도구의 약속 밖의 값을 냈다. 그 값은 내보내지 않는다.
-            logger.error("tool.failed", extra={"tool": params.name, "error_type": "OutputMismatch"})
+        return self._checked(params.name, content)
+
+    def _checked(self, tool: str, content: dict[str, Any]) -> CallToolResult:
+        if not output_fits(tool, content):
+            # 패키지의 식이나 DB의 줄이 도구의 약속 밖의 값을 냈다. 그 값은 내보내지 않는다.
+            logger.error("tool.failed", extra={"tool": tool, "error_type": "OutputMismatch"})
             return _error("계산한 값이 도구의 약속에 맞지 않아 돌려주지 않는다.")
         return _result(content)
 
-    async def _read(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    def _caller(self, ctx: Any, tool: str) -> Caller:
+        """토큰을 다시 검증하고 두 헤더를 읽는다. 헤더나 입력에 적힌 이름은 신원으로 쓰지 않는다."""
+        headers = getattr(getattr(ctx, "request", None), "headers", None)
+        if headers is None:
+            raise identity.RejectedError("token_missing")
+        who = self._verifier.identity(headers.getlist("authorization"))
+        call_id = identity.one_uuid(headers, identity.CALL_ID)
+        # 상태 도구는 접수 키가 없어도 된다. 있어도 읽지 않는다.
+        step_id = identity.one_uuid(headers, identity.STEP_ID) if tool == TRANSFER else None
+        return Caller(who, call_id, step_id)
+
+    async def _accept(
+        self, caller: Caller, step_id: str, arguments: dict[str, Any]
+    ) -> CallToolResult:
+        """신청 줄 하나를 넣는다. 원장의 값은 읽기만 한다. 통과와 거부는 여기서 가리지 않는다."""
+        # JSON Schema의 integer는 1000.0도 받는다. 줄에 넣기 전에 정수로 바꾼다.
+        values = {**arguments, "amount": int(arguments["amount"])}
+        who = caller.identity
+        ids = {"session_id": who.session_id, "run_id": who.run_id}
+        sending = False
+        try:
+            async with asyncio.timeout(READ_SECONDS):
+                if self._baseline is None:
+                    raise baseline.NoBaselineError
+                async with self._pool.connection() as conn:
+                    available = await baseline.read(
+                        conn, self._package, self._baseline.metric, self._baseline.cell(values)
+                    )
+                intake = transfers.Intake(
+                    who,
+                    step_id,
+                    caller.call_id,
+                    values,
+                    available,
+                    self._package.id,
+                    self._package.version,
+                )
+                async with self._intake_pool.connection() as conn:
+                    sending = True
+                    accepted = await transfers.accept(conn, intake)
+        except (baseline.MissingCellError, transfers.RefusedError):
+            return _error(REFUSED)
+        except (DataError, UnicodeEncodeError):
+            return _error(BAD_TEXT)
+        except transfers.KeyConflictError:
+            logger.warning("transfer.key_conflict", extra={"tool": TRANSFER, **ids})
+            return _error(KEY_CONFLICT)
+        except baseline.NoBaselineError:
+            logger.error("tool.failed", extra={"tool": TRANSFER, "error_type": "NoBaseline"})
+            return _error(NO_BASELINE)
+        except Exception:
+            # 줄을 넣는 문장을 보낸 뒤에 끊겼으면 들어갔을 수 있다. 안 됐다고 미루어 답하지 않는다.
+            logger.exception("tool.failed", extra={"tool": TRANSFER, "sending": sending})
+            return _error(UNKNOWN if sending else NOT_ACCEPTED)
+        logger.info(
+            "transfer.accepted",
+            extra={"request_id": accepted.request_id, "pending": accepted.pending, **ids},
+        )
+        content = {
+            "request_id": accepted.request_id,
+            "status": "pending",
+            **values,
+            "message": ACCEPTED if accepted.pending else ACCEPTED_EARLIER,
+        }
+        return self._checked(TRANSFER, content)
+
+    async def _read(
+        self, tool: str, arguments: dict[str, Any], caller: Caller | None
+    ) -> dict[str, Any]:
+        if tool == REQUESTS:
+            assert caller is not None
+            # 세션은 토큰에서만 온다. 입력은 없다.
+            requests = await transfers.of_session(self._pool, caller.identity.session_id)
+            return {"requests": requests}
         if tool == METRIC:
             return await self._query_metric(arguments)
         if tool == STATUS:
             return await self._budget_status(**arguments)
-        if tool not in READERS:
-            return {"recorded": True}  # 모의 도구. 기록은 tool.received다
         budget = await ledger.read_budget(self._pool, **arguments)
         if budget is None:
             return {"found": False, "message": MISSING}
@@ -133,8 +272,14 @@ def _error(text: str) -> CallToolResult:
     return CallToolResult(content=[TextContent(text=text)], is_error=True)
 
 
-def create_server(pool: AsyncConnectionPool, settings: Settings, package: Package) -> Server:
-    tools = LedgerTools(pool, settings, package)
+def create_server(
+    pool: AsyncConnectionPool,
+    intake_pool: AsyncConnectionPool,
+    settings: Settings,
+    package: Package,
+    keys: Mapping[str, ec.EllipticCurvePublicKey],
+) -> Server:
+    tools = LedgerTools(pool, intake_pool, settings, package, keys)
     server = Server(
         "expense-ledger",
         on_list_tools=tools.list,
@@ -145,12 +290,21 @@ def create_server(pool: AsyncConnectionPool, settings: Settings, package: Packag
     return server
 
 
-async def serve(settings: Settings, package: Package, host: str, port: int) -> None:
+async def serve(
+    settings: Settings,
+    package: Package,
+    keys: Mapping[str, ec.EllipticCurvePublicKey],
+    host: str,
+    port: int,
+) -> None:
     if settings.delay_tool is not None:
         logger.warning("test_delay.enabled", extra={"tool": settings.delay_tool})
     # DB를 기다리지 않는다. 닿지 못하는 동안의 호출은 isError로 끝난다.
-    async with ledger.open_pool(settings.database_url.get_secret_value()) as pool:
-        server = create_server(pool, settings, package)
+    async with (
+        ledger.open_pool(settings.database_url.get_secret_value()) as pool,
+        transfers.open_pool(settings.intake_database_url.get_secret_value()) as intake_pool,
+    ):
+        server = create_server(pool, intake_pool, settings, package, keys)
         app = server.streamable_http_app(stateless_http=True, host=host)
         config = uvicorn.Config(
             app,

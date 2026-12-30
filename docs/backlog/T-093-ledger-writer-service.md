@@ -42,6 +42,9 @@ owns: [services/mcp-servers/expense-ledger/, contracts/db/README.md]
 - T-094와 함께 돈다. 경로가 겹치지 않는다.
 - T-092가 알린 것: 승인 창구는 실행 서비스의 답을 형식을 본 뒤에만 쓴다(`contracts/approvals/README.md`의 "실행 서비스의 답을 읽는 방법"). 200의 본문은 `TransferRequest`의 모든 항목이 있고 다른 항목이 없어야 한다. 시각에는 시간대가, UUID는 줄표가 든 소문자 꼴이어야 한다. 오류는 코드와 상태의 짝(`request_not_found` 404, `already_decided` 409, `self_approval` 403, `invalid_request` 400, `ledger_unavailable` 503)이 맞아야 한다. 승인의 200은 `status`가 `approved`, `executed`, `failed` 가운데 하나, 거절의 200은 `rejected`여야 한다. 목록에는 물은 부서와 상태의 신청만 넣는다. 맞지 않는 답은 읽기에서는 `ledger_unavailable`, 결정에서는 `execution_unknown`이 된다.
 - T-092가 알린 것: 승인 창구는 신청을 읽는 데 3초, 결정에 15초를 기다린다. 거절 사유의 Cf와 Cs 글자는 승인 창구만 거른다. 실행 서비스와 DB의 규칙은 그대로다. 가짜 실행 서비스(`services/approvals/tests/fakes.py`)가 승인 창구가 기대하는 답의 예다.
+- T-091이 알린 것: 함께 쓸 코드를 `expense_ledger`에 떼어 두었다. `baseline.py`는 계약 조항(`metric_at_least`)의 지표를 패키지의 식으로 읽는다(`baseline.of(package, tool)`, `baseline.read(conn, package, metric, cell)`. 칸이 없으면 `MissingCellError`). `ledger.read_cells_on(conn, …)`은 이미 연 연결(거래 안)에서 칸을 읽는다. `transfers.open_pool(url)`은 접속 풀을 연다. 실행 서비스가 같은 거래에서 기준값을 다시 읽을 때 이것을 쓰면 접수와 식이 갈리지 않는다.
+- T-091이 알린 것: `tests/test_metrics.py`는 `expense_ledger/*.py`의 글에서 패키지의 지표 이름(한글)을 찾는다. 새 모듈의 주석과 문구에 그 낱말을 쓰면 실패한다.
+- T-091이 알린 것: 원장 MCP 서버의 설정(`config.py`)은 `LEDGER_WRITER_DATABASE_URL`을 읽지 않는다. 실행 서비스의 설정은 따로 둔다. 상태 도구의 `applied`는 `ledger.transfers`에 그 신청의 줄이 있는지로 답한다.
 
 ## 결과
 

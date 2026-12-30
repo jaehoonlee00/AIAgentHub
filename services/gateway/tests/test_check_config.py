@@ -290,6 +290,49 @@ def test_guardrail_must_hold_even_if_reference_changes(
     assert "기준 설정과 다른 곳" not in output
 
 
+TARGET = "  - name: expense-ledger\n    mcp:\n      host: http://expense-ledger:9101/mcp\n"
+PASSTHROUGH = "    backendAuth:\n      passthrough: {}\n"
+NOT_PASSED = "mcp.policies.backendAuth가 passthrough가 아니다"
+NOT_ONE_TARGET = "mcp.targets가 expense-ledger 하나가 아니다"
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        # 빠지면 토큰이 MCP 서버에 닿지 않는다.
+        (PASSTHROUGH, "", NOT_PASSED),
+        (PASSTHROUGH, "    backendAuth: {}\n", NOT_PASSED),
+        # 받은 토큰 대신 다른 값을 싣거나, 넘기는 방법을 더한다.
+        (PASSTHROUGH, '    backendAuth:\n      key: "x"\n', NOT_PASSED),
+        (PASSTHROUGH, PASSTHROUGH + '      key: "x"\n', NOT_PASSED),
+        (PASSTHROUGH, "    backendAuth:\n      passthrough: {location: {}}\n", NOT_PASSED),
+        # 대상이 늘거나 바뀌면 토큰이 다른 서버로 간다.
+        (
+            TARGET,
+            TARGET + "  - name: other\n    mcp:\n      host: http://other:9101/mcp\n",
+            NOT_ONE_TARGET,
+        ),
+        (TARGET, TARGET.replace("name: expense-ledger", "name: other"), NOT_ONE_TARGET),
+        (TARGET, TARGET + TARGET, NOT_ONE_TARGET),
+        ("  targets:\n" + TARGET, "  targets: []\n", NOT_ONE_TARGET),
+    ],
+)
+def test_token_goes_to_one_server_even_if_reference_changes(
+    root: Path, old: str, new: str, message: str
+) -> None:
+    """기준 설정과 두 설정을 함께 바꿔도 토큰을 넘기지 않거나 다른 서버에 넘기면 실패한다."""
+    for name in FILES:
+        path = root / name
+        text = path.read_text(encoding="utf-8")
+        assert text.count(old) == 1, name
+        path.write_text(text.replace(old, new), encoding="utf-8")
+    code, output = check(root)
+    assert code == 1, output
+    assert f"config.yaml: {message}" in output
+    assert f"config.test.yaml: {message}" in output
+    assert "기준 설정과 다른 곳" not in output
+
+
 def test_missing_allow_rule_fails(root: Path) -> None:
     edit(root, AGENT_RULE, "")
     code, output = check(root)

@@ -39,6 +39,7 @@ owns: [packages/agent-defs/, evals/tests/, evals/src/aiagenthub_evals/scenarios.
 - 채우는 수용 기준: AC-M3-01, 18, 19, 20, 21의 지침 쪽.
 - 정의를 바꿔도 `services/`는 고치지 않는다. 지침으로 풀리지 않는 것은 도구나 코드의 일이므로 `docs/backlog/inbox/`에 제안한다.
 - T-095와 함께 돈다. 경로가 겹치지 않는다.
+- T-088이 알리고 T-091이 적은 것: 상태 도구(`get_transfer_requests`)의 실패에는 "접수되지 않았다" 문구가 나오지 않는지 본다. 그 문구는 접수 도구(`request_budget_transfer`)의 것이다. 원장 MCP 서버에서 상태 도구의 실패는 신원을 확인하지 못한 것("신청이 없다는 뜻이 아니다"로 끝난다)과 조회 실패("지출 원장을 조회하지 못했다. 자료가 없다는 뜻이 아니다.")다.
 
 ## 결과
 
