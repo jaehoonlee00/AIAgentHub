@@ -39,7 +39,7 @@
 | 4 | 정책에 묻는다(`decide`). `request`에는 3번에서 읽은 값을 넣는다 | 여기서는 끝나지 않는다. 허용, 거부, 받지 못함을 들고 5번으로 간다 |
 | 5 | 기록에 `attempt` 한 줄을 쓰고 디스크까지 내린다. 4번의 판정이 무엇이든 쓴다 | 쓰지 못하면 503 `record_failed` |
 | | 4번의 판정이 허용이 아니면 여기서 끝난다 | 거부면 403 `not_permitted`. 받지 못했으면 503 `policy_unavailable` |
-| 6 | 실행 서비스를 부른다(`approve`나 `reject`). `decided_by`는 1번의 사람, `decision_id`는 5번의 값이다 | 409면 409 `already_decided`. 503 `ledger_unavailable`이면 그대로 503 `ledger_unavailable`(바뀐 것이 없다. `result`의 `status`는 읽은 그대로 `pending`). 답을 받지 못하면 503 `execution_unknown` |
+| 6 | 실행 서비스를 부른다(`approve`나 `reject`). `decided_by`는 1번의 사람, `decision_id`는 5번의 값이다 | 409면 409 `already_decided`. 503 `ledger_unavailable`이면 그대로 503 `ledger_unavailable`(바뀐 것이 없다. `result`의 `status`는 3번에서 읽은 상태 그대로다). 답을 받지 못하면 503 `execution_unknown` |
 | 7 | 기록에 `result` 한 줄을 쓴다 | 쓰지 못해도 답은 6번의 결과다. `approval.record_failed`(`error`) 로그를 남긴다 |
 | 8 | 지금의 신청을 200으로 돌려준다 | |
 

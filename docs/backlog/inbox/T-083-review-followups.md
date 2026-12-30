@@ -12,6 +12,7 @@ PR 94의 첫 검토(`architect`, `code-reviewer`, `security-reviewer`)에서 막
 
 - `guard_transfer`가 신청 줄을 잠그지 않고 읽는다. 쓰기 역할의 한 접속이 전용 줄을 넣고 커밋하기 전에 다른 접속이 같은 신청을 `failed`로 바꾸면 `failed`인데 전용 줄이 있는 신청이 남는다(보안 리뷰어가 두 접속으로 재현했다). 전용 줄만 넣고 `executed`로 바꾸지 않은 커밋도 DB가 받는다. 계약대로 짠 실행 서비스에서는 나지 않는다. 방아쇠의 읽기를 `FOR UPDATE`로 하고, "전용 줄이 있으면 `failed`가 될 수 없다"와 커밋 때 "전용 줄이 있으면 `executed`"를 보는 미뤄진 제약 방아쇠를 더한다. 더하지 않으면 `contracts/db/README.md`의 "DB가 막지 못하는 것"에 적는다.
 - 거절 사유의 제약은 DB의 인코딩이 UTF-8일 때만 맞다. SQL_ASCII에서는 평범한 한글 사유가 거절된다. `db/`의 시험이 인코딩을 본다.
+- 승인을 적는 트랜잭션의 커밋 도중 접속이 끊기면 실행 서비스는 커밋됐는지 모른다. 그때 503 `ledger_unavailable`("바뀐 것 없음")로 답하면 틀릴 수 있다. 신청을 다시 읽어 답하거나 답하지 않아 승인 창구가 `execution_unknown`을 주게 하고, 시험에 넣는다.
 - 권고 잠금의 키를 만드는 법을 `contracts/db/README.md`에 적는다. 집행이나 약정을 고치는 쓰기가 생기면 같은 키를 잡아야 한다.
 - 실행 서비스의 `TEST_WRITER_PAUSE`류 시험용 변수를 쓰면 `contracts/common.md`의 변수 표와 `.env.example`에 넣는다.
 
@@ -19,6 +20,7 @@ PR 94의 첫 검토(`architect`, `code-reviewer`, `security-reviewer`)에서 막
 
 - 통제 선언이 비거나 낡은 채 붙으면 전용 신청이 정책 없이 지난다. 검사 서비스가 뜰 때 "패키지에 행동 계약이 있는 도구는 모두 선언에 있다"를 보고 아니면 뜨지 않게 한다.
 - `opa run`이 읽는 경로를 두 `.rego`와 `data/`로 좁힌다. `packages/policy/` 전체를 읽으면 시험용 자료가 `data.aiagenthub.org`에 섞인다. OPA의 `system.authz`가 `aiagenthub/transfer/`의 세 경로만 여는지 구성 시험이 본다.
+- 네트워크 `policy`를 둘로 나누면(OPA와 검사 서비스, OPA와 승인 창구) 검사 서비스에서 단계 1의 승인 창구로 가는 길이 닫힌다. Docker의 네트워크 수 한계와 견주어 `infra/`의 작업이 정한다.
 - `X-Tool-Step-Id`가 둘 이상 온 호출을 검사 서비스와 원장 MCP 서버가 모두 거부하는지 시험한다.
 - `localRateLimit`의 키를 실행이 아니라 세션(`jwt.sid`)으로 묶는 것이 나은지 본다. 재개는 새 `run_id`라 통이 새로 찬다.
 - 새 OpenAPI 둘(`contracts/approvals/`)을 `scripts/check_contracts.py`가 보게 한다. 지금은 `api/openapi.yaml`만 본다.
@@ -30,6 +32,7 @@ PR 94의 첫 검토(`architect`, `code-reviewer`, `security-reviewer`)에서 막
 
 하네스와 진입 API
 
+- `AGENT_HUMAN_TEXT_TOOLS`에 없는 이름만 넣으면 5번 규칙이 조용히 꺼진다. 하네스가 뜰 때 이름마다 에이전트의 도구 목록에 있는지 보고, 도구 계약에 기계가 읽는 표시("사람이 쓴 글을 싣는다")를 두어 그 표시가 있는 도구가 목록에서 빠졌으면 뜨지 않게 한다. 상태 도구의 호출이 하네스에서 막혀 오류 결과만 대화에 남은 때에도 쓰기를 막는지(대화의 메시지로 보므로 막는 쪽이다) 시험으로 고정한다.
 - `submitted_requests`는 신청 번호로 한 번만 싣는다. 재개가 같은 단계를 다시 보내면 같은 번호의 `tool.completed`가 둘일 수 있다.
 - 같은 단계의 재호출이 돌려주는 `status: pending`은 지금의 상태가 아닐 수 있다. 접수 도구의 고정 문구가 이를 담는지 본다.
 - 접수 뒤 체크포인트 전에 하네스가 죽고 그사이 승인과 실행으로 잔액이 줄면, 재개한 같은 단계의 호출이 계약에서 거부되어 모델이 "접수되지 않았다"를 받는다. 신청은 이미 있다. 한계로 적거나 시험으로 드러낸다.
@@ -41,6 +44,8 @@ PR 94의 첫 검토(`architect`, `code-reviewer`, `security-reviewer`)에서 막
 그 밖
 
 - `contracts/policy/`의 예에 든 `data_version`은 지어낸 값이다. `org.schema.json`의 예를 README의 방법으로 계산한 값과 다르다. 정책 패키지를 만드는 작업이 진짜 자료의 값으로 맞춘다.
+- `contracts/policy/input.schema.json`의 `decide`에서 `amount`의 설명이 `decide` 규칙의 글과 맞지 않는다. `docs/architecture/m3.md` 7절의 "M1과 M2의 기준" 표에 단계 2에서 바뀌는 AC-06과 AC-09를 적는다. 단계 2의 계약을 굳히는 작업이 함께 고친다.
+- 조정자가 T-080에 전할 것: 하네스 계약의 `call_failed` 설명에 "물은 지표를 셈하다 실패한 호출의 로그는 `tool.failed`다"가 더해졌다. 6번과 8번의 판정 뜻은 그대로다.
 - ADR-T057-01이 미룬 "`app.context_packages`에 `CHECK` 두기"는 M3에서도 하지 않는다. 통제 계층의 범위에 넣을지 다음에 본다.
 - 단계 2의 계약을 굳히는 작업(`T-083-stage-two-contracts.md`)이 볼 것: `preferred_username`을 사용자가 고칠 수 없게 하기, 진입 API와 승인 창구가 받는 토큰의 대상을 다르게 하기, 실행 도중 역할이 빠졌을 때 남은 도구 토큰, `IDENTITY_MODE`가 없거나 모르는 값이면 뜨지 않기, 원장 MCP 서버의 역할 둘에 맞춘 금고의 정책, `runtime`을 장악하면 어떤 역할의 도구 토큰이든 만들 수 있다는 남는 위험. ADR-T083-08의 5번(운영자의 재개는 역할 없이)은 확정하기 전에 사람에게 확인한다.
 
