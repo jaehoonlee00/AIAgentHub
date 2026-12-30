@@ -49,7 +49,7 @@ HTTP 오류는 RFC 9457(`application/problem+json`)에 `code`를 더한 형식�
 | `SESSION_KEY` | 게이트웨이 | 필수 | MCP 세션 id를 암호화하는 키. 16진수 64자 (비밀). 게이트웨이는 이 값이 없어도 뜨므로 `infra/`가 `${SESSION_KEY:?}`로 막는다 |
 | `IPV6_ENABLED` | 게이트웨이 | `false` | agentgateway가 IPv6 주소로 여는지. `entrypoint.sh`가 기본값을 정한다 |
 | `DATABASE_ADMIN_URL` | `migrate` | 필수 | 관리 역할의 접속 주소 (비밀) |
-| `RUNTIME_DB_PASSWORD`, `LEDGER_READER_DB_PASSWORD` | `migrate` | 필수 | 두 접속 역할의 비밀번호 (비밀). 관리 역할의 것까지 셋이 서로 달라야 한다 |
+| `RUNTIME_DB_PASSWORD`, `LEDGER_READER_DB_PASSWORD` | `migrate` | 필수 | 두 접속 역할의 비밀번호 (비밀). 관리 역할의 것, M3의 두 역할의 것까지 다섯이 서로 달라야 한다 |
 
 M2에서 아래가 더해진다. 각 서비스의 구현 PR이 병합되면서 생기는 변수다.
 
@@ -91,7 +91,7 @@ M2에서 더한다. `python -m aiagenthub_contract_check`의 실행 주소, 시�
 
 `db/`는 마이그레이션, 역할 만들기, 합성 데이터 넣기를 명령 하나 `python -m aiagenthub_db`로 제공한다. 이미지는 `runtime`과 같은 파이썬 이미지를 쓴다. 여러 번 돌려도 결과가 같다. `infra/`는 이 명령을 일회성 컨테이너 `migrate`로 돌리고, 끝난 뒤에 `runtime`과 `expense-ledger`를 띄운다. 역할의 비밀번호는 `migrate`가 위 변수로 받아 정하고, `infra/`가 같은 값으로 `DATABASE_URL`과 `LEDGER_DATABASE_URL`을 만든다.
 
-관리 역할, `runtime`, `ledger_reader`의 비밀번호는 서로 달라야 한다. 같으면 `runtime`이 다른 역할로 접속해 도구 경계를 거치지 않고 원장을 읽을 수 있다. `migrate`는 같은 값을 발견하면 DB에 접속하지 않고 `config.invalid`로 끝난다. 관리 역할의 비밀번호는 `DATABASE_ADMIN_URL`이나 `PGPASSWORD`에 있을 때만 비교하므로 `passfile` 같은 다른 방법으로 주지 않는다.
+관리 역할, `runtime`, `ledger_reader`, `ledger_intake`, `ledger_writer`의 비밀번호는 서로 달라야 한다. 같으면 한 역할의 접속을 쥔 쪽이 다른 역할로 접속한다. `runtime`은 도구 경계를 거치지 않고 원장을 읽고, 접수 도구는 승인과 실행을 적을 수 있게 된다. `migrate`는 같은 값을 발견하면 DB에 접속하지 않고 `config.invalid`로 끝난다. 관리 역할의 비밀번호는 `DATABASE_ADMIN_URL`이나 `PGPASSWORD`에 있을 때만 비교하므로 `passfile` 같은 다른 방법으로 주지 않는다.
 
 설정이 틀리면 변수마다 `config.invalid`(`error`) 한 줄을 남기고 0이 아닌 코드로 끝난다. `variable`에 이름이, `reason`에 이유가 붙는다. 값은 남기지 않는다.
 
@@ -187,10 +187,9 @@ M2에서 게이트웨이가 도구 호출을 MCP 서버로 넘기기 전에 검�
 통제 계층(T-083)이 더하는 설정, 오류 코드, 시간 제한, 식별자다. 각 서비스의 구현 PR이 병합되면서 생긴다. 설계는 `docs/architecture/m3.md`에 있다.
 
 ### 설정
-구성과 `.env.example`을 보는 시험(`infra/tests/test_compose.py`, `scripts/tests/test_env_example.py`)은 머리의 첫 칸이 `변수`인 표 둘(M1, M2)만 읽는다. 그 머리의 글을 이 파일의 다른 곳에 그대로 적으면 표로 센다. 아래 표는 아직 구현이 없는 변수라 머리를 다르게 두었다. 변수를 처음 구성에 넣는 작업이 머리를 위 두 표와 같게 고치고 두 시험의 표 수를 셋으로 고친다(`infra/`의 구성 작업. 한 PR에서).
+구성과 `.env.example`을 보는 시험(`infra/tests/test_compose.py`, `scripts/tests/test_env_example.py`)은 머리의 첫 두 칸이 `변수`와 `쓰는 곳`인 표 셋(M1, M2, M3)을 읽는다. 그 머리의 글을 이 파일의 다른 곳에 그대로 적으면 표로 센다. 아래 표의 변수는 각 서비스의 구현 PR이 구성에 넣는다. 지금 구성에 든 것은 `migrate`의 두 비밀번호다(T-086).
 
-
-| M3의 변수 | 쓰는 곳 | 기본값 | 내용 |
+| 변수 | 쓰는 곳 | 기본값 | 내용 |
 |---|---|---|---|
 | `AGENT_MAX_TOOL_CALLS_PER_RESPONSE` | 하네스 | `10` | 모델의 응답 하나에 든 도구 호출의 상한. 넘으면 그 응답의 호출을 하나도 보내지 않는다. 1 이상 50 이하 |
 | `AGENT_HUMAN_TEXT_TOOLS` | 하네스 | `get_transfer_requests` | 사람이 쓴 글을 결과에 싣는 도구의 이름. 쉼표로 나눈다. 이 도구의 결과를 모델에게 준 실행에서는 쓰기 도구를 부르지 않는다(`contracts/harness/README.md`). 빈 값을 주면 `config.invalid`로 뜨지 않는다. 끄는 길을 두지 않는다 |

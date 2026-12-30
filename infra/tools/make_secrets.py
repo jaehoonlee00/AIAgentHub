@@ -4,6 +4,7 @@
 
 디렉터리(기본 infra/.local) 아래에 secrets.env, keys/tool-token.pem, keys/jwks.json을 둔다.
 이미 있는 파일은 덮어쓰지 않는다. 약속은 contracts/common.md의 "서명 키"에 있다.
+예전에 만든 secrets.env에 뒤에 생긴 비밀이 없으면 그 줄만 끝에 더한다. 있던 값은 그대로다.
 """
 
 import argparse
@@ -20,6 +21,8 @@ from jwt.algorithms import ECAlgorithm
 
 DEFAULT_DIRECTORY = Path(__file__).resolve().parents[1] / ".local"
 KEY_ID = "k1"
+# 처음보다 뒤에 생긴 비밀. 예전에 만든 secrets.env에는 없을 수 있다.
+ADDED_LATER = ("LEDGER_INTAKE_DB_PASSWORD", "LEDGER_WRITER_DB_PASSWORD")
 # root로 만들 때 runtime을 돌릴 사용자. 이미지의 기본 사용자와 같다(infra/images/python.Dockerfile).
 IMAGE_UID = 10001
 
@@ -41,6 +44,32 @@ def create(path: Path, content: bytes, mode: int, owner: int | None = None) -> b
     finally:
         os.unlink(temporary)
     return True
+
+
+def add_missing(path: Path, settings: dict[str, str]) -> list[str]:
+    """있는 secrets.env에 없는 이름의 줄만 끝에 더한다. 더한 이름을 돌려준다.
+
+    M3에서 DB 역할이 둘 늘었다. 그 전에 만든 파일로 띄우면 migrate가 비밀번호를 받지 못한다.
+    새 파일을 다 쓴 뒤에 이름을 바꾸므로 중간에 끊겨도 반쪽 파일이 남지 않는다.
+    """
+    text = path.read_text(encoding="utf-8")
+    present = {line.split("=", 1)[0] for line in text.splitlines() if "=" in line}
+    missing = {name: value for name, value in settings.items() if name not in present}
+    if not missing:
+        return []
+    if text and not text.endswith("\n"):
+        text += "\n"
+    text += "".join(f"{name}={value}\n" for name, value in missing.items())
+    descriptor, temporary = tempfile.mkstemp(dir=path.parent)
+    try:
+        with os.fdopen(descriptor, "wb") as file:
+            file.write(text.encode())
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, path)
+    except BaseException:
+        os.unlink(temporary)
+        raise
+    return list(missing)
 
 
 def new_private_key() -> bytes:
@@ -77,6 +106,8 @@ def main() -> None:
         "POSTGRES_PASSWORD": secrets.token_hex(32),
         "RUNTIME_DB_PASSWORD": secrets.token_hex(32),
         "LEDGER_READER_DB_PASSWORD": secrets.token_hex(32),
+        "LEDGER_INTAKE_DB_PASSWORD": secrets.token_hex(32),
+        "LEDGER_WRITER_DB_PASSWORD": secrets.token_hex(32),
         "SESSION_KEY": secrets.token_hex(32),
         "TOOL_TOKEN_KEY_ID": KEY_ID,
         "RUNTIME_UID": str(runtime_uid),
@@ -88,6 +119,11 @@ def main() -> None:
     created = []
     if create(directory / "secrets.env", text.encode(), 0o600):
         created.append("secrets.env")
+    else:
+        later = {name: settings[name] for name in ADDED_LATER}
+        created += [
+            f"secrets.env의 {name}" for name in add_missing(directory / "secrets.env", later)
+        ]
     if create(private_path, new_private_key(), 0o600, runtime_uid if is_root else None):
         created.append("keys/tool-token.pem")
     # 비밀과 키를 서로 다른 사용자가 만들면 runtime이 키를 읽지 못한다.

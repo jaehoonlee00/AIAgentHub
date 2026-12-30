@@ -10,6 +10,8 @@ import pytest
 from aiagenthub_api.tokens import TokenSigner
 
 SCRIPT = Path(__file__).resolve().parents[1] / "tools/make_secrets.py"
+# 접속 역할의 비밀번호. 뒤의 둘은 M3에서 생겼다.
+DB_ROLES = ("RUNTIME_DB", "LEDGER_READER_DB", "LEDGER_INTAKE_DB", "LEDGER_WRITER_DB")
 
 
 def run(directory: Path) -> subprocess.CompletedProcess[str]:
@@ -46,13 +48,41 @@ def test_token_signed_with_the_key_verifies_with_the_public_key(made: Path) -> N
 
 
 def test_secrets_are_distinct_and_random(made: Path, tmp_path: Path) -> None:
-    names = ["POSTGRES_PASSWORD", "RUNTIME_DB_PASSWORD", "LEDGER_READER_DB_PASSWORD", "SESSION_KEY"]
+    names = [f"{role}_PASSWORD" for role in ("POSTGRES", *DB_ROLES)] + ["SESSION_KEY"]
     other = tmp_path / "other"
     assert run(other).returncode == 0
     values = [read_settings(directory)[name] for directory in (made, other) for name in names]
     assert len(set(values)) == len(values)
     # agentgateway의 세션 키는 16진수 64자여야 한다.
     assert all(len(bytes.fromhex(value)) == 32 for value in values)
+
+
+def test_secrets_made_before_m3_get_only_the_missing_passwords(made: Path) -> None:
+    """예전에 만든 secrets.env에는 M3의 두 역할의 비밀번호가 없다. 있던 값은 그대로 둔다."""
+    path = made / "secrets.env"
+    before = read_settings(made)
+    added = [f"{role}_PASSWORD" for role in DB_ROLES[2:]]
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    old = "".join(line for line in lines if line.split("=")[0] not in added)
+    path.write_text(old.rstrip("\n"), encoding="utf-8")  # 끝의 줄 바꿈도 없다
+
+    result = run(made)
+    assert result.returncode == 0, result.stderr
+    after = read_settings(made)
+    assert list(after) == [name for name in before if name not in added] + added
+    assert {name: after[name] for name in before if name not in added} == {
+        name: value for name, value in before.items() if name not in added
+    }
+    assert all(len(bytes.fromhex(after[name])) == 32 for name in added)
+    assert not {after[name] for name in added} & set(before.values())
+    assert len({after[f"{role}_PASSWORD"] for role in ("POSTGRES", *DB_ROLES)}) == 5
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert [name for name in added if name in result.stdout] == added
+    assert not any(after[name] in result.stdout for name in added)
+    # 다 있으면 다시 불러도 바뀌지 않는다.
+    text = path.read_bytes()
+    assert run(made).returncode == 0
+    assert path.read_bytes() == text
 
 
 def test_only_the_runtime_user_can_read_the_private_key(made: Path) -> None:

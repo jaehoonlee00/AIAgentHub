@@ -131,6 +131,9 @@ services:
       DATABASE_ADMIN_URL: postgresql://${POSTGRES_USER:-aiagenthub}:${POSTGRES_PASSWORD:?make up이 만든다}@postgres:5432/${POSTGRES_DB:-aiagenthub}
       RUNTIME_DB_PASSWORD: ${RUNTIME_DB_PASSWORD:?make up이 만든다}
       LEDGER_READER_DB_PASSWORD: ${LEDGER_READER_DB_PASSWORD:?make up이 만든다}
+      # 전용 신청을 넣는 역할과 결정·실행을 적는 역할(M3). 역할만 만든다. 접속 주소는 그 서비스를 넣을 때 준다.
+      LEDGER_INTAKE_DB_PASSWORD: ${LEDGER_INTAKE_DB_PASSWORD:?make up이 만든다}
+      LEDGER_WRITER_DB_PASSWORD: ${LEDGER_WRITER_DB_PASSWORD:?make up이 만든다}
     networks: [db-ledger]
     depends_on:
       postgres: { condition: service_healthy }

@@ -12,10 +12,11 @@ PostgreSQL 데이터베이스 하나에 스키마 셋을 둔다. `app.sql`과 `l
 |---|---|
 | `runtime` | `app`은 읽기(SELECT)와 추가(INSERT). 고치기(UPDATE)는 `app.runs`의 `status`, `error_code`, `trace_id`, `finished_at` 네 열만. `checkpoint`에는 테이블을 만들고, 만든 테이블을 소유한다. `ledger`에는 권한이 없다 |
 | `ledger_reader` | `ledger`의 읽기만 |
+| `ledger_intake`, `ledger_writer` | M3에서 생겼다. 아래 "전용"의 표에 있다 |
 
-`app`과 `ledger`의 `DELETE`는 두 역할 모두에 없다. 그래서 두 역할은 이미 쓴 세션과 이벤트, 실행의 질문과 신원, 남긴 컨텍스트 패키지의 판을 고치거나 지우지 못한다.
+`app`과 `ledger`의 `DELETE`는 어느 역할에도 없다. 그래서 `runtime`과 `ledger_reader`는 이미 쓴 세션과 이벤트, 실행의 질문과 신원, 남긴 컨텍스트 패키지의 판을 고치거나 지우지 못한다.
 
-- 두 역할은 슈퍼유저도 테이블 소유자도 아니다(`checkpoint`의 테이블은 예외). 마이그레이션은 별도의 관리 역할로 돌린다.
+- 접속 역할은 슈퍼유저도 테이블 소유자도 아니다(`checkpoint`의 테이블은 예외). 마이그레이션은 별도의 관리 역할로 돌린다.
 - 하네스는 접속의 `search_path`를 `checkpoint`로 두어 LangGraph의 테이블을 그 스키마에 넣는다. 비동기 체크포인터로 확인했다.
 - 세션의 상태는 열로 두지 않는다. 가장 최근 실행의 상태다.
 - `events.seq`는 세션의 마지막 번호에 1을 더한다. 세션의 이벤트는 실행을 맡은 프로세스 하나만 쓴다.
@@ -52,7 +53,7 @@ PostgreSQL 데이터베이스 하나에 스키마 셋을 둔다. `app.sql`과 `l
 
 ## 전용 (M3부터)
 
-M3에서 `ledger`에 표 둘과 접속 역할 둘이 생긴다. 표의 정의는 `contracts/pending/db/ledger.sql`에 있고, 마이그레이션을 넣는 PR이 제자리로 옮긴다. 이유는 `docs/decisions/ADR-T083-03-ledger-write-model-and-roles.md`에 있다.
+M3에서 `ledger`에 표 둘과 접속 역할 둘이 생겼다. 표의 정의는 `ledger.sql`에 있고 마이그레이션은 `db/`의 `0005_t086_ledger_transfers.sql`이다(T-086). 이유는 `docs/decisions/ADR-T083-03-ledger-write-model-and-roles.md`에 있다.
 
 | 표 | 줄 하나가 | 넣는 쪽 | 바꾸는 쪽 |
 |---|---|---|---|
@@ -76,6 +77,9 @@ M3에서 `ledger`에 표 둘과 접속 역할 둘이 생긴다. 표의 정의는
   - 자기가 낸 신청의 결정(`decided_by <> requested_by`)
   - 정해진 길 밖의 상태 변화. `pending → approved | rejected`, `approved → executed | failed`만 된다. 끝난 신청은 바뀌지 않는다
   - 승인되지 않은 신청의 전용 줄, 신청과 값이 다른 전용 줄, 같은 신청의 두 번째 전용 줄, 전용 줄 없이 `executed`가 되는 것
+  - 전용 줄이 있는데 `executed`가 아닌 신청. 전용 줄이 있는 신청은 `failed`가 되지 못하고, 전용 줄을 넣은 트랜잭션은 그 신청이 `executed`여야 커밋된다(미뤄진 제약 방아쇠 `transfer_is_executed`). 전용 줄을 넣는 방아쇠는 신청 줄을 `FOR UPDATE`로 잠그고 읽는다. 그래서 다른 접속이 그 신청을 바꾸는 중이면 그것이 끝난 뒤의 상태를 보고, 넣은 쪽이 끝날 때까지 다른 접속은 그 신청을 바꾸지 못한다. T-083의 보안 검토가 두 접속으로 재현한 경우(전용 줄을 넣고 커밋하기 전에 다른 접속이 `failed`로 바꾸기)를 닫는다(T-086)
+- 위의 규칙은 관리 역할에도 걸린다. 방아쇠를 끄거나 고치는 것은 표의 소유자(관리 역할)만 한다. 세 접속 역할은 하지 못한다.
+- 거절 사유의 제약은 글자의 코드로 제어 문자와 줄 나눔을 가린다. DB의 인코딩이 UTF-8일 때만 맞으므로 마이그레이션은 인코딩이 UTF-8이 아니면 멈춘다.
 - DB가 막지 **못하는** 것은 둘이다. 보내는 부서의 책임자가 아닌 사람의 승인(정책이 본다. DB는 조직을 모른다)과, 실행할 때 잔액이 모자란 전용(값을 계산하는 식이 패키지에 있어 DB가 모른다. `available_before >= amount`는 실행 서비스가 적은 값을 볼 뿐이다).
 
 ### 실행 서비스가 쓰는 방법
@@ -95,4 +99,4 @@ M3에서 `ledger`에 표 둘과 접속 역할 둘이 생긴다. 표의 정의는
 
 ### 원장을 처음으로 되돌리기
 
-`python -m aiagenthub_db.reset_transfers`가 두 표를 비운다(`TRUNCATE ledger.transfers, ledger.transfer_requests`). 접속 주소는 `DATABASE_ADMIN_URL`(관리 역할)로 받는다. 세 접속 역할로는 하지 못한다. 전용이 한 건도 없는 원장이 처음의 원장이다(`docs/prd/prd-m3.md` 4.6절). `budgets`와 그 밖의 표는 건드리지 않는다. 로컬 구성에서는 `migrate` 컨테이너의 이미지로 돌리고, `infra/`가 명령 하나(`make reset-ledger`)로 감싼다. 운영에서 쓰는 명령이 아니다. 시험과 시연에만 쓴다.
+`python -m aiagenthub_db.reset_transfers`가 두 표를 비운다(`TRUNCATE ledger.transfers, ledger.transfer_requests`). 접속 주소는 `DATABASE_ADMIN_URL`(관리 역할)로 받는다. 세 접속 역할로는 하지 못한다. 인자는 없다. 끝나는 코드는 0(비웠다), 2(인자가 있거나 `DATABASE_ADMIN_URL`이 없다), 4(DB에서 하지 못했다)이고, 표준 오류에 한 줄이 나온다. 접속 정보는 나오지 않는다. 전용이 한 건도 없는 원장이 처음의 원장이다(`docs/prd/prd-m3.md` 4.6절). `budgets`와 그 밖의 표는 건드리지 않는다. 로컬 구성에서는 `migrate` 컨테이너의 이미지로 돌리고, `infra/`가 명령 하나(`make reset-ledger`)로 감싼다. 운영에서 쓰는 명령이 아니다. 시험과 시연에만 쓴다.

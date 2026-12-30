@@ -955,3 +955,91 @@ async def test_budget_status_division_by_zero_is_an_error(seeded_url: str, tmp_p
         assert result.is_error and result.structured_content is None
         [failed] = [line for line in server.lines() if line["event"] == "tool.failed"]
         assert (failed["tool"], failed["error_type"]) == (STATUS, "NotComputable")
+
+
+# 여기부터 M3: 실행된 전용이 편성에 보인다 (docs/prd/prd-m3.md 4.6절의 T1)
+
+TEAM3 = {**TEAM1, "department": "영업3팀"}
+TEAM3_CELL = {
+    "organization": "영업3팀",
+    "expense_scope": "국내출장비",
+    "year": 2026,
+    "period": "Q4",
+}
+T1_REQUEST = (
+    "INSERT INTO ledger.transfer_requests (request_id, session_id, step_id, run_id, call_id,"
+    " requested_by, agent, from_department, to_department, expense_item, quarter, amount,"
+    " available_at_intake, contract_package, contract_version) VALUES (%s, gen_random_uuid(),"
+    " gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'fin-kim', 'expense-agent',"
+    " '영업2팀', '영업3팀', '국내출장비', '2026-Q4', 500000, 3900000, %s, %s)"
+)
+# 실행 서비스가 하는 차례: 승인을 적고, 한 트랜잭션에서 전용의 줄을 넣고 실행됨으로 바꾼다.
+T1_EXECUTE = [
+    "UPDATE ledger.transfer_requests SET status = 'approved', decided_by = 'lead-park',"
+    " decided_at = now(), decision_id = gen_random_uuid() WHERE request_id = %s",
+    "INSERT INTO ledger.transfers SELECT request_id, from_department, to_department,"
+    " expense_item, quarter, amount, 3900000, contract_version"
+    " FROM ledger.transfer_requests WHERE request_id = %s",
+    "UPDATE ledger.transfer_requests SET status = 'executed', finished_at = now()"
+    " WHERE request_id = %s",
+]
+
+
+async def test_executed_transfers_move_the_allocation(tmp_path: Path) -> None:
+    """AC-M3-02와 AC-M3-22의 값. 전용이 없으면 M2의 값이고, 실행된 전용만큼 두 칸이 늘고 준다."""
+    admin = os.environ["TEST_DATABASE_ADMIN_URL"]
+    half = {**Q1, "group_by": "department"}
+
+    async def values(server: Server) -> dict[str, Any]:
+        return {
+            "team2": await read(server, STATUS, TEAM2),
+            "team3": await read(server, STATUS, TEAM3),
+            "allocated": await read(server, METRIC, {"metric": "편성", **half}),
+            "available": await read(server, METRIC, {"metric": "가용 잔액", **half}),
+            "rate": await read(server, METRIC, {"metric": "집행률", **TEAM3_CELL}),
+        }
+
+    def amounts(status: dict[str, Any]) -> tuple[int, ...]:
+        return tuple(status[key] for key in ("allocated", "spent", "committed", "available"))
+
+    with (
+        ledger_database(fill_seeds) as url,
+        ledger_database(fill_seeds) as untouched_url,
+        Server(tmp_path, url) as server,
+        Server(tmp_path, untouched_url) as untouched,
+    ):
+        start = await values(server)
+        assert amounts(start["team2"]) == (6_000_000, 2_100_000, 0, 3_900_000)
+        assert amounts(start["team3"]) == (4_000_000, 3_600_000, 900_000, -500_000)
+        assert start["available"]["value"] == 19_150_000
+        assert start["rate"]["value"] == 90.0
+
+        database = make_conninfo(admin, dbname=conninfo_to_dict(url)["dbname"])
+        with psycopg.connect(database) as conn:
+            for request in ("TRQ-00000001", "TRQ-00000002"):
+                conn.execute(T1_REQUEST, (request, PACKAGE.id, PACKAGE.version))
+        # 기다리는 신청은 어느 값에도 들어가지 않는다.
+        assert await values(server) == start
+
+        with psycopg.connect(database) as conn:
+            for statement in T1_EXECUTE:
+                conn.execute(statement, ("TRQ-00000001",))
+        after = await values(server)
+        assert amounts(after["team2"]) == (5_500_000, 2_100_000, 0, 3_400_000)
+        assert amounts(after["team3"]) == (4_500_000, 3_600_000, 900_000, 0)
+        # 본부 안에서 옮긴 것이라 본부의 합은 그대로다. 한 칸만 바뀌면 이 값이 어긋난다.
+        assert after["allocated"]["value"] == start["allocated"]["value"]
+        assert after["available"]["value"] == 19_150_000
+        assert after["rate"]["value"] == 80.0
+        rows = after["available"]["breakdown"]["rows"]
+        assert [(row["key"], row["value"]) for row in rows] == [
+            ("영업1팀", 11_700_000),
+            ("영업2팀", 7_450_000),
+            ("영업3팀", 0),
+        ]
+        # 전용이 없는 원장의 값은 이 변경 앞과 같다. 같은 자료의 다른 DB가 내는 값과 견준다.
+        assert await values(untouched) == start
+
+        with psycopg.connect(database) as conn:
+            conn.execute("TRUNCATE ledger.transfers, ledger.transfer_requests")
+        assert await values(server) == start
