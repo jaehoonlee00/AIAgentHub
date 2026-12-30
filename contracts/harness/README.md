@@ -72,11 +72,18 @@ def open_harness() -> AbstractAsyncContextManager[Harness]: ...
 M2에서 더한다. 패키지의 형식, 고르는 규칙, 붙이는 글의 꼴은 `contracts/context/README.md`에 있다. 파이썬 인터페이스(`RunRequest`, `Harness`, `open_harness`)는 바뀌지 않는다. 진입 API는 고칠 것이 없다.
 
 1. **`open_harness`가 패키지를 읽는다.** `CONTEXT_PACKAGES_DIR`의 패키지를 모두 읽어 검사하고, 패키지마다 `app.context_packages`에 판을 남긴다(이미 있으면 넣지 않는다). 넣은 뒤 그 판의 줄을 다시 읽어 `package_id`와 `content`가 읽은 패키지의 것과 글자까지 같은지 본다(`contracts/context/README.md`의 "판을 남기고 되찾기"). 디렉터리를 읽지 못하면 `config.invalid`, 패키지가 틀렸으면 `context.invalid` 로그를 남기고 예외를 낸다. 판을 남기지 못해도, 다시 읽지 못해도, 다시 읽은 줄이 다르면(`context.record_mismatch` 로그) 예외를 낸다. 도는 동안에는 패키지를 다시 읽지 않는다. 에이전트 정의는 M1처럼 실행마다 새로 읽는다.
-2. **에이전트 정의의 `context`를 실행을 시작할 때 본다.** `context.package`가 읽은 패키지 가운데 없거나 `context.always`에 그 패키지에 없는 id가 있으면 `agent_definition_invalid`다. `context`가 없는 에이전트는 M1과 똑같이 돈다. 아래 3~5를 하지 않는다.
+2. **에이전트 정의의 `context`를 실행을 시작할 때 본다.** `context.package`가 읽은 패키지 가운데 없거나 `context.always`에 그 패키지에 없는 id가 있으면 `agent_definition_invalid`다. `context`가 없는 에이전트는 M1과 똑같이 돈다. 아래 3~7을 하지 않는다.
 3. **모델을 부를 때마다 정의를 골라 지침 뒤에 붙인다.** 시스템 메시지에만 넣는다. 대화의 메시지로 넣지 않으므로 체크포인트에 남지 않는다. 재개한 실행에도 다시 붙는다. 붙인 글은 모델 호출 스팬의 `gen_ai.input.messages`에 들어 있어야 한다. Deep Agents의 `memory=`와 `skills=`는 쓰지 않는다(`docs/spikes/context-check.md`의 B).
 4. **도구 결과의 판을 견준다.** 결과의 글이 JSON 객체이고 맨 위에 `context`가 있으면, 그 `package`와 `version`이 이 에이전트의 패키지와 하네스가 읽은 판과 같아야 한다. 다르면 그 결과를 버리고 `error_kind`가 `context_mismatch`인 실패로 돌려준다. 모델에게는 고정 문구를 준다. 버린 결과는 체크포인트, 이벤트, 스팬에 넣지 않는다. 실행은 실패가 아니다(위 4번).
 5. **스팬에 판과 정의를 적는다**(`contracts/telemetry/README.md`의 "어떤 정의로 답했는지"). 모델 호출에는 붙인 정의를, 도구 호출에는 도구 결과의 `definitions`, `metric`, `scope`를 옮긴다. 모델의 출력에서 뽑지 않는다. 도구 결과도 믿지 않는 입력이다. `definitions`의 `id@해시`는 하네스가 읽은 패키지에서 계산한 것과 같은 것만 옮기고, 다른 것이 하나라도 있으면 4번처럼 `context_mismatch`로 다룬다.
 
+6. **사용자가 묻지 않은 지표의 조회를 보내지 않는다**(ADR-T066-01). `bindings.json`의 `metric_arguments`에 있는 도구의 호출이면, 그 항목의 값을 패키지로 푼다("이름 풀기"). 풀린 지표가 물은 지표(`contracts/context/README.md`의 "물은 지표")에 없으면 게이트웨이로 보내지 않고 `error_kind`가 `not_asked`인 실패로 돌려준다. 모델에게는 고정 문구를 준다. 사용자가 쓴 말 그대로 조회하라는 것과, 그 말이 정의에 없으면 다른 지표로 바꾸지 말고 정의되어 있지 않다고 답하라는 것이다. 값이 풀리지 않거나 글자열이 아니면 견주지 않고 그대로 보낸다. 도구가 `undefined`나 입력 오류로 답한다.
+7. **대화의 조회 조건을 붙인다.** 3번의 용어 정의 뒤에 `contracts/context/README.md`의 "대화의 조회 조건"을 붙인다. 넣는 자리와 남는 자리는 3번과 같다. 스팬의 정의 목록에는 넣지 않는다.
+
+- 에이전트의 도구 목록에 없는 도구이면 `not_available`이 먼저다. 6번은 목록에 있는 도구만 본다.
+- 6번이 견주는 것은 말이 아니라 풀린 지표다. "얼마나 남았어"에 모델이 "잔액"을 넘기든 "가용 잔액"을 넘기든 보낸다.
+- 6번은 권한 통제가 아니다. 게이트웨이는 사용자의 말을 모르므로 이것을 볼 수 없다. 무엇을 불러도 되는지는 그대로 도구 경계가 정한다.
+- 막은 호출도 `tool.started`와 `tool.completed`의 짝과 스팬을 남긴다. 게이트웨이의 감사 기록에는 없다. `tool.not_asked`(`info`) 한 줄에 `session_id`, `run_id`, `call_id`를 남기고 지표의 이름은 넣지 않는다.
 - `context_mismatch`는 세 서비스 가운데 한쪽만 다시 띄웠을 때 난다. 어긋난 판으로 낸 값이 답에 들어가지 않게 하려는 것이다.
 - **견주는 범위.** 4번과 5번은 성공한 결과만 본다. MCP 서버가 `isError`로 돌려준 글과 연결, 거부, 시간 초과로 끝난 호출은 견주지 않는다. 값이 없는 결과라서다. `isError`의 글은 M1처럼 그대로 모델에게 간다.
 - **꼴이 틀린 것도 어긋난 것이다.** 결과가 JSON 객체이고 맨 위에 `context`가 있는데 그 값이 객체가 아니거나, `definitions`가 목록이 아니거나, 그 항목이 글자열이 아니거나, 패키지에 없는 id이거나, 계약의 조항(`contract.*`)이면 `context_mismatch`다. 조항은 해시가 맞아도 그렇다. 조항은 계산에 쓰는 정의가 아니고 스팬에도 자리가 없다.
