@@ -24,5 +24,8 @@
 | `db/` | 표와 접속 역할 | `db/` → `services/api/`, `services/mcp-servers/` |
 | `telemetry/` | 트레이스의 스팬과 속성 | `services/harness/` → Langfuse, `evals/` |
 | `context/` | 컨텍스트 패키지의 형식, 판, 고르는 규칙, 코드와 만나는 이름 | `packages/context/` → `services/harness/`, `services/mcp-servers/`, `services/gateway/` |
+| `policy/` | 정책의 물음과 판정, 자료, 통제 선언 (M3부터) | `packages/policy/` → OPA → `services/gateway/contract-check/`, `services/approvals/` |
+| `approvals/` | 승인 창구의 API와 기록, 전용의 실행 서비스 (M3부터) | `services/approvals/`, `services/mcp-servers/expense-ledger/` → 승인권자, `evals/` |
+| `pending/` | 구현과 한 PR에서 제자리로 옮길 M3의 계약. 다 옮기면 지운다 | `pending/README.md` |
 
-전체 그림과 수용 기준 대응표는 `docs/architecture/m1.md`와 `docs/architecture/m2.md`에 있다.
+전체 그림과 수용 기준 대응표는 `docs/architecture/m1.md`, `docs/architecture/m2.md`, `docs/architecture/m3.md`에 있다.

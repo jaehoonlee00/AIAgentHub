@@ -2,12 +2,31 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://aiagenthub.invalid/contracts/gateway/contract-decision.schema.json",
   "title": "행동 계약의 판정 기록",
-  "description": "검사 서비스가 계약의 조항을 본 도구 호출마다 남기는 JSON 한 줄. 감사 기록과는 call_id로 잇는다. 도구의 입력과 원장의 값은 넣지 않는다.",
+  "description": "검사 서비스가 정책이나 계약의 조항을 본 도구 호출마다 남기는 JSON 한 줄. 감사 기록과는 call_id로 잇는다. 도구의 입력은 넣지 않는다. 원장의 값은 M3부터 조항의 observed에만 남긴다(contracts/gateway/README.md의 '판정 기록에 더하는 것'). step_id, policy, observed와 outcome의 denied는 M3에서 더한 것이고 M2의 기록에는 없다.",
   "type": "object",
   "required": ["time", "call_id", "tool", "agent", "user", "session_id", "run_id", "outcome", "package", "version", "clauses", "lookups"],
   "additionalProperties": false,
-  "if": { "required": ["reason"] },
-  "then": { "properties": { "outcome": { "const": "unchecked" }, "clauses": { "maxItems": 0 } } },
+  "allOf": [
+    {
+      "if": { "required": ["reason"] },
+      "then": { "properties": { "outcome": { "const": "unchecked" }, "clauses": { "maxItems": 0 } } }
+    },
+    {
+      "if": { "properties": { "outcome": { "const": "denied" } } },
+      "then": {
+        "required": ["policy"],
+        "properties": { "policy": { "properties": { "outcome": { "const": "deny" } } }, "clauses": { "maxItems": 0 }, "lookups": { "const": 0 } }
+      }
+    },
+    {
+      "if": { "required": ["policy"], "properties": { "policy": { "properties": { "outcome": { "const": "unchecked" } } } } },
+      "then": { "properties": { "outcome": { "const": "unchecked" }, "clauses": { "maxItems": 0 }, "lookups": { "const": 0 } } }
+    },
+    {
+      "if": { "required": ["policy"], "properties": { "policy": { "properties": { "outcome": { "const": "deny" } } } } },
+      "then": { "properties": { "outcome": { "const": "denied" } } }
+    }
+  ],
   "properties": {
     "time": { "type": "string", "format": "date-time", "description": "UTC" },
     "call_id": { "type": "string", "format": "uuid", "description": "감사 기록의 audit.call_id, 스팬의 aiagenthub.call_id와 같다. 부른 쪽이 정하는 값이라 같은 값이 여러 줄에 나올 수 있다" },
@@ -16,9 +35,39 @@
     "user": { "$ref": "#/$defs/identifier" },
     "session_id": { "type": "string", "format": "uuid" },
     "run_id": { "type": "string", "format": "uuid" },
+    "step_id": { "type": "string", "format": "uuid", "description": "M3부터. 접수 키(X-Tool-Step-Id). 통제 선언에 든 도구의 기록에만 있다" },
     "outcome": {
-      "enum": ["pass", "violation", "unchecked"],
-      "description": "pass만 MCP 서버로 넘어간다. unchecked는 검사하지 못한 것이고 계약 위반과 다르다"
+      "enum": ["pass", "violation", "unchecked", "denied"],
+      "description": "pass만 MCP 서버로 넘어간다. unchecked는 검사하지 못한 것이고 계약 위반과 다르다. denied는 정책이 거부한 것이다(M3부터)"
+    },
+    "policy": {
+      "type": "object",
+      "description": "M3부터. 정책의 판정. 통제 선언에 든 도구의 기록에만 있다. 형식과 사유는 contracts/policy/README.md",
+      "required": ["outcome"],
+      "additionalProperties": false,
+      "properties": {
+        "outcome": { "enum": ["allow", "deny", "unchecked"], "description": "unchecked는 판정을 받지 못한 것이고 거부다" },
+        "reason": {
+          "enum": ["not_requester", "over_limit", "not_permitted", "policy_unavailable", "policy_timeout", "policy_invalid"],
+          "description": "allow에는 없다. 앞의 셋은 deny, 뒤의 셋은 unchecked의 사유다"
+        },
+        "data_version": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "판정에 쓴 정책 자료의 판. unchecked에는 없다" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "outcome": { "const": "allow" } } },
+          "then": { "required": ["data_version"], "not": { "required": ["reason"] } },
+          "else": { "required": ["reason"] }
+        },
+        {
+          "if": { "properties": { "outcome": { "const": "deny" } } },
+          "then": { "required": ["data_version"], "properties": { "reason": { "enum": ["not_requester", "over_limit", "not_permitted"] } } }
+        },
+        {
+          "if": { "properties": { "outcome": { "const": "unchecked" } } },
+          "then": { "not": { "required": ["data_version"] }, "properties": { "reason": { "enum": ["policy_unavailable", "policy_timeout", "policy_invalid"] } } }
+        }
+      ]
     },
     "reason": {
       "enum": ["internal_error"],
@@ -46,7 +95,8 @@
               "lookup_failed", "lookup_timeout", "version_mismatch"
             ],
             "description": "undefined_name은 방어용이다. 검사를 통과한 패키지와 같은 판의 조회에서는 나오지 않는다(contracts/gateway/README.md의 '조항을 보는 방법')"
-          }
+          },
+          "observed": { "type": "integer", "description": "M3부터. metric_at_least를 보느라 원장에서 읽은 값. 판정의 근거다. 값을 읽지 못한 조항과 다른 종류의 조항에는 없다" }
         },
         "if": { "properties": { "result": { "const": "pass" } } },
         "then": { "not": { "required": ["reason"] } },

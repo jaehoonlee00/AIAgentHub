@@ -15,7 +15,7 @@ MCP 서버 하나가 파일 하나다. `tools`의 각 항목은 MCP의 도구 �
 - 서버는 `tools/call`을 받으면 **입력을 검증하기 전에** `tool.received` 로그를 한 줄 남긴다(`contracts/common.md`). 도구 함수 안이 아니라 요청 처리 단계에서 남긴다. MCP SDK는 입력이 틀리면 함수를 부르지 않는다. 수용 기준은 이 줄을 세어 확인한다.
 - 입력은 `inputSchema` 그대로 검증한다. 정의에 없는 항목이 있어도 `isError`로 거부한다.
 - `inputSchema`의 `integer`는 JSON Schema대로 정수 값의 실수(`2026.0`, `2.026e3`)도 받는다. 서버는 그것을 같은 정수로 읽는다. 받은 글자를 다른 글에 그대로 이어 붙이지 않는다(`2026.0-Q3` 같은 분기가 생긴다).
-- 같은 키가 두 번 든 JSON 요청은 **뒤의 값**으로 읽는다(`params`의 `name`, `arguments`, 그 안의 항목 모두). MCP SDK가 요청을 읽는 방식이다. 서버는 이런 요청을 스스로 거부하지 않는다. 검사 서비스는 같은 요청을 어느 값으로도 읽지 않고 막는다(`services/gateway/contract-check/README.md`). 두 서비스가 다르게 읽어도 되는 것은 **게이트웨이가 두 쪽에 같은 읽기를 넘기기 때문**이다. agentgateway 1.8.1은 `params`를 읽어 다시 써서 검사 서비스와 서버에 뒤의 값 하나만 넘긴다. 두 값이 다른 겹친 키로 확인했고 시험이 있다(`contracts/gateway/README.md`의 "게이트웨이를 붙여 확인한 것"). 진짜 검사 서비스와 이 서버를 함께 붙인 확인은 T-049가 한다. agentgateway를 올려 이 동작이 달라지면 서버가 스스로 거부하게 한다(ADR-T059-01).
+- 같은 키가 두 번 든 JSON 요청은 **뒤의 값**으로 읽는다(`params`의 `name`, `arguments`, 그 안의 항목 모두). MCP SDK가 요청을 읽는 방식이다. 서버는 이런 요청을 스스로 거부하지 않는다. 검사 서비스는 같은 요청을 어느 값으로도 읽지 않고 막는다(`services/gateway/contract-check/README.md`). 두 서비스가 다르게 읽어도 되는 것은 **게이트웨이가 두 쪽에 같은 읽기를 넘기기 때문**이다. agentgateway 1.8.1은 `params`를 읽어 다시 써서 검사 서비스와 서버에 뒤의 값 하나만 넘긴다. 두 값이 다른 겹친 키로 확인했고 시험이 있다(`contracts/gateway/README.md`의 "게이트웨이를 붙여 확인한 것"). 진짜 검사 서비스와 이 서버를 함께 붙인 확인은 T-049가 했다(종단 시험 `evals/e2e/contract/`). agentgateway를 올려 이 동작이 달라지면 서버가 스스로 거부하게 한다(ADR-T059-01).
 - JSON으로 읽히지 않는 요청(짝 없는 대리 문자 `\ud800`이 든 것 등)은 MCP SDK가 JSON-RPC의 Parse error로 끝낸다. `tools/call`로 읽히기 전이라 도구 호출로 세지 않고 `tool.received`도 남지 않는다.
 - 도구의 일은 15초 안에 끝내거나 그 안에 `isError`로 돌려준다. 게이트웨이와 하네스의 제한보다 먼저 끝나야 한다(`contracts/common.md`의 "시간 제한").
 - 접속은 Streamable HTTP이고 경로는 `/mcp`다. 진행 중인 호출의 상태를 서버에 두지 않는다.
@@ -81,8 +81,68 @@ M2에서 더했다(T-042). 패키지의 형식과 이름을 푸는 규칙, 식�
 | `get_budget_status` | 다섯 값을 `bindings.json`의 `tool_outputs`가 가리키는 지표로, 패키지의 식으로 계산한다. `found`가 `true`면 `context`와 `definitions`를 돌려준다. 입력은 그대로다. 부서, 비목, 분기는 M1처럼 원장의 칸과 글자 그대로 견준다 | 가용 잔액과 초과 집행액의 식이 코드와 도구 설명에도 있었다. 이제 패키지에만 있다 |
 | `list_expenses` | 그대로 | 지출 건을 늘어놓고 출장별로 더한 것이다. 지표가 아니다 |
 | `check_expense_policy` | 그대로 | 규정 초과액의 계산은 건마다의 규칙이라 식의 문법 밖이다. 패키지에는 뜻풀이만 둔다(`prd-m2.md` 4.3절) |
-| `request_budget_transfer` | 그대로. 기록만 남기는 모의 도구다 | 행동 계약은 서버가 아니라 도구 경계가 본다(`contracts/gateway/README.md`) |
+| `request_budget_transfer` | 그대로. 기록만 남기는 모의 도구다. M3에서 진짜 접수 도구가 된다(아래 "신원을 쓰는 도구") | 행동 계약은 서버가 아니라 도구 경계가 본다(`contracts/gateway/README.md`) |
 
 - `get_budget_status`의 `available`은 말(`term.balance`)이 아니라 지표 `available_balance`에 묶여 있다. "잔액"의 뜻을 바꿔도 이 값은 바뀌지 않는다. 지표의 식을 바꾸면 바뀐다.
 - `get_budget_status`는 이름을 패키지로 풀지 않는다. 패키지의 축에 없는 부서나 비목이어도 원장에 그 칸이 있으면 답한다. 본부나 비목군의 이름은 원장의 칸이 아니라서 `found: false`다. 묶은 이름으로 묻는 것은 `query_budget_metric`의 일이다.
 - `get_budget_status`의 `definitions`는 `tool_outputs`에 적힌 순서의 지표와, 지표마다 그 뒤에 그 식의 기초 지표다. 한 번 든 정의는 다시 넣지 않는다.
+
+## 신원을 쓰는 도구 (M3부터)
+
+M3에서 원장 MCP 서버에 신원을 읽는 도구 둘이 생긴다. 전용을 접수하는 `request_budget_transfer`와 신청의 상태를 읽는 `get_transfer_requests`다. 도구의 정의는 구현하는 PR이 `contracts/pending/tools/expense-ledger.json`을 제자리로 옮기면서 바뀐다. 이유는 `docs/decisions/ADR-T083-01-transfer-waits-as-stored-request.md`와 `ADR-T083-02-identity-and-intake-key-reach-the-tool.md`에 있다.
+
+### 신원을 읽는 방법
+
+- 게이트웨이가 도구 토큰을 `Authorization`에 그대로 넘긴다(`contracts/gateway/README.md`). 서버는 **그 토큰을 스스로 다시 검증한다.** 게이트웨이가 이미 보았다고 믿지 않는다. 원장 MCP 서버의 포트에 닿을 수 있는 것은 게이트웨이만이 아니다(검사 서비스도 같은 네트워크에 있다).
+- 검증은 게이트웨이와 같다. 서명은 `ES256`만 받는다(헤더의 `alg`를 따라가지 않는다). 공개 키는 `TOOL_TOKEN_JWKS_FILE`에서 읽고 `kid`로 고른다. `iss`는 `aiagenthub-api`, `aud`는 `mcp-gateway`, `exp`가 지나지 않았다. 클레임의 형식은 `contracts/gateway/token.schema.json`이다. 여유 시간을 두지 않는다.
+- 사용자는 `sub`, 에이전트는 `act.sub`, 세션은 `sid`, 실행은 `run_id`다. **이 넷은 토큰에서만 읽는다.** 헤더, 도구의 입력, `_meta`에 같은 이름의 값이 있어도 쓰지 않는다.
+- `X-Tool-Call-Id`와 `X-Tool-Step-Id`는 헤더에서 읽는다. 둘 다 `^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`여야 한다. 이 둘은 신원이 아니다. 부른 쪽이 정하는 값이고, 그래서 접수 키는 토큰의 세션 **안에서만** 뜻이 있다.
+- 토큰이 없거나 검증에 실패하면, 또는 두 헤더 가운데 없는 것이 있거나 형식이 틀리면 `isError`로 끝낸다. 고정 문구이고 어느 것이 틀렸는지 적지 않는다. 로그는 `tool.identity_rejected`(`warning`)에 `tool`과 사유의 이름만 남긴다. 토큰과 클레임의 값은 남기지 않는다.
+- 신원을 읽지 않는 도구(M1, M2의 조회 넷)는 `Authorization`을 보지 않는다. 검사 서비스의 조회는 토큰 없이 온다.
+- 토큰을 로그, 오류의 글, DB에 넣지 않는다. 다른 곳으로 넘기지 않는다.
+
+### `request_budget_transfer`
+
+신청을 접수한다. **원장을 바꾸지 않는다.** 신청 줄 하나를 `ledger.transfer_requests`에 넣고 신청 번호와 승인 대기를 돌려준다.
+
+1. 신원과 두 헤더를 읽는다(위).
+2. 입력을 `inputSchema`로 검증한다(M1과 같다).
+3. 보내는 칸에서 계약의 기준 지표를 읽는다. 패키지의 행동 계약(`budget_transfer`)에서 `metric_at_least` 조항이 가리키는 지표다(지금은 가용 잔액). 조회와 같은 읽기 전용 역할로, 패키지의 식으로 계산한다. 이 값과 패키지의 id, 판을 신청 줄에 적는다(`available_at_intake`, `contract_package`, `contract_version`). **이 값으로 접수를 거부하지 않는다.** 거부는 도구 경계의 일이다. 적어 두는 것은 승인권자와 감사가 보게 하려는 것이다. 계약에 그런 조항이 없거나 값을 계산하지 못하면 `isError`로 끝낸다.
+4. 신청 번호를 만든다. `TRQ-` 뒤에 Crockford Base32(숫자와 `I`, `L`, `O`, `U`를 뺀 대문자) 8자다. 암호용 난수로 만든다. 순서나 시각을 담지 않는다.
+5. 접수 역할(`ledger_intake`)로 줄을 넣는다. `(session_id, step_id)`가 이미 있으면 넣지 않고 있던 줄을 읽는다.
+
+| 때 | 돌려주는 것 |
+|---|---|
+| 새로 넣었다 | 신청 번호, `status: pending`, 받은 다섯 값, 고정 문구 |
+| 같은 `(session_id, step_id)`의 줄이 있고, 사용자, 에이전트, 다섯 값이 모두 같다 | **있던 줄의** 신청 번호와 받은 다섯 값. `status`는 `pending`이다(접수한 때의 상태. 지금의 상태는 `get_transfer_requests`로 읽는다) |
+| 같은 `(session_id, step_id)`의 줄이 있는데 사용자, 에이전트, 다섯 값 가운데 다른 것이 있다 | `isError`. 고정 문구. 있던 줄은 그대로다. 로그 `transfer.key_conflict`(`warning`) |
+| 두 칸 가운데 원장에 없는 칸이 있다, 두 부서가 같다 | `isError`. 고정 문구(DB가 거절한다. 도구 경계의 계약이 먼저 막으므로 경계를 거친 호출에서는 나지 않는다) |
+| DB에 닿지 못했다, 15초를 넘겼다 | `isError`. 고정 문구. M1과 같다 |
+
+- 고정 문구는 "접수됐다. 보내는 부서의 예산 책임자의 승인을 기다린다. 아직 실행되지 않았고 예산은 바뀌지 않았다"는 내용이다. 모델이 접수를 실행으로 말하지 않게 하려는 것이다(AC-M3-18).
+- 결과에 가용 잔액, 승인권자의 이름, 접수 키를 넣지 않는다.
+- **같은 입력을 다른 단계에서 부르면 새 신청이다.** 입력이 같다고 같은 신청으로 보지 않는다. 사용자가 같은 전용을 두 번 신청할 수 있다.
+- 접수의 결과가 부른 쪽에 닿지 못해도(끊김, 시간 초과) 줄은 들어갔을 수 있다. 같은 단계를 다시 부르면 같은 번호를 받는다. 모델이 새 호출로 다시 신청하면 새 신청이 된다. 하네스가 그러지 말라는 문구를 준다(`contracts/harness/README.md`).
+- 이 도구는 정책에 묻지 않고 계약을 검사하지 않는다. 그것은 도구 경계가 한다. **이 서버를 게이트웨이 없이 직접 부를 수 있는 쪽은 정책과 계약 없이 신청을 만들 수 있다.** 다만 유효한 도구 토큰이 있어야 하고(서명 키는 진입 API만 갖는다), 신청은 승인 없이는 실행되지 않는다. 서버의 포트는 `runtime`이 닿지 않는 네트워크에만 연다(M2부터 그렇다).
+
+### `get_transfer_requests`
+
+토큰의 세션(`sid`)에서 접수된 신청과 지금의 상태를 읽는다. 입력은 없다.
+
+- **세션은 토큰에서만 온다.** 신청 번호나 세션을 입력으로 받지 않는다. 모델이 번호를 지어내 남의 신청을 읽을 수 없다. 다른 세션의 신청, 같은 사용자가 다른 세션에서 낸 신청도 나오지 않는다.
+- 읽기 전용 역할로, 한 시점의 자료에서 읽는다. 50건까지이고 접수한 순서다.
+- `applied`는 `ledger.transfers`에 그 신청의 줄이 있는지다. 상태의 글자에서 미루어 적지 않는다. 실행하다 끊긴 사이(`approved`)에도 원장의 실제와 같다(AC-M3-09).
+- `rejection_reason`은 승인권자가 쓴 글이다. 저장된 그대로 준다. 길이와 글자는 받을 때(`contracts/approvals/openapi.yaml`)와 넣을 때(DB) 본다.
+- `X-Tool-Step-Id`가 없어도 된다. `X-Tool-Call-Id`와 토큰은 있어야 한다.
+- 조회 도구다(`readOnlyHint: true`). 통제 선언에 넣지 않는다. 상태는 저장소에서만 읽는다. 모델의 글이나 질문에 섞인 "승인됨"이 상태를 바꾸지 못한다.
+
+### 접수하고 끝나는 도구의 결과
+
+접수만 하고 일은 뒤에 일어나는 도구는 결과의 맨 위에 `request_id`(글자열)와 `status`를 둔다. 진입 API가 세션 조회에 "이 세션에서 접수된 신청"을 싣는 데 이 약속을 쓴다(`contracts/api/openapi.yaml`의 `submitted_requests`). 지금은 `request_budget_transfer` 하나다.
+
+### 전용이 조회에 보이는 방법
+
+- `bindings.json`의 `budget_allocated`가 읽는 값이 바뀐다. 처음의 편성(`ledger.budgets.allocated`)에 그 칸이 받은 전용의 합을 더하고 보낸 전용의 합을 뺀다(`ledger.transfers`). 한 문장으로, 다른 값과 같은 시점에서 읽는다.
+- 그래서 `get_budget_status`와 `query_budget_metric`이 실행 뒤 같은 값을 돌려주고, 검사 서비스가 계약을 보느라 읽는 값도 같다. 지표의 식은 바뀌지 않는다.
+- 전용이 한 건도 없으면 모든 값이 M2와 같다. M1과 M2의 수용 기준은 처음의 원장에서 본다(`docs/prd/prd-m3.md` 4.6절).
+- 기다리는 신청은 어느 값에도 들어가지 않는다. 잔액을 잡아 두지 않는다.

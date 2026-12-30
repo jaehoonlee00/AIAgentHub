@@ -1,0 +1,276 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aiagenthub.invalid/contracts/policy/input.schema.json",
+  "title": "정책에 묻는 물음",
+  "description": "OPA의 POST /v1/data/aiagenthub/transfer/<rule>에 보내는 본문의 input. rule은 request(신청), decide(승인과 거절), list(목록)다. 물음에 넣는 신원은 토큰에서 온 값뿐이다. 모델이 채운 값은 arguments에만 있다.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/request"
+    },
+    {
+      "$ref": "#/$defs/decide"
+    },
+    {
+      "$ref": "#/$defs/list"
+    }
+  ],
+  "$defs": {
+    "request": {
+      "type": "object",
+      "required": [
+        "rule",
+        "subject",
+        "agent",
+        "tool",
+        "arguments"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "rule": {
+          "const": "request"
+        },
+        "subject": {
+          "type": "object",
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+            },
+            "roles": {
+              "type": "array",
+              "maxItems": 8,
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,39}$"
+              },
+              "description": "단계 2에서만. 로그인 토큰에서 온 값. identity_source가 policy_data이면 정책이 읽지 않는다"
+            },
+            "owns": {
+              "type": "array",
+              "maxItems": 32,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 50
+              },
+              "description": "단계 2에서만. 위와 같다"
+            }
+          }
+        },
+        "agent": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+        },
+        "tool": {
+          "type": "string",
+          "pattern": "^[a-z0-9_]{1,64}$"
+        },
+        "arguments": {
+          "type": "object",
+          "description": "도구 호출의 arguments 그대로. 검사 서비스는 고치거나 고르지 않고 넘긴다"
+        }
+      }
+    },
+    "decide": {
+      "type": "object",
+      "required": [
+        "rule",
+        "subject",
+        "action",
+        "request"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "rule": {
+          "const": "decide"
+        },
+        "subject": {
+          "type": "object",
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+            },
+            "roles": {
+              "type": "array",
+              "maxItems": 8,
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,39}$"
+              },
+              "description": "단계 2에서만. 로그인 토큰에서 온 값. identity_source가 policy_data이면 정책이 읽지 않는다"
+            },
+            "owns": {
+              "type": "array",
+              "maxItems": 32,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 50
+              },
+              "description": "단계 2에서만. 위와 같다"
+            }
+          }
+        },
+        "action": {
+          "enum": [
+            "approve",
+            "reject"
+          ]
+        },
+        "request": {
+          "type": "object",
+          "required": [
+            "request_id",
+            "requested_by",
+            "transfer"
+          ],
+          "additionalProperties": false,
+          "description": "저장된 신청에서 읽은 값. 요청의 본문이나 모델의 글에서 온 값이 아니다",
+          "properties": {
+            "request_id": {
+              "type": "string",
+              "pattern": "^TRQ-[0-9A-HJKMNP-TV-Z]{8}$"
+            },
+            "requested_by": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+            },
+            "transfer": {
+              "type": "object",
+              "required": [
+                "from_department",
+                "to_department",
+                "expense_item",
+                "quarter",
+                "amount"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "from_department": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 50
+                },
+                "to_department": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 50
+                },
+                "expense_item": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 50
+                },
+                "quarter": {
+                  "type": "string"
+                },
+                "amount": {
+                  "description": "도구가 받은 값 그대로. 정책은 1 이상의 정수가 아니면 거부한다"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "list": {
+      "type": "object",
+      "required": [
+        "rule",
+        "subject"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "rule": {
+          "const": "list"
+        },
+        "subject": {
+          "type": "object",
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+            },
+            "roles": {
+              "type": "array",
+              "maxItems": 8,
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,39}$"
+              },
+              "description": "단계 2에서만. 로그인 토큰에서 온 값. identity_source가 policy_data이면 정책이 읽지 않는다"
+            },
+            "owns": {
+              "type": "array",
+              "maxItems": 32,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 50
+              },
+              "description": "단계 2에서만. 위와 같다"
+            }
+          }
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "rule": "request",
+      "subject": {
+        "id": "fin-kim"
+      },
+      "agent": "expense-agent",
+      "tool": "request_budget_transfer",
+      "arguments": {
+        "from_department": "영업2팀",
+        "to_department": "영업3팀",
+        "expense_item": "국내출장비",
+        "quarter": "2026-Q4",
+        "amount": 500000
+      }
+    },
+    {
+      "rule": "decide",
+      "subject": {
+        "id": "lead-park"
+      },
+      "action": "approve",
+      "request": {
+        "request_id": "TRQ-7K2M9QXA",
+        "requested_by": "fin-kim",
+        "transfer": {
+          "from_department": "영업2팀",
+          "to_department": "영업3팀",
+          "expense_item": "국내출장비",
+          "quarter": "2026-Q4",
+          "amount": 500000
+        }
+      }
+    },
+    {
+      "rule": "list",
+      "subject": {
+        "id": "lead-park",
+        "roles": [],
+        "owns": [
+          "영업2팀"
+        ]
+      }
+    }
+  ]
+}

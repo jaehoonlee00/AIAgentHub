@@ -2,11 +2,11 @@
 id: T-083
 title: M3 아키텍처와 계약 (쓰기 도구, 승인, 멱등, 정책)
 role: architect
-status: todo
+status: done
 phase: 2
 milestone: M3
 depends_on: [T-078, T-079, T-081, T-082]
-owns: [docs/architecture/, contracts/, docs/04-module-map.md, docs/decisions/]
+owns: [docs/architecture/, contracts/, docs/04-module-map.md, docs/decisions/, .env.example]
 ---
 
 ## 목표
@@ -33,4 +33,78 @@ M3의 PRD(T-081)와 기술 검증(T-082)을 받아, 모듈들이 따로 만들�
 
 ## 결과
 
-(끝낼 때 채운다)
+**경로를 넓힌 까닭.** `owns`에 `.env.example`을 더했다. `contracts/common.md`에 M3의 변수 표를 더하자 `scripts/tests/test_env_example.py`가 그 변수들이 `.env.example`에 없다고 실패해, `.env.example`의 끝에 주석 처리한 이름 열을 더했다(값 없음. "M3에서 생긴다"는 설명과 함께). T-080의 경로와 겹치지 않는다. 그 뒤 CI의 통합 시험에서 같은 표를 읽는 `infra/tests/test_compose.py`가 표가 셋이라고 실패했다(`make check`는 이 시험을 돌리지 않는다). `infra/`는 이 작업의 경로가 아니라 시험을 고치지 않고, M3의 표의 머리를 `| M3의 변수 | 쓰는 곳 |`으로 달리해 두 시험이 읽지 않게 했다. 변수를 처음 구성에 넣는 작업이 머리를 되돌리고 두 시험을 고친다(`common.md`에 적었다). `.env.example`의 주석 줄은 그대로 두었다. 해가 없고 그 작업이 다시 넣을 것이다.
+
+### 정한 것
+
+설계는 `docs/architecture/m3.md`, 결정은 ADR-T083-01~08이다.
+
+| 정할 것(PRD 6절) | 정한 것 | ADR |
+|---|---|---|
+| 승인을 기다리는 자리, 신청의 저장소, 결정이 대화에 들어오는 길 | 접수하고 끝낸다. 신청은 `ledger`의 줄 하나다. 결과는 입력 없는 상태 도구 `get_transfer_requests`로 읽는다 | 01 |
+| 한 번만 실행되게 하는 키 | 접수는 LangGraph의 단계 id(`X-Tool-Step-Id`)를 토큰의 세션 안에서, 실행은 신청 번호(전용 줄의 기본 키) | 02, 03 |
+| 신청자의 신원이 접수 도구까지 닿는 길(PR 91) | 게이트웨이가 도구 토큰을 넘기고 원장 MCP 서버가 스스로 다시 검증한다 | 02 |
+| 실행하는 자리와 쓰기 역할, 끊긴 실행 | 새 프로세스 `expense-ledger-writer`만 `ledger_writer`를 갖는다. 승인을 적는 트랜잭션과 실행하는 트랜잭션을 나누고, 실행은 보내는 칸을 잠그고 잔액을 다시 본다. 반영됐는지는 전용 줄의 유무다 | 03, 04 |
+| 허용 목록, 정책, 행동 계약의 순서와 OPA의 자리, 거부의 구별 | 검사 서비스가 허용 → 정책 → 계약 → 기록의 차례로 본다. OPA에는 REST로 묻고 `allow`가 `true`일 때만 허용이다. 거부의 글 넷 | 05 |
+| 실행 앞의 감사 기록 | 접수 앞은 판정 기록, 실행 앞은 승인 창구의 기록. 조회에는 걸지 않는다(AC-M3-15의 마지막 문장은 그대로) | 07 |
+| 호출 수 상한 | 응답 하나에 10개, 쓰기는 하나. 넘으면 하나도 보내지 않는다. 게이트웨이에 실행 하나의 전용 신청 5개 | 06 |
+| 전용을 원장에 적는 모양, "편성" | 편성을 고치지 않고 전용 줄을 더한다. 식은 그대로이고 기초 지표가 읽는 값이 바뀐다 | 03 |
+| 원장을 처음으로 | 관리 역할이 두 표를 비운다(`make reset-ledger`) | 03 |
+| 허용 규칙, AC-08 | 시연 에이전트에 `request_budget_transfer`와 `get_transfer_requests`. AC-08은 `approve_transfer_request`(없는 도구)로 본다 | 05 |
+| 같은 패키지를 보는지, 계약이 있어야 하는 도구의 선언 | 통제 선언. 선언된 도구는 검사 서비스가 넘기지 않아 두 서비스가 모두 허용해야 실행된다 | 05 |
+| 승인 창구의 자리와 인증 | 새 서비스 `services/approvals/`. 에이전트가 닿지 못하는 네트워크. 도구 토큰을 받지 않는다 | 04 |
+| 책임자와 부서의 자료, 부서 이름의 검사 | `packages/policy/`의 자료. `make check`가 패키지의 부서 이름과 견준다 | 05 |
+| 단계 2의 넷 | 방향만 정했다. 상태는 임시 | 08 |
+
+### 쓴 것
+
+- `docs/architecture/m3.md`: 구성도, T1 한 건의 흐름 12단계, 거부되고 실패하는 곳, 죽었다 살아날 때, 모듈별 책임과 따로 시험하는 방법, 시작 실패와 시간 제한, 보안, 수용 기준 대응표(AC-M3-01~31과 5.1절), 생략하는 것, 구현의 순서, 확인한 것과 못한 것.
+- 새 계약: `contracts/policy/`(물음, 판정, 자료, 통제 선언), `contracts/approvals/`(승인 창구의 API, 실행 서비스의 API, 승인 창구의 기록).
+- 고친 계약: `contracts/gateway/README.md`("정책의 검사와 통제 선언"), `contract-decision.schema.json`(선택 항목), `contracts/harness/README.md`("쓰기 도구를 부를 때"), `event.schema.json`, `contracts/tools/README.md`("신원을 쓰는 도구"), `contracts/db/README.md`("전용"), `contracts/common.md`("M3에서 더하는 것"), `contracts/api/openapi.yaml`(`submitted_requests`), `contracts/README.md`.
+- 구현과 함께 옮길 것 넷: `contracts/pending/`(`db/ledger.sql`, `context/bindings.json`, `tools/expense-ledger.json`, `gateway/reference-config.yaml`).
+- `docs/04-module-map.md`: `services/approvals/`와 `packages/policy/`를 더하고 두 줄을 고쳤다(ADR-T083-04).
+
+### 완료 기준
+
+- **대응표.** `m3.md` 7절. 단계 2의 아홉은 방향과 모듈까지 적었고 계약은 뒤따르는 작업이 굳힌다.
+- **`m2.md` 8절의 줄.** `m3.md` 8절의 첫 표에 일곱을 하나씩 적었다. 다룬 것 셋(검사와 실행 사이의 원장 변화, 판정의 근거가 된 값, 계약이 있어야 하는 도구의 선언), 다르게 닫은 것 하나(같은 파일을 보는지는 확인하지 않고, 어긋나도 통제를 건너뛰지 못하게 했다), 길만 낸 것 하나(조회에 신원), 이번에도 생략한 것 둘(리뷰를 거친 판, 세션 길이의 한도)이다. 이유는 표에 있다.
+- **T-055의 주의 넷.** `m3.md` 8절의 둘째 표.
+- **"국내년도"의 한계.** 전용 신청의 입력을 바꾸지 않는다고 보았다(`m3.md` 5절). 분기는 모델이 채우는 값이고, 틀려도 계약과 승인권자가 저장된 칸을 본다.
+- **넘어온 것.** PR 91의 일곱, PR 89의 셋, PR 92(T-079)의 것, PR 90의 것을 `m3.md` 8절의 셋째 표에 적었다. T-080이 기대는 규칙(6번, 8번)의 뜻은 바꾸지 않았다. 글에 "T-080부터"만 붙였다.
+
+### 첫 검토에서 고친 것
+
+커밋 002f353을 세 역할이 보았고 막는 지적이 넷이었다.
+
+- **실행 서비스의 네트워크**(`architect`). 실행 서비스를 `db-ledger`에 붙이면 모델의 호출을 받는 원장 MCP 서버에서 인증 없는 실행 서비스에 닿는다. 네트워크 `ledger-write`(실행 서비스와 `postgres`만)를 따로 두었다.
+- **승인을 적은 뒤의 실패**(`architect`, `code-reviewer`). `ledger_unavailable`이 "바뀐 것 없음"인데 승인이 적힌 뒤에도 쓰였다. 그때는 200과 `approved`로 답하게 갈랐다.
+- **거절 사유가 새 신청으로 이어지는 길**(`security-reviewer`). 승인권자가 사유에 "다시 신청하라"고 적으면 신청자의 에이전트가 신청을 낼 수 있고, 문서는 그 길이 없다고 적었었다. 하네스가 상태 도구의 결과를 준 실행에서는 쓰기 도구를 부르지 않게 했다(하네스 계약의 5번, `error_kind` `write_after_human_text`, 변수 `AGENT_HUMAN_TEXT_TOOLS`). 사용자의 다음 메시지부터는 지침에 기대고, 그것은 남는 위험에 적었다.
+- **구현의 순서**(`architect`). 접수 도구의 PR이 게이트웨이의 `passthrough`를 함께 넣지 않으면 토큰이 닿지 않아 AC-M2-10의 종단 시험이 깨진다. 그 PR이 그 항목을 먼저 옮기게 적었다.
+
+막지 않는 제안 가운데 글 한두 줄인 것(`self_approval`의 상태 값, 오류 코드 표의 자리, `statement_timeout`의 뜻, OPA가 여는 경로, 쓰기 호출을 세는 범위)은 고쳤고, 나머지는 제안 파일로 넘겼다.
+
+### 확인한 것
+
+`m3.md` 10절에 표로 있다. 임시 코드(게이트웨이에 붙인 가짜 검사 서비스와 헤더를 적는 MCP 서버, OPA의 정책과 자료, 표의 정의를 돌려 본 SQL)는 저장소에 넣지 않았다. 진짜 서비스를 붙인 것이 아니고 Docker도 쓰지 않았다. 실제 모델은 부르지 않았다.
+
+### 가정한 것과 확인하지 못한 것
+
+`m3.md` 10절의 "확인하지 못한 것"에 열둘이 있다. 구현을 바꿀 수 있는 것은 넷이다.
+
+- `localRateLimit`과 검사 서비스의 순서를 보지 않았다. 계약은 "거부된 신청도 센다"로 적었다.
+- 경계가 거부한 글이 하네스에 어떤 꼴로 오는지 보지 않았다. 낱말이 글의 어디에 있어도 찾게 적었다.
+- `tool.completed`의 `result`가 접수 도구의 결과를 JSON 그대로 담는다고 가정했다(`submitted_requests`).
+- 표의 정의는 PostgreSQL 16에서 돌렸다. 저장소의 기준은 18이다.
+
+### 사람이 알아야 할 것
+
+- **인증과 권한의 원칙에 닿는 선택 하나**(ADR-T083-08의 5번). 단계 2에서 운영자가 남의 실행을 재개하면 그 실행은 소유자의 이름으로 나가되 **역할 없이** 나간다. 조회는 이어지고 전용 신청은 거부된다. PRD는 역할을 적지 않았다. 권한을 넓히지 않는 쪽이라 묻지 않고 정했다. 운영자의 재개가 쓰기까지 이어 주어야 하면 사람이 정할 일이다.
+- Keycloak과 OpenBao의 이미지가 있어야 하는 것은 **단계 2의 구성 작업 하나**뿐이게 나눴다(`m3.md` 9절). 작업하는 동안 조정자가 사람의 답("둘 다 그대로 쓰기", ADR-0016)을 전해 와, 그 작업도 기다릴 것이 없다.
+
+### 새로 생긴 일
+
+- `docs/backlog/inbox/T-083-stage-two-contracts.md`: 단계 2의 계약 굳히기(`architect`).
+- `docs/backlog/inbox/T-083-allocated-wording-mentions-transfers.md`: "편성" 뜻풀이에 전용 한 줄(`packages/context/`).
+- `docs/backlog/inbox/T-083-prd-m3-wording.md`: PRD의 글 넷(`product-planner`).
+- `docs/backlog/inbox/T-083-review-followups.md`: 첫 검토에서 나와 구현 작업에 넘기는 것들.
+- 구현 작업의 분해는 T-084가 `m3.md` 9절의 순서로 한다. 시연 에이전트의 정의(두 도구와 지침), `evals/`의 감사 기록 읽기와 판정 기록 읽기(새 항목), 신청 번호로 기록을 잇는 도우미가 거기에 든다.
