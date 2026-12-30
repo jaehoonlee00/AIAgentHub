@@ -52,7 +52,7 @@ ALLOW = re.compile(
 # 기준 설정까지 함께 바꿔도 잡는다. 이 둘의 값이 달라지거나, 같은 일을 하는 다른 키가 생긴 때다.
 UPSTREAM_TIMEOUT = "25s"
 UPSTREAM_TIMEOUTS = ("backendRequestTimeout", "responseIdleTimeout")
-# 이름을 푼 주소를 담아 두는 시간. 0이면 연결할 때마다 다시 푼다(ADR-T069-01).
+# 이름을 푼 주소를 담아 두는 시간. 0이면 요청마다 다시 푼다(ADR-T069-01).
 # 기준 설정까지 함께 바꿔도 잡는다. 값이 없으면 옛 주소를 DNS가 준 시간만큼 쓴다.
 DNS_MAX_TTL = "0s"
 # agentgateway는 YAML을 읽기 전에 설정 글 전체(주석도)에서 $X, ${X}, ${X:-값}을 환경 변수로 바꾼다.

@@ -23,7 +23,7 @@
   - `packages/agent-defs/`의 모든 에이전트에 규칙이 있고, 정의의 `tools`가 허용 목록 안에 있다.
   - 운영 설정의 어떤 규칙에도 `request_budget_transfer`가 없다.
   - `mcp.policies.timeout`의 `backendRequestTimeout`과 `responseIdleTimeout`이 `25s`다(아래 "시간 제한"). `mcp.policies.timeout`에 다른 키가 없고 `mcp.targets[]`에 `policies`가 없다. 이 둘은 기준 설정까지 함께 바꿔도 막는다. 검사가 보는 자리는 이 둘뿐이다. `mcp.policies.http`나 최상위 `policies` 같은 다른 자리의 값은 기준 설정을 바꾸는 diff의 검토에서 본다.
-  - `config.dns.maxTtl`이 `0s`다. 게이트웨이가 MCP 서버와 검사 서비스의 이름을 연결할 때마다 다시 푼다. 기준 설정까지 함께 바꿔도 막는다. 값이 없으면 agentgateway는 이름을 푼 주소를 DNS가 준 시간(Docker는 600초) 동안 쓰고, 그동안 주소가 바뀌면 그 주소를 새로 받은 다른 컨테이너로 요청을 보낸다(ADR-T069-01, 아래 "게이트웨이를 붙여 확인한 것").
+  - `config.dns.maxTtl`이 `0s`다. 게이트웨이가 MCP 서버와 검사 서비스의 이름을 MCP 서버나 검사 서비스로 보내는 요청마다 다시 푼다. 기준 설정까지 함께 바꿔도 막는다. 값이 없으면 agentgateway는 이름을 푼 주소를 DNS가 준 시간(Docker는 600초) 동안 쓰고, 그동안 주소가 바뀌면 그 주소를 새로 받은 다른 컨테이너로 요청을 보낸다(ADR-T069-01, 아래 "게이트웨이를 붙여 확인한 것").
   - 설정 파일에 `$` 글자가 없다. 기준 설정에 있는 정규식의 끝(`$"`)만 예외다. agentgateway는 YAML을 읽기 전에 주석까지 포함해 `$이름`과 `${이름}`을 환경 변수로 바꾸므로, `"request_${X:-budget}_transfer"`처럼 다른 검사를 지나칠 수 있다.
   - `allow` 규칙 말고는 기준 설정과 값이 같다. 주석은 달라도 된다. 대상 주소와 공개 키의 경로도 바꾸지 않는다. `integration` 시험이 만드는 임시 사본만 예외이고, `config.test.yaml`은 예외가 아니다.
 - 시험용 에이전트 `expense-tester`와 `expense-baseline`의 규칙은 시험 설정에만 둔다. 시험 설정은 운영 설정에 아래 `allow` 두 줄을 더한 것이고, 그 밖에는 글자까지 같다. `expense-tester`의 정의도 이 네 도구를 쓴다. `expense-baseline`은 M2 기준선 구성의 시험용 에이전트이고 정의는 `evals/agent-defs/`에만 둔다.

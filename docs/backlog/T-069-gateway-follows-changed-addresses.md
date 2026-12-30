@@ -36,7 +36,7 @@ PR 70의 CI에서 종단 시험이 패키지를 읽는 세 서비스를 다시 �
 
 ### 고친 것
 
-- `contracts/gateway/reference-config.yaml`, `services/gateway/config.yaml`, `config.test.yaml`에 `config.dns.maxTtl: 0s`. 게이트웨이가 주소를 담아 두지 않고 연결할 때마다 이름을 푼다(ADR-T069-01). 기다리거나 다시 시도하는 코드는 넣지 않았다. `reload_context`와 `restore`는 고치지 않았다.
+- `contracts/gateway/reference-config.yaml`, `services/gateway/config.yaml`, `config.test.yaml`에 `config.dns.maxTtl: 0s`. 게이트웨이가 주소를 담아 두지 않고 요청마다 이름을 푼다(ADR-T069-01). 기다리거나 다시 시도하는 코드는 넣지 않았다. `reload_context`와 `restore`는 고치지 않았다.
 - `services/gateway/check_config.py`: 이 값이 `0s`가 아니면 실패한다. 기준 설정까지 함께 바꾸거나 지워도 잡는다. 시험 다섯 경우를 더했다.
 - `evals/e2e/conftest.py`: `address()`, `swap_addresses()`. `evals/e2e/failure_boundary/test_gateway_follows_addresses.py`가 두 주소를 맞바꾼 뒤 계약이 걸린 전용 신청(검사 서비스와 원장을 모두 거친다)과 하네스를 거친 실행이 통과하는지 본다.
 - `contracts/gateway/README.md`("허용"의 검사 항목, "게이트웨이를 붙여 확인한 것"), `evals/README.md`(도구 표).
@@ -51,8 +51,13 @@ PR 70의 CI에서 종단 시험이 패키지를 읽는 세 서비스를 다시 �
 ### 가정한 것, 확인하지 못한 것
 
 - GitHub CI의 Docker에서도 주소를 주는 방식이 같다고 보았다(CI의 실패가 같은 모양이다). `swap_addresses()`는 주소가 맞바뀌지 않으면 그 사실을 말하며 실패한다.
-- `maxTtl: 0s`에서 이름 풀이가 연결마다인지 요청마다인지는 재지 않았다. 종단 시험의 판정 시간(원장에 묻는 판정 중앙값 28ms)은 기준 안이다.
+- `maxTtl: 0s`에서 이름 풀이는 MCP 서버나 검사 서비스로 보내는 요청마다 일어난다. 소스(`crates/agentgateway/src/client/mod.rs`)에서 읽은 것이고 재지는 않았다. 종단 시험의 판정 시간(원장에 묻는 판정 중앙값 28ms)은 기준 안이다.
 - 이 작업을 하는 동안 GitHub Actions가 계정 결제 문제로 시작되지 않았다. CI의 결과는 병합 전에 따로 확인한다.
+
+### 검토에서 나온 것 (PR 73)
+
+- 세 리뷰어의 처음 판정은 모두 병합 가능이었다. 제안 가운데 글에 관한 것을 반영했다. ADR의 결정자를 `architect`로, 절 이름을 `따를 것`으로, "연결할 때마다"를 소스에 맞춰 "요청마다"로, 뜨는 순서에 관한 글을 추정으로 고치고, DNS가 답하지 못하면 도구 호출이 멈춘다는 것을 적었다.
+- 반영하지 않은 것: `docs/architecture/m2.md`(4절, 모듈 표)와 `infra/README.md`에 이 결정을 한 줄씩 적는 것. 두 경로를 다른 작업이 고치고 있어 건드리지 않았다. 게이트웨이가 원장과 검사 서비스를 이름 풀이만으로 믿는다(상대 인증 없음, 평문 HTTP)는 것이 생략한 것으로 적혀 있는지의 확인도 하지 않았다.
 
 ### 새로 생긴 일
 
