@@ -104,7 +104,7 @@ owns: [docs/decisions/ADR-T079-01-tool-output-matches-asked-metric.md, contracts
 
 ### T-083을 T-080의 병합 전에 시작해도 되는가
 
-된다. T-083이 T-080을 기다리게 한 까닭은 경로였다(T-080이 `contracts/pending/`의 것을 `contracts/context/`로 옮길 수 있어서). 이 설계는 `contracts/pending/`에 아무것도 두지 않아 T-080은 `contracts/`를 고치지 않는다. T-083에 필요한 것은 규칙이고, 이 PR이 병합되면 `main`에 있다. 구현의 결과는 필요하지 않다. 긴 세션의 계산이 `tool_outputs`의 도구 호출에도 돈다는 것은 계약에 적었다.
+된다. T-083이 T-080을 기다리게 한 까닭은 경로였다(T-080이 `contracts/pending/`의 것을 `contracts/context/`로 옮길 수 있어서). 이 설계는 `contracts/pending/`에 아무것도 두지 않아 T-080은 `contracts/`를 고치지 않는다. T-083에 필요한 것은 규칙이고, 이 PR이 병합되면 `main`에 있다. 구현의 결과는 필요하지 않다. 긴 세션의 계산이 `tool_outputs`의 도구 호출에도 돈다는 것은 계약에 적었다. 조정자가 이 판단을 받아들여, 이 PR에서 T-083의 `depends_on`에서 T-080을 빼고 T-080의 `owns`에서 `contracts/context/`와 `contracts/pending/`을 뺐다. 두 작업 파일의 그 줄들이 이 작업의 `owns` 밖에서 고친 것이다.
 
 ### 가정한 것과 확인하지 못한 것
 
