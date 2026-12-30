@@ -2,7 +2,7 @@
 id: T-086
 title: 전용 신청과 전용의 표, 접속 역할 둘, 원장을 되돌리는 명령, 편성을 읽는 문장
 role: db-dev
-status: todo
+status: done
 phase: 4
 milestone: M3
 depends_on: [T-085]
@@ -43,4 +43,41 @@ owns: [db/, contracts/db/, contracts/pending/db/, contracts/pending/context/, co
 
 ## 결과
 
-(끝낼 때 채운다)
+**한 일**
+
+- `contracts/pending/`의 `db/ledger.sql`과 `context/bindings.json`을 제자리로 옮겼다. `pending`에는 둘(`tools/`, `gateway/`)이 남았다.
+- 마이그레이션 `0005_t086_ledger_transfers.sql`(표 둘, 방아쇠 셋), 접속 역할 `ledger_intake`와 `ledger_writer`와 그 권한, 원장을 되돌리는 명령 `python -m aiagenthub_db.reset_transfers`.
+- 원장 MCP 서버의 `budget_allocated` 문장이 처음의 편성에 받은 전용을 더하고 보낸 전용을 뺀다. `libs/context/`의 `bindings.json` 사본을 맞췄다.
+- 구성: `migrate`가 두 비밀번호를 더 받고 `make_secrets.py`가 만든다. `contracts/common.md`의 M3 변수 표의 머리를 고치고 두 시험의 표 수를 셋으로 고쳤다. `.env.example`은 두 비밀번호를 "채우지 않는다" 줄로 옮겼다.
+
+**`pending`의 내용에서 바꾼 것** (`contracts/db/ledger.sql`. `architect` 검토에서 본다)
+
+- `guard_transfer`가 신청 줄을 `FOR UPDATE`로 잠그고 읽는다.
+- `guard_transfer_request`가 전용 줄이 있는 신청의 `failed`를 거절한다.
+- 미뤄진 제약 방아쇠 `transfer_is_executed`를 더했다. 전용 줄을 넣은 트랜잭션은 그 신청이 `executed`여야 커밋된다.
+- 이유: T-083의 보안 검토가 두 접속으로 재현한 경우(전용 줄을 넣고 커밋하기 전에 다른 접속이 `failed`로 바꾸기)에서 전용 줄이 있는데 `failed`인 신청이 남을 수 있었다. 세 변경을 하나씩 뺀 사본에서 해당 시험이 실패하는 것을 확인했다.
+- 표와 열, 제약, 색인은 `pending` 그대로다.
+
+**스스로 정한 것**
+
+- 마이그레이션은 DB의 인코딩이 UTF-8이 아니면 멈춘다(시험만 두지 않고 마이그레이션이 본다). 시험은 LATIN1 DB에서 멈추는 것까지 본다.
+- `make_secrets.py`는 M3 전에 만든 `secrets.env`에 새 비밀번호 두 줄만 끝에 더한다. 있던 값은 그대로다. 더하지 않으면 이미 띄워 본 작업 폴더의 `make up`이 "make up이 만든다"로 멈춘다.
+- `db/tests/`의 픽스처를 `conftest.py`로 옮겼다. 계약과 견주는 시험이 방아쇠와 함수의 정의도 견준다(전에는 열, 제약, 색인만 보았다).
+
+**검증**
+
+- `make check`: `1802 passed, 2 skipped, 413 deselected`, 결과 통과.
+- `make check-integration`(PostgreSQL 18.7): `316 passed`.
+- `make e2e`: `79 passed, 18 errors`. 오류 18개는 모두 `evals/e2e/contract/`의 준비 단계 하나(`conftest.py`의 `ledger_rows`)에서 난다. 원장의 표가 정확히 넷이고 모두 비어 있지 않기를 단언하는데, 새 표 둘이 빈 채로 덤프에 나온다. `owns` 밖(T-088의 경로)이라 고치지 않고 조정자에게 알렸다. 나머지 79개는 통과한다.
+- `services/harness/tests/test_context.py`를 이름으로 돌렸다(`-m integration`). 94개 통과. 표를 옮겨 늘어난 이름 가운데 모델에게 가는 글에서 걸린 것은 없다.
+- `owns` 밖에서 깨진 시험은 위의 하나다.
+
+**확인하지 못한 것**
+
+- 실행 서비스가 쓰는 `pg_advisory_xact_lock`과 `lock_timeout`은 여기서 돌려 보지 않았다(T-093).
+- `ledger_writer`의 `SET CONSTRAINTS ALL IMMEDIATE`는 확인을 당길 뿐 건너뛰지 못하는 것을 보았다. 표의 소유자(관리 역할)는 방아쇠를 끌 수 있다. 계약 그대로다.
+
+**새로 생긴 일**
+
+- T-095의 "참고"에 AC-16 시험의 출처에 대한 한 줄을 더했다(조정자가 전해 달라고 한 것. `owns` 밖).
+
