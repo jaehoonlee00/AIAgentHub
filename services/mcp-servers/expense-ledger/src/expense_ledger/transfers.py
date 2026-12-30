@@ -69,6 +69,7 @@ class Intake:
 class Accepted:
     request_id: str
     pending: bool  # 지금도 승인 대기인가. 새로 넣은 줄은 언제나 그렇다
+    replayed: bool = False  # 같은 단계의 재호출이라 있던 줄로 답했다
 
 
 def open_pool(database_url: str) -> AsyncConnectionPool:
@@ -137,7 +138,7 @@ async def _existing(conn: AsyncConnection, intake: Intake) -> Accepted:
     )
     if not same:
         raise KeyConflictError
-    return Accepted(found["request_id"], pending=found["status"] == "pending")
+    return Accepted(found["request_id"], pending=found["status"] == "pending", replayed=True)
 
 
 async def of_session(pool: AsyncConnectionPool, session_id: str) -> list[dict[str, Any]]:
