@@ -33,7 +33,7 @@ M3의 PRD(T-081)와 기술 검증(T-082)을 받아, 모듈들이 따로 만들�
 
 ## 결과
 
-**경로를 넓힌 까닭.** `owns`에 `.env.example`을 더했다. `contracts/common.md`의 변수 표에 M3의 변수 열을 더하자 `scripts/tests/test_env_example.py`가 그 변수들이 `.env.example`에 없다고 실패했다. 변수는 계약이 먼저 정하는 것이라 표에서 빼지 않고, `.env.example`의 끝에 주석 처리한 이름 열을 더했다(값 없음. "M3에서 생긴다"는 설명과 함께). T-080의 경로(`services/harness/`, `libs/context/`, `evals/`)와 겹치지 않는다.
+**경로를 넓힌 까닭.** `owns`에 `.env.example`을 더했다. `contracts/common.md`에 M3의 변수 표를 더하자 `scripts/tests/test_env_example.py`가 그 변수들이 `.env.example`에 없다고 실패해, `.env.example`의 끝에 주석 처리한 이름 열을 더했다(값 없음. "M3에서 생긴다"는 설명과 함께). T-080의 경로와 겹치지 않는다. 그 뒤 CI의 통합 시험에서 같은 표를 읽는 `infra/tests/test_compose.py`가 표가 셋이라고 실패했다(`make check`는 이 시험을 돌리지 않는다). `infra/`는 이 작업의 경로가 아니라 시험을 고치지 않고, M3의 표의 머리를 `| M3의 변수 | 쓰는 곳 |`으로 달리해 두 시험이 읽지 않게 했다. 변수를 처음 구성에 넣는 작업이 머리를 되돌리고 두 시험을 고친다(`common.md`에 적었다). `.env.example`의 주석 줄은 그대로 두었다. 해가 없고 그 작업이 다시 넣을 것이다.
 
 ### 정한 것
 

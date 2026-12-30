@@ -18,6 +18,7 @@ PR 94의 첫 검토(`architect`, `code-reviewer`, `security-reviewer`)에서 막
 
 검사 서비스와 게이트웨이
 
+- `contracts/common.md`의 M3 변수 표는 머리가 `| M3의 변수 | 쓰는 곳 |`이라 `infra/tests/test_compose.py`와 `scripts/tests/test_env_example.py`가 읽지 않는다. M3의 변수를 처음 구성에 넣는 `infra/` 작업이 머리를 `| 변수 | 쓰는 곳 |`으로 고치고 두 시험의 표 수(2)를 3으로 고친다. 그때 `USERS`에 새 서비스(승인 창구, 실행 서비스, OPA)도 넣는다.
 - 통제 선언이 비거나 낡은 채 붙으면 전용 신청이 정책 없이 지난다. 검사 서비스가 뜰 때 "패키지에 행동 계약이 있는 도구는 모두 선언에 있다"를 보고 아니면 뜨지 않게 한다.
 - `opa run`이 읽는 경로를 두 `.rego`와 `data/`로 좁힌다. `packages/policy/` 전체를 읽으면 시험용 자료가 `data.aiagenthub.org`에 섞인다. OPA의 `system.authz`가 `aiagenthub/transfer/`의 세 경로만 여는지 구성 시험이 본다.
 - 네트워크 `policy`를 둘로 나누면(OPA와 검사 서비스, OPA와 승인 창구) 검사 서비스에서 단계 1의 승인 창구로 가는 길이 닫힌다. Docker의 네트워크 수 한계와 견주어 `infra/`의 작업이 정한다.

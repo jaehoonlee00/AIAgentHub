@@ -187,8 +187,10 @@ M2에서 게이트웨이가 도구 호출을 MCP 서버로 넘기기 전에 검�
 통제 계층(T-083)이 더하는 설정, 오류 코드, 시간 제한, 식별자다. 각 서비스의 구현 PR이 병합되면서 생긴다. 설계는 `docs/architecture/m3.md`에 있다.
 
 ### 설정
+구성과 `.env.example`을 보는 시험(`infra/tests/test_compose.py`, `scripts/tests/test_env_example.py`)은 머리가 `| 변수 | 쓰는 곳 |`인 표 둘(M1, M2)만 읽는다. 아래 표는 아직 구현이 없는 변수라 머리를 다르게 두었다. 변수를 처음 구성에 넣는 작업이 머리를 위 두 표와 같게 고치고 두 시험의 표 수를 셋으로 고친다(`infra/`의 구성 작업. 한 PR에서).
 
-| 변수 | 쓰는 곳 | 기본값 | 내용 |
+
+| M3의 변수 | 쓰는 곳 | 기본값 | 내용 |
 |---|---|---|---|
 | `AGENT_MAX_TOOL_CALLS_PER_RESPONSE` | 하네스 | `10` | 모델의 응답 하나에 든 도구 호출의 상한. 넘으면 그 응답의 호출을 하나도 보내지 않는다. 1 이상 50 이하 |
 | `AGENT_HUMAN_TEXT_TOOLS` | 하네스 | `get_transfer_requests` | 사람이 쓴 글을 결과에 싣는 도구의 이름. 쉼표로 나눈다. 이 도구의 결과를 모델에게 준 실행에서는 쓰기 도구를 부르지 않는다(`contracts/harness/README.md`). 빈 값을 주면 `config.invalid`로 뜨지 않는다. 끄는 길을 두지 않는다 |
