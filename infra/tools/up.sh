@@ -62,12 +62,12 @@ outdated() {
 
 old=$(outdated "$@")
 if [ -n "$old" ]; then
-  echo "컨텍스트 패키지가 바뀌었다. 옛 판을 읽은 서비스를 다시 시작한다:" $old
+  echo "읽은 컨텍스트 패키지의 판이 contract-check와 다르거나 확인하지 못한 서비스를 다시 시작한다:" $old
   # shellcheck disable=SC2086
-  "$compose" "$@" restart $old
-  # shellcheck disable=SC2086
-  "$compose" "$@" up --detach --wait --no-deps $old
-  if [ -n "$(outdated "$@")" ]; then
+  if ! { "$compose" "$@" restart $old && "$compose" "$@" up --detach --wait --no-deps $old; } ||
+    [ -n "$(outdated "$@")" ]; then
+    # shellcheck disable=SC2086
+    "$compose" "$@" logs --tail 20 $old >&2 || true
     echo "서비스들이 읽은 컨텍스트 패키지의 판이 같은지 확인하지 못했다. 같은 명령을 다시 부른다." >&2
     exit 1
   fi

@@ -276,8 +276,8 @@ def test_mounts_and_privileges(project: Project, kind: str, config: dict[str, An
     }
 
 
-def test_shared_image_is_built_once_and_without_a_timestamp(config: dict[str, Any]) -> None:
-    # 둘 가운데 하나라도 어긋나면 바뀐 것이 없어도 이미지 ID가 달라진다(infra/compose.yaml).
+def test_shared_image_is_built_by_one_service(config: dict[str, Any]) -> None:
+    # 여럿이 만들면 바뀐 것이 없어도 이미지 ID가 달라진다(infra/compose.yaml).
     # 라벨이 겨루는 것은 여러 번 만들어야 드러나므로 구성에서 본다.
     services = config["services"]
     sharing = {name for name, service in services.items() if service.get("image") == IMAGE}
@@ -285,8 +285,6 @@ def test_shared_image_is_built_once_and_without_a_timestamp(config: dict[str, An
     assert {name for name in sharing if "build" in services[name]} == {"runtime"}
     # 만들지 않은 이미지를 바깥에서 찾지 않는다.
     assert {services[name]["pull_policy"] for name in sharing} == {"never"}
-    for name in ("runtime", "gateway"):
-        assert services[name]["build"]["provenance"] == "false"
 
 
 def test_evaluation_overlay_only_replaces_the_mounted_sources(
@@ -525,11 +523,16 @@ def test_up_again_keeps_the_unchanged_services(running: Project) -> None:
         names = ("postgres", "expense-ledger", "runtime", "contract-check", "gateway")
         return {name: running.run("ps", "--quiet", name).strip() for name in names}
 
-    before = containers()
+    def image() -> str:
+        return docker("image", "inspect", "--format", "{{.Id}}", IMAGE)
+
+    before, built = containers(), image()
     assert all(before.values())
     result = running.up()
     assert result.returncode == 0, result.stderr[-3000:]
     after = containers()
+    # Compose의 버전에 따라 ID가 달라져도 다시 만들지 않는 것이 있어 따로 본다.
+    assert image() == built
     # gateway와 contract-check는 부를 때마다 함께 새로 만든다(infra/tools/up.sh).
     kept = {name for name in before if before[name] == after[name]}
     assert kept == {"postgres", "expense-ledger", "runtime"}

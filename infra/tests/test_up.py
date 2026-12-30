@@ -103,8 +103,10 @@ def test_service_with_an_old_package_is_restarted(tools: Path) -> None:
 
 @pytest.mark.parametrize("env", [{"AFTER": "old"}, {"FAIL": "restart"}])
 def test_package_that_stays_old_is_a_failure(tools: Path, env: dict[str, str]) -> None:
-    result, _ = up(tools, LEDGER="old", **env)
-    assert result.returncode != 0
+    result, calls = up(tools, LEDGER="old", **env)
+    assert result.returncode == 1
+    assert "확인하지 못했다. 같은 명령을 다시 부른다" in result.stderr
+    assert calls[-1] == "-p name logs --tail 20 expense-ledger"
 
 
 def test_failed_build_leaves_the_running_pair_alone(tools: Path) -> None:

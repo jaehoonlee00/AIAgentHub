@@ -33,7 +33,7 @@ Langfuse의 서비스를 다룰 때는 `Makefile`의 `LANGFUSE`에 있는 옵션
 `packages/context`가 `runtime`, `expense-ledger`, `contract-check`의 `/app/packages/context`에 읽기 전용으로 붙는다. 세 컨테이너는 `CONTEXT_PACKAGES_DIR=/app/packages/context`를, `expense-ledger`는 `CONTEXT_PACKAGE=finance-budget`도 받는다(`contracts/common.md`).
 
 - 다른 디렉터리를 붙이려면 `.env`나 셸의 `CONTEXT_PACKAGES_DIR`에 경로를 준다. 저장소 루트에서 본 경로나 절대 경로다. 이 값은 붙일 원본을 고를 뿐이고 컨테이너 안의 경로는 그대로다. 없는 디렉터리를 주면 Docker가 만들지 않고 멈춘다.
-- 서비스는 패키지를 시작할 때 한 번 읽는다. 파일을 고쳤으면(`git pull`로 바뀐 것도) 읽는 서비스를 모두 다시 띄운다(`docs/architecture/m2.md` 4절). 띄울 때 쓴 명령(`make up`)을 다시 부르면 된다. `tools/up.sh`가 새로 만든 `contract-check`와 다른 판을 읽은 `runtime`, `expense-ledger`를 다시 시작한다. 판은 서비스가 시작할 때 적은 로그 `context.loaded`로 안다. 띄운 뒤 다시 시작하기까지의 몇 초 동안은 판이 섞여 있다. `infra/tools/compose.sh up`은 이 일을 하지 않는다.
+- 서비스는 패키지를 시작할 때 한 번 읽는다. 파일을 고쳤으면(`git pull`로 바뀐 것도) 읽는 서비스를 모두 다시 띄운다(`docs/architecture/m2.md` 4절). 띄울 때 쓴 명령(`make up`)을 다시 부르면 된다. `tools/up.sh`가 새로 만든 `contract-check`와 다른 판을 읽은 `runtime`, `expense-ledger`를 다시 시작한다. 판은 서비스가 시작할 때 적은 로그 `context.loaded`로 안다. 띄운 뒤 다시 시작하기까지의 몇 초 동안은 판이 섞여 있다. 명령이 실패로 끝났으면 섞인 채일 수 있으니 성공할 때까지 다시 부른다. `infra/tools/compose.sh up`은 이 일을 하지 않는다.
 - **리뷰를 거친 `packages/context` 밖의 것을 운영에 붙이지 않는다.** 패키지의 행동 계약이 도구 호출을 막거나 통과시킨다. 셸에 `CONTEXT_PACKAGES_DIR`이 남은 채 `make up`을 하면 그 디렉터리의 계약으로 뜬다.
 - 값이 가리키는 디렉터리는 통째로 붙는다. 패키지만 든 디렉터리를 준다. `infra/.local`처럼 비밀이 든 디렉터리를 주면 그 파일들이 세 컨테이너에 읽기 전용으로 붙는다.
 
@@ -113,10 +113,10 @@ Langfuse를 합치면 `langfuse-backend`와 `langfuse-ui`가 더해진다(`infra
 
 시험용 이미지는 첫 이미지에 `evals` 패키지를 더한 것이다. `make up`은 만들지 않는다.
 
-바뀐 것이 없으면 다시 만들어도 이미지 ID가 그대로고, `make up`을 다시 불러도 `runtime`과 `expense-ledger`는 떠 있던 그대로 남는다. `compose.yaml`의 둘이 이것을 지킨다.
+바뀐 것이 없으면 다시 만들어도 이미지 ID가 그대로고, `make up`을 다시 불러도 `runtime`과 `expense-ledger`는 떠 있던 그대로 남는다. 둘이 이것을 지킨다.
 
 - 파이썬 이미지를 만드는 서비스는 `runtime` 하나다. 이미지만 따로 만들려면 `infra/tools/compose.sh build runtime`을 부른다. Compose가 서비스의 이름을 이미지의 라벨로 넣으므로, 이미지를 함께 쓰는 서비스마다 `build`를 적으면 마지막에 태그를 쥔 것이 무엇이냐에 따라 ID가 달라지고 서비스가 다시 만들어진다.
-- `provenance: false`로 출처 증명을 뺀다. 증명에는 만든 시각이 들어가 이미지 ID가 달라진다. Compose 5.8.1은 이것만으로는 서비스를 다시 만들지 않았다. 증명을 뺀 것은 이 컴퓨터에서만 쓰는 이미지라서 PoC에서 생략한 것이다. 이미지를 내부 저장소에 올리거나 폐쇄망으로 옮길 때는 다시 켠다.
+- `tools/compose.sh`가 `BUILDX_NO_DEFAULT_ATTESTATIONS=1`로 출처 증명을 뺀다. 증명에는 만든 시각이 들어가 이미지 ID가 달라진다. Compose 5.1.3은 이것만으로도 서비스를 다시 만들었고 5.8.1은 그러지 않았다. `compose.yaml`의 `provenance: false`는 5.1.3이 듣지 않아 쓰지 않는다. 증명을 뺀 것은 이 컴퓨터에서만 쓰는 이미지라서 PoC에서 생략한 것이다. 이미지를 내부 저장소에 올리거나 폐쇄망으로 옮길 때는 다시 켠다.
 
 라벨에는 프로젝트 이름도 들어간다. 종단 시험이나 구성 시험은 같은 태그에 라벨이 다른 이미지를 만들지만, 그 뒤에 `make up`을 부르면 빌드 캐시에서 앞의 것과 같은 ID로 돌아온다(캐시를 지웠으면 다시 만들어진다).
 

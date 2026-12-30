@@ -6,7 +6,7 @@ status: done
 phase: 4
 milestone: M2
 depends_on: [T-051, T-065]
-owns: [infra/compose.yaml, infra/tools/up.sh, infra/tests/test_compose.py, infra/tests/test_up.py, infra/README.md, docs/decisions/ADR-T045-01-config-change-stops-tool-calls.md]
+owns: [infra/compose.yaml, infra/tools/compose.sh, infra/tools/up.sh, infra/tests/test_compose.py, infra/tests/test_up.py, infra/README.md, docs/decisions/ADR-T045-01-config-change-stops-tool-calls.md]
 ---
 
 ## 목표
@@ -30,7 +30,7 @@ owns: [infra/compose.yaml, infra/tools/up.sh, infra/tests/test_compose.py, infra
 
 ### 원인 (재현해서 확인했다)
 
-이미지의 내용은 같은데 ID만 달라졌다. ID가 달라지는 까닭은 둘이고, 서비스가 다시 만들어지게 한 것은 첫째다. 둘째만 남긴 구성에서는 ID가 달라져도 `runtime`과 `expense-ledger`가 그대로였다(PR 78의 `code-reviewer`가 돌려 보았다). 둘째는 구성의 시험만 지킨다.
+이미지의 내용은 같은데 ID만 달라졌다. 까닭은 둘이다. 첫째는 Compose의 버전과 상관없이 서비스를 다시 만들게 한다. 둘째는 Compose 5.1.3(GitHub CI)에서만 그렇고, 5.8.1에서는 ID가 달라져도 서비스는 그대로였다.
 
 - **네 서비스가 같은 태그를 두고 겨뤘다.** Compose는 만든 이미지에 서비스의 이름을 라벨(`com.docker.compose.service`)로 넣는다. `runtime`, `expense-ledger`, `contract-check`, `migrate`가 저마다 `build`를 가져, 라벨만 다른 이미지 넷이 `aiagenthub-python:local`을 차례로 쥐었다. 마지막이 무엇인지는 부를 때마다 달랐다.
 - **출처 증명에 만든 시각이 들어간다.** containerd 이미지 저장소에서는 이미지 ID가 증명까지 묶은 목록의 해시라, 서비스 하나만 만들어도 달라진다. 하나만 만들고 `BUILDX_NO_DEFAULT_ATTESTATIONS=1`을 주면 그대로였다. 제안 파일의 "이 값을 주어도 그랬다"는 첫째 원인이 남아서였을 것이다(추정).
@@ -39,8 +39,9 @@ owns: [infra/compose.yaml, infra/tools/up.sh, infra/tests/test_compose.py, infra
 
 ### 고친 것
 
-- `infra/compose.yaml`: 파이썬 이미지는 `runtime`만 만들고 나머지 셋은 이름으로 쓴다. 두 이미지에 `provenance: false`를 준다. 이미지가 없을 때 바깥에서 찾지 않게 `pull_policy: never`를 준다.
-- `infra/tests/test_compose.py`: 이미지를 만드는 서비스가 하나인지, 바꾼 것 없이 `up.sh`를 다시 불렀을 때 `runtime`, `expense-ledger`, `postgres`의 컨테이너가 그대로인지 본다. 평가 구성은 개발용 구성과 합쳐 붙이는 원본 여섯만 바뀌고 나머지가 같은지 본다.
+- `infra/compose.yaml`: 파이썬 이미지는 `runtime`만 만들고 나머지 셋은 이름으로 쓴다. 이미지가 없을 때 바깥에서 찾지 않게 `pull_policy: never`를 준다.
+- `infra/tools/compose.sh`: `BUILDX_NO_DEFAULT_ATTESTATIONS=1`로 출처 증명을 뺀다. 처음에는 `compose.yaml`에 `provenance: false`를 적었는데, CI의 Compose 5.1.3이 이것을 조용히 듣지 않아 시험이 CI에서만 실패했다. 같은 버전을 받아 재현했다.
+- `infra/tests/test_compose.py`: 이미지를 만드는 서비스가 하나인지, 바꾼 것 없이 `up.sh`를 다시 불렀을 때 `runtime`, `expense-ledger`, `postgres`의 컨테이너와 이미지 ID가 그대로인지 본다. 평가 구성은 개발용 구성과 합쳐 붙이는 원본 여섯만 바뀌고 나머지가 같은지 본다.
 - `infra/README.md`: 이미지 ID가 그대로인 까닭, 평가 구성이 끝나도 남는다는 말, 아래의 절차. ADR-T045-01의 "까닭은 보지 않았다"를 고쳤다.
 
 ### 컨텍스트 패키지가 바뀐 때
@@ -59,4 +60,4 @@ owns: [infra/compose.yaml, infra/tools/up.sh, infra/tests/test_compose.py, infra
 ### 확인하지 못한 것
 
 - 실제 모델로 평가 구성을 띄우는 것은 돌리지 않았다(이 작업에 필요 없다).
-- 보통의 개발 컴퓨터(Docker Desktop)와 Compose 5.8.1이 아닌 버전에서는 돌려 보지 않았다.
+- 보통의 개발 컴퓨터(Docker Desktop)와 Compose 5.1.3, 5.8.1이 아닌 버전에서는 돌려 보지 않았다.

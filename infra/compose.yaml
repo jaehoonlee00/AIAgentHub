@@ -51,8 +51,6 @@ services:
         AGENTGATEWAY_VERSION: ${AGENTGATEWAY_VERSION:?infra/tools/compose.sh로 부른다}
         AGENTGATEWAY_SHA256_LINUX_AMD64: ${AGENTGATEWAY_SHA256_LINUX_AMD64:?infra/tools/compose.sh로 부른다}
         AGENTGATEWAY_SHA256_LINUX_ARM64: ${AGENTGATEWAY_SHA256_LINUX_ARM64:?infra/tools/compose.sh로 부른다}
-      # runtime의 build와 같은 까닭이다.
-      provenance: false
     environment:
       # 이 값이 없으면 agentgateway가 키를 스스로 만들므로 여기서 막는다.
       SESSION_KEY: ${SESSION_KEY:?make up이 만든다}
@@ -172,8 +170,6 @@ services:
         PYTHON_IMAGE: ${PYTHON_IMAGE:-python:3.13.18-slim-trixie}
         PACKAGE_INDEX_URL: ${PACKAGE_INDEX_URL:-https://pypi.org/simple}
       secrets: [build_ca]
-      # 출처 증명에는 만든 시각이 들어가 만들 때마다 이미지 ID가 달라진다. 밖에 내보내지 않는 이미지라 뺀다.
-      provenance: false
     command: [python, -m, aiagenthub_api, --host, 0.0.0.0]
     # 개인 키 파일의 주인과 같아야 읽을 수 있다. 값은 infra/tools/make_secrets.py가 정한다.
     user: "${RUNTIME_UID:?make up이 만든다}:10001"
