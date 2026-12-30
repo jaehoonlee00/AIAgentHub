@@ -1,4 +1,4 @@
-"""시연에서 이벤트와 감사 기록을 읽기 좋게 보여 준다. 쓰는 법은 docs/prd/m1-demo.md에 있다."""
+"""시연에서 이벤트와 감사 기록을 읽기 좋게 보여 준다. 쓰는 법은 docs/prd/의 두 시연 절차에 있다."""
 
 import argparse
 import json
@@ -7,7 +7,7 @@ from collections.abc import Iterable, Iterator
 from typing import Any
 
 from aiagenthub_evals.api_client import ApiClient
-from aiagenthub_evals.audit import read_audit
+from aiagenthub_evals.audit import AuditRecord, read_audit
 
 
 def event_lines(events: Iterable[dict[str, Any]], until_tool: str | None = None) -> Iterator[str]:
@@ -23,8 +23,41 @@ def detail(event: dict[str, Any]) -> str:
     if event["type"] == "tool.started":
         return f"{data['tool']} {json.dumps(data['arguments'], ensure_ascii=False)}"
     if event["type"] == "tool.completed":
-        return f"{data['tool']} {data['status']}"
+        return f"{data['tool']} {data['status']}{looked_up(data.get('result'))}"
     return data.get("text") or data.get("error_code") or data.get("trace_id") or ""
+
+
+def looked_up(result: str | None) -> str:
+    """시맨틱 조회의 결과면 무엇으로 풀어 얼마를 얻었는지. 다른 도구의 결과면 빈 글이다."""
+    try:
+        content = json.loads(result or "")
+    except ValueError:
+        return ""
+    if not isinstance(content, dict) or not {"status", "context"} <= content.keys():
+        return ""
+    version = content["context"]["version"][:12]
+    if undefined := content.get("undefined"):
+        return f"  정의되지 않음: {', '.join(item['name'] for item in undefined)}  판 {version}"
+    parts = [content["metric"]["label"]]
+    if "value" in content:
+        parts.append(amount(content["value"]))
+        rows = content.get("breakdown", {}).get("rows", [])
+        parts += [f"{row['key']} {amount(row['value'])}" for row in rows]
+    else:
+        parts.append(content["status"])
+    return f"  {', '.join(parts)}  판 {version}"
+
+
+def amount(value: float | None) -> str:
+    return "값 없음" if value is None else f"{value:,}"
+
+
+def call_id_of(record: AuditRecord) -> str:
+    """기록에 남은 call_id. 헤더가 둘 이상이라 목록으로 남은 것과 없던 것을 가려 적는다."""
+    value = record.raw.get("audit.call_id")
+    if value is None:
+        return "없음"
+    return value if isinstance(value, str) else json.dumps(value)
 
 
 def audit_lines(text: str, session_id: str) -> Iterator[str]:
@@ -36,7 +69,7 @@ def audit_lines(text: str, session_id: str) -> Iterator[str]:
         who = f"{record.user} / {record.agent}"
         yield f"{record.time}  {who}  {record.tool}  {verdict}  {record.outcome}"
         yield f"    입력 {json.dumps(record.arguments, ensure_ascii=False)}"
-        yield f"    call_id {record.call_id}  trace_id {record.trace_id}"
+        yield f"    call_id {call_id_of(record)}  trace_id {record.trace_id}"
 
 
 def main() -> int:

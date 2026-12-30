@@ -2,7 +2,7 @@
 
 import json
 
-from evals.demo.show import audit_lines, event_lines
+from evals.demo.show import audit_lines, event_lines, looked_up
 
 SESSION = "6f1c0a52-8d3e-4b7a-9c21-0e5d4f3a2b1c"
 CALL = "5a1f0a0e-3c0a-4a53-8f0b-6f1f6f1f2a11"
@@ -62,3 +62,48 @@ def test_audit_shows_only_the_session() -> None:
     assert shown.count(CALL) == 2
     assert "finance-01 / expense-agent  get_budget_status  허용  success" in shown
     assert "거부(denied)  not_executed" in shown
+
+
+def test_audit_tells_a_missing_call_id_from_a_repeated_one() -> None:
+    def record(**more) -> str:
+        line = {
+            "level": "info",
+            "time": "2026-12-29T02:26:38.383Z",
+            "scope": "request",
+            "trace.id": "a" * 32,
+            "audit.method": "tools/call",
+            "audit.user": "finance-01",
+            "audit.agent": "expense-agent",
+            "audit.session_id": SESSION,
+            "audit.run_id": RUN,
+            "audit.tool": "get_budget_status",
+            "audit.arguments": {"department": "영업1팀"},
+            "reason": "Authorization",
+            "error": "denied",
+        }
+        return json.dumps(line | more) + "\n"
+
+    missing, repeated = (
+        "\n".join(audit_lines(text, SESSION))
+        for text in (record(), record(**{"audit.call_id": [CALL, RUN]}))
+    )
+    assert "call_id 없음" in missing
+    assert f'call_id ["{CALL}", "{RUN}"]' in repeated
+
+
+def test_semantic_query_shows_the_metric_value_and_version() -> None:
+    context = {"package": "finance-budget", "version": "0123456789ab" + "0" * 52}
+    metric = {"ref": "metric.available_balance", "label": "가용 잔액", "unit": "krw"}
+
+    def line(**result) -> str:
+        return looked_up(json.dumps({"context": context} | result))
+
+    rows = [{"key": "영업3팀", "value": -500_000}, {"key": "영업1팀", "value": None}]
+    found = line(status="ok", metric=metric, value=19_150_000, breakdown={"rows": rows})
+    assert found == "  가용 잔액, 19,150,000, 영업3팀 -500,000, 영업1팀 값 없음  판 0123456789ab"
+    assert line(status="not_found", metric=metric) == "  가용 잔액, not_found  판 0123456789ab"
+    unknown = line(status="undefined", undefined=[{"kind": "metric", "name": "불용액"}])
+    assert unknown == "  정의되지 않음: 불용액  판 0123456789ab"
+    # 다른 도구의 결과, 글, 실패해서 결과가 없는 것
+    for other in (json.dumps({"found": True, "context": context}), "[]", "거부됨", None):
+        assert looked_up(other) == ""
