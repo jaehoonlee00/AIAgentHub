@@ -73,6 +73,7 @@ infra/tools/compose.sh exec contract-check tail -f /var/log/contract-check/decis
 
 - 다른 디렉터리에 만들려면 인자로 준다. 종단 시험은 `infra/.local/test-keys`에 따로 만든 키와 프로젝트 이름 `aiagenthub-e2e`를 쓴다. 손으로 그렇게 띄우려면 `LOCAL_DIR=... infra/tools/compose.sh -p 다른이름 ...`처럼 준다. `-p`로 프로젝트 이름을 나누지 않으면 개발용 컨테이너와 감사 기록, DB 볼륨을 함께 쓰게 된다.
 - `.env`에 같은 이름의 값을 적어도 만들어 둔 값이 앞선다. 값을 바꾸려면 `secrets.env`를 고친다.
+- 떠 있는 동안 키를 지우고 다시 만들었으면 `infra/tools/compose.sh restart runtime`을 부른 뒤 띄울 때 쓴 명령을 부른다. `runtime`은 개인 키를 시작할 때 한 번 읽고, `make up`은 붙인 파일이 바뀐 것만으로 `runtime`을 다시 만들지 않는다. 그대로 두면 옛 키로 서명해 도구 호출이 거부된다(코드로 본 것이고 돌려 보지 않았다).
 - 개인 키는 `runtime`을 돌리는 사용자만 읽는다. 그래서 `runtime`은 키를 만든 사용자의 번호(`RUNTIME_UID`)로 돈다. root가 만들면 키의 주인을 10001로 바꾸고 10001로 돈다. 컨테이너의 사용자 번호를 바꿔 붙이는 rootless Docker에서는 이 방식이 맞지 않을 수 있다(확인하지 않았다).
 
 ## 예전 볼륨이 있을 때
@@ -117,10 +118,10 @@ Langfuse를 합치면 `langfuse-backend`와 `langfuse-ui`가 더해진다(`infra
 
 시험용 이미지는 첫 이미지에 `evals` 패키지를 더한 것이다. `make up`은 만들지 않는다.
 
-바뀐 것이 없으면 다시 만들어도 이미지 ID가 그대로다. 그래서 `make up`을 다시 불러도 `runtime`과 `expense-ledger`는 떠 있던 그대로 남는다. 이것은 `compose.yaml`의 둘에 기댄다.
+바뀐 것이 없으면 다시 만들어도 이미지 ID가 그대로고, `make up`을 다시 불러도 `runtime`과 `expense-ledger`는 떠 있던 그대로 남는다. `compose.yaml`의 둘이 이것을 지킨다.
 
-- 파이썬 이미지를 만드는 서비스는 `runtime` 하나다. 이미지만 따로 만들려면 `infra/tools/compose.sh build runtime`을 부른다. Compose가 서비스의 이름을 이미지의 라벨로 넣으므로, 이미지를 함께 쓰는 서비스마다 `build`를 적으면 마지막에 태그를 쥔 것이 무엇이냐에 따라 ID가 달라진다.
-- `provenance: false`로 출처 증명을 뺀다. 증명에는 만든 시각이 들어간다.
+- 파이썬 이미지를 만드는 서비스는 `runtime` 하나다. 이미지만 따로 만들려면 `infra/tools/compose.sh build runtime`을 부른다. Compose가 서비스의 이름을 이미지의 라벨로 넣으므로, 이미지를 함께 쓰는 서비스마다 `build`를 적으면 마지막에 태그를 쥔 것이 무엇이냐에 따라 ID가 달라지고 서비스가 다시 만들어진다.
+- `provenance: false`로 출처 증명을 뺀다. 증명에는 만든 시각이 들어가 이미지 ID가 달라진다. Compose 5.8.1은 이것만으로는 서비스를 다시 만들지 않았다. 증명을 뺀 것은 이 컴퓨터에서만 쓰는 이미지라서 PoC에서 생략한 것이다. 이미지를 내부 저장소에 올리거나 폐쇄망으로 옮길 때는 다시 켠다.
 
 라벨에는 프로젝트 이름도 들어간다. 종단 시험이나 구성 시험은 같은 태그에 라벨이 다른 이미지를 만들지만, 그 뒤에 `make up`을 부르면 빌드 캐시에서 앞의 것과 같은 ID로 돌아온다(캐시를 지웠으면 다시 만들어진다).
 
