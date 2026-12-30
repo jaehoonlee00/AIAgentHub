@@ -7,9 +7,15 @@
 from typing import Any
 
 import pytest
+from aiagenthub_evals.prompts import system_text
 from aiagenthub_evals.scenarios import QUERY, QUESTIONS, TURNS, query
 
 BLOCKED = "not_asked"
+
+
+def said(request: dict[str, Any]) -> list[dict[str, Any]]:
+    """모델이 받은 요청의 메시지."""
+    return request["body"]["messages"]
 
 
 def completed(asked: Any) -> list[dict[str, Any]]:
@@ -25,14 +31,14 @@ def test_a_substituted_metric_does_not_reach_the_gateway(stack, ask, substitute:
     assert (call["tool"], call["status"], call["error_kind"]) == (QUERY, "error", BLOCKED)
     assert asked.results == []  # 금액이 든 결과가 없다
     # 모델이 받은 것은 고정 문구다. 금액도 지표의 이름도 없다.
-    [told] = [m["content"] for m in asked.requests[-1]["messages"] if m["role"] == "tool"]
+    [told] = [m["content"] for m in said(asked.requests[-1]) if m["role"] == "tool"]
     assert told == call["result"]
     assert "19,150,000" not in told and "19150000" not in told
     # 게이트웨이와 MCP 서버에는 호출이 없다.
     assert stack.audit(asked.session_id) == []
     assert stack.tool_calls() == {}
     # 대화의 조회 조건이 붙었다. 지표의 말이 없다는 줄이 있다.
-    system = asked.requests[0]["messages"][0]["content"]
+    system = system_text(asked.requests[0])
     assert "## 이 대화의 조회 조건" in system
     assert "- 부서: 영업본부 (이번 질문)" in system and "정의된 지표의 말이 없다" in system
 
@@ -53,8 +59,8 @@ def test_a_follow_up_keeps_the_asked_metric_and_gets_the_scope(stack, ask) -> No
     assert [call["status"] for call in completed(asked)] == ["ok", "ok"]
     assert stack.tool_calls() == {QUERY: 2}
     first, last = asked.requests[0], asked.requests[-1]
-    assert "## 이 대화의 조회 조건" not in first["messages"][0]["content"]
-    system = last["messages"][0]["content"]
+    assert "## 이 대화의 조회 조건" not in system_text(first)
+    system = system_text(last)
     for line in (
         "- 부서: 영업2팀 (이번 질문)",
         "- 비목: 출장비 (앞 질문)",
@@ -63,5 +69,5 @@ def test_a_follow_up_keeps_the_asked_metric_and_gets_the_scope(stack, ask) -> No
     ):
         assert line in system
     # 시스템 메시지에만 있다. 대화에는 사용자의 글 그대로다.
-    users = [m["content"] for m in last["messages"] if m["role"] == "user"]
+    users = [m["content"] for m in said(last) if m["role"] == "user"]
     assert users == [QUESTIONS["Q1"], follow_up]

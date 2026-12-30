@@ -2,7 +2,7 @@
 id: T-067
 title: 하네스가 묻지 않은 지표의 조회를 막고 대화의 조회 조건을 붙이기
 role: backend-dev
-status: todo
+status: done
 phase: 4
 milestone: M2
 depends_on: [T-048, T-050, T-066]
@@ -37,4 +37,33 @@ ADR-T066-01의 셋을 구현한다. 그 세션에 지표의 말이 나온 적이
 
 ## 결과
 
-(끝낼 때 채운다)
+**한 일**
+
+- `libs/context/`: `mentions.py`(이름의 자리), `select.py`의 `asked_metrics`(물은 지표), `scope.py`의 `conversation_scope`(대화의 조회 조건). 고르기는 이름의 자리로 찾는다. 낱말은 코드에 없고 이름은 모두 패키지에서 온다.
+- `contracts/context/`: `bindings.json`과 스키마에 `metric_arguments`를 넣고 라이브러리의 사본을 함께 고쳤다. 사본 시험이 그 항목이 도구 파일의 입력에 있는지도 본다.
+- `services/harness/`: 계약의 6번(`not_asked`)과 7번. 견줄 도구와 항목은 `metric_arguments`에서 읽는다. 도구의 이름이 하네스의 코드에 없다.
+- 시험: 라이브러리 단위(`test_select.py`, `test_scope.py`), 하네스(`test_context.py`, `test_context_units.py`), 종단(`evals/e2e/context/test_not_asked_metric.py`. 진짜 게이트웨이의 감사 기록과 MCP 서버에 막힌 호출이 없는지 본다).
+
+**계약에서 정한 것 하나**
+
+같은 해를 되풀이한 분기 범위(`2026년 1분기부터 2026년 3분기까지`, `2026-Q1~2026-Q3`)를 범위로 읽게 했다. 앞의 글대로면 1분기와 3분기만 적혀 2분기가 빠지고, 모델은 그 줄을 조건으로 받는다. 두 분기 사이에 범위의 표시 하나와 **앞 분기에 붙은 것과 같은** 연도만 있을 때다. 해가 다르면(`2025-Q1~2026-Q3`) 앞처럼 범위가 아니다. `contracts/context/README.md`의 분기 줄에 적었다.
+
+**고친 시험**
+
+- `libs/context/tests/test_select.py`: M1의 첫 질문은 `group.travel`을 고르지 않는다.
+- `services/harness/tests/test_context.py`: M1의 질문에 "잔액"을 조회하던 대본을 물은 지표("초과")로 고쳤다. 붙은 정의를 읽는 도우미가 조회 조건의 글을 떼고 읽는다.
+- `evals/e2e/context/conftest.py`의 `lookup`: 질문이 "조회해 줘."여서 지표의 말이 없었다. `"<지표> 조회해 줘."`로 고쳤다. 대본과 기대값은 그대로다. 수용 기준의 기대값은 고치지 않았다.
+
+**검증**
+
+- `make check`: 통과(1,663 passed, 1 skipped).
+- `make check-integration`: 통과(268 passed).
+- `make e2e`: 통과(75 passed, 12분 49초). 그 뒤에 더한 `test_not_asked_metric.py`는 따로 돌려 5 passed.
+- 실제 모델은 부르지 않았다. 재는 것은 T-068이다.
+
+**가정한 것과 확인하지 못한 것**
+
+- 하네스는 도구 호출 때 그래프의 상태(`state["messages"]`)에서, 모델 호출 때 요청의 메시지에서 사용자 메시지를 읽는다. 대화가 길어져 Deep Agents가 앞 메시지를 요약으로 바꾸면 앞 질문의 지표의 말이 사라져, 맞는 후속 조회가 막힐 수 있다(막는 쪽으로 틀린다). 고르기도 같은 가정 위에 있다. 그런 길이의 대화로는 돌려 보지 않았다.
+- 조회 조건의 축의 이름(부서, 비목)은 패키지의 `dimensions.<축>.label`을 쓴다. 연도와 기간은 고정된 글이다.
+- 분기와 연도 읽기의 나머지 한계("Q4 2026", "2025는?", "작년")는 계약에 적힌 그대로다. 머리글이 맡는다.
+- 정의에 없는 말이 정의된 이름을 품으면("미집행액"의 "집행") 막지 못한다. ADR의 "남는 틈" (다)이고 시험에 한계로 적었다.
