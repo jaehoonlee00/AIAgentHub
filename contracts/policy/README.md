@@ -28,18 +28,18 @@ packages/policy/
 |---|---|---|
 | `request` | `subject`가 `finance_officer` 역할을 갖고, `arguments.amount`가 1 이상의 정수이며 한도 이하다 | 역할이 없으면 `not_requester`. 역할은 있는데 한도를 넘으면 `over_limit`. 금액이 수가 아니거나 그 밖이면 `not_permitted` |
 | `decide` | `request.transfer.from_department`가 `subject`가 책임지는 부서이고, `subject.id`가 `request.requested_by`와 다르다 | 책임지는 부서가 아니면 `not_budget_owner`. 책임자인데 자기 신청이면 `self_approval`. 그 밖이면 `not_permitted` |
-| `list` | `subject`가 책임지는 부서가 하나라도 있다. `departments`에 그 부서들을 돌려준다 | `not_budget_owner` |
+| `list` | `subject`가 책임지는 부서가 하나라도 있다. `departments`에 그 부서들을 돌려준다 | 책임지는 부서가 없으면 `not_budget_owner`. 그 밖이면 `not_permitted` |
 
 - 승인과 거절은 같은 규칙으로 본다(`action`은 기록과 뒷날의 규칙을 위해 넘긴다).
 - 사유를 정하는 차례는 표에 적힌 차례다. 역할이 없는 사람이 한도를 넘겨 신청하면 `not_requester`다. 한도를 넘었는지를 권한이 없는 사람에게 알려 주지 않는다.
 - 금액은 수인지부터 본다. Rego에서 `null <= 3000000`은 참이다(OPA 1.23.3에서 확인). 수인지 보지 않으면 금액이 `null`인 신청이 한도를 지난다.
-- **정의되지 않은 것은 거부다.** 규칙마다 기본값을 `{"allow": false, "reason": "not_permitted"}`로 둔다. 자료에 없는 사용자, 모르는 `rule`, 빠진 항목이 모두 여기로 온다.
+- **정의되지 않은 것은 거부다.** 규칙마다 기본값을 `{"allow": false, "reason": "not_permitted"}`로 둔다. 자료에 없는 사용자, 모르는 `rule`, 빠진 항목이 모두 여기로 온다. 그래서 `not_requester`와 `not_budget_owner`는 아는 사용자에게만 나온다. 자료에 없는 이름은 세 규칙 모두 `not_permitted`다. 세부는 `docs/decisions/ADR-T087-01-policy-verdict-details.md`에 있다.
 - 정책은 부서가 있는 부서인지, 두 칸이 같은 비목인지, 잔액이 충분한지를 보지 않는다. 그것은 행동 계약이 본다(`contracts/gateway/README.md`).
 
 ## 자료
 
 - `identity_source`가 `policy_data`이면(단계 1) 역할과 책임지는 부서를 자료의 `users`에서 읽는다. **물음의 `subject.roles`와 `subject.owns`는 읽지 않는다.** 물음에 "재무 담당자"를 끼워 넣어도 판정이 바뀌지 않는다(확인했다. `docs/architecture/m3.md` 10절).
-- `token`이면(단계 2) 물음의 `subject.roles`와 `subject.owns`에서 읽고 `users`는 비어 있어야 한다. 이 값은 로그인 토큰에서 온 것이어야 하고, 그 길은 ADR-T083-08에 있다.
+- `token`이면(단계 2) 물음의 `subject.roles`와 `subject.owns`에서 읽고 `users`는 비어 있어야 한다. 실리지 않은 값은 빈 목록으로 읽는다. 역할 없이 나간 신청(운영자가 재개한 실행)은 `not_requester`다(ADR-T083-08). 이 값은 로그인 토큰에서 온 것이어야 하고, 그 길은 ADR-T083-08에 있다.
 - `owns`의 부서 이름은 컨텍스트 패키지(`finance-budget`)에 정의된 부서의 이름과 글자까지 같아야 한다. 별칭은 안 된다. `make check`가 본다(아래 "검사").
 - 자료의 판(`data_version`)은 OPA가 계산해 판정마다 함께 돌려준다. 묻는 쪽은 그 값을 기록에 옮겨 적기만 하고 스스로 계산하지 않는다. 같은 값을 파일에서 얻으려면 자료를 키 순서로, 빈칸 없이, 한글을 그대로 둔 JSON으로 적어 SHA-256을 구한다(파이썬에서는 `json.dumps(자료, sort_keys=True, separators=(",", ":"), ensure_ascii=False)`. OPA 1.23.3과 같은 값이 나오는 것을 한글이 든 자료로 확인했다).
 - 정책의 글(Rego)의 판은 판정에 싣지 않는다. Git의 커밋이 대신한다(`docs/prd/prd-m3.md` 6절의 "리뷰를 거친 판").
@@ -49,6 +49,7 @@ packages/policy/
 
 - `POST {POLICY_URL}/v1/data/aiagenthub/transfer/<rule>`에 `{"input": …}`을 보낸다. `input`의 형식은 `input.schema.json`이다. `rule`은 경로와 `input.rule`에 같은 값을 넣는다.
 - 답의 `result`가 `result.schema.json`에 맞고 `allow`가 글자 그대로 `true`일 때만 허용이다. 그 밖은 모두 거부다. OPA는 정의되지 않은 경로에 200과 빈 객체(`{}`)로 답한다. 이것은 판정을 받지 못한 것이다.
+- 주소에 질의 인자를 붙이지 않는다. `?explain=full` 같은 인자는 판정에 쓰인 자료를 답에 싣기 때문에, 인자가 붙은 요청은 열어 둔 경로여도 401이다.
 - 기다리는 시간은 **1초**다. 다시 묻지 않는다.
 
 | 받지 못한 판정 | 사유 |
@@ -63,7 +64,9 @@ packages/policy/
 
 ## OPA를 띄우는 방법
 
-- `opa run --server --addr :8181 --authorization=basic --log-format=json <정책 디렉터리>`로 띄운다. 정책 디렉터리는 읽기 전용으로 붙인다. `--watch`를 쓰지 않는다.
+- `packages/policy/`에서 `opa run --server --addr :8181 --authorization=basic --log-format=json --skip-version-check transfer.rego authz.rego data`로 띄운다. 세 경로는 읽기 전용으로 붙인다. `--watch`를 쓰지 않는다.
+- **OPA에는 `transfer.rego`, `authz.rego`, `data` 셋만 넘긴다. `packages/policy/` 전체를 넘기지 않는다.** 전체를 넘기면 `controls.yaml`이 OPA의 자료로 읽히고 자료가 `data.data.aiagenthub.org`가 되어, 모든 판정이 `data_version` 없는 기본값(`policy_invalid`)이 된다(OPA 1.23.3에서 확인).
+- `--skip-version-check`가 없으면 `opa run`은 뜰 때 GitHub에 새 판이 있는지 묻는다(OPA 1.23.3의 `opa run --help`). 모델 엔드포인트 말고는 바깥을 부르지 않으므로 끈다.
 - OPA의 REST API에는 기본으로 인증이 없고 정책과 자료를 고치는 API(`PUT /v1/policies`, `PUT /v1/data`)가 열려 있다. `--authorization=basic`과 `system.authz`로 **`POST /v1/data/aiagenthub/transfer/request`, `…/decide`, `…/list`와 `GET /health`만** 허용한다. `aiagenthub` 아래를 접두사로 열지 않는다(`POST /v1/data/aiagenthub/org`가 자료 전체를 돌려주지 않게). 자료와 정책을 읽거나 고치는 요청, `POST /v1/query`, `POST /v1/data`는 401이다(확인했다).
 - OPA는 네트워크 `policy`에만 붙이고 호스트에 포트를 열지 않는다. 그 네트워크에는 검사 서비스와 승인 창구만 붙는다. `runtime`, 게이트웨이, 원장 MCP 서버에서는 닿지 않는다.
 - 부른 쪽을 인증하지 않는다. 그 네트워크에 붙은 것은 누구나 물을 수 있다. 물어서 알 수 있는 것은 판정과 자료의 판이다.

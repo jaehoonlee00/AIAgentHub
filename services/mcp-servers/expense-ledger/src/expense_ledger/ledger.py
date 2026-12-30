@@ -42,6 +42,8 @@ class Policy:
 class Budget:
     """부서, 비목, 분기 하나의 예산과 거기에 딸린 자료."""
 
+    # 처음 배정한 값이다. 전용을 더하고 빼지 않았다. 도구의 결과에 싣지 않는다.
+    # 지금의 값은 read_cells가 budget_allocated로 읽는다.
     allocated: int
     trips: list[Trip]
     expenses: list[Expense]
@@ -59,8 +61,17 @@ _CELLS: LiteralString = "SELECT department, expense_item, quarter FROM ledger.bu
 # 패키지는 이름만 고른다. 패키지의 글도 모델이 보낸 글도 문장에 이어 붙지 않는다.
 # 부서, 비목, 분기는 값으로만 넘긴다.
 SOURCE_SQL: dict[str, LiteralString] = {
+    # 처음 배정한 값(allocated)에 그 칸이 받은 전용의 합을 더하고 보낸 전용의 합을 뺀다.
+    # 실행된 전용만 ledger.transfers에 있다. 기다리는 신청은 들어가지 않는다.
     "budget_allocated": (
-        "SELECT department, expense_item, quarter, allocated FROM ledger.budgets" + _IN_SCOPE
+        "SELECT department, expense_item, quarter, allocated"
+        " + coalesce((SELECT sum(t.amount) FROM ledger.transfers t"
+        " WHERE (t.to_department, t.expense_item, t.quarter)"
+        " = (b.department, b.expense_item, b.quarter)), 0)"
+        " - coalesce((SELECT sum(t.amount) FROM ledger.transfers t"
+        " WHERE (t.from_department, t.expense_item, t.quarter)"
+        " = (b.department, b.expense_item, b.quarter)), 0)"
+        " FROM ledger.budgets b" + _IN_SCOPE
     ),
     "expense_amount": (
         "SELECT department, expense_item, quarter, sum(amount)"

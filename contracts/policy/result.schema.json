@@ -65,19 +65,19 @@
   "examples": [
     {
       "allow": true,
-      "data_version": "303d21cf8e9df3c12ab03a88dcb5cafbbb1dee268b1428f510ac416c82fb2684"
+      "data_version": "b17ab522cdc281da8768f38cf9bf25c2c2797b4f9ac10b972cbdf8ab73fd4f29"
     },
     {
       "allow": false,
       "reason": "over_limit",
-      "data_version": "303d21cf8e9df3c12ab03a88dcb5cafbbb1dee268b1428f510ac416c82fb2684"
+      "data_version": "b17ab522cdc281da8768f38cf9bf25c2c2797b4f9ac10b972cbdf8ab73fd4f29"
     },
     {
       "allow": true,
       "departments": [
         "영업2팀"
       ],
-      "data_version": "303d21cf8e9df3c12ab03a88dcb5cafbbb1dee268b1428f510ac416c82fb2684"
+      "data_version": "b17ab522cdc281da8768f38cf9bf25c2c2797b4f9ac10b972cbdf8ab73fd4f29"
     }
   ]
 }

@@ -1,48 +1,13 @@
--- 모의 지출 원장의 논리 모델. PostgreSQL 18. 합성 데이터만 넣는다.
--- 자료는 docs/prd/prd-v0.md 4.4절을 따른다. 금액은 원 단위 정수다.
--- M3에서 전용의 표 둘과 그 규칙을 더했다(ADR-T083-03). 설명은 contracts/db/README.md의 "전용"에 있다.
+-- 전용 신청과 전용의 표, 그 규칙(T-086, ADR-T083-03). 결과는 contracts/db/ledger.sql과 같다.
 
-CREATE SCHEMA ledger;
-
-CREATE TABLE ledger.budgets (
-    department   text NOT NULL,             -- 영업1팀
-    expense_item text NOT NULL,             -- 국내출장비
-    quarter      text NOT NULL CHECK (quarter ~ '^[0-9]{4}-Q[1-4]$'),
-    -- 처음의 편성. 전용이 실행돼도 이 값은 바뀌지 않는다.
-    -- 지금의 편성은 이 값 + 받은 전용 - 보낸 전용이다(ledger.transfers).
-    allocated    bigint NOT NULL CHECK (allocated >= 0),
-    PRIMARY KEY (department, expense_item, quarter)
-);
-
-CREATE TABLE ledger.trips (
-    trip_id      text PRIMARY KEY,          -- TR-103
-    trip_name    text NOT NULL,             -- 부산 전시회 단체 출장
-    department   text NOT NULL,
-    expense_item text NOT NULL,
-    quarter      text NOT NULL,
-    -- 아직 집행하지 않은 약정. 집행한 출장은 0이다.
-    committed    bigint NOT NULL DEFAULT 0 CHECK (committed >= 0),
-    FOREIGN KEY (department, expense_item, quarter) REFERENCES ledger.budgets
-);
-
--- 집행. 부서, 비목, 분기는 출장에서 읽는다.
-CREATE TABLE ledger.expenses (
-    expense_id text PRIMARY KEY,
-    trip_id    text NOT NULL REFERENCES ledger.trips,
-    spent_on   date NOT NULL,
-    category   text NOT NULL CHECK (category IN ('transport', 'lodging', 'meal')),
-    amount     bigint NOT NULL CHECK (amount >= 0),
-    nights     integer CHECK (nights >= 1), -- 인원 × 일수. 숙박에만 있다
-    CHECK ((category = 'lodging') = (nights IS NOT NULL))
-);
-
-CREATE TABLE ledger.policies (
-    policy_id    text PRIMARY KEY,
-    expense_item text NOT NULL,
-    category     text NOT NULL CHECK (category = 'lodging'),
-    unit_limit   bigint NOT NULL CHECK (unit_limit > 0), -- 1인 1박 한도
-    description  text NOT NULL
-);
+-- 거절 사유의 제약은 글자의 코드로 제어 문자를 가린다. 인코딩이 UTF-8이 아니면 맞지 않는다.
+DO $$
+BEGIN
+    IF current_setting('server_encoding') <> 'UTF8' THEN
+        RAISE EXCEPTION 'the database encoding must be UTF8' USING ERRCODE = 'feature_not_supported';
+    END IF;
+END
+$$;
 
 -- 전용 신청. 줄 하나가 신청 하나다. 신청의 상태는 이 줄에서만 읽는다.
 -- 접수의 열은 ledger_intake가 넣고 그 뒤로 바뀌지 않는다. 결정의 열은 ledger_writer만 바꾼다.
@@ -124,6 +89,7 @@ CREATE INDEX transfers_in ON ledger.transfers (to_department, expense_item, quar
 -- 상태는 정해진 길로만 간다. 끝난 신청과 접수의 열은 어느 역할로도 바뀌지 않는다.
 --   pending -> approved | rejected,  approved -> executed | failed
 -- executed가 되려면 같은 트랜잭션에서 ledger.transfers에 줄이 들어가 있어야 한다.
+-- 전용의 줄이 있는 신청은 failed가 되지 못한다.
 CREATE FUNCTION ledger.guard_transfer_request() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
@@ -147,6 +113,9 @@ BEGIN
     IF NEW.status = 'executed' AND NOT EXISTS (SELECT 1 FROM ledger.transfers t WHERE t.request_id = NEW.request_id) THEN
         RAISE EXCEPTION 'executed transfer request needs its transfer row' USING ERRCODE = 'check_violation';
     END IF;
+    IF NEW.status = 'failed' AND EXISTS (SELECT 1 FROM ledger.transfers t WHERE t.request_id = NEW.request_id) THEN
+        RAISE EXCEPTION 'transfer request with a transfer row cannot fail' USING ERRCODE = 'check_violation';
+    END IF;
     RETURN NEW;
 END
 $$;
@@ -155,11 +124,14 @@ CREATE TRIGGER transfer_request_guard BEFORE UPDATE ON ledger.transfer_requests
     FOR EACH ROW EXECUTE FUNCTION ledger.guard_transfer_request();
 
 -- 전용의 줄은 승인된 신청에만 들어간다.
+-- 신청 줄을 잠그고 읽는다. 다른 접속이 그 신청을 바꾸는 중이면 그것이 끝난 뒤의 상태를 보고,
+-- 이 트랜잭션이 끝날 때까지 다른 접속은 그 신청을 바꾸지 못한다.
 CREATE FUNCTION ledger.guard_transfer() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM ledger.transfer_requests r
-                   WHERE r.request_id = NEW.request_id AND r.status = 'approved') THEN
+    PERFORM 1 FROM ledger.transfer_requests r
+        WHERE r.request_id = NEW.request_id AND r.status = 'approved' FOR UPDATE;
+    IF NOT FOUND THEN
         RAISE EXCEPTION 'transfer needs an approved request' USING ERRCODE = 'check_violation';
     END IF;
     RETURN NEW;
@@ -168,3 +140,20 @@ $$;
 
 CREATE TRIGGER transfer_guard BEFORE INSERT ON ledger.transfers
     FOR EACH ROW EXECUTE FUNCTION ledger.guard_transfer();
+
+-- 전용의 줄이 있으면 그 신청은 executed다. 커밋할 때 본다.
+-- 줄을 넣은 트랜잭션이 신청을 executed로 바꾸지 않고 끝내려 하면 커밋이 거절되어 줄도 남지 않는다.
+CREATE FUNCTION ledger.check_transfer_executed() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM ledger.transfer_requests r
+                   WHERE r.request_id = NEW.request_id AND r.status = 'executed') THEN
+        RAISE EXCEPTION 'transfer row needs an executed request' USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NULL;
+END
+$$;
+
+CREATE CONSTRAINT TRIGGER transfer_is_executed AFTER INSERT ON ledger.transfers
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION ledger.check_transfer_executed();

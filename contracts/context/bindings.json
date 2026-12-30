@@ -3,7 +3,7 @@
   "sources": {
     "budget_allocated": {
       "server": "expense-ledger",
-      "description": "칸의 편성. ledger.budgets.allocated"
+      "description": "칸의 편성. 처음의 편성(ledger.budgets.allocated)에 실행된 전용(ledger.transfers)을 더하고 뺀 값이다. 받은 전용의 합을 더하고 보낸 전용의 합을 뺀다"
     },
     "expense_amount": {
       "server": "expense-ledger",

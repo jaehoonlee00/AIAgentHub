@@ -58,11 +58,11 @@ infra/tools/compose.sh exec contract-check tail -f /var/log/contract-check/decis
 
 ## 비밀
 
-`tools/make_secrets.py`가 `infra/.local/`에 만든다. 커밋하지 않는다. 이미 있는 파일은 덮어쓰지 않는다.
+`tools/make_secrets.py`가 `infra/.local/`에 만든다. 커밋하지 않는다. 이미 있는 파일은 덮어쓰지 않는다. M3 전에 만든 `secrets.env`에는 새 역할 둘의 비밀번호가 없어서, 그 두 줄만 끝에 더한다. 있던 값은 그대로다.
 
 | 파일 | 내용 |
 |---|---|
-| `secrets.env` | DB 비밀번호 셋(서로 달라야 한다. 같으면 `migrate`가 멈춘다), `SESSION_KEY`, `TOOL_TOKEN_KEY_ID`, `RUNTIME_UID` |
+| `secrets.env` | DB 비밀번호 다섯(관리 역할, `runtime`, `ledger_reader`, `ledger_intake`, `ledger_writer`. 서로 달라야 한다. 같으면 `migrate`가 멈춘다), `SESSION_KEY`, `TOOL_TOKEN_KEY_ID`, `RUNTIME_UID` |
 | `keys/tool-token.pem` | 도구 토큰의 개인 키. `runtime`에만 붙는다 |
 | `keys/jwks.json` | 공개 키. `gateway`에만 붙는다 |
 
