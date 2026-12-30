@@ -6,7 +6,7 @@ status: done
 phase: 4
 milestone: M3
 depends_on: [T-085]
-owns: [services/harness/, services/api/, contracts/harness/README.md, evals/e2e/conftest.py, evals/e2e/base/, evals/e2e/contract/, evals/e2e/context/, evals/e2e/failure_boundary/, evals/e2e/main_path/, evals/e2e/smoke/, evals/src/, evals/tests/]
+owns: [services/harness/, services/api/, contracts/harness/README.md, evals/e2e/conftest.py, evals/e2e/base/, evals/e2e/contract/, evals/e2e/context/, evals/e2e/failure_boundary/, evals/e2e/main_path/, evals/e2e/smoke/, evals/src/, evals/tests/, contracts/api/openapi.yaml, docs/architecture/m3.md, docs/backlog/T-095-compose-approvals-and-writer.md]
 ---
 
 ## 목표
@@ -81,8 +81,8 @@ owns: [services/harness/, services/api/, contracts/harness/README.md, evals/e2e/
 - 고정 문구가 실제 모델에게 어떻게 읽히는지는 보지 않았다(T-096의 작은 회귀 묶음).
 - `submitted_requests`는 세션을 조회할 때마다 그 세션의 성공한 도구 결과를 모두 읽어 JSON으로 푼다. 긴 세션에서 느려질 수 있다. 재지 않았다.
 
-**새로 생긴 일**
+**경로 밖에서 고친 것** (조정자가 이 PR에서 고치라고 했다. 그래서 `owns`에 세 파일을 더했다. 모두 글 한두 줄이고 뜻을 바꾸지 않는다)
 
-- `infra/compose.yaml`이 새 변수 둘을 `runtime`에 넘길 때 `AGENT_HUMAN_TEXT_TOOLS`를 빈 글로 넘기면(`${X:-}`) 하네스가 뜨지 않는다. 기본값을 붙여 넘기거나 넘기지 않는다. 구성 작업(T-095)이 본다.
-- `docs/architecture/m3.md` 10절의 "확인하지 못한 것" 표에서 "경계가 거부한 글이 하네스에 어떤 꼴로 오는지"와 "`tool.completed`의 `result`가 JSON 그대로 담는지"는 이제 확인됐다. 그 문서는 이 작업의 경로 밖이라 고치지 않았다.
-- `contracts/api/openapi.yaml`의 `submitted_requests` 설명에 "구현되기 전에는 이 항목이 없다"가 남아 있다. 경로 밖이다.
+- `docs/backlog/T-095-compose-approvals-and-writer.md`의 "참고": `AGENT_HUMAN_TEXT_TOOLS`를 빈 글로 넘기면 하네스가 뜨지 않는다는 줄.
+- `docs/architecture/m3.md` 10절의 "확인하지 못한 것" 가운데 이 작업이 확인한 둘.
+- `contracts/api/openapi.yaml`의 `submitted_requests` 설명: "구현되기 전에는 이 항목이 없다"를 구현에 맞게(번호마다 한 번, 없으면 빈 목록).
