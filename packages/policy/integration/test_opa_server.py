@@ -80,12 +80,12 @@ def start(directory: Path, paths: tuple[str, ...]) -> Iterator[Opa]:
         f"127.0.0.1:{port}",
         "--authorization=basic",
         "--log-format=json",
+        # opa run은 뜰 때 GitHub에 새 판이 있는지 묻는다. 시험에서는 바깥으로 나가지 않게 끈다.
+        "--skip-version-check",
         *paths,
     ]
-    # 바깥으로 나가는 것(버전 확인)이 없게 한다. 폐쇄망에서도 같은 방법으로 뜬다.
-    environment = {**os.environ, "OPA_TELEMETRY_SERVICE_URL": "http://127.0.0.1:9"}
     process = subprocess.Popen(
-        command, cwd=directory, env=environment, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE
+        command, cwd=directory, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE
     )
     opa = Opa(port)
     try:

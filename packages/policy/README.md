@@ -19,8 +19,10 @@ OPA에는 **`transfer.rego`, `authz.rego`, `data/` 셋만** 넘긴다. 이 디�
 
 ```
 cd packages/policy
-opa run --server --addr :8181 --authorization=basic --log-format=json transfer.rego authz.rego data
+opa run --server --addr :8181 --authorization=basic --log-format=json --skip-version-check transfer.rego authz.rego data
 ```
+
+`--skip-version-check`는 계약의 명령에 없는 것이다. OPA 1.23.3의 `opa run`은 뜰 때 GitHub에 새 판이 있는지 묻는다(`opa run --help`). 판정에는 영향이 없지만 모델 엔드포인트 말고는 바깥을 부르지 않는다는 규칙(`CLAUDE.md`의 "보안")에 걸리므로 끄고 띄운다. 계약과 구성에 넣는 일은 `docs/backlog/inbox/T-087-opa-skip-version-check.md`에 제안해 두었다.
 
 컨테이너에 붙일 때도 이 셋만 읽기 전용으로 붙인다. 열리는 것은 `POST /v1/data/aiagenthub/transfer/request`, `…/decide`, `…/list`와 `GET /health`뿐이고, 질의 인자(`?explain=full` 등)가 붙은 요청은 그 경로여도 401이다.
 
