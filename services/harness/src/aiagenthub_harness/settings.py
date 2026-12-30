@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 OTLP_ENDPOINT = "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"
 OTLP_HEADERS = "OTEL_EXPORTER_OTLP_TRACES_HEADERS"
 CONTEXT_PACKAGES_DIR = "CONTEXT_PACKAGES_DIR"
+HUMAN_TEXT_TOOLS = "AGENT_HUMAN_TEXT_TOOLS"
 
 
 @dataclass(frozen=True)
@@ -28,6 +29,9 @@ class Settings:
     model_api_key: SecretStr = field(repr=False)
     model_timeout: float
     max_model_calls: int
+    max_tool_calls_per_response: int
+    # 사람이 쓴 글을 결과에 싣는 도구. 이 도구를 부른 실행에서는 쓰기 도구를 보내지 않는다.
+    human_text_tools: frozenset[str]
     agent_defs_dir: Path
     tool_contracts_dir: Path
     context_packages_dir: Path
@@ -57,6 +61,14 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
             invalid.append(name)
         return value
 
+    def names(name: str, default: str) -> frozenset[str]:
+        # 변수가 있는데 비었거나 빈 이름이 섞였으면 틀린 것이다. 빈 값으로 규칙을 끌 수 없다.
+        # 이름이 도구 계약에 있는지는 여기서 견주지 않는다(contracts/harness/README.md의 5번).
+        items = [item.strip() for item in env.get(name, default).split(",")]
+        if not all(items):
+            invalid.append(name)
+        return frozenset(items)
+
     def url(name: str) -> str:
         value = text(name)
         if value and not _is_http_url(value):
@@ -79,6 +91,8 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         model_api_key=SecretStr(text("MODEL_API_KEY")),
         model_timeout=number("MODEL_TIMEOUT_SECONDS", float, 120.0),
         max_model_calls=number("AGENT_MAX_MODEL_CALLS", int, 20),
+        max_tool_calls_per_response=number("AGENT_MAX_TOOL_CALLS_PER_RESPONSE", int, 10),
+        human_text_tools=names(HUMAN_TEXT_TOOLS, "get_transfer_requests"),
         agent_defs_dir=directory("AGENT_DEFS_DIR", "packages/agent-defs"),
         tool_contracts_dir=directory("TOOL_CONTRACTS_DIR", "contracts/tools"),
         context_packages_dir=directory(CONTEXT_PACKAGES_DIR, "packages/context"),
@@ -86,6 +100,8 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         tool_timeout=number("TOOL_TIMEOUT_SECONDS", float, 60.0),
         otlp_endpoint=url(OTLP_ENDPOINT) if env.get(OTLP_ENDPOINT) else None,
     )
+    if settings.max_tool_calls_per_response > 50:
+        invalid.append("AGENT_MAX_TOOL_CALLS_PER_RESPONSE")
     # LANGCHAIN_TRACING_V2처럼 다른 이름으로도 켜지므로 변수가 아니라 결과를 본다.
     if tracing_is_enabled():
         invalid.append("LANGSMITH_TRACING")

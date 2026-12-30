@@ -34,6 +34,7 @@ owns: [infra/, .env.example, contracts/common.md, Makefile, scripts/tests/test_e
 - 권하는 모델: Opus. 계약이 붙일 곳과 주지 않을 것을 모두 적어 두었다.
 - 채우는 수용 기준: AC-M3-06(네트워크), 22(비밀). T-083이 확인하지 못한 "Docker로 띄운 구성"을 여기서 본다.
 - T-096과 함께 돈다. 경로가 겹치지 않는다.
+- **`AGENT_HUMAN_TEXT_TOOLS`를 빈 글로 넘기면 하네스가 뜨지 않는다**(T-088. `config.invalid`). `${AGENT_HUMAN_TEXT_TOOLS:-}`처럼 넘기지 않는다. 기본값을 붙여 넘기거나(`${AGENT_HUMAN_TEXT_TOOLS:-get_transfer_requests}`) 값이 있을 때만 넘긴다. `AGENT_MAX_TOOL_CALLS_PER_RESPONSE`는 빈 글이면 기본값 10이다.
 - AC-16 시험(`evals/e2e/failure_boundary/test_ac16_secrets.py`)이 뒤지는 출처는 서비스 로그만 저절로 늘어난다. 승인 창구와 실행 서비스를 구성에 넣을 때 두 서비스의 환경과 승인 기록(`APPROVAL_LOG_PATH`)을 그 시험의 출처에 손으로 더하는 것이 좋다(PR 99의 `security-reviewer` 제안. T-086이 전한다).
 - T-092가 알린 것: 승인 창구에는 `/healthz`가 없다. 포트가 열렸는지로 본다(검사 서비스의 healthcheck와 같다). 설정이 틀리거나 기록 파일을 열 수 없으면 뜨지 않으므로 포트도 열리지 않는다. `APPROVAL_LOG_PATH`의 디렉터리는 있어야 하고 쓸 수 있어야 한다. 끝내라는 신호를 받으면 받아 둔 결정을 20초까지 기다리므로 `stop_grace_period`를 그보다 길게 둔다.
 - T-092가 알린 것: 호스트에서 쓰는 명령은 `python -m aiagenthub_approvals.cli --user <이름> list`다(`contracts/approvals/README.md`의 "승인권자의 명령"). 승인 창구는 `Authorization` 헤더가 있는 요청을 401로 거부한다. 앞에 프록시를 두면 그 헤더를 붙이지 않게 한다.

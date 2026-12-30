@@ -198,7 +198,7 @@ components:
         submitted_requests:
           type: array
           description: |
-            M3부터. 이 세션의 도구 호출이 접수한 신청. 접수한 순서다. 구현되기 전에는 이 항목이 없다.
+            M3부터. 이 세션의 도구 호출이 접수한 신청. 접수한 순서이고 신청 번호마다 한 번이다. 접수된 신청이 없으면 빈 목록이다(T-088부터).
             세션의 이벤트에서 읽는다. `tool.completed`의 `status`가 `ok`이고 `result`가 JSON 객체이며 맨 위에
             글자열 `request_id`와 `status`가 있는 것이다(contracts/tools/README.md의 "접수하고 끝나는 도구의 결과").
             **접수한 때의 상태다.** 진입 API는 원장에 닿지 않으므로 지금의 상태(승인됐는지, 실행됐는지)를 모른다.

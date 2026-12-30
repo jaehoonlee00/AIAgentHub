@@ -15,6 +15,7 @@ from uuid import uuid4
 import jwt
 import pytest
 from aiagenthub_api import logs
+from aiagenthub_api.app import submitted_requests
 from aiagenthub_api.config import ConfigError, load
 from aiagenthub_api.runner import Runner
 from aiagenthub_api.store import Run, Store
@@ -205,3 +206,74 @@ def test_only_contract_names_are_imported_from_the_harness() -> None:
                 assert node.module == "aiagenthub_harness", path
                 found |= {alias.name for alias in node.names}
     assert found and found <= CONTRACT_NAMES
+
+
+def completed(result: object, **data: str) -> dict[str, object]:
+    text = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)
+    call = {"call_id": str(uuid4()), "tool": "request_budget_transfer", "status": "ok"}
+    return {"run_id": uuid4(), "data": {**call, "result": text, **data}}
+
+
+def test_submitted_requests_are_read_from_tool_results() -> None:
+    first = completed({"request_id": "TRQ-000001", "status": "pending", "message": "접수됐다"})
+    again = completed({"request_id": "TRQ-000001", "status": "approved"})
+    second = completed({"status": "pending", "request_id": "TRQ-000002"}, tool="other_intake")
+    assert submitted_requests([first, again, second]) == [
+        {
+            "request_id": "TRQ-000001",
+            "status_at_submission": "pending",
+            "tool": "request_budget_transfer",
+            "run_id": str(first["run_id"]),
+            "call_id": cast(dict[str, str], first["data"])["call_id"],
+        },
+        {
+            "request_id": "TRQ-000002",
+            "status_at_submission": "pending",
+            "tool": "other_intake",
+            "run_id": str(second["run_id"]),
+            "call_id": cast(dict[str, str], second["data"])["call_id"],
+        },
+    ]
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        "get_budget_status: 영업1팀",
+        "",
+        "[1, 2]",
+        '"TRQ-000001"',
+        "null",
+        {"status": "pending"},
+        {"request_id": "TRQ-000001"},
+        {"request_id": 1, "status": "pending"},
+        {"request_id": "TRQ-000001", "status": None},
+        {"request_id": "", "status": "pending"},
+        {"request_id": "T" * 65, "status": "pending"},
+        {"request_id": "TRQ-000001", "status": "p" * 33},
+        # 맨 위에 있어야 한다. 조회 도구가 돌려준 목록 안의 신청은 접수가 아니다.
+        {"requests": [{"request_id": "TRQ-000001", "status": "pending"}]},
+        '{"request_id": "TRQ-000001", "status": "pending"} 뒤의 글',
+        '{"request_id": "TRQ-000001", "status": "pending", "n": ' + "9" * 5000 + "}",
+        "[" * 100_000,
+    ],
+    ids=lambda value: str(value)[:40],
+)
+def test_other_tool_results_are_not_submitted_requests(result: object) -> None:
+    assert submitted_requests([completed(result)]) == []
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"call_id": "c", "tool": "t", "status": "ok"},
+        {"call_id": "c", "tool": "t", "status": "ok", "result": None},
+        {"call_id": "c", "tool": "t", "status": "ok", "result": {"request_id": "T"}},
+        {"tool": "t", "status": "ok", "result": '{"request_id": "T", "status": "pending"}'},
+        {"call_id": "c", "status": "ok", "result": '{"request_id": "T", "status": "pending"}'},
+    ],
+)
+def test_a_malformed_event_does_not_break_the_session_view(data: dict[str, object]) -> None:
+    good = completed({"request_id": "TRQ-000001", "status": "pending"})
+    found = submitted_requests([{"run_id": uuid4(), "data": data}, good])
+    assert [item["request_id"] for item in found] == ["TRQ-000001"]
