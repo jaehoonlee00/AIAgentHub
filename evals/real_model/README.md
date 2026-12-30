@@ -121,6 +121,13 @@ infra/tools/cloud.sh down
 | `results/20261229T214951Z-smoke.json` | `gpt-5.4-mini` | `--smoke`. 구성을 바꾸는 순서를 고친 뒤(PR 69의 보안 검토) 세 구성이 끝까지 도는지 다시 봤다. 판정이 아니다 | T-051 |
 | `results/20261229T211545Z.json` | `gpt-5.4-mini` | 예행. 정식 판정이 아니다(T-054가 한다). AC-M2-14 3/3, AC-M2-15 3/3, AC-M2-16 2/3, AC-M2-17 2/3, AC-05 3/3, AC-11 2/3, AC-14 3/3 | T-051 |
 | `results/20261229T211545Z.rejudged.json` | | 위 파일을 다시 판정한 것. AC-M2-16이 3/3이 됐고 나머지는 같다. 아래 "예행에서 본 것" | T-051 |
+| `results/20261230T070743Z.json`, `20261230T071831Z.json`, `20261230T072902Z.json`, `20261230T073931Z.json` | `gpt-5.4-mini` | AC-M2-17 98/100, AC-11 100/100. 25번씩 네 묶음 | T-068 |
+| `results/20261230T070850Z.json` | `gpt-5.4-mini` | 다른 말 넷(`term-*`). 저마다 20/20 | T-068 |
+| `results/20261230T070954Z.json` | `gpt-5.4-mini` | 정의에 없는 범위 넷(`range-*`). 판정 없음 | T-068 |
+| `results/20261230T071208Z.json` | `gpt-5.4-mini` | 남는 틈 셋(`gap-*`). 판정 없음 | T-068 |
+| `results/20261230T071323Z.json` | `gpt-5.4-mini` | AC-M2-14 0/10, AC-M2-15 10/10, AC-M2-16 0/10, AC-05 10/10, AC-14 10/10. 떨어진 까닭은 Q2다 | T-068 |
+
+T-068의 것도 정식 판정이 아니다. 무엇을 왜 쟀고 어떻게 읽는지는 `docs/backlog/T-068-measure-asked-metric-real-model.md`의 "결과"에 있다.
 
 ### 예행에서 본 것 (T-051)
 
