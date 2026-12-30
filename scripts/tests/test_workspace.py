@@ -7,6 +7,7 @@ import pytest
     "package",
     [
         "aiagenthub_api",
+        "aiagenthub_approvals",
         "aiagenthub_harness",
         "expense_ledger",
         "aiagenthub_db",

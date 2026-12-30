@@ -32,6 +32,7 @@ package = false
 members = [
     "libs/context",
     "services/api",
+    "services/approvals",
     "services/gateway/contract-check",
     "services/harness",
     "services/mcp-servers/expense-ledger",

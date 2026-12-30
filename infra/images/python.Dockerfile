@@ -1,4 +1,4 @@
-# runtime, expense-ledger, migrate, contract-check가 함께 쓰는 이미지. 무엇을 띄울지는 infra/compose.yaml의 command가 정한다.
+# runtime, expense-ledger, migrate, contract-check와 M3의 승인 창구, 실행 서비스가 함께 쓰는 이미지. 무엇을 띄울지는 infra/compose.yaml의 command가 정한다.
 # 검사 서비스(contract-check)의 이미지를 따로 두지 않는다. 서비스를 가르는 것은 이미지가 아니라 컨테이너마다 주는 변수와 네트워크다.
 # 마지막 단계가 그 이미지다. 종단 시험은 가짜 서버를 더한 단계 test를 따로 만들어 쓴다.
 # 빌드 맥락은 저장소 루트다. 들어가는 파일은 python.Dockerfile.dockerignore가 정한다.
@@ -20,13 +20,13 @@ RUN --mount=type=secret,id=build_ca set -eu; \
     pip install --quiet --no-cache-dir uv==0.11.32; \
     uv export --quiet --frozen --no-dev --no-emit-workspace \
       --package aiagenthub-api --package expense-ledger --package aiagenthub-db \
-      --package aiagenthub-contract-check \
+      --package aiagenthub-contract-check --package aiagenthub-approvals \
       --output-file /tmp/requirements.txt; \
     uv venv --quiet "$VIRTUAL_ENV"; \
     uv pip install --quiet --require-hashes --only-binary :all: -r /tmp/requirements.txt; \
     uv pip install --quiet --offline --no-deps \
       ./libs/context ./services/api ./services/harness ./services/mcp-servers/expense-ledger \
-      ./services/gateway/contract-check ./db; \
+      ./services/gateway/contract-check ./services/approvals ./db; \
     uv pip check --quiet
 
 # 종단 시험의 가짜 서버(evals/). 시험 도구를 실제로 띄우는 이미지에 넣지 않으려고 나눈다.
