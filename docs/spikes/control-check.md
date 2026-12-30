@@ -496,7 +496,7 @@ python3 docs/spikes/control-min/licenses_go.py image.json
 1. **Keycloak 공식 이미지의 바탕은 Red Hat UBI 9(micro)다.** UBI에는 Red Hat의 약관이 따른다. 무료로 쓰고 다시 배포할 수 있고 구독이나 키가 필요 없지만, 오픈소스 라이선스가 아니다. ScanCode는 "Proprietary Free"로 분류한다(`rh-ubi-eula-2019`). 조건은 다시 배포할 때 약관을 함께 주는 것, 고친 이미지에서 Red Hat 상표를 빼는 것, 수출 통제다. 이미지 안에는 약관 파일이 없고(`/licenses` 없음) 이미지의 표시(`org.opencontainers.image.licenses`)는 Apache-2.0이다. 피하려면 Keycloak의 배포 파일을 다른 바탕 이미지에 올려 직접 만든다.
 2. **OpenBao에 든 Go 모듈 `github.com/yeqown/reedsolomon` v1.0.0에 라이선스 파일이 없다.** QR 코드를 그리는 `github.com/yeqown/go-qrcode`(MIT)가 쓰는 오류 정정 코드이고, OpenBao에서는 TOTP의 QR 그림에 쓰인다. 같은 작성자의 것이지만 이 모듈의 소스에는 라이선스 표시가 없다. 피할 방법은 OpenBao를 쓰지 않거나 그 기능을 뺀 채 직접 빌드하는 것뿐이다.
 
-**답.** 아직 받지 못했다. 권장안은 "둘 다 그대로 쓰기"다. 답을 받으면 사람 결정의 ADR로 남긴다. 단계 1(OPA)은 이 답에 걸리지 않는다.
+**답.** 프로젝트 소유자가 "둘 다 그대로 쓰기"를 골랐다(2026-12-30, ADR-0016). 권장안이었다. 두 이미지를 고치지 않고 판을 고정해 쓴다.
 
 **확인하지 못한 것.**
 
