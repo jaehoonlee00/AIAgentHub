@@ -9,7 +9,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from aiagenthub_context import Package, load_packages
+import yaml
+from aiagenthub_context import (
+    Package,
+    default_bindings,
+    load_packages,
+    metric_arguments,
+    tool_outputs,
+)
 from aiagenthub_harness import definition
 from aiagenthub_harness.context import (
     AgentContext,
@@ -342,3 +349,106 @@ def test_an_undefined_word_that_holds_a_defined_name_is_not_blocked(package: Pac
     context = AgentContext(package, ())
     assert context.asks_for(QUERY, {"metric": "집행"}, ["영업본부 미집행액은 얼마야?"])
     assert context.asks_for(QUERY, {"metric": "잔액"}, ["이월 잔액은 얼마야?"])
+
+
+# 물은 지표를 주지 않는 도구 (계약의 "컨텍스트 패키지" 8번, ADR-T079-01)
+
+STATUS = "get_budget_status"
+AGENT_TOOLS = [QUERY, STATUS, "list_expenses", "check_expense_policy"]
+Q5 = "영업3팀 2026년 하반기 해외출장비 얼마나 남았어?"
+Q8 = "영업1팀 2026년 4분기 국내출장비가 왜 초과됐는지 알려 줘."
+Q8_2 = "영업2팀은 얼마나 남았어?"
+RATE = "영업1팀 2026년 4분기 국내출장비 집행률은?"
+NO_WORD = "영업1팀 2026년 4분기 국내출장비 예산 현황 알려 줘"
+
+
+@pytest.fixture(scope="module")
+def changed(tmp_path_factory: pytest.TempPathFactory) -> Package:
+    """바꾼 판. "잔액"이 집행 잔액을 가리킨다."""
+    source = ROOT / "packages/context" / PACKAGE / "package.yaml"
+    doc = yaml.safe_load(source.read_text(encoding="utf-8"))
+    doc["terms"]["balance"]["metric"] = "execution_balance"
+    folder = tmp_path_factory.mktemp("changed")
+    (folder / PACKAGE).mkdir()
+    text = yaml.safe_dump(doc, allow_unicode=True, sort_keys=False)
+    (folder / PACKAGE / "package.yaml").write_text(text, encoding="utf-8")
+    package = load_packages(folder)[PACKAGE]
+    assert package.definition("term.balance")["metric"] == "execution_balance"
+    return package
+
+
+@pytest.mark.parametrize(
+    ("version", "asked"),
+    [
+        ("changed", [Q5]),
+        ("changed", [Q8, Q8_2]),
+        ("first", [RATE]),
+        # 앞 질문의 지표가 남아 있으면 지표의 말이 없는 질문도 막힌다(받아들이는 것).
+        ("first", ["집행률은?", "예산 현황 알려 줘"]),
+        # 주는 지표와 주지 않는 지표를 함께 물었다.
+        ("first", ["영업1팀 2026년 4분기 국내출장비 초과액과 집행률은?"]),
+        # "부족"은 "잔액"에 기댄다.
+        ("changed", ["부족한 팀이 있어?"]),
+        ("changed", ["영업9팀 2026년 4분기 국내출장비 잔액이 얼마야?"]),
+    ],
+)
+def test_a_tool_that_lacks_an_asked_metric_is_not_provided(
+    package: Package, changed: Package, version: str, asked: list[str]
+) -> None:
+    context = AgentContext(changed if version == "changed" else package, ())
+    assert not context.provides(STATUS, AGENT_TOOLS, asked)
+    # 지표로 묶인 출력이 없는 도구는 물은 지표가 무엇이든 보낸다.
+    for tool in ("list_expenses", "check_expense_policy", QUERY, "없는 도구"):
+        assert context.provides(tool, AGENT_TOOLS, asked)
+    # 지표의 이름을 받는 도구가 목록에 없으면 견주지 않는다. 막아도 갈 곳이 없다.
+    assert context.provides(STATUS, [STATUS, "list_expenses"], asked)
+    assert context.provides(STATUS, [], asked)
+    # 6번은 그대로다. 사용자가 쓴 말 그대로의 조회는 보낸다.
+    for word in ("잔액", "집행률", "초과"):
+        if any(word in message for message in asked[-1:]):
+            assert context.asks_for(QUERY, {"metric": word}, asked)
+
+
+@pytest.mark.parametrize(
+    ("version", "asked"),
+    [
+        # M1의 수용 기준의 대화(ADR-T079-01의 표). 첫 판에서 막히지 않는다.
+        ("first", [f"{Q8} 규정에 어긋난 지출이 있으면 같이 짚어 줘."]),  # AC-05
+        ("first", [Q8, Q8_2]),  # AC-11
+        ("first", ["영업9팀 2026년 4분기 국내출장비 잔액이 얼마야?"]),  # AC-14
+        ("first", [Q5]),
+        ("changed", [Q8]),
+        # 지표의 말이 한 번도 없으면 M1처럼 보낸다.
+        ("first", [NO_WORD]),
+        ("changed", [NO_WORD]),
+        ("changed", []),
+        # 정의에 없는 말은 물은 지표가 비어 보낸다(ADR의 "남는 틈" 나).
+        ("changed", ["영업1팀 2026년 4분기 국내출장비 불용액은 얼마야?"]),
+    ],
+)
+def test_a_tool_that_gives_every_asked_metric_is_provided(
+    package: Package, changed: Package, version: str, asked: list[str]
+) -> None:
+    context = AgentContext(changed if version == "changed" else package, ())
+    assert context.provides(STATUS, AGENT_TOOLS, asked)
+
+
+def test_the_tool_input_is_not_looked_at(changed: Package) -> None:
+    """견주는 것은 사용자의 말과 도구의 이름뿐이다. always도 물은 것이 아니다."""
+    context = AgentContext(changed, ("metric.execution_balance", "term.balance"))
+    assert context.provides(STATUS, AGENT_TOOLS, [NO_WORD])
+    assert not AgentContext(changed, ()).provides(STATUS, AGENT_TOOLS, [Q5])
+
+
+def test_provided_metrics_come_from_the_bindings(package: Package) -> None:
+    """도구가 주는 지표는 bindings.json에서 읽는다. 물은 지표와 같은 꼴(metric.<키>)이다."""
+    outputs = tool_outputs()
+    assert outputs == {
+        tool: frozenset(f"metric.{key}" for key in named.values())
+        for tool, named in default_bindings()["tool_outputs"].items()
+    }
+    assert outputs and all(outputs.values())
+    for refs in outputs.values():
+        assert all(package.has(ref) for ref in refs)
+    # 지금은 두 목록에 함께 든 도구가 없다. 생기면 6번과 8번의 순서를 시험으로 본다.
+    assert not set(outputs) & set(metric_arguments())

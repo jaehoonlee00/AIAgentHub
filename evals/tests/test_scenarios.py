@@ -8,6 +8,7 @@ from aiagenthub_context import load_packages
 from aiagenthub_evals.contracts import ROOT
 from aiagenthub_evals.fake_model import SCRIPT_SCHEMA, next_message
 from aiagenthub_evals.scenarios import (
+    CHANGED_TURNS,
     QUERY,
     QUESTIONS,
     TRANSFER,
@@ -39,6 +40,35 @@ def test_scripts_follow_the_tool_contracts() -> None:
             TOOLS[item["tool"]].validate(item["arguments"])
             assert name.startswith("Q8") or item["tool"] == QUERY
     TOOLS[TRANSFER_TOOL].validate(TRANSFER)
+
+
+def test_changed_version_scripts_replace_only_the_m1_follow_up() -> None:
+    """바꾼 판에서 대본이 달라지는 것은 Q8-2뿐이고, M1의 도구 대신 시맨틱 조회로 묻는다."""
+    assert CHANGED_TURNS.keys() == {"Q8-2"}
+    names = tuple(TURNS)
+    first, changed = conversation(*names), conversation(*names, changed=True)
+    SCRIPT_SCHEMA.validate(changed)
+    differing = [
+        n for n, a, b in zip(names, first["turns"], changed["turns"], strict=True) if a != b
+    ]
+    assert differing == ["Q8-2"]
+    [[asked]] = CHANGED_TURNS["Q8-2"]["steps"]
+    TOOLS[QUERY].validate(asked["arguments"])
+    assert asked["tool"] == QUERY and asked["arguments"]["metric"] == "잔액"
+    # 범위는 첫 판의 대본이 M1의 도구로 묻는 칸과 같다.
+    [[cell]] = TURNS["Q8-2"]["steps"]
+    assert (asked["arguments"]["organization"], asked["arguments"]["expense_scope"]) == (
+        cell["arguments"]["department"],
+        cell["arguments"]["expense_item"],
+    )
+    assert (
+        f"{asked['arguments']['year']}-{asked['arguments']['period']}"
+        == (cell["arguments"]["quarter"])
+    )
+    # PRD의 바꾼 판 정답과 같은 값이다.
+    prd = (ROOT / "docs/prd/prd-m2.md").read_text(encoding="utf-8")
+    assert "집행 잔액 3,900,000원" in prd
+    assert "집행 잔액은 3,900,000원" in CHANGED_TURNS["Q8-2"]["answer"]
 
 
 def run(script: dict[str, Any], *questions: str) -> list[dict[str, Any]]:

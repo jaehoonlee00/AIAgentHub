@@ -7,6 +7,7 @@ MCP 서버, 임시 디렉터리의 패키지, 진짜 PostgreSQL로 본다. 기�
 
 import asyncio
 import hashlib
+import importlib
 import json
 import logging
 import re
@@ -20,7 +21,13 @@ import pytest
 import yaml
 from aiagenthub_context import Package, conversation_scope, load_packages, select
 from aiagenthub_harness import HarnessError, HarnessEvent, RunRequest, open_harness
-from aiagenthub_harness.context import CONTEXT_MISMATCH, NOT_ASKED, ContextStartupError
+from aiagenthub_harness.context import (
+    CONTEXT_MISMATCH,
+    NOT_ASKED,
+    NOT_PROVIDED,
+    ContextStartupError,
+)
+from aiagenthub_harness.middleware import CALL_FAILED
 from jsonschema import Draft202012Validator
 from psycopg import sql
 
@@ -901,6 +908,308 @@ async def test_agent_without_context_sends_any_metric(
     assert first["status"] == "ok" and gateway.count(QUERY) == 3
     instructions = (agent_dir / AGENT / "AGENTS.md").read_text(encoding="utf-8")
     assert {body["messages"][0]["content"] for body in model.requests} == {instructions}
+
+
+# 물은 지표를 주지 않는 도구 (계약의 "컨텍스트 패키지" 8번, ADR-T079-01)
+
+STATUS = "get_budget_status"
+SALES_1 = {"department": "영업1팀", "expense_item": "국내출장비", "quarter": "2026-Q4"}
+SALES_2 = {**SALES_1, "department": "영업2팀"}
+SALES_3 = {"department": "영업3팀", "expense_item": "해외출장비", "quarter": "2026-Q4"}
+Q5 = "영업3팀 2026년 하반기 해외출장비 얼마나 남았어?"
+Q5_ARGUMENTS = {**Q1_ARGUMENTS, "organization": "영업3팀", "expense_scope": "해외출장비"}
+Q8 = "영업1팀 2026년 4분기 국내출장비가 왜 초과됐는지 알려 줘."
+Q8_2 = "영업2팀은 얼마나 남았어?"
+RATE = "영업1팀 2026년 4분기 국내출장비 집행률은?"
+Step = tuple[str, dict[str, Any]]
+M1_STEPS: list[Step] = [
+    (STATUS, SALES_1),
+    ("list_expenses", SALES_1),
+    ("check_expense_policy", SALES_1),
+]
+
+
+def balance_means_execution(doc: dict[str, Any]) -> None:
+    doc["terms"]["balance"]["metric"] = "execution_balance"
+
+
+def tools(*steps: Step) -> Callable[[dict], dict]:
+    """질문마다 steps의 도구를 하나씩 차례로 부르고 답한다."""
+
+    def reply(body: dict[str, Any]) -> dict[str, Any]:
+        messages = body["messages"]
+        last = max(i for i, message in enumerate(messages) if message["role"] == "user")
+        done = sum(message["role"] == "tool" for message in messages[last + 1 :])
+        if done < len(steps):
+            return calls(*steps[done])
+        return {"role": "assistant", "content": "확인했습니다."}
+
+    return reply
+
+
+async def talk(
+    harness: Any, model: Any, ask: Ask, turns: list[tuple[str, list[Step]]], agent: str = AGENT
+) -> list[dict[str, Any]]:
+    """질문마다 모델이 그 도구들을 차례로 부르게 하고, 마지막 질문의 도구 결과를 준다."""
+    request, events = None, []
+    for question, steps in turns:
+        model.reply = tools(*steps)
+        request = ask(question, agent=agent) if request is None else ask(question, after=request)
+        events = await collect(harness, request)
+    assert events[-1].type == "message.assistant"  # 실행은 실패가 아니다
+    return results(events)
+
+
+def kinds(done: list[dict[str, Any]]) -> list[tuple[str, str | None]]:
+    return [(call["tool"], call.get("error_kind")) for call in done]
+
+
+@pytest.mark.parametrize(
+    ("change", "turns"),
+    [
+        # 바꾼 판의 Q5와, Q8에 이은 Q8-2
+        (balance_means_execution, [(Q5, [(STATUS, SALES_3)])]),
+        (
+            balance_means_execution,
+            [(Q8, [(STATUS, SALES_1)]), (Q8_2, [(STATUS, SALES_2)])],
+        ),
+        (balance_means_execution, [("부족한 팀이 있어?", [(STATUS, SALES_1)])]),
+        # 첫 판에서도 이 도구가 주지 않는 지표는 막힌다.
+        (None, [(RATE, [(STATUS, SALES_1)])]),
+        (
+            None,
+            [
+                ("집행률은?", [(QUERY, asking("집행률"))]),
+                ("예산 현황 알려 줘", [(STATUS, SALES_1)]),
+            ],
+        ),
+        (None, [("영업1팀 2026년 4분기 국내출장비 초과액과 집행률은?", [(STATUS, SALES_1)])]),
+    ],
+)
+async def test_a_tool_that_lacks_the_asked_metric_is_not_sent(
+    env: dict,
+    model: Any,
+    gateway: Any,
+    ask: Ask,
+    collector: Any,
+    context_dir: Path,
+    caplog: pytest.LogCaptureFixture,
+    change: Callable[[dict[str, Any]], None] | None,
+    turns: list[tuple[str, list[Step]]],
+) -> None:
+    caplog.set_level(logging.INFO)
+    if change is not None:
+        edit_package(context_dir, change)
+    serve(gateway, context_dir)
+    async with open_harness() as harness:
+        done = await talk(harness, model, ask, turns)
+
+    [result] = done
+    assert (result["tool"], result["status"], result["error_kind"]) == (
+        STATUS,
+        "error",
+        "not_provided",
+    )
+    assert result["result"] == NOT_PROVIDED
+    # 막힌 호출은 게이트웨이에 닿지 않았다. 앞 질문의 호출만 있다.
+    assert gateway.count(STATUS) == sum(
+        tool == STATUS for _, steps in turns[:-1] for tool, _ in steps
+    )
+    # 모델이 받은 것은 고정 문구다.
+    told = [m["content"] for m in model.requests[-1]["messages"] if m["role"] == "tool"]
+    assert told[-1] == NOT_PROVIDED
+    # 막은 호출도 이벤트의 짝과 스팬을 남긴다.
+    spans = [span for span in collector.spans() if span.name == f"execute_tool {STATUS}"]
+    [tool] = [span for span in spans if span.failed]
+    assert tool.attributes["error.type"] == "not_provided"
+    assert tool.attributes["gen_ai.tool.call.result"] == NOT_PROVIDED
+    assert tool.attributes["aiagenthub.call_id"] == result["call_id"]
+    # 로그에는 호출의 id만 남긴다. 사용자의 말도 도구의 입력도 넣지 않는다.
+    [record] = logged(caplog, "tool.not_provided")
+    assert record["call_id"] == result["call_id"] and record["levelname"] == "INFO"
+    assert (record["session_id"], record["run_id"]) != (None, None)
+    assert "영업" not in str(record) and not logged(caplog, "tool.not_asked")
+
+
+async def test_the_lookup_after_a_refusal_gives_the_new_meaning(
+    env: dict, model: Any, gateway: Any, ask: Ask, context_dir: Path
+) -> None:
+    """막힌 뒤 대본이 사용자가 쓴 말로 조회하면 바꾼 뜻의 지표로 풀린다."""
+    edit_package(context_dir, balance_means_execution)
+    serve(gateway, context_dir)
+    async with open_harness() as harness:
+        steps = [(STATUS, SALES_3), (QUERY, {**Q5_ARGUMENTS, "metric": "잔액"})]
+        refused, looked_up = await talk(harness, model, ask, [(Q5, steps)])
+    assert refused["error_kind"] == "not_provided" and looked_up["status"] == "ok"
+    assert json.loads(looked_up["result"])["metric"]["ref"] == "metric.execution_balance"
+    assert [name for name, _ in gateway.received] == [QUERY]
+    # 다시 같은 도구를 불러도 다시 막힌다. 옛 뜻의 값이 나올 길이 없다.
+    async with open_harness() as harness:
+        again = await talk(harness, model, ask, [(Q5, [(STATUS, SALES_3), (STATUS, SALES_3)])])
+    assert kinds(again) == [(STATUS, "not_provided")] * 2 and gateway.count(STATUS) == 0
+
+
+def test_the_not_provided_text_names_no_tool_or_metric(context_dir: Path) -> None:
+    package = loaded(context_dir)
+    for key in package.metric_keys():
+        assert package.metric(key)["label"] not in NOT_PROVIDED and key not in NOT_PROVIDED
+    tool_file = json.loads((ROOT / "contracts/tools/expense-ledger.json").read_text("utf-8"))
+    names = re.findall(r'"name": "(\w+)"', json.dumps(tool_file))
+    assert STATUS in names and QUERY in names
+    assert not [name for name in names if name in NOT_PROVIDED]
+    assert NOT_PROVIDED not in (NOT_ASKED, CONTEXT_MISMATCH, CALL_FAILED)
+
+
+@pytest.mark.parametrize(
+    ("change", "turns", "sent"),
+    [
+        # 첫 판의 Q8(도구 셋)과 Q8-2. M1의 수용 기준의 대화다.
+        (
+            None,
+            [
+                (
+                    Q8,
+                    M1_STEPS,
+                ),
+                (Q8_2, [(STATUS, SALES_2)]),
+            ],
+            1,
+        ),
+        # 바꾼 판의 Q8 첫 질문. "초과"가 기대는 지표는 이 도구가 모두 준다.
+        (
+            balance_means_execution,
+            [
+                (
+                    Q8,
+                    M1_STEPS,
+                )
+            ],
+            3,
+        ),
+        (None, [("영업9팀 2026년 4분기 국내출장비 잔액이 얼마야?", [(STATUS, SALES_1)])], 1),
+        (None, [(Q5, [(STATUS, SALES_3)])], 1),
+        # 지표의 말이 한 번도 없는 세션
+        (
+            balance_means_execution,
+            [("영업1팀 2026년 4분기 국내출장비 예산 현황 알려 줘", [(STATUS, SALES_1)])],
+            1,
+        ),
+        # 지표로 묶인 출력이 없는 도구는 물은 지표가 무엇이든 보낸다.
+        (
+            balance_means_execution,
+            [(Q5, [("list_expenses", SALES_3), ("check_expense_policy", SALES_3)])],
+            2,
+        ),
+        (None, [(RATE, [("list_expenses", SALES_1), ("check_expense_policy", SALES_1)])], 2),
+        # 조회 도구에는 8번을 걸지 않는다. 6번은 그대로다.
+        (balance_means_execution, [(Q5, [(QUERY, {**Q5_ARGUMENTS, "metric": "잔액"})])], 1),
+        (None, [(RATE, [(QUERY, asking("집행률"))])], 1),
+    ],
+)
+async def test_a_tool_that_gives_the_asked_metrics_is_sent(
+    env: dict,
+    model: Any,
+    gateway: Any,
+    ask: Ask,
+    context_dir: Path,
+    change: Callable[[dict[str, Any]], None] | None,
+    turns: list[tuple[str, list[Step]]],
+    sent: int,
+) -> None:
+    if change is not None:
+        edit_package(context_dir, change)
+    serve(gateway, context_dir)
+    async with open_harness() as harness:
+        done = await talk(harness, model, ask, turns)
+    assert [call["status"] for call in done] == ["ok"] * sent
+    total = sum(len(steps) for _, steps in turns)
+    assert len(gateway.received) == total
+
+
+async def test_rule_6_still_refuses_the_lookup_tool(
+    env: dict, model: Any, gateway: Any, ask: Ask, context_dir: Path
+) -> None:
+    edit_package(context_dir, balance_means_execution)
+    serve(gateway, context_dir)
+    async with open_harness() as harness:
+        steps = [(QUERY, {**Q5_ARGUMENTS, "metric": "가용 잔액"}), (STATUS, SALES_3)]
+        done = await talk(harness, model, ask, [(Q5, steps)])
+    assert kinds(done) == [(QUERY, "not_asked"), (STATUS, "not_provided")]
+    assert [call["result"] for call in done] == [NOT_ASKED, NOT_PROVIDED]
+    assert gateway.received == []
+
+
+async def test_agent_without_context_is_not_compared(
+    env: dict, model: Any, gateway: Any, ask: Ask, context_dir: Path
+) -> None:
+    """context가 없는 에이전트(M1)의 호출은 바꾼 판에서도 보낸다."""
+    edit_package(context_dir, balance_means_execution)
+    async with open_harness() as harness:
+        done = await talk(harness, model, ask, [(Q5, [(STATUS, SALES_3)])], agent="expense-agent")
+    assert kinds(done) == [(STATUS, None)] and gateway.count(STATUS) == 1
+
+
+async def test_agent_without_a_lookup_tool_is_not_compared(
+    env: dict, model: Any, gateway: Any, ask: Ask, agent_dir: Path, context_dir: Path
+) -> None:
+    """context는 있고 지표의 이름을 받는 도구가 목록에 없다. 막아도 갈 곳이 없어 보낸다."""
+    path = agent_dir / AGENT / "agent.yaml"
+    spec = json.loads(path.read_text(encoding="utf-8"))
+    spec["tools"].remove(QUERY)
+    path.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
+    edit_package(context_dir, balance_means_execution)
+    async with open_harness() as harness:
+        steps = [(STATUS, SALES_2), (QUERY, asking("잔액"))]
+        done = await talk(harness, model, ask, [(Q8_2, steps)])
+    # 목록에 없는 도구는 not_available이 먼저다.
+    assert kinds(done) == [(STATUS, None), (QUERY, "not_available")]
+    assert [name for name, _ in gateway.received] == [STATUS]
+
+
+@pytest.mark.parametrize("step", [(STATUS, SALES_3), (QUERY, {**Q5_ARGUMENTS, "metric": "잔액"})])
+@pytest.mark.parametrize(
+    ("where", "broken"), [("context", "asked_metrics"), ("middleware", "_user_messages")]
+)
+async def test_a_failure_while_comparing_does_not_send_the_call(
+    env: dict,
+    model: Any,
+    gateway: Any,
+    ask: Ask,
+    collector: Any,
+    context_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    step: Step,
+    where: str,
+    broken: str,
+) -> None:
+    """사용자의 메시지를 모으거나 물은 지표를 셈하다 예외가 나면 보내지 않고 call_failed다."""
+    hidden = "secret-in-the-error-7f3a"
+    module = importlib.import_module(f"aiagenthub_harness.{where}")
+    original = getattr(module, broken)
+
+    def fail(*args: Any, **more: Any) -> Any:
+        # 모델 호출의 고르기는 지나가게 둔다. 도구 호출 앞의 대화는 도구를 부른 답으로 끝난다.
+        if broken == "_user_messages" and not getattr(args[0][-1], "tool_calls", None):
+            return original(*args, **more)
+        raise RuntimeError(hidden)
+
+    monkeypatch.setattr(module, broken, fail)
+    serve(gateway, context_dir)
+    model.reply = tools(step)
+    async with open_harness() as harness:
+        events = await collect(harness, ask(Q5, agent=AGENT))
+
+    assert events[-1].type == "message.assistant"
+    [result] = results(events)
+    assert (result["status"], result["error_kind"]) == ("error", "call_failed")
+    assert result["result"] == CALL_FAILED
+    assert gateway.received == []
+    [record] = logged(caplog, "tool.failed")
+    assert record["call_id"] == result["call_id"] and record["error_type"] == "RuntimeError"
+    everything = str([vars(r) for r in caplog.records]) + str([e.data for e in events])
+    everything += str([span.attributes for span in collector.spans()])
+    assert hidden not in everything
 
 
 # 대화의 조회 조건 (계약의 "컨텍스트 패키지" 7번)

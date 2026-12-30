@@ -73,14 +73,16 @@ chosen.stamps  # 스팬에 적을 <id>@<해시>의 목록
 ## 물은 지표와 대화의 조회 조건
 
 ```python
-from aiagenthub_context import asked_metrics, conversation_scope, metric_arguments
+from aiagenthub_context import asked_metrics, conversation_scope, metric_arguments, tool_outputs
 
 asked_metrics(package, user_messages)       # 사용자가 물은 지표의 id. 없으면 비어 있다
 conversation_scope(package, user_messages)  # 용어 정의 뒤에 붙일 글. 붙이지 않을 때는 ""
 metric_arguments()                          # {"query_budget_metric": "metric"}. bindings.json의 것
+tool_outputs()                              # 도구마다 그 도구가 주는 지표의 id. bindings.json의 것
 ```
 
 - 규칙은 계약의 "물은 지표"와 "대화의 조회 조건"에 있다(ADR-T066-01, ADR-T074-01). 하네스가 도구 호출의 지표를 `package.resolve_metric`으로 풀어 `asked_metrics`와 견준다.
+- `tool_outputs()`의 값은 `asked_metrics`와 같은 꼴(`metric.<키>`)이다. 하네스가 물은 지표가 모두 그 도구가 주는 지표에 드는지 견준다(ADR-T079-01). `tool_output_metrics`는 모든 도구의 지표를 합친 키의 목록이고 검사가 쓴다.
 - 낱말을 코드에 적지 않는다. 이름은 모두 패키지의 것이고, 조회 조건의 글에 드는 것도 패키지의 글과 연도, 분기의 숫자뿐이다.
 - 지표의 말 줄에는 도구가 지표로 푸는 이름만 적는다. 풀리지 않는 말("부족")은 `uses`를 따라가 처음 닿는 풀리는 이름("잔액")으로 바꿔 적는다.
 - "작년" 같은 말은 패키지의 `relative_years`가 정하고(`package.relative_years()`, 자리는 `year_words(package, message)`), 대화에서 숫자로 말한 해에서 셈해 연도의 줄에 적는다. 오늘의 날짜는 쓰지 않는다. 이 말은 정의가 아니라서 `refs()`, 이름 풀기, 고르기에 들지 않는다. 검사는 규칙 9가 한다.

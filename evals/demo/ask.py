@@ -1,9 +1,12 @@
 """M2 시연의 질문을 번호로 보내고 이벤트를 보여 준다. 쓰는 법은 docs/prd/m2-demo.md에 있다.
 
     python -m evals.demo.ask Q1 Q2 Q3    # 한 세션에서 차례로 묻는다
+    python -m evals.demo.ask --changed Q8 Q8-2    # "잔액"의 뜻을 바꾼 뒤의 대본으로 묻는다
 
 질문의 글은 docs/prd/prd-m2.md 4.7절의 것이다. 가짜 모델(evals/demo/fake-model.yaml)로 띄웠으면 그
 질문들의 대본을 먼저 넣는다. 가짜 모델의 답은 첫 판의 값으로 정해 둔 글이라 정의를 바꿔도 그대로다.
+부르는 도구가 판에 따라 달라지는 질문은 Q8-2뿐이다. 뜻을 바꾼 뒤에는 --changed를 준다. 실제
+모델에는 대본이 없으므로 이 옵션이 하는 일이 없다.
 """
 
 import argparse
@@ -36,19 +39,23 @@ def uses_fake_model() -> bool:
     return found.stdout.strip() == FAKE_MODEL_URL
 
 
-def write_script(names: list[str]) -> None:
+def write_script(names: list[str], changed: bool = False) -> None:
     command = [*COMPOSE, "exec", "-T", "fake-model", "python", "-c", WRITE_SCRIPT]
-    subprocess.run(command, input=json.dumps(conversation(*names)), text=True, check=True)
+    script = json.dumps(conversation(*names, changed=changed))
+    subprocess.run(command, input=script, text=True, check=True)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("questions", nargs="+", choices=list(QUESTIONS), metavar="번호")
     parser.add_argument("--api-url", default="http://127.0.0.1:8000")
+    parser.add_argument(
+        "--changed", action="store_true", help='"잔액"의 뜻을 바꾼 판의 대본을 넣는다(가짜 모델)'
+    )
     options = parser.parse_args()
 
     if uses_fake_model():
-        write_script(options.questions)
+        write_script(options.questions, options.changed)
     api = ApiClient(options.api_url, "finance-01")
     session_id, seen = "", 0
     for name in options.questions:

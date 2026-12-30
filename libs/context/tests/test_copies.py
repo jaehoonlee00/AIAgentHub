@@ -13,6 +13,7 @@ from aiagenthub_context import (
     load_tools,
     metric_arguments,
     package_schema,
+    tool_outputs,
 )
 from jsonschema import Draft202012Validator
 
@@ -41,6 +42,21 @@ def test_metric_arguments_name_an_input_of_a_tool_in_the_contract() -> None:
     assert arguments == _json("bindings.json")["metric_arguments"] != {}
     for tool, argument in arguments.items():
         assert argument in tools[tool], tool
+
+
+def test_tool_outputs_name_tools_in_the_contract_and_metrics_of_the_package() -> None:
+    """하네스가 견주는 도구와 지표다. 이름이 어긋나면 조용히 견주지 않게 된다(ADR-T079-01)."""
+    tools = load_tools(ROOT / "contracts/tools")
+    package = load_packages(PACKAGES_DIR)["finance-budget"]
+    outputs = tool_outputs()
+    written = _json("bindings.json")["tool_outputs"]
+    assert outputs.keys() == written.keys() != set()
+    for tool, refs in outputs.items():
+        assert tool in tools, tool
+        assert refs == {f"metric.{key}" for key in written[tool].values()} != set()
+        assert all(package.has(ref) for ref in refs)
+    # 다른 bindings를 주면 그것을 읽는다.
+    assert tool_outputs({"tool_outputs": {"t": {"a": "x", "b": "x"}}}) == {"t": {"metric.x"}}
 
 
 def test_version_and_hashes_follow_the_written_rule() -> None:

@@ -29,10 +29,13 @@ class Asked:
 
 @pytest.fixture
 def ask(stack) -> Callable[..., Asked]:
-    """ask("Q1", "Q3")는 새 세션에서 두 질문을 보낸다. script로 대본을 바꾼다."""
+    """ask("Q1", "Q3")는 새 세션에서 두 질문을 보낸다. script로 대본을 바꾼다.
 
-    def run(*names: str, script: dict[str, Any] | None = None) -> Asked:
-        stack.model.write_script(script or conversation(*names))
+    changed는 "잔액"의 뜻을 바꾼 판의 대본을 고른다(scenarios.CHANGED_TURNS).
+    """
+
+    def run(*names: str, script: dict[str, Any] | None = None, changed: bool = False) -> Asked:
+        stack.model.write_script(script or conversation(*names, changed=changed))
         before = len(stack.model.requests())
         api = stack.api()
         first, *rest = [QUESTIONS.get(name, name) for name in names]
