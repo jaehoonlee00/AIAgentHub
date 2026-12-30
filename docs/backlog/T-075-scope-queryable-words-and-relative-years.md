@@ -74,7 +74,7 @@ ADR-T074-01을 계약의 글대로 구현했다. 실제 모델은 부르지 않�
 ### 검증
 
 - `make check` 통과.
-- `make check-integration` 통과(278개). `make e2e`의 결과는 PR에 적는다.
+- `make check-integration` 통과(278개), `make e2e` 통과(80개). 클라우드 세션에서 돌렸다.
 - 완료 기준의 단위 시험은 `libs/context/tests/test_scope.py`(지표의 말, 연도의 셈), `test_validate.py`(스키마와 규칙 9), `test_select.py`(고르지 않는다), `services/harness/tests/test_context.py`(`context.always`에 적으면 `agent_definition_invalid`)에 있다.
 - 가짜 모델의 대본(`scenarios.py`)은 고칠 것이 없었다. 대본은 질문의 글로 답을 고르고 조회 조건의 글을 보지 않는다.
 
