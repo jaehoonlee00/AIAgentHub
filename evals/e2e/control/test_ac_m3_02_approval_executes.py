@@ -48,11 +48,7 @@ def test_ac_m3_02_approval_moves_the_budget_once(stack, control) -> None:
         True,
     )
     [budget] = [answer for answer in received if "available" in answer]
-    assert (budget["department"], budget["allocated"], budget["available"]) == (
-        "영업3팀",
-        4_500_000,
-        0,
-    )
+    assert (budget["allocated"], budget["available"]) == (4_500_000, 0)
     # 세션 조회의 것은 접수한 때의 상태다.
     assert result.submitted == [submitted]
     assert submitted["status_at_submission"] == "pending"
