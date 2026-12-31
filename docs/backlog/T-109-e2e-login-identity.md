@@ -30,7 +30,7 @@ owns: [evals/src/, evals/tests/, evals/e2e/conftest.py, evals/e2e/identity/, eva
 ## 참고
 
 - 권하는 모델: Opus.
-- 기댈 답은 계약(`contracts/identity/README.md`, `contracts/api/openapi.yaml`)의 것이다. 이름만 적은 요청과 토큰 없는 요청은 401 `invalid_token`이다(`missing_identity`가 아니다). 남의 세션은 조회, 후속 질문, 재개가 모두 404 `session_not_found`이고 운영자의 후속 질문은 403 `not_session_owner`다. 진입 API에 낸 토큰으로 승인 창구를 부르면 401인 것을 한 번 본다. 운영자가 재개한 실행의 전용 신청은 `policy_denied not_requester`다(ADR-0017이 임시라, 사람이 달리 정하면 이 시험이 바뀐다).
+- 기댈 답은 계약(`contracts/identity/README.md`, `contracts/api/openapi.yaml`)의 것이다. 이름만 적은 요청과 토큰 없는 요청은 401 `invalid_token`이다(`missing_identity`가 아니다). 남의 세션은 조회, 후속 질문, 재개가 모두 404 `session_not_found`이고 운영자의 후속 질문은 403 `not_session_owner`다. 진입 API에 낸 토큰으로 승인 창구를 부르면 401인 것을 한 번 본다. 운영자가 재개한 실행의 전용 신청은 `policy_denied not_requester`다(ADR-0017).
 - 실제 모델은 부르지 않는다. 단계 2에는 새 실모델 기준이 없다(PRD 5.2절).
 
 ## 결과

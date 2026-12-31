@@ -17,7 +17,7 @@ owns: [services/api/]
 
 - 로그인 토큰의 검증. `contracts/identity/README.md`의 "토큰을 확인하는 방법"의 열 가지와 "공개 키"를 그대로 따른다. 대상(`aiagenthub-api`)과 클라이언트(`aiagenthub-chat`)는 설정이 아니라 상수이고, 설정은 `OIDC_ISSUER`와 `OIDC_JWKS_URL` 둘이다. `oidc`에서는 `X-User-Id`를 읽지 않는다. 거부는 401 `invalid_token`, 키를 읽지 못해 확인하지 못한 것은 503 `identity_unavailable`이다. 로그는 `identity.rejected`에 `reason`만 남긴다.
 - 세션의 소유자(`app.sessions.created_by`)와 견주기(`contracts/identity/README.md`의 "세션의 소유자"). 후속 질문은 소유자만, 조회와 이벤트와 재개는 소유자와 운영자(`session_operator`)가 한다. 볼 수 없는 사람에게는 404 `session_not_found`, 운영자의 후속 질문은 403 `not_session_owner`다.
-- 도구 토큰에 역할과 부서의 선택 클레임(`contracts/gateway/README.md`의 "진입 API가 싣는 때"의 다섯). 요청한 사람이 실행의 사용자일 때만 그 요청의 토큰에서 싣고, 메모리에만 두며, 도구 토큰을 낼 때마다 로그인 토큰의 `exp`를 보아 지난 뒤에는 싣지 않는다. 운영자가 재개하면 싣지 않는다(ADR-0017. **임시다.** 사람이 달리 정하면 바뀌므로 싣는 때를 정하는 곳을 한 군데로 둔다). `header`에서는 도구 토큰이 지금과 글자까지 같은 꼴이다.
+- 도구 토큰에 역할과 부서의 선택 클레임(`contracts/gateway/README.md`의 "진입 API가 싣는 때"의 다섯). 요청한 사람이 실행의 사용자일 때만 그 요청의 토큰에서 싣고, 메모리에만 두며, 도구 토큰을 낼 때마다 로그인 토큰의 `exp`를 보아 지난 뒤에는 싣지 않는다. 운영자가 재개하면 싣지 않는다(ADR-0017. 사람이 정했다). `header`에서는 도구 토큰이 지금과 글자까지 같은 꼴이다.
 - `IDENTITY_MODE`가 없거나 모르는 값이면 뜨지 않는다.
 
 ## 완료 기준
