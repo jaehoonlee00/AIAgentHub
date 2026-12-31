@@ -5,6 +5,7 @@
 """
 
 import json
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -219,14 +220,33 @@ def test_desk_helpers_list_refuse_reject_and_record(stack, tmp_path: Path) -> No
     assert transfer_trail.main([*arguments[:2], STAFF, *arguments[3:]]) == 1
 
 
-def test_refused_request_text_is_read_from_a_raw_call(stack) -> None:
-    """글 그대로 보낸 호출에서도 거부의 글을 읽는다(contract/의 Judged가 call.text를 본다)."""
+def test_direct_calls_replay_a_step_and_show_refusal_text(stack) -> None:
+    """접수 키를 고정한 직접 호출은 같은 단계의 재호출이다. 글 그대로 보낸 호출에도 글이 있다."""
     fresh(stack)
+    session_id, step_id = str(uuid.uuid4()), str(uuid.uuid4())
+    first = stack.request_transfer(session_id=session_id, step_id=step_id, **T1)
+    again = stack.request_transfer(session_id=session_id, step_id=step_id, **T1)
+    assert not first.is_error and not again.is_error
+    assert first.content["request_id"] == again.content["request_id"]
+    assert first.call_id != again.call_id
+    [row] = stack.transfer_requests()
+    assert (row["session_id"], row["step_id"], row["call_id"]) == (
+        session_id,
+        step_id,
+        first.call_id,
+    )
+    # 접수 키를 주지 않으면 같은 세션의 같은 입력도 새 신청이다.
+    third = stack.request_transfer(session_id=session_id, **T1)
+    assert third.content["request_id"] != first.content["request_id"]
+    assert len(stack.transfer_requests(session_id)) == 2
+    assert stack.tool_calls()[TRANSFER_TOOL] == 3
+
+    # 글 그대로 보낸 호출에서도 거부의 글을 읽는다(contract/의 Judged가 call.text를 본다).
     token = make_token(agent="expense-tester", user=STAFF)
     raw = stack.send_arguments(token, TRANSFER_TOOL, json.dumps(T1, ensure_ascii=False))
     assert raw.result["isError"] is True
     assert "policy_denied not_requester" in raw.text
-    assert stack.transfer_requests() == []
+    assert len(stack.transfer_requests()) == 2
 
 
 def test_writer_is_paused_killed_and_finishes_after_restart(stack) -> None:

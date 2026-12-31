@@ -149,7 +149,7 @@
 | 하네스가 막는 응답 만들기 | `model.write_script(script(requesting(T1, T2), many_calls(150), deciding(번호)))`. 차례로 전용 신청 둘이 든 응답, 도구 호출 150개가 든 응답, 승인을 뜻하는 도구를 부르는 응답이다 |
 
 - 신청은 `stack.api("fin-kim")`의 대화로 내거나(`conversation("조회", "신청", "결과")`와 `scenarios_m3.QUESTIONS`) `request_transfer(**T1)`로 게이트웨이에 직접 보낸다. 직접 보낸 신청에는 스팬이 없다.
-- 직접 보내는 호출은 호출마다 새 접수 키(`X-Tool-Step-Id`)를 단다. 같은 단계의 재호출은 대화를 재개해서 본다.
+- 직접 보내는 호출은 호출마다 새 접수 키(`X-Tool-Step-Id`)를 단다. 같은 단계의 재호출은 `request_transfer(session_id=세션, step_id=키, **T1)`을 같은 값으로 두 번 불러 만든다(`call_tool`에도 `step_id`가 있다). 하네스의 재개가 같은 키를 다시 보내는지는 대화를 재개해서 본다.
 - 실행 서비스가 멈춰 있는 동안 승인 창구는 15초 뒤 503 `execution_unknown`으로 답한다. 승인을 보낸 스레드는 그 답을 받고 끝난다.
 - 승인과 실행을 넣는 시험은 `evals/e2e/contract/`의 `ledger_is_untouched`와 함께 쓰지 못한다. 그 확인은 전용의 줄이 그대로이고 새 신청이 모두 승인 대기인지를 본다.
 - 실행 서비스도 컨텍스트 패키지를 읽는다. `edit_package`와 `reload_context`는 넷(하네스, 원장 MCP 서버, 검사 서비스, 실행 서비스)을 다시 띄우고 `context_versions()`에도 넷이 나온다.

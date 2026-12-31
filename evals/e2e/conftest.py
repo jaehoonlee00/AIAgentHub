@@ -438,9 +438,14 @@ class Stack:
         *,
         url: str = GATEWAY_URL,
         service: str = "boundary-client",
+        step_id: str | None = None,
     ) -> DirectCall:
-        """service의 컨테이너 안에서 url로 도구를 직접 부른다. token은 make_token()으로 만든다."""
-        call_id, trace_id, headers = self._call_headers(token)
+        """service의 컨테이너 안에서 url로 도구를 직접 부른다. token은 make_token()으로 만든다.
+
+        step_id는 접수 키(X-Tool-Step-Id)다. 주지 않으면 호출마다 새 값이다. 같은 단계의 재호출을
+        만들려면 같은 세션의 토큰과 같은 step_id로 두 번 부른다.
+        """
+        call_id, trace_id, headers = self._call_headers(token, step_id)
         # 토큰이 프로세스 목록에 남지 않게 표준 입력으로 준다.
         sent = {"url": url, "headers": headers, "tool": tool, "arguments": arguments}
         command = ["exec", "-T", service, "python", "-c", CALL_TOOL]
@@ -448,16 +453,24 @@ class Stack:
         return DirectCall(call_id, trace_id, **answer)
 
     def request_transfer(
-        self, agent: str = "expense-tester", user: str = REQUESTER, **changes: Any
+        self,
+        agent: str = "expense-tester",
+        user: str = REQUESTER,
+        *,
+        session_id: str | None = None,
+        step_id: str | None = None,
+        **changes: Any,
     ) -> DirectCall:
         """agent와 user의 신원으로 게이트웨이에 전용 신청을 직접 보낸다.
 
         바꾸지 않으면 AC-M2-10의 (가)다. 한두 항목만 바꿔 다른 경우를 만든다.
         user는 정책이 신청을 받아 주는 사람이다(packages/policy/data의 재무 담당). 다른 사람이면
         정책이 거부한다. 통과하면 신청 줄 하나가 접수된다(M3). 원장의 값은 바뀌지 않는다.
+        session_id와 step_id를 둘 다 같게 주어 다시 부르면 같은 단계의 재호출이다. 있던 신청의
+        번호가 돌아오고 줄은 늘지 않는다. 주지 않으면 부를 때마다 새 세션의 새 신청이다.
         """
-        token = make_token(agent=agent, user=user)
-        return self.call_tool(token, TRANSFER_TOOL, {**TRANSFER, **changes})
+        token = make_token(agent=agent, user=user, session_id=session_id)
+        return self.call_tool(token, TRANSFER_TOOL, {**TRANSFER, **changes}, step_id=step_id)
 
     def send_arguments(self, token: str, tool: str, arguments: str) -> RawCall:
         """도구 입력을 JSON의 글 그대로 게이트웨이에 보낸다. 같은 키가 두 번 든 입력에 쓴다.
@@ -828,16 +841,18 @@ class Stack:
         result = self._run("logs", "--no-log-prefix", "--no-color", service)
         return result.stdout, result.stderr
 
-    def _call_headers(self, token: str | None) -> tuple[str, str, dict[str, str]]:
+    def _call_headers(
+        self, token: str | None, step_id: str | None = None
+    ) -> tuple[str, str, dict[str, str]]:
         """직접 보내는 호출의 call_id, trace_id, 헤더
 
-        접수 키(X-Tool-Step-Id)는 호출마다 새로 만든다. 하네스라면 도구 단계마다 새 값이다.
-        그래서 직접 보낸 전용 신청은 입력이 같아도 하나하나가 새 신청이다.
+        접수 키(X-Tool-Step-Id)는 주지 않으면 호출마다 새로 만든다. 하네스라면 도구 단계마다 새
+        값이다. 그래서 직접 보낸 전용 신청은 입력이 같아도 하나하나가 새 신청이다.
         """
         call_id, trace_id = str(uuid.uuid4()), secrets.token_hex(16)
         headers = {
             "X-Tool-Call-Id": call_id,
-            "X-Tool-Step-Id": str(uuid.uuid4()),
+            "X-Tool-Step-Id": step_id or str(uuid.uuid4()),
             "traceparent": f"00-{trace_id}-{secrets.token_hex(8)}-01",
         }
         if token is not None:

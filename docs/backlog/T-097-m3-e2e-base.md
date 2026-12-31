@@ -2,7 +2,7 @@
 id: T-097
 title: M3 종단 시험의 기반
 role: qa-engineer
-status: todo
+status: done
 phase: 5
 milestone: M3
 depends_on: [T-095, T-096]
@@ -42,4 +42,45 @@ M3의 종단 시험 셋(T-098, T-099, T-100)이 함께 쓰는 도구를 만든�
 
 ## 결과
 
-(끝낼 때 채운다)
+**만든 것.** 뒤의 세 작업(T-098, T-099, T-100)은 `evals/README.md`의 "M3에서 더한 것" 표부터 읽으면 된다.
+
+- `aiagenthub_evals.approvals`: `ApprovalDesk`가 승인 창구를 승인권자의 이름으로 부른다(목록, 하나, 승인, 거절). `command()`는 승인권자의 명령(`python -m aiagenthub_approvals.cli`)을 그대로 부른다. `read_approval_records`는 승인 창구의 기록을 계약의 스키마에 비추어 읽는다.
+- `aiagenthub_evals.transfer_trail`: `trail_of`가 신청 줄 하나에 감사 기록, 판정 기록, 승인 창구의 기록, 스팬을 잇는다. 신청 줄의 `call_id`와 신청 번호, `decision_id`로 잇고, `Trail.problems()`가 이어지지 않거나 어긋난 곳(건수, 신원, 입력, 접수 키, 계약의 판, 결정한 사람, 상태와 반영)을 글로 알린다. 계약이 약속한 명령 `python -m aiagenthub_evals.transfer_trail <신청 번호>`도 이것이다.
+- `aiagenthub_evals.ledger`: 원장의 칸(편성, 집행, 약정, 가용 잔액)과 신청 줄, 전용의 줄을 저장소에서 바로 읽는 문장. 조회 도구와 따로 계산한다.
+- `aiagenthub_evals.scenarios_m3`: T1~T4, 사람, 4.6절의 정답 값(`INITIAL`, `AFTER_T1`, 두 번 실행된 틀린 값 `TWICE_T1`), 시연의 질문과 대본, 하네스가 막는 응답의 대본(전용 신청 둘, 도구 호출 150개, 승인을 뜻하는 도구 이름 셋).
+- `evals/e2e/conftest.py`의 `stack`: `desk`, `cell`, `metric`, `transfer_requests`, `transfer_request`, `executions`, `reset_ledger`, `trail`, `approval_records`, `kill_service`, `wait_for_event`, `pause_writer`, `resume_writer`, `block_records`, `unblock_records`. `request_transfer`와 `call_tool`에 접수 키를 고정하는 `step_id`를 더했다.
+- `evals/README.md`: 단계 1의 기준 22개의 자리(표)와 도구의 설명. `evals/tests/test_definitions.py`가 T-098과 T-099가 끝날 때 자리에 파일이 있는지 본다. 파일 이름은 `evals/e2e/control/test_ac_m3_<번호>_*.py`, `evals/e2e/once/test_ac_m3_<번호>_*.py`다.
+
+**"참고"를 하나씩 확인한 것.**
+
+- T-095가 알린 것: `RESTORED`에 실행 서비스와 승인 창구를, `READERS`와 `context_versions()`에 실행 서비스를 더했다. `postgres`를 다시 띄우면 실행 서비스도 다시 띄운다. 실행 서비스의 멈춤 설정은 시험이 끝나면 처음 값으로 되돌아간다. 실행 서비스도 `context.loaded`를 남겨 패키지를 고친 판을 읽었는지 넷 모두에서 본다.
+- T-091이 알린 것: 접수 키는 `step_id`로 고정한다(위). 시험 사이에 남는 신청 줄은 이제 지워진다. 앞의 시험에서 접수 도구가 호출을 받았으면 다음 시험이 시작할 때 원장을 되돌린다(`aiagenthub_db.reset_transfers`). 시험마다 DB를 읽지 않으려고 이미 읽던 원장 MCP 서버의 로그로 가린다. `evals/e2e/contract/`의 `ledger_is_untouched`는 시험 하나 안에서 앞뒤를 견주므로 그대로 통과한다.
+- T-092가 알린 것: 명령의 꼴과 끝나는 값, 기록의 줄 나눔대로 만들었고 종단에서 돌려 보았다.
+- `RawCall`에 `text`를 더했다. `Judged.denied_by_policy`가 글 그대로 보낸 호출에도 듣는다.
+- `RATE_LIMITED`의 주석: agentgateway 1.8.1의 소스를 읽어 까닭을 확인하고 주석을 고쳤다. 돌려 보지는 않았다. 계약의 같은 줄은 남의 경로라 `docs/backlog/inbox/T-097-rate-limit-record-reason.md`로 제안했다.
+- 서비스의 시험 디렉터리에 있는 가짜 OPA와 가짜 실행 서비스: 쓰지 않았다. 종단 시험은 진짜 둘을 띄운다. 옮기자는 제안은 내지 않는다.
+- "종단 시험의 구성과 `scripts/e2e.sh`에 새 컨테이너 셋": T-095가 구성(`infra/compose.e2e.yaml`)에 이미 넣었다. 두 파일은 고치지 않았다. 승인 창구의 포트(18010)는 `conftest.py`가 정해서 준다.
+
+**정한 것.**
+
+- 원장의 값은 도구가 아니라 SQL로 읽는다(`cell`). 판정을 저장소의 값으로 하려는 것이고, 도구 호출의 수와 감사 기록을 세는 시험을 흔들지 않는다. 여러 칸의 합(영업본부 19,150,000)만 시맨틱 조회 도구로 읽는다(`metric`). 본부의 조직과 비목의 묶음을 시험에 다시 적지 않으려는 것이다.
+- 기록을 못 쓰게 하는 방법은 T-092가 알린 대로다. 기록 파일을 옆으로 옮기고 같은 이름의 디렉터리를 만든다. 검사 서비스의 판정 기록에도 같은 방법이 듣는 것을 종단에서 보았다(`contract_unchecked record_failed`).
+- `Trail.problems()`는 스팬을 보지 않는다. 직접 보낸 신청에는 스팬이 없기 때문이다. 대화로 낸 신청의 시험이 `trail.spans`로 본다.
+- 응답을 받기 전에 부른 쪽이 죽은 접수의 감사 기록(`unknown`)은 어긋난 것으로 치지 않는다(AC-M3-10의 경우). 거부와 실패만 어긋난 것이다.
+
+**검증.**
+
+- `make check`: 결과 통과. 요약 줄은 PR 설명과 마지막 보고에 적는다(`main`을 맞춘 커밋의 것).
+- `make e2e`: 109개 통과, 16분 22초(클라우드 세션. `main` fce2c8d 위). 그 뒤 더한 `step_id`의 시험이 든 `evals/e2e/base/test_m3_tools.py`를 두 번 이어 돌려 두 번 모두 6개 통과.
+- 기반의 시험(`test_transfer_is_requested_approved_answered_and_traced`): `fin-kim`의 세션에서 조회와 T1의 신청을 보내면 신청 1건이 승인 대기이고 실행 횟수 0, 세 칸이 처음 값이다. `lead-park`이 승인하면 실행 횟수 1, 영업2팀 5,500,000 / 3,400,000, 영업3팀 4,500,000 / 0, 영업본부의 합 19,150,000이다. 같은 세션의 결과 질문에서 모델이 받은 도구 결과에 `executed`와 가용 잔액 0이 있다. 신청 번호로 신청 줄, 감사 기록, 판정 기록(정책 허용, 검사할 때의 잔액 3,900,000), 승인 창구의 기록 둘이 이어지고 스팬의 `trace_id`가 감사 기록과 같다.
+- 실제 모델은 부르지 않았다. 쓴 비용이 없다.
+
+**가정한 것과 확인하지 못한 것.**
+
+- 실행 서비스를 죽이는 시험은 `before_commit` 하나만 돌려 보았다. `before_execute`와 `after_commit`, 하네스를 접수 호출 가운데서 죽이는 것은 도우미만 두었고 T-099가 돌린다.
+- 기록을 막아 둔 채로 그 서비스를 멈추거나 죽이면 시험 뒤의 되돌리기가 서비스를 띄우지 못할 수 있다. 도우미의 설명에 적었다. 그런 시험이 필요해지면 되돌리기를 고친다.
+- `make e2e`가 16분을 넘었다. CI의 종단 시험 제한은 30분이다. T-098과 T-099가 시험을 스물쯤 더하면 가까워진다. 넘으면 디렉터리로 나눠 돌리게 CI를 고쳐야 한다(`.github/`는 이 작업의 경로가 아니다).
+- 정책의 자료에 없는 이름으로 `ghost-nam`을 두었다. 자료에 그 이름이 생기면 `evals/tests/test_scenarios_m3.py`가 알린다.
+
+**새로 생긴 일.** `docs/backlog/inbox/T-097-rate-limit-record-reason.md`(계약의 한 줄을 확인한 대로 고치기. architect).
+
