@@ -147,12 +147,14 @@ def test_running_again_restores_the_password_and_powers(rotating: Database) -> N
     with psycopg.connect(rotating.url(ROTATOR)) as conn:
         set_password(conn, ROTATOR, lost)
     with psycopg.connect(rotating.admin_url) as conn:
-        conn.execute("ALTER ROLE ledger_rotator SUPERUSER CREATEDB REPLICATION BYPASSRLS")
-        conn.execute("GRANT pg_read_all_data TO ledger_rotator")
         conn.execute("GRANT USAGE ON SCHEMA ledger TO ledger_rotator")
         conn.execute("GRANT SELECT ON ledger.budgets TO ledger_rotator WITH GRANT OPTION")
+        # 슈퍼유저이면 준 쪽이 표의 소유자로 남으므로 먼저 준다.
         conn.execute("SET ROLE ledger_rotator")
         conn.execute("GRANT SELECT ON ledger.budgets TO runtime")
+        conn.execute("RESET ROLE")
+        conn.execute("ALTER ROLE ledger_rotator SUPERUSER CREATEDB REPLICATION BYPASSRLS")
+        conn.execute("GRANT pg_read_all_data TO ledger_rotator")
     assert rotating.run().returncode == 0
     assert not can_read_budgets(rotating, "runtime")
     assert connects(rotating, ROTATOR, first)
