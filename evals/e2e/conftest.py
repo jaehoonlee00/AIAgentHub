@@ -635,8 +635,9 @@ class Stack:
         self._changed = True
         self._run("stop", *pair)
         for service in sorted(pair, key=lambda service: _address_order(before[service]))[::-1]:
-            self._run("start", service)
-        self._up(*pair)
+            # compose start는 기대는 migrate까지 다시 돌린다. 단계 2에서는 금고가 바꾼 DB의
+            # 비밀번호가 처음 값으로 되돌아가 원장이 모두 멈춘다.
+            self._up(service)
         after = {service: self.address(service) for service in pair}
         swapped = {
             "expense-ledger": before["contract-check"],

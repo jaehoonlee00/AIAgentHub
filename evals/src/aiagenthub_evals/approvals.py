@@ -8,7 +8,8 @@ import json
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Generator, Iterable, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -122,16 +123,21 @@ class ApprovalDesk:
         as_json을 끄면 사람이 읽는 글로 나온다(AC-M3-16의 "명령 하나").
         """
         command = [sys.executable, "-m", "aiagenthub_approvals.cli", "--url", self.url]
-        with tempfile.NamedTemporaryFile("w", encoding="ascii") as file:  # 만든 사람만 읽는다
-            if self._login is None:
-                command += ["--user", user]
-            else:
-                file.write(self._login(user).reveal())
-                file.flush()
-                command += ["--token-file", file.name]
-            command += [*(["--json"] if as_json else []), *arguments]
+        with self.identity_options(user) as identity:
+            command += [*identity, *(["--json"] if as_json else []), *arguments]
             done = subprocess.run(command, capture_output=True, text=True, timeout=60)
         return CommandResult(done.returncode, done.stdout, done.stderr)
+
+    @contextmanager
+    def identity_options(self, user: str) -> Generator[tuple[str, str]]:
+        """명령에 신원을 주는 인자. 토큰은 인자에 적지 않고 with 동안만 있는 파일로 준다."""
+        if self._login is None:
+            yield "--user", user
+            return
+        with tempfile.NamedTemporaryFile("w", encoding="ascii") as file:  # 만든 사람만 읽는다
+            file.write(self._login(user).reveal())
+            file.flush()
+            yield "--token-file", file.name
 
 
 @dataclass(frozen=True)

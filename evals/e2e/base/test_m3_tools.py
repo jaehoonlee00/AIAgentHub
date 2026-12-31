@@ -211,14 +211,15 @@ def test_desk_helpers_list_refuse_reject_and_record(stack, tmp_path: Path) -> No
         "--decision-log": stack.decision_text(),
         "--approval-log": stack.approval_text(),
     }
-    arguments = [request_id, "--user", APPROVER, "--url", stack.desk.url]
+    arguments = ["--url", stack.desk.url]
     for option, text in files.items():
         path = tmp_path / option.strip("-")
         path.write_text(text, encoding="utf-8")
         arguments += [option, str(path)]
-    assert transfer_trail.main(arguments) == 0
     # 볼 수 없는 사람에게는 신청을 읽어 주지 않는다.
-    assert transfer_trail.main([*arguments[:2], STAFF, *arguments[3:]]) == 1
+    for person, code in ((APPROVER, 0), (STAFF, 1)):
+        with stack.desk.identity_options(person) as identity:
+            assert transfer_trail.main([request_id, *identity, *arguments]) == code
 
 
 def test_direct_calls_replay_a_step_and_show_refusal_text(stack) -> None:

@@ -118,7 +118,7 @@
 | `scenarios` | M2의 질문(`QUESTIONS`)과 가짜 모델의 대본(`TURNS`, `CHANGED_TURNS`, `conversation`, `query`), 엉뚱한 근거를 적는 대본(`misled`), 통과하는 전용 신청(`TRANSFER`) |
 | `scenarios_m3` | M3의 신청(`T1`~`T4`), 사람(`APPROVER` 등), 정답 값(`INITIAL`, `AFTER_T1`, `TWICE_T1`), 질문과 대본(`QUESTIONS`, `conversation`), 하네스가 막는 응답의 대본(`requesting`, `many_calls`, `deciding`) |
 | `approvals` | `ApprovalDesk`는 승인 창구를 승인권자의 이름으로 부른다(목록, 하나, 승인, 거절, 승인권자의 명령). `read_approval_records`는 승인 창구의 기록을 읽고 `records_of`는 신청 번호로 잇는다 |
-| `transfer_trail` | `trail_of`는 신청 줄 하나에 감사 기록, 판정 기록, 승인 창구의 기록, 스팬을 잇고 `Trail.problems()`는 이어지지 않은 곳을 알린다. `python -m aiagenthub_evals.transfer_trail <신청 번호>`로도 부른다 |
+| `transfer_trail` | `trail_of`는 신청 줄 하나에 감사 기록, 판정 기록, 승인 창구의 기록, 스팬을 잇고 `Trail.problems()`는 이어지지 않은 곳을 알린다. `python -m aiagenthub_evals.transfer_trail <신청 번호>`로도 부른다. 단계 2에서는 `--user` 대신 `--token-file`을 준다 |
 | `ledger` | 원장의 칸(`Cell`)과 신청 줄, 전용의 줄을 저장소에서 바로 읽는 문장 |
 | `logs` | `log_events`는 이벤트 하나의 줄을 모으고, `count_tool_received`는 MCP 서버가 받은 호출을 세고, `find_secrets`는 비밀 문자열을 찾는다 |
 

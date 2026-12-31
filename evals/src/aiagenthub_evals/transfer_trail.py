@@ -4,6 +4,7 @@
         --audit-log audit.log --decision-log decisions.jsonl --approval-log approvals.jsonl
 
 신청 줄은 승인 창구에서 읽는다. --user는 그 신청을 볼 수 있는 사람(보내는 부서의 예산 책임자)이다.
+단계 2에서는 --user 대신 그 사람의 로그인 토큰이 든 파일을 --token-file로 준다.
 기록 파일 셋은 컨테이너에서 꺼내 온 것을 준다. 이어지지 않는 데가 있으면 1로 끝난다.
 
 | 무엇 | 어디 | 무엇으로 잇나 |
@@ -32,6 +33,7 @@ from aiagenthub_evals.approvals import (
 )
 from aiagenthub_evals.audit import AuditRecord, read_audit
 from aiagenthub_evals.decisions import Decision, decisions_of, read_decisions
+from aiagenthub_evals.secret import Secret
 
 TRANSFER_TOOL = "request_budget_transfer"
 # 신청 줄과 도구의 입력에 같은 값으로 있어야 하는 다섯
@@ -286,7 +288,9 @@ def main(arguments: list[str] | None = None) -> int:
         prog="aiagenthub_evals.transfer_trail", description="신청 번호로 기록 넷을 잇는다"
     )
     parser.add_argument("request_id")
-    parser.add_argument("--user", required=True, help="그 신청을 볼 수 있는 승인권자")
+    who = parser.add_mutually_exclusive_group(required=True)
+    who.add_argument("--user", help="그 신청을 볼 수 있는 승인권자(단계 1)")
+    who.add_argument("--token-file", type=Path, help="그 사람의 로그인 토큰이 든 파일(단계 2)")
     parser.add_argument("--url", default="http://127.0.0.1:8010", help="승인 창구의 주소")
     parser.add_argument("--audit-log", required=True, type=Path, help="게이트웨이의 감사 기록")
     parser.add_argument("--decision-log", required=True, type=Path, help="검사 서비스의 판정 기록")
@@ -296,7 +300,16 @@ def main(arguments: list[str] | None = None) -> int:
     if REQUEST_ID.fullmatch(args.request_id) is None:
         print("신청 번호의 꼴이 아니다(TRQ-와 여덟 글자)", file=sys.stderr)
         return 1
-    shown = ApprovalDesk(args.url).show(args.user, args.request_id)
+    login = None
+    if args.token_file is not None:
+        try:
+            token = Secret(args.token_file.read_text(encoding="ascii").strip())
+        except (OSError, ValueError):
+            # 예외의 글에 파일의 내용이 실릴 수 있다. 옮기지 않는다.
+            print("토큰 파일을 읽을 수 없다", file=sys.stderr)
+            return 1
+        login = lambda _: token  # noqa: E731
+    shown = ApprovalDesk(args.url, login).show(args.user or "", args.request_id)
     if not shown.ok:
         print(visible(f"신청을 읽지 못했다: {shown.problem}"), file=sys.stderr)
         return 1

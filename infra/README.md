@@ -171,7 +171,7 @@ infra/tools/stage2.sh exec openbao tail -f /openbao/logs/audit.log   # 누가 �
 ```
 
 - 비밀번호는 24시간마다 저절로 바뀐다. 바꾼 뒤 서비스의 로그에 `credentials.connect_failed` 다음에 `credentials.read`가 남는 것이 정상이다.
-- **`expense-ledger`나 `expense-ledger-writer`를 손으로 띄울 때는 `--no-deps`를 준다.** 주지 않으면 `migrate`가 다시 돌아 DB의 비밀번호가 처음 값으로 돌아가고, 두 서비스는 금고의 값으로 붙지 못한다. `openbao`를 다시 시작해도 금고가 비어 같은 일이 생긴다. 어느 쪽이든 `make up-stage2`를 다시 부르면 풀린다. 부르는 동안(1분쯤) 원장의 요청은 실패할 수 있다.
+- **`expense-ledger`나 `expense-ledger-writer`를 손으로 띄울 때는 `--no-deps`를 준다.** 주지 않으면 `migrate`가 다시 돌아 DB의 비밀번호가 처음 값으로 돌아가고, 두 서비스는 금고의 값으로 붙지 못한다. `compose.sh start`도 `migrate`를 다시 돌리고 `--no-deps`를 받지 않으므로, 멈춘 서비스도 `up -d --no-deps`로 띄운다. `openbao`를 다시 시작해도 금고가 비어 같은 일이 생긴다. 어느 쪽이든 `make up-stage2`를 다시 부르면 풀린다. 부르는 동안(1분쯤) 원장의 요청은 실패할 수 있다.
 - 금고의 포트는 호스트에 열지 않는다. 위의 명령은 모두 금고의 컨테이너 안에서 돈다.
 - `openbao`의 표준 출력은 버린다. 개발 모드가 뜰 때 루트 토큰을 거기에 찍기 때문이다. 로그는 표준 오류로 나온다.
 

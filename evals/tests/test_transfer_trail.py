@@ -426,7 +426,7 @@ def test_command_joins_by_request_number(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    client, _ = desk
+    client, received = desk
     files = {"audit": [AUDIT], "decision": [PASSED], "approval": APPROVALS}
     arguments = [REQUEST_ID, "--user", "lead-park", "--url", client.url]
     for name, records in files.items():
@@ -454,6 +454,17 @@ def test_command_joins_by_request_number(
     printed = capsys.readouterr()
     assert "감사 기록의 도구가 a\\x1b[2Jb이다" in printed.err
     assert "\x1b" not in printed.err + printed.out
+    # 단계 2에서는 이름 대신 파일의 토큰으로 묻는다. 읽지 못한 파일의 글은 찍지 않는다.
+    (tmp_path / "audit").write_text(lines(AUDIT), encoding="utf-8")
+    token = tmp_path / "token"
+    token.write_text("aaa.bbb.ccc\n", encoding="ascii")
+    signed = [REQUEST_ID, "--token-file", str(token), *arguments[3:]]
+    transfer_trail.main(signed)
+    assert (received[-1]["user"], received[-1]["authorization"]) == (None, "Bearer aaa.bbb.ccc")
+    capsys.readouterr()
+    token.write_text("비밀", encoding="utf-8")
+    assert transfer_trail.main(signed) == 1
+    assert capsys.readouterr().err == "토큰 파일을 읽을 수 없다\n"
     # 신청 번호의 꼴이 아니면 승인 창구를 부르지 않는다.
     assert transfer_trail.main(["TRQ-1?status=x", *arguments[1:]]) == 1
     assert "신청 번호의 꼴이 아니다" in capsys.readouterr().err
