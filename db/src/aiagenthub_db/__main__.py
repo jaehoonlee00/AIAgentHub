@@ -18,6 +18,8 @@ ROLE_VARIABLES = {
     "ledger_intake": "LEDGER_INTAKE_DB_PASSWORD",
     "ledger_writer": "LEDGER_WRITER_DB_PASSWORD",
 }
+# 금고가 DB에 붙는 역할. 변수가 있을 때만 만든다(단계 2의 구성).
+OPTIONAL_ROLE_VARIABLES = {"ledger_rotator": "LEDGER_ROTATOR_DB_PASSWORD"}
 
 
 def log(level: str, event: str, **fields: object) -> None:
@@ -30,6 +32,9 @@ def read_config() -> tuple[str, dict[str, str]] | None:
     """틀린 변수마다 이름을 한 줄씩 남긴다. 값은 남기지 않는다."""
     admin_url = os.environ.get("DATABASE_ADMIN_URL", "")
     passwords = {role: os.environ.get(name, "") for role, name in ROLE_VARIABLES.items()}
+    for role, name in OPTIONAL_ROLE_VARIABLES.items():
+        if password := os.environ.get(name):
+            passwords[role] = password
     problems: dict[str, str] = {}
     admin_password = None
     if not admin_url:
@@ -43,8 +48,11 @@ def read_config() -> tuple[str, dict[str, str]] | None:
             problems["DATABASE_ADMIN_URL"] = "malformed"
     # 비밀번호가 같으면 한 역할의 접속을 쥔 쪽이 다른 역할로 접속한다. runtime은 도구 경계를
     # 거치지 않고 원장을 읽고, 접수 도구는 승인과 실행을 적을 수 있게 된다.
+    # 금고의 역할은 원장의 세 역할을 모두 얻는다.
     used = {admin_password}
-    for role, name in ROLE_VARIABLES.items():
+    for role, name in (ROLE_VARIABLES | OPTIONAL_ROLE_VARIABLES).items():
+        if role not in passwords:
+            continue
         if not passwords[role]:
             problems[name] = "missing"
         elif passwords[role] in used:
