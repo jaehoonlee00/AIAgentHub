@@ -18,7 +18,8 @@ LABEL = "ci"
 # main의 규칙 세트가 요구하는 이름은 GATE 하나다. 앞의 작업들의 결과를 모은 것이다.
 GATE = "check"
 BASIC = "check-basic"
-HEAVY = ("check-integration", "e2e")
+# e2e는 셋으로 나눠 함께 돈다. GitHub는 나눈 작업의 이름 뒤에 몫의 번호를 붙인다.
+HEAVY = ("check-integration", "e2e (1)", "e2e (2)", "e2e (3)")
 REPO = "repos/{owner}/{repo}"
 
 # 통합 시험과 종단 시험이 읽지 않는 문서만 적는다. docs/prd/는 시험이 읽으므로 넣지 않는다.

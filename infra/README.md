@@ -213,6 +213,7 @@ infra/tools/cloud.sh down            # make down 자리
 ```
 make e2e
 scripts/e2e.sh evals/e2e/smoke -x    # 일부만. 인자는 pytest로 간다
+E2E_PART=2/3 make e2e                # 셋으로 나눈 것 가운데 둘째 몫만
 ```
 
 `evals/e2e/conftest.py`가 `compose.yaml`에 `compose.e2e.yaml`을 덧붙여 새 볼륨으로 띄우고, 끝나면 볼륨까지 지운다. 개발용 구성과 프로젝트 이름(`aiagenthub-e2e`), 키, 포트가 달라 함께 떠 있어도 된다. `.env`는 읽지 않는다. 구성이 읽는 변수 가운데 셸에서 받는 것은 내려받는 곳을 바꾸는 변수(`BUILD_CA_FILE` 등)뿐이고, 나머지는 셸에 있어도 지우고 띄운다.
@@ -231,6 +232,7 @@ scripts/e2e.sh evals/e2e/smoke -x    # 일부만. 인자는 pytest로 간다
 - 가짜 서버의 포트(19201, 19211, 19202)와 진입 API(18000), 승인 창구(18010. `E2E_APPROVALS_PORT`로 바꾼다), PostgreSQL(15432)을 루프백에 연다. 가짜 서버에는 인증이 없다. 게이트웨이와 MCP 서버의 포트는 열지 않는다.
 - 시험은 픽스처 `stack`으로 서비스를 죽이고, 멈추고, 설정을 바꾼다. 시험이 끝나면 처음 상태로 되돌아간다. 쓰는 법은 `evals/e2e/smoke/test_controls.py`에 있다.
 - 실패하면 모든 서비스의 로그가 `infra/.local/e2e-logs/`에 남는다. CI는 그 끝부분을 보여 준다.
+- CI는 셋으로 나눠 서로 다른 컴퓨터에서 함께 돌린다(`.github/workflows/check.yml`의 `e2e`). 시험은 모은 차례대로 돌아가며 나뉘므로 새 시험은 등록하지 않아도 든다. 시험이 늘거나 줄면 다른 몫으로 옮겨 갈 수 있고, 한 파일의 시험도 흩어진다. 그래서 앞의 시험이 남긴 것에 기대는 시험을 만들지 않는다. CI에서 실패한 몫은 같은 커밋에서 같은 `E2E_PART`로 다시 돌린다. 몫의 수는 워크플로의 `matrix`와 `scripts/ci.py`의 `HEAVY`를 함께 바꾼다.
 - 도중에 끊겨 컨테이너가 남았으면 다음 `make e2e`가 지우고 시작한다.
 
 ## 시험
