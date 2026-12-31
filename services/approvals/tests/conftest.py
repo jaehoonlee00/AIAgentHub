@@ -10,12 +10,14 @@ import httpx2
 import pytest
 import yaml
 from aiagenthub_approvals.app import create_app
+from aiagenthub_approvals.identity import Identity, LoginIdentity, from_header
+from aiagenthub_approvals.jwks import SigningKeys
 from aiagenthub_approvals.ledger import Ledger
 from aiagenthub_approvals.policy import Policy
 from aiagenthub_approvals.record import ApprovalLog
 from jsonschema import Draft202012Validator
 
-from .fakes import FakeOpa, FakeWriter
+from .fakes import ISSUER, FakeKeycloak, FakeOpa, FakeWriter
 
 ROOT = Path(__file__).resolve().parents[3]
 CONTRACT = ROOT / "contracts/approvals"
@@ -48,6 +50,18 @@ def _opa() -> Iterator[FakeOpa]:
 def _writer() -> Iterator[FakeWriter]:
     with FakeWriter() as fake:
         yield fake
+
+
+@pytest.fixture(scope="session")
+def _keycloak() -> Iterator[FakeKeycloak]:
+    with FakeKeycloak() as fake:
+        yield fake
+
+
+@pytest.fixture
+def keycloak(_keycloak: FakeKeycloak) -> FakeKeycloak:
+    _keycloak.reset()
+    return _keycloak
 
 
 @pytest.fixture
@@ -111,13 +125,19 @@ def refusal(response: httpx.Response) -> tuple[int, str, str | None]:
     return response.status_code, body["code"], body.get("reason")
 
 
-async def open_desk(policy_url: str, writer_url: str, log: Path) -> AsyncIterator[Desk]:
+async def open_desk(
+    policy_url: str, writer_url: str, log: Path, jwks_url: str | None = None
+) -> AsyncIterator[Desk]:
+    """jwks_url을 주면 로그인 토큰으로 사람을 얻는다(oidc). 없으면 X-User-Id다(header)."""
     log.parent.mkdir(exist_ok=True)
     timeout = httpx2.Timeout(None, connect=2)
     async with httpx2.AsyncClient(trust_env=False, timeout=timeout) as http:
         records = ApprovalLog(log)
         records.probe()
-        app = create_app(Policy(http, policy_url), Ledger(http, writer_url), records)
+        identify: Identity = from_header
+        if jwks_url is not None:
+            identify = LoginIdentity(ISSUER, SigningKeys(http, jwks_url))
+        app = create_app(identify, Policy(http, policy_url), Ledger(http, writer_url), records)
         transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
         async with httpx.AsyncClient(transport=transport, base_url="http://desk") as client:
             yield Desk(client, log)

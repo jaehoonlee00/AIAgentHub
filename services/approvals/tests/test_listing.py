@@ -79,9 +79,12 @@ async def test_status_chooses_what_is_listed(desk: Desk, writer: FakeWriter) -> 
 
 
 def _verdicts() -> list[Any]:
-    allow = {"allow": True, "data_version": "ab" * 32}
-    deny = {"allow": False, "reason": "self_approval", "data_version": "ab" * 32}
+    stamp = {"data_version": "ab" * 32, "identity_source": "policy_data"}
+    allow = {"allow": True, **stamp}
+    deny = {"allow": False, "reason": "self_approval", **stamp}
     results = {
+        "방식 없음": {"allow": True, "data_version": "ab" * 32, "departments": ["영업2팀"]},
+        "모르는 방식": allow | {"departments": ["영업2팀"], "identity_source": "Token"},
         "부서 없음": allow,
         "빈 부서": allow | {"departments": []},
         "글자가 아닌 부서": allow | {"departments": [1]},

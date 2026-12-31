@@ -154,18 +154,23 @@ async def test_own_request_is_refused_and_someone_elses_goes_through(
 
 
 def _answers() -> list[Any]:
-    allow = {"allow": True, "data_version": DATA_VERSION}
-    deny = {"allow": False, "reason": "not_budget_owner", "data_version": DATA_VERSION}
+    stamp = {"data_version": DATA_VERSION, "identity_source": "policy_data"}
+    allow = {"allow": True, **stamp}
+    deny = {"allow": False, "reason": "not_budget_owner", **stamp}
     results = {
         "빈 판정": {},
         "allow가 글자": allow | {"allow": "true"},
         "allow가 수": allow | {"allow": 1},
-        "판이 없다": {"allow": True},
+        "판이 없다": {"allow": True, "identity_source": "policy_data"},
+        "방식이 없다": {"allow": True, "data_version": DATA_VERSION},
+        "모르는 방식": allow | {"identity_source": "header"},
+        "방식이 글자가 아니다": allow | {"identity_source": ["token"]},
+        "거부에 방식이 없다": {k: v for k, v in deny.items() if k != "identity_source"},
         "판의 형식": allow | {"data_version": "303d"},
         "허용에 사유": allow | {"reason": "not_permitted"},
         "모르는 항목": allow | {"note": "ok"},
         "결정에 부서": allow | {"departments": ["영업2팀"]},
-        "사유가 없다": {"allow": False, "data_version": DATA_VERSION},
+        "사유가 없다": {"allow": False, **stamp},
         "다른 물음의 사유": deny | {"reason": "over_limit"},
         "거부에 부서": deny | {"departments": ["영업2팀"]},
         "목록": [allow],
@@ -355,6 +360,7 @@ async def test_the_desk_stops_waiting_for_the_writer(
     [
         (409, "already_decided", (409, "already_decided", None), True),
         (503, "ledger_unavailable", (503, "ledger_unavailable", None), False),
+        (503, "credentials_unavailable", (503, "credentials_unavailable", None), False),
         (403, "self_approval", (403, "not_permitted", "self_approval"), False),
         (404, "request_not_found", (404, "request_not_found", None), False),
         (400, "invalid_request", (400, "invalid_request", None), False),
@@ -374,6 +380,60 @@ async def test_a_refusal_from_the_writer_changes_nothing_and_says_so(
     # 바뀐 것이 없으므로 결과에는 읽은 때의 상태를 적는다.
     assert (result["status"], result["applied"]) == ("pending", False)
     assert result.get("conflict", False) is conflict
+
+
+@pytest.mark.parametrize("action", ACTIONS)
+async def test_a_decision_that_could_not_be_sent_changes_nothing(
+    desk: Desk, writer: FakeWriter, action: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """읽은 뒤에 실행 서비스가 내려갔다. 보낸 것이 없으므로 결과는 앞서 읽은 값이다."""
+    stored = writer.add()
+    real = Ledger.decide
+
+    async def down(self: Ledger, *arguments: Any) -> Any:
+        self._base = f"http://127.0.0.1:{closed_port()}/v1/transfer-requests"
+        return await real(self, *arguments)
+
+    monkeypatch.setattr(Ledger, "decide", down)
+    response = await desk.decide(action, stored["request_id"], "lead-park")
+    assert refusal(response) == (503, "ledger_unavailable", None)
+    assert writer.decisions == []
+    _, result = desk.records()
+    assert (result["status"], result["applied"]) == ("pending", False)
+
+
+@pytest.mark.parametrize("status", ["pending", "approved", "executed", "failed"])
+async def test_a_rejection_answered_with_another_status_is_unknown(
+    desk: Desk, writer: FakeWriter, status: str
+) -> None:
+    stored = writer.add()
+
+    def answer(method: str, path: str, body: Any) -> Any:
+        return (200, stored | {"status": status}) if method == "POST" else None
+
+    writer.script = answer
+    response = await desk.reject(stored["request_id"])
+    assert refusal(response) == (503, "execution_unknown", None)
+    _, result = desk.records()
+    assert (result["status"], result["applied"]) == ("unknown", None)
+
+
+async def test_missing_credentials_are_told_apart_when_reading(
+    desk: Desk, opa: FakeOpa, writer: FakeWriter
+) -> None:
+    """실행 서비스가 금고에서 자격증명을 받지 못했다. 읽기, 목록, 결정이 같은 코드를 전한다."""
+    stored = writer.add()
+    writer.script = lambda method, path, body: problem(503, "credentials_unavailable")
+    expected = (503, "credentials_unavailable", None)
+    path = "/v1/transfer-requests"
+    assert refusal(await desk.call("GET", path)) == expected
+    assert refusal(await desk.call("GET", f"{path}/{stored['request_id']}")) == expected
+    opa.asked.clear()
+    for action in ACTIONS:
+        response = await desk.decide(action, stored["request_id"], "lead-park")
+        assert refusal(response) == expected
+    # 결정은 정책에 묻기 전에 끝난다. 기록도 없다.
+    assert (opa.asked, writer.decisions, desk.records()) == ([], [], [])
 
 
 async def test_deciding_the_other_way_after_the_end_is_a_conflict(

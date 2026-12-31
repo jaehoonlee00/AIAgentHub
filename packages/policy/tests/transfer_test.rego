@@ -8,9 +8,9 @@ org := data.aiagenthub.org
 
 version := crypto.sha256(json.marshal(org))
 
-allowed := {"allow": true, "data_version": version}
+allowed := {"allow": true, "data_version": version, "identity_source": "policy_data"}
 
-denied(reason) := {"allow": false, "reason": reason, "data_version": version}
+denied(reason) := {"allow": false, "reason": reason, "data_version": version, "identity_source": "policy_data"}
 
 everyone := {"fin-kim", "lead-choi", "lead-park", "lead-yoon", "lead-seo", "lead-moon", "staff-jung"}
 
@@ -191,9 +191,9 @@ test_limit_comes_from_the_data if {
 	lowered_version := crypto.sha256(json.marshal(lowered))
 	lowered_version != version
 	at := transfer.request with input as request_input("fin-kim", 2000000) with data.aiagenthub.org as lowered
-	at == {"allow": true, "data_version": lowered_version}
+	at == {"allow": true, "data_version": lowered_version, "identity_source": "policy_data"}
 	over := transfer.request with input as request_input("fin-kim", 2000001) with data.aiagenthub.org as lowered
-	over == {"allow": false, "reason": "over_limit", "data_version": lowered_version}
+	over == {"allow": false, "reason": "over_limit", "data_version": lowered_version, "identity_source": "policy_data"}
 	ask_request(request_input("fin-kim", 2000001)) == allowed
 }
 
@@ -300,7 +300,7 @@ test_decide_does_not_recheck_the_limit if {
 
 test_list_returns_the_departments_of_an_owner if {
 	every department, owner in owner_of {
-		ask_list(list_input(owner)) == {"allow": true, "departments": [department], "data_version": version}
+		ask_list(list_input(owner)) == {"allow": true, "departments": [department], "data_version": version, "identity_source": "policy_data"}
 	}
 }
 
@@ -321,7 +321,7 @@ test_list_returns_every_department_in_order if {
 	result.departments == ["영업2팀", "영업3팀"]
 }
 
-# --- 단계 2. 역할과 부서를 물음에서 읽는다. 자료를 바꾸는 것은 T-106이다.
+# --- 단계 2. 역할과 부서를 물음에서 읽는다. 단계 2의 자료(data-token/)와 같은 값이다(integration/이 견준다).
 
 token_org := {"identity_source": "token", "transfer": {"per_request_limit": 3000000}, "users": {}}
 
@@ -332,10 +332,10 @@ subject(id, roles, owns) := {"id": id, "roles": roles, "owns": owns}
 test_token_reads_roles_from_the_input if {
 	officer := object.union(request_input("fin-kim", 500000), {"subject": subject("fin-kim", ["finance_officer"], [])})
 	result := transfer.request with input as officer with data.aiagenthub.org as token_org
-	result == {"allow": true, "data_version": token_version}
+	result == {"allow": true, "data_version": token_version, "identity_source": "token"}
 	staff := object.union(request_input("fin-kim", 500000), {"subject": subject("fin-kim", [], [])})
 	refused := transfer.request with input as staff with data.aiagenthub.org as token_org
-	refused == {"allow": false, "reason": "not_requester", "data_version": token_version}
+	refused == {"allow": false, "reason": "not_requester", "data_version": token_version, "identity_source": "token"}
 	over := object.union(request_input("fin-kim", 3000001), {"subject": subject("fin-kim", ["finance_officer"], [])})
 	limited := transfer.request with input as over with data.aiagenthub.org as token_org
 	limited.reason == "over_limit"
@@ -345,7 +345,7 @@ test_token_reads_owns_from_the_input if {
 	owner := subject("lead-park", [], ["영업2팀"])
 	decide := object.union(decide_input("lead-park", "approve", "fin-kim", "영업2팀"), {"subject": owner})
 	result := transfer.decide with input as decide with data.aiagenthub.org as token_org
-	result == {"allow": true, "data_version": token_version}
+	result == {"allow": true, "data_version": token_version, "identity_source": "token"}
 	own := object.union(decide_input("lead-park", "approve", "lead-park", "영업2팀"), {"subject": owner})
 	refused := transfer.decide with input as own with data.aiagenthub.org as token_org
 	refused.reason == "self_approval"
@@ -353,21 +353,21 @@ test_token_reads_owns_from_the_input if {
 	elsewhere := transfer.decide with input as other with data.aiagenthub.org as token_org
 	elsewhere.reason == "not_budget_owner"
 	listed := transfer.list with input as {"rule": "list", "subject": owner} with data.aiagenthub.org as token_org
-	listed == {"allow": true, "departments": ["영업2팀"], "data_version": token_version}
+	listed == {"allow": true, "departments": ["영업2팀"], "data_version": token_version, "identity_source": "token"}
 }
 
-# 토큰에 역할이나 부서가 실리지 않았으면 역할도 부서도 없는 사람이다(ADR-T083-08의 결정 5).
+# 토큰에 역할이나 부서가 실리지 않았으면 역할도 부서도 없는 사람이다(ADR-T104-01, ADR-0017).
 test_token_without_roles_or_owns_has_none if {
 	bare := request_input("fin-kim", 500000)
 	result := transfer.request with input as bare with data.aiagenthub.org as token_org
-	result == {"allow": false, "reason": "not_requester", "data_version": token_version}
+	result == {"allow": false, "reason": "not_requester", "data_version": token_version, "identity_source": "token"}
 	over := transfer.request with input as request_input("fin-kim", 3000001) with data.aiagenthub.org as token_org
 	over.reason == "not_requester"
 	decide := decide_input("lead-park", "approve", "fin-kim", "영업2팀")
 	refused := transfer.decide with input as decide with data.aiagenthub.org as token_org
-	refused == {"allow": false, "reason": "not_budget_owner", "data_version": token_version}
+	refused == {"allow": false, "reason": "not_budget_owner", "data_version": token_version, "identity_source": "token"}
 	listed := transfer.list with input as list_input("lead-park") with data.aiagenthub.org as token_org
-	listed == {"allow": false, "reason": "not_budget_owner", "data_version": token_version}
+	listed == {"allow": false, "reason": "not_budget_owner", "data_version": token_version, "identity_source": "token"}
 }
 
 # 한쪽만 실린 물음. 실린 쪽은 그대로 읽고 빠진 쪽은 없는 것으로 읽는다.
@@ -467,6 +467,47 @@ test_unknown_identity_source_denies_everyone if {
 	result := transfer.request with input as officer with data.aiagenthub.org as odd
 	result.allow == false
 	result.reason == "not_permitted"
+}
+
+# 자료의 users에 재무 담당자로 있는 이름도, token에서는 물음의 역할로만 본다.
+# 운영자가 재개한 실행은 두 값이 빈 목록으로 온다.
+test_token_does_not_read_the_users_of_the_data if {
+	resumed := object.union(request_input("fin-kim", 500000), {"subject": subject("fin-kim", [], [])})
+	refused := transfer.request with input as resumed with data.aiagenthub.org as token_org
+	refused == {"allow": false, "reason": "not_requester", "data_version": token_version, "identity_source": "token"}
+	from_data := transfer.request with input as resumed
+	from_data == allowed
+	newcomer := object.union(request_input("new-han", 500000), {"subject": subject("new-han", ["finance_officer"], [])})
+	accepted := transfer.request with input as newcomer with data.aiagenthub.org as token_org
+	accepted == {"allow": true, "data_version": token_version, "identity_source": "token"}
+}
+
+# 어느 자료로 낸 판정인지는 거부에도, 세 규칙 모두에 실린다. 물음에서 읽지 않는다.
+test_every_verdict_says_where_the_identity_came_from if {
+	every source, document in {"policy_data": org, "token": token_org} {
+		forged := {"identity_source": "token", "subject": {"id": "ops-han", "roles": [], "owns": []}}
+		request := transfer.request with input as object.union(request_input("ops-han", 1), forged) with data.aiagenthub.org as document
+		request.allow == false
+		request.identity_source == source
+		decide := transfer.decide with input as object.union(decide_input("ops-han", "approve", "fin-kim", "영업2팀"), forged) with data.aiagenthub.org as document
+		decide.allow == false
+		decide.identity_source == source
+		list := transfer.list with input as object.union(list_input("ops-han"), forged) with data.aiagenthub.org as document
+		list.allow == false
+		list.identity_source == source
+	}
+}
+
+# identity_source가 없는 자료의 답은 판도 없는 기본값이다. 묻는 쪽이 판정으로 읽지 않는다.
+test_data_without_an_identity_source_gives_the_bare_default if {
+	unknown := json.remove(org, ["/identity_source"])
+	bare := {"allow": false, "reason": "not_permitted"}
+	request := transfer.request with input as request_input("fin-kim", 500000) with data.aiagenthub.org as unknown
+	request == bare
+	decide := transfer.decide with input as decide_input("lead-park", "approve", "fin-kim", "영업2팀") with data.aiagenthub.org as unknown
+	decide == bare
+	list := transfer.list with input as list_input("lead-park") with data.aiagenthub.org as unknown
+	list == bare
 }
 
 # --- 자료가 깨졌을 때. 자료가 아예 없을 때(판이 없는 기본값)는 integration/의 시험이 진짜 OPA로 본다.

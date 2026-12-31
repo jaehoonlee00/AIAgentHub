@@ -176,6 +176,114 @@ async def test_duplicate_keys_get_no_answer_and_never_reach_the_policy(
     assert controlled.records() == []
 
 
+# 도구 토큰의 역할과 부서(contracts/gateway/README.md의 "역할과 부서를 싣는 길")
+
+
+ROLES = ["finance_officer"]
+
+
+def claimed(roles: Any, owns: Any) -> dict[str, Any]:
+    """로그인 신원의 도구 토큰에서 게이트웨이가 넘기는 값."""
+    return new_controlled_identity() | {"roles": roles, "owns": owns}
+
+
+@pytest.mark.parametrize(
+    ("roles", "owns"),
+    [
+        pytest.param(ROLES, ["영업2팀"], id="둘 다 값이 있다"),
+        pytest.param([], [], id="둘 다 비었다"),
+        pytest.param([f"r{n}" for n in range(8)], ["가" * 50] * 32, id="상한"),
+    ],
+)
+async def test_the_claims_reach_the_policy_as_they_came(
+    controlled: Service, opa: FakeOpa, roles: list[str], owns: list[str]
+) -> None:
+    opa.result = allow("token")
+    arguments = transfer(roles=["finance_officer"], owns=["영업1팀"])
+    answer = await controlled.ask(arguments, identity=claimed(roles, owns))
+    assert answer.passed
+    (question,) = opa.questions()
+    QUESTION.validate(json.loads(opa.received[0]["raw"])["input"])
+    # 빈 목록도 빼지 않는다. 도구의 입력에 끼운 역할은 읽지 않는다.
+    assert question["subject"] == {"id": answer.identity["user"], "roles": roles, "owns": owns}
+    record = record_of(controlled, answer)
+    assert record["policy"] == {"outcome": "allow", "data_version": DATA_VERSION}
+    assert not {"roles", "owns", "identity_source"} & record.keys()
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        pytest.param({"roles": []}, id="roles만"),
+        pytest.param({"owns": []}, id="owns만"),
+        pytest.param({"roles": "finance_officer", "owns": []}, id="글자열"),
+        pytest.param({"roles": 1, "owns": []}, id="수"),
+        pytest.param({"roles": None, "owns": []}, id="null"),
+        pytest.param({"roles": {"finance_officer": True}, "owns": []}, id="객체"),
+        pytest.param({"roles": ["finance_officer", 1], "owns": []}, id="수가 섞인 목록"),
+        pytest.param({"roles": [["finance_officer"]], "owns": []}, id="겹친 목록"),
+        pytest.param({"roles": [f"r{n}" for n in range(9)], "owns": []}, id="역할 아홉"),
+        pytest.param({"roles": ["finance_officer\n"], "owns": []}, id="줄바꿈이 붙은 역할"),
+        pytest.param({"roles": ["Finance"], "owns": []}, id="형식이 틀린 역할"),
+        pytest.param({"roles": [""], "owns": []}, id="빈 역할"),
+        pytest.param({"roles": [], "owns": "영업2팀"}, id="글자열인 부서"),
+        pytest.param({"roles": [], "owns": None}, id="null인 부서"),
+        pytest.param({"roles": [], "owns": ["영업2팀", ""]}, id="빈 부서"),
+        pytest.param({"roles": [], "owns": ["가" * 51]}, id="51자 부서"),
+        pytest.param({"roles": [], "owns": ["영업2팀"] * 33}, id="부서 서른셋"),
+    ],
+)
+async def test_malformed_claims_are_refused_before_the_policy(
+    controlled: Service, opa: FakeOpa, caplog: pytest.LogCaptureFixture, changes: dict[str, Any]
+) -> None:
+    """맞는 것만 골라 쓰지 않는다. 하나만 있는 것도 틀린 것이다."""
+    caplog.set_level(logging.INFO, logger="aiagenthub_contract_check")
+    answer = await controlled.ask(transfer(), identity=new_controlled_identity() | changes)
+    assert answer.reason == "control_denied identity"
+    assert (opa.received, controlled.ledger.received, controlled.records()) == ([], [], [])
+    (line,) = logged(caplog, "control.denied")
+    assert line["reason"] == "identity"
+    assert "finance_officer" not in json.dumps(line) and "roles" not in json.dumps(line)
+
+
+async def test_claims_are_not_looked_at_for_tools_without_controls(
+    controlled: Service, opa: FakeOpa
+) -> None:
+    identity = new_identity() | {"roles": "finance_officer"}
+    answer = await controlled.ask({}, tool="query_budget_metric", identity=identity)
+    assert answer.passed and opa.received == []
+
+
+@pytest.mark.parametrize(
+    "result", [allow(), deny("not_requester"), deny("over_limit"), deny("not_permitted")]
+)
+@pytest.mark.parametrize("roles", [ROLES, []], ids=["역할이 있다", "비었다"])
+async def test_a_verdict_from_policy_data_is_not_used_for_a_login(
+    controlled: Service,
+    opa: FakeOpa,
+    caplog: pytest.LogCaptureFixture,
+    result: dict[str, Any],
+    roles: list[str],
+) -> None:
+    caplog.set_level(logging.INFO, logger="aiagenthub_contract_check")
+    opa.result = result
+    _unchecked(
+        controlled, await controlled.ask(transfer(), identity=claimed(roles, [])), "policy_invalid"
+    )
+    (line,) = logged(caplog, "policy.unchecked")
+    assert line["detail"] == "identity_source"
+
+
+@pytest.mark.parametrize("source", ["policy_data", "token"])
+async def test_without_claims_the_source_is_not_compared(
+    controlled: Service, opa: FakeOpa, source: str
+) -> None:
+    """단계 1의 토큰. 방식이 거꾸로 어긋난 자료(token)는 정책이 스스로 거부한다."""
+    opa.result = allow(source)
+    assert (await controlled.ask(transfer())).passed
+    assert opa.questions()[0]["subject"].keys() == {"id"}
+
+
 # 정책의 거부. 원장에 묻지 않는다.
 
 
@@ -228,14 +336,16 @@ def _unchecked(controlled: Service, answer: Any, reason: str) -> None:
         pytest.param({}, id="빈 판정"),
         pytest.param({"allow": True}, id="판이 없다"),
         pytest.param({"allow": False, "reason": "not_permitted"}, id="자료 없는 OPA의 기본값"),
-        pytest.param({"allow": "true", "data_version": DATA_VERSION}, id="글자 true"),
-        pytest.param({"allow": 1, "data_version": DATA_VERSION}, id="1"),
-        pytest.param({"allow": True, "data_version": DATA_VERSION.upper()}, id="대문자 판"),
-        pytest.param({"allow": True, "data_version": DATA_VERSION + "\n"}, id="판 끝의 줄 바꿈"),
+        pytest.param(allow() | {"allow": "true"}, id="글자 true"),
+        pytest.param(allow() | {"allow": 1}, id="1"),
+        pytest.param(allow() | {"data_version": DATA_VERSION.upper()}, id="대문자 판"),
+        pytest.param(allow() | {"data_version": DATA_VERSION + "\n"}, id="판 끝의 줄 바꿈"),
+        pytest.param({"allow": True, "data_version": DATA_VERSION}, id="자료의 방식이 없다"),
+        pytest.param(allow("header"), id="모르는 방식"),
         pytest.param(allow() | {"reason": "over_limit"}, id="허용에 사유"),
         pytest.param(allow() | {"extra": 1}, id="모르는 항목"),
         pytest.param(allow() | {"departments": ["영업2팀"]}, id="목록의 답"),
-        pytest.param({"allow": False, "data_version": DATA_VERSION}, id="사유 없는 거부"),
+        pytest.param(allow() | {"allow": False}, id="사유 없는 거부"),
         pytest.param(deny("self_approval"), id="다른 물음의 사유"),
         pytest.param(deny("not_budget_owner"), id="다른 물음의 사유 2"),
         pytest.param(deny("새 사유"), id="모르는 사유"),

@@ -1,11 +1,14 @@
-"""시험용 가짜 OPA와 가짜 실행 서비스. 진짜처럼 HTTP로 답한다.
+"""시험용 가짜 OPA와 가짜 실행 서비스, 가짜 Keycloak. 진짜처럼 HTTP로 답한다.
 
 가짜 OPA는 contracts/policy/의 물음과 판정을, 가짜 실행 서비스는
 contracts/approvals/writer.openapi.yaml을 따른다. 진짜 정책은 integration 시험이 붙인다.
+가짜 Keycloak은 공개 키만 내주고, 그 키로 서명한 로그인 토큰을 만든다. 키는 시험마다 만든다.
 """
 
+import base64
 import json
 import threading
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -14,7 +17,10 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
+import jwt
+from cryptography.hazmat.primitives.asymmetric import rsa
 from jsonschema import Draft202012Validator
+from jwt.algorithms import RSAAlgorithm
 
 ROOT = Path(__file__).resolve().parents[3]
 DATA_VERSION = "ab" * 32
@@ -90,6 +96,8 @@ class FakeOpa(_Server):
             "lead-yoon": ["영업3팀"],
             "staff-jung": [],
         }
+        # 자료의 방식. token이면 owns를 읽지 않고 물음의 subject에 실린 값으로만 답한다.
+        self.source = "policy_data"
         self.script: Callable[[str, Any], Answer] | None = None
         self.asked: list[dict[str, Any]] = []
         self.broken: list[str] = []  # 계약에 맞지 않는 물음. 시험이 비어 있는지 본다
@@ -113,23 +121,28 @@ class FakeOpa(_Server):
         return 200, {"result": self.verdict(rule, question)}
 
     def verdict(self, rule: str, question: Any) -> dict[str, Any]:
+        stamp = {"data_version": DATA_VERSION, "identity_source": self.source}
+
         def deny(reason: str) -> dict[str, Any]:
-            return {"allow": False, "reason": reason, "data_version": DATA_VERSION}
+            return {"allow": False, "reason": reason, **stamp}
 
         user = question["subject"]["id"]
-        if user not in self.owns:
+        if self.source == "token":
+            owns = question["subject"].get("owns", [])
+        elif user not in self.owns:
             return deny("not_permitted")
-        owns = self.owns[user]
+        else:
+            owns = self.owns[user]
         if rule == "list":
             if not owns:
                 return deny("not_budget_owner")
-            return {"allow": True, "departments": owns, "data_version": DATA_VERSION}
+            return {"allow": True, "departments": owns, **stamp}
         stored = question["request"]
         if stored["transfer"]["from_department"] not in owns:
             return deny("not_budget_owner")
         if stored["requested_by"] == user:
             return deny("self_approval")
-        return {"allow": True, "data_version": DATA_VERSION}
+        return {"allow": True, **stamp}
 
 
 def problem(status: int, code: str) -> tuple[int, dict[str, Any]]:
@@ -239,3 +252,68 @@ class FakeWriter(_Server):
                 "failure_reason": "insufficient_balance" if failed else None,
             }
         return 200, request
+
+
+ISSUER = "http://127.0.0.1:18080/realms/aiagenthub"
+CERTS = "/realms/aiagenthub/protocol/openid-connect/certs"
+
+
+class FakeKeycloak(_Server):
+    """공개 키를 내준다. published에 든 이름의 키만 답에 싣는다. script로 답을 바꾼다."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        names = ("current", "next", "encryption")
+        self.keys = {name: rsa.generate_private_key(65537, 2048) for name in names}
+        self.certs = self.url + CERTS
+        self.reset()
+
+    def reset(self) -> None:
+        self.published = ["current", "encryption"]
+        self.script: Callable[[], Answer] | None = None
+        self.reads = 0
+
+    def jwk(self, name: str) -> dict[str, Any]:
+        public = RSAAlgorithm.to_jwk(self.keys[name].public_key(), as_dict=True)
+        public.pop("key_ops", None)
+        if name == "encryption":
+            return public | {"kid": name, "use": "enc", "alg": "RSA-OAEP"}
+        return public | {"kid": name, "use": "sig", "alg": "RS256"}
+
+    def handle(self, method: str, path: str, body: Any) -> Answer:
+        assert (method, path) == ("GET", CERTS)
+        self.reads += 1
+        if self.script is not None:
+            return self.script()
+        return 200, {"keys": [self.jwk(name) for name in self.published]}
+
+    def claims(self, user: str = "lead-park", **changes: Any) -> dict[str, Any]:
+        """승인 창구에 낸 로그인 토큰의 클레임. 값이 None인 것은 뺀다."""
+        now = int(time.time())
+        claims = {
+            "exp": now + 300,
+            "iat": now,
+            "jti": str(uuid4()),
+            "iss": ISSUER,
+            "aud": ["aiagenthub-approvals", "aiagenthub"],
+            "sub": str(uuid4()),
+            "typ": "Bearer",
+            "azp": "aiagenthub-desk",
+            "sid": str(uuid4()),
+            "preferred_username": user,
+            "aiagenthub_owns": ["영업2팀"],
+        } | changes
+        return {key: value for key, value in claims.items() if value is not None}
+
+    def sign(self, claims: Any, *, key: str = "current", kid: Any = None) -> str:
+        """클레임이 무엇이든 그대로 서명한다. 형식이 틀린 토큰도 만들 수 있다."""
+        body = claims if isinstance(claims, bytes) else json.dumps(claims).encode("utf-8")
+        headers = {"kid": kid or key, "typ": "JWT"}
+        return jwt.PyJWS().encode(body, self.keys[key], algorithm="RS256", headers=headers)
+
+    def token(self, user: str = "lead-park", **changes: Any) -> str:
+        return self.sign(self.claims(user, **changes))
+
+
+def b64(value: bytes) -> str:
+    return base64.urlsafe_b64encode(value).rstrip(b"=").decode("ascii")

@@ -37,9 +37,9 @@ def test_invisible_characters_are_spelled_out_before_printing() -> None:
 
 @pytest.mark.parametrize("rule", ["decide", "list"])
 def test_true_is_the_only_allow(rule: Rule) -> None:
-    version = "ab" * 32
+    stamp = {"data_version": "ab" * 32, "identity_source": "policy_data"}
     extra = {"departments": ["영업2팀"]} if rule == "list" else {}
-    allowed = read_result(rule, {"allow": True, "data_version": version} | extra)
+    allowed = read_result(rule, {"allow": True, **stamp} | extra)
     assert allowed is not None and allowed.outcome == "allow"
     for allow in (1, "true", "True", [True], None, 1.0):
-        assert read_result(rule, {"allow": allow, "data_version": version} | extra) is None
+        assert read_result(rule, {"allow": allow, **stamp} | extra) is None

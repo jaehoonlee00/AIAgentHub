@@ -2,7 +2,7 @@
 id: T-106
 title: 승인 창구의 토큰 검증, 정책이 역할과 부서를 토큰에서 읽기
 role: backend-dev
-status: todo
+status: doing
 phase: 4
 milestone: M3
 depends_on: [T-103, T-104, T-115, T-120]

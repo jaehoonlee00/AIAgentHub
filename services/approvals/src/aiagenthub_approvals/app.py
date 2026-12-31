@@ -14,7 +14,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
-from .identity import identify
+from .identity import Identity, Person
 from .ledger import REQUEST_ID, Ledger, NoAnswer, Refused, Status, Stored, Unreachable
 from .logs import utc_now
 from .policy import Policy
@@ -35,10 +35,11 @@ _UNCHANGED: dict[str, tuple[str, str | None]] = {
     "request_not_found": ("request_not_found", None),
     "already_decided": ("already_decided", None),
     "ledger_unavailable": ("ledger_unavailable", None),
+    "credentials_unavailable": ("credentials_unavailable", None),
 }
 
 
-def create_app(policy: Policy, ledger: Ledger, records: ApprovalLog) -> FastAPI:
+def create_app(identify: Identity, policy: Policy, ledger: Ledger, records: ApprovalLog) -> FastAPI:
     # 자동 문서는 화면을 외부 CDN에서 받고, 명세의 원본은 contracts/이므로 끈다.
     app = FastAPI(openapi_url=None, redirect_slashes=False)
     app.add_exception_handler(Problem, _on_problem)
@@ -50,13 +51,11 @@ def create_app(policy: Policy, ledger: Ledger, records: ApprovalLog) -> FastAPI:
         try:
             return await ledger.read(request_id)
         except (Unreachable, NoAnswer, Refused) as error:
-            # 읽기만 했으므로 바뀐 것이 없다.
-            logger.warning("ledger.unavailable", extra={"error_type": type(error).__name__})
-            raise Problem("ledger_unavailable") from None
+            raise _unread(error) from None
 
-    async def listable(user: str) -> tuple[str, ...]:
+    async def listable(person: Person) -> tuple[str, ...]:
         """이 사람이 볼 수 있는 보내는 부서. 없으면 403, 판정을 받지 못하면 503이다."""
-        verdict = await policy.may_list(user)
+        verdict = await policy.may_list(person)
         if verdict.outcome == "deny":
             raise Problem("not_permitted", reason=verdict.reason)
         if verdict.outcome != "allow":
@@ -65,23 +64,22 @@ def create_app(policy: Policy, ledger: Ledger, records: ApprovalLog) -> FastAPI:
 
     @app.get("/v1/transfer-requests")
     async def list_requests(request: Request) -> dict[str, Any]:
-        user = identify(request)
+        person = await identify(request)
         chosen = request.query_params.getlist("status") or ["pending"]
         if len(chosen) != 1 or chosen[0] not in get_args(Status):
             raise Problem("invalid_request", "status의 형식이 틀렸다")
-        departments = await listable(user)
+        departments = await listable(person)
         try:
             listed = await ledger.listing(departments, chosen[0])
         except (Unreachable, NoAnswer, Refused) as error:
-            logger.warning("ledger.unavailable", extra={"error_type": type(error).__name__})
-            raise Problem("ledger_unavailable") from None
+            raise _unread(error) from None
         return {"requests": [stored.shown for stored in listed]}
 
     @app.get("/v1/transfer-requests/{request_id}")
     async def get_request(request: Request, request_id: str) -> dict[str, Any]:
-        user = identify(request)
+        person = await identify(request)
         _check_request_id(request_id)
-        departments = await listable(user)
+        departments = await listable(person)
         stored = await read(request_id)
         if stored is None:
             raise Problem("request_not_found")
@@ -92,7 +90,7 @@ def create_app(policy: Policy, ledger: Ledger, records: ApprovalLog) -> FastAPI:
 
     async def decide(request: Request, request_id: str, action: Action) -> JSONResponse:
         # 1. 사람
-        user = identify(request)
+        person = await identify(request)
         # 2. 형식. 본문에서 받는 것은 거절 사유뿐이다. 승인의 본문은 읽지 않는다.
         _check_request_id(request_id)
         reason = await _read_reason(request) if action == "reject" else None
@@ -100,7 +98,7 @@ def create_app(policy: Policy, ledger: Ledger, records: ApprovalLog) -> FastAPI:
         stored = await read(request_id)
         if stored is None:
             # 없는 번호와 볼 수 없는 번호를 가려 주지 않는다. 책임지는 부서가 있는 사람에게만 404다.
-            await listable(user)
+            await listable(person)
             raise Problem("request_not_found")
         # 4. 정책. 물음의 값은 저장된 신청의 것이다. 판정이 무엇이든 5로 간다.
         fields = stored.fields
@@ -111,13 +109,13 @@ def create_app(policy: Policy, ledger: Ledger, records: ApprovalLog) -> FastAPI:
             "quarter": fields.quarter,
             "amount": fields.amount,
         }
-        verdict = await policy.may_decide(user, action, request_id, fields.requested_by, transfer)
+        verdict = await policy.may_decide(person, action, request_id, fields.requested_by, transfer)
         # 5. 기록. 쓰지 못하면 판정도 알려 주지 않고 실행 서비스도 부르지 않는다.
         entry = {
             "decision_id": str(uuid4()),
             "request_id": request_id,
             "action": action,
-            "user": user,
+            "user": person.id,
         }
         try:
             records.write(
@@ -162,6 +160,14 @@ def create_app(policy: Policy, ledger: Ledger, records: ApprovalLog) -> FastAPI:
         return await decide(request, request_id, "reject")
 
     return app
+
+
+def _unread(error: Unreachable | NoAnswer | Refused) -> Problem:
+    """신청을 읽지 못했다. 읽기만 했으므로 무엇이 틀렸든 바뀐 것이 없다."""
+    logger.warning("ledger.unavailable", extra={"error_type": type(error).__name__})
+    if isinstance(error, Refused) and error.code == "credentials_unavailable":
+        return Problem("credentials_unavailable")
+    return Problem("ledger_unavailable")
 
 
 async def _execute(

@@ -212,12 +212,12 @@ def ledger() -> Iterator[FakeLedger]:
         yield server
 
 
-def allow() -> dict[str, Any]:
-    return {"allow": True, "data_version": DATA_VERSION}
+def allow(source: str = "policy_data") -> dict[str, Any]:
+    return {"allow": True, "data_version": DATA_VERSION, "identity_source": source}
 
 
-def deny(reason: str) -> dict[str, Any]:
-    return {"allow": False, "reason": reason, "data_version": DATA_VERSION}
+def deny(reason: str, source: str = "policy_data") -> dict[str, Any]:
+    return allow(source) | {"allow": False, "reason": reason}
 
 
 class FakeOpa:

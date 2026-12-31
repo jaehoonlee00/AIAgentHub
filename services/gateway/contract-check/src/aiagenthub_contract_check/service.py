@@ -24,7 +24,7 @@ from .logs import utc_now
 from .lookup import Lookup
 from .policy import Policy, Question, Verdict
 from .record import DecisionLog
-from .rules import IDENTITY_PATTERNS, STEP_ID, valid_identity
+from .rules import IDENTITY_PATTERNS, STEP_ID, Claims, ClaimsError, read_claims, valid_identity
 
 logger = logging.getLogger("aiagenthub_contract_check.service")
 
@@ -57,6 +57,8 @@ class Call:
     # 통제 선언에 든 도구의 호출에만 있다. 접수 키도 형식을 본 것이다.
     control: Control | None = None
     step_id: str | None = None
+    # 도구 토큰의 역할과 부서. 실려 오지 않았으면 None이다. 빈 목록과 다르다.
+    claims: Claims | None = None
 
 
 def contracts_by_tool(packages: Mapping[str, Package]) -> dict[str, Contract]:
@@ -252,8 +254,15 @@ class ContractChecker(ext_mcp_pb2_grpc.ExtMcpServicer):
                 values[key] = str(value)
         # call_id는 형식에 맞을 때만 적는다. 부른 쪽이 정한 글을 그대로 옮기지 않는다.
         extra = {"tool": tool} | ({"call_id": values["call_id"]} if "call_id" in values else {})
-        # 1. 신원의 다섯 값과 접수 키가 있고 형식이 맞는가
-        if len(values) != len(IDENTITY_PATTERNS) + 1:
+        # 1. 신원의 다섯 값과 접수 키가 있고 형식이 맞는가. 역할과 부서는 둘 다 없거나,
+        # 둘 다 있고 형식이 맞아야 한다. 게이트웨이는 두 값의 형식을 보지 않는다.
+        claims: Claims | None = None
+        malformed = len(values) != len(IDENTITY_PATTERNS) + 1
+        try:
+            claims = read_claims(fields)
+        except ClaimsError:
+            malformed = True
+        if malformed:
             logger.warning("control.denied", extra=extra | {"reason": "identity"})
             return "control_denied identity"
         # 2. 그 에이전트에게 그 도구가 허용돼 있는가. 게이트웨이가 거부하리라고 미루지 않는다.
@@ -270,6 +279,7 @@ class ContractChecker(ext_mcp_pb2_grpc.ExtMcpServicer):
             self._contracts[tool],
             control,
             step_id,
+            claims,
         )
 
     async def _decide(self, call: Call) -> str | None:
@@ -291,6 +301,7 @@ class ContractChecker(ext_mcp_pb2_grpc.ExtMcpServicer):
                         call.identity["agent"],
                         call.tool,
                         call.arguments,
+                        call.claims,
                     )
                 )
                 if verdict.outcome == "unchecked":

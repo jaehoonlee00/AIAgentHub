@@ -77,6 +77,11 @@ mcp:
           run_id: jwt.run_id
           call_id: request.headers["x-tool-call-id"]
           step_id: request.headers["x-tool-step-id"]
+          # 사용자의 역할과 책임지는 부서(M3 단계 2. ADR-T104-01). 진입 API가 로그인 토큰에서 옮겨 실은 선택 클레임이다.
+          # 토큰에 없으면 이 키가 빠진 채로 간다. 게이트웨이는 형식을 보지 않고 그대로 넘긴다. 검사 서비스가 본다.
+          # 헤더나 도구의 입력에서 읽지 않는다. 아래 require와 allow에도 쓰지 않는다(검사가 본다).
+          roles: jwt.roles
+          owns: jwt.owns
         # 목록이 비면 모든 헤더가 넘어간다. 도구 토큰(Authorization)을 넘기지 않으려고 하나를 적는다.
         requestHeaders:
           allowed: [traceparent]
