@@ -102,9 +102,13 @@ def _ensure_role(conn: Connection, role: str, password: str) -> None:
     conn.execute(
         sql.SQL(
             "ALTER ROLE {} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"
-            " PASSWORD {}"
+            " CONNECTION LIMIT -1 VALID UNTIL 'infinity' PASSWORD {}"
         ).format(name, sql.Literal(verifier.decode()))
     )
+    # 역할마다 붙는 설정(search_path 등)도 ledger_rotator가 바꿀 수 있다. 우리는 쓰지 않는다.
+    conn.execute(sql.SQL("ALTER ROLE {} RESET ALL").format(name))
+    database = sql.Identifier(conn.info.dbname)
+    conn.execute(sql.SQL("ALTER ROLE {} IN DATABASE {} RESET ALL").format(name, database))
 
 
 def _leave_all_roles(conn: Connection, role: str) -> None:
@@ -152,7 +156,8 @@ def _close_rotator(conn: Connection) -> None:
 def _revoke_objects(conn: Connection) -> None:
     """손으로 준 권한을 거둔다. 역할이 없을 수 있어 grants.sql에 두지 못한다."""
     for statement in (
-        "REVOKE ALL ON SCHEMA app, checkpoint, ledger FROM {}",
-        "REVOKE ALL ON ALL TABLES IN SCHEMA app, ledger FROM {}",
+        # CASCADE는 이 역할이 다시 남에게 준 것까지 거둔다. 없으면 그때 명령 전체가 실패한다.
+        "REVOKE ALL ON SCHEMA app, checkpoint, ledger FROM {} CASCADE",
+        "REVOKE ALL ON ALL TABLES IN SCHEMA app, ledger FROM {} CASCADE",
     ):
         conn.execute(sql.SQL(statement).format(sql.Identifier(ROTATOR)))

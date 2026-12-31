@@ -39,17 +39,21 @@ owns: [db/, contracts/db/README.md]
 
 **한 일.**
 
-- `python -m aiagenthub_db`가 `LEDGER_ROTATOR_DB_PASSWORD`가 있을 때만 `ledger_rotator`를 만든다. `LOGIN`과 `CREATEROLE`만 켜고, 세 접속 역할을 `WITH ADMIN TRUE, INHERIT FALSE, SET FALSE`로 준다. 돌 때마다 비밀번호, 속성, 소속을 되돌리고, 손으로 준 표와 스키마의 권한과 이 역할이 남에게 준 소속을 거둔다.
+- `python -m aiagenthub_db`가 `LEDGER_ROTATOR_DB_PASSWORD`가 있을 때만 `ledger_rotator`를 만든다. `LOGIN`과 `CREATEROLE`만 켜고, 세 접속 역할을 `WITH ADMIN TRUE, INHERIT FALSE, SET FALSE`로 준다. 돌 때마다 비밀번호, 속성, 소속을 되돌리고(접속 역할의 만료, 접속 수, 설정도), 손으로 준 표와 스키마의 권한과 이 역할이 남에게 준 소속을 거둔다.
 - **변수가 없는데 역할이 남아 있으면 지우지 않고 닫는다.** 로그인과 `CREATEROLE`을 끄고, 비밀번호를 지우고, 소속을 거둔다. 까닭은 `contracts/db/README.md`의 "금고가 DB에 붙는 역할"에 적었다.
 - `contracts/db/README.md`에 접속 역할 표의 한 줄과 위 절을 더했다.
 
 **검증.** PostgreSQL 18.7에서 시험했다(`db/tests/test_rotator.py`).
 
 - 세 역할과 자기의 비밀번호를 바꾼다. 관리 역할과 `runtime`의 비밀번호, `SET ROLE`, 슈퍼유저 주기, `app`과 `ledger`의 표 읽기는 거절된다.
-- 변수가 없거나 비어 있으면 역할이 없다. 두 번 돌려도 같다. 닫은 뒤 다시 열린다. 닫으면 열려 있던 접속도 비밀번호를 바꾸지 못한다.
+- 변수가 없거나 비어 있으면 역할이 없다. 두 번 돌려도 같다. 닫은 뒤 다시 열린다. 닫으면 열려 있던 접속도 비밀번호를 바꾸지 못한다(닫기 전에 접속 역할로 바꿔 탄 접속은 예외다).
 - 앞의 다섯 비밀번호와 하나씩 같게 주면 `config.invalid`다. 비밀번호가 표준 출력, 표준 오류, 서버에 보내는 문장에 없다.
-- `make check-integration`: 583개 통과. `make check`: 2827개 통과, 2개 건너뜀.
+- `make check-integration`: 첫 커밋에서 583개 통과. 그 뒤 `db/tests`는 47개 통과. `make check`: 2827개 통과, 2개 건너뜀.
 
 **확인하지 않은 것.** 이 명령이 만든 역할에 진짜 OpenBao를 붙여 보지 않았다. 같은 속성의 역할로 T-104가 확인했고, 구성에서 붙이는 것은 T-108이다.
+
+**검토에서 드러난 것.** `ledger_rotator`를 쥔 쪽은 접속 역할의 이름을 바꿔 두거나 미리 바꿔 탄 접속을 열어 둘 수 있고, `migrate`를 다시 돌려도 닫아도 되돌아가지 않는다. 막지 않고 계약에 적었다. 정상인 금고에서는 생기지 않고, 장악되면 원장의 세 역할이 장악된 것이라는 위험은 이미 받아들였다.
+
+**새로 생긴 일.** `docs/backlog/inbox/T-116-vault-must-hash-passwords.md`(T-108 전에 볼 것).
 
 **T-108이 알 것.** 단계 2의 구성에서 변수를 빼고 `migrate`를 돌리면 역할이 닫혀 금고가 비밀번호를 바꾸지 못한다. `ADMIN` 옵션이 있는 역할은 자기에게 `SET`을 켠 소속을 줄 수 있다. ADR-T104-02가 받아들인 위험 안의 일이고, `migrate`를 다시 돌리면 거둬진다.

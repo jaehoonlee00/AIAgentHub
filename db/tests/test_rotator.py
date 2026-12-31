@@ -67,6 +67,15 @@ def memberships(database: Database) -> list[tuple[Any, ...]]:
     )
 
 
+def can_read_budgets(database: Database, role: str) -> bool:
+    ((allowed,),) = database.rows(
+        sql.SQL("SELECT has_table_privilege({}, 'ledger.budgets', 'SELECT')").format(
+            sql.Literal(role)
+        )
+    )
+    return allowed
+
+
 def holders(database: Database) -> list[tuple[Any, ...]]:
     """세 접속 역할에 속한 역할."""
     return database.rows(
@@ -141,8 +150,11 @@ def test_running_again_restores_the_password_and_powers(rotating: Database) -> N
         conn.execute("ALTER ROLE ledger_rotator SUPERUSER CREATEDB REPLICATION BYPASSRLS")
         conn.execute("GRANT pg_read_all_data TO ledger_rotator")
         conn.execute("GRANT USAGE ON SCHEMA ledger TO ledger_rotator")
-        conn.execute("GRANT SELECT ON ledger.budgets TO ledger_rotator")
+        conn.execute("GRANT SELECT ON ledger.budgets TO ledger_rotator WITH GRANT OPTION")
+        conn.execute("SET ROLE ledger_rotator")
+        conn.execute("GRANT SELECT ON ledger.budgets TO runtime")
     assert rotating.run().returncode == 0
+    assert not can_read_budgets(rotating, "runtime")
     assert connects(rotating, ROTATOR, first)
     assert not connects(rotating, ROTATOR, lost)
     assert attributes(rotating) == EXPECTED_ATTRIBUTES
@@ -173,8 +185,43 @@ def test_running_again_takes_back_what_the_role_gave(
     assert memberships(rotating) == (EXPECTED_MEMBERSHIPS if keep else [])
 
 
+def test_running_again_undoes_what_blocks_the_three(rotating: Database) -> None:
+    database = sql.Identifier(rotating.rows("SELECT current_database()::text")[0][0])
+    with psycopg.connect(rotating.url(ROTATOR)) as conn:
+        conn.execute("ALTER ROLE ledger_reader VALID UNTIL '2000-01-01'")
+        conn.execute("ALTER ROLE ledger_intake CONNECTION LIMIT 0")
+        conn.execute("ALTER ROLE ledger_writer SET search_path = 'x'")
+        conn.execute(
+            sql.SQL("ALTER ROLE ledger_writer IN DATABASE {} SET statement_timeout = 1").format(
+                database
+            )
+        )
+    for role in ("ledger_reader", "ledger_intake"):
+        assert not connects(rotating, role, rotating.passwords[role])
+    assert rotating.run().returncode == 0
+    for role in ROTATED:
+        assert connects(rotating, role, rotating.passwords[role])
+    settings = "SELECT current_setting('search_path'), current_setting('statement_timeout')"
+    assert rotating.rows(settings, "ledger_writer") == rotating.rows(settings)
+
+
+def test_a_renamed_role_keeps_its_privileges(rotating: Database, extra: str) -> None:
+    """되돌리지 못하는 것이다. contracts/db/README.md에 적은 그대로인지 본다."""
+    password = secrets.token_hex(16)
+    with psycopg.connect(rotating.url(ROTATOR)) as conn:
+        conn.execute(sql.SQL("ALTER ROLE ledger_writer RENAME TO {}").format(sql.Identifier(extra)))
+        set_password(conn, extra, password)
+    del rotating.passwords[ROTATOR]
+    assert rotating.run().returncode == 0
+    assert connects(rotating, "ledger_writer", rotating.passwords["ledger_writer"])
+    assert connects(rotating, extra, password)
+    assert can_read_budgets(rotating, extra)
+
+
 def test_without_the_variable_a_leftover_role_is_closed(rotating: Database) -> None:
     password = rotating.passwords.pop(ROTATOR)
+    with psycopg.connect(rotating.admin_url) as conn:
+        conn.execute("GRANT SELECT ON ledger.budgets TO ledger_rotator")
     with psycopg.connect(
         make_conninfo(rotating.admin_url, user=ROTATOR, password=password), autocommit=True
     ) as still_open:
@@ -183,7 +230,8 @@ def test_without_the_variable_a_leftover_role_is_closed(rotating: Database) -> N
             assert attributes(rotating) == [(False, False, False, False, False, False, True)]
             assert memberships(rotating) == []
         assert not connects(rotating, ROTATOR, password)
-        # 열려 있던 접속도 힘을 잃는다.
+        assert not can_read_budgets(rotating, ROTATOR)
+        # 열려 있던 접속도 힘을 잃는다. 미리 바꿔 탄 접속은 예외다.
         with pytest.raises(InsufficientPrivilege):
             set_password(still_open, "ledger_writer", "x")
     assert rotating.rows("SELECT rolpassword FROM pg_authid WHERE rolname = 'ledger_rotator'") == [
