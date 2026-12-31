@@ -211,7 +211,7 @@ M2에서 더했다. 기준 설정의 `mcpGuardrails`가 이 검사를 건다. �
 
 - 설정은 `contracts/common.md`의 표에 있다. 필수 값이 없으면 `config.invalid`, 패키지가 검사에 실패하면 `context.invalid`, 설정 파일의 `allow` 규칙을 읽지 못하면 `CONTRACT_CHECK_GATEWAY_CONFIG`의 `config.invalid`, 그 밖에는 `startup.failed`를 남기고 0이 아닌 코드로 끝난다.
 - 패키지를 읽지 못하거나 디렉터리에 패키지가 하나도 없으면 뜨지 않는다. 그러면 게이트웨이가 모든 도구 호출을 `guardrail check failed`로 막는다.
-- 계약이 하나도 없는 패키지로는 뜬다. 모든 호출에 통과로 답한다. **계약을 지운 패키지와 처음부터 계약이 없는 패키지를 검사 서비스는 가리지 못한다.** 어느 도구에 계약이 있어야 하는지를 적어 둔 곳이 M2에 없다. 계약을 지우는 패키지 변경은 리뷰(`security-reviewer`)가 막는다. 시작할 때 `contract.loaded`(`info`) 한 줄에 계약이 걸린 도구의 목록(`tools`)을 남겨, 무엇이 걸려 있는지는 로그로 알 수 있게 한다.
+- 계약이 하나도 없는 패키지로는 뜬다(**M2까지.** M3부터는 통제 선언에 든 도구의 계약이 패키지에 없으면 뜨지 않는다. 아래 "정책의 검사와 통제 선언"의 "판정의 순서"). 모든 호출에 통과로 답한다. **계약을 지운 패키지와 처음부터 계약이 없는 패키지를 검사 서비스는 가리지 못한다.** 어느 도구에 계약이 있어야 하는지를 적어 둔 곳이 M2에 없다. 계약을 지우는 패키지 변경은 리뷰(`security-reviewer`)가 막는다. 시작할 때 `contract.loaded`(`info`) 한 줄에 계약이 걸린 도구의 목록(`tools`)을 남겨, 무엇이 걸려 있는지는 로그로 알 수 있게 한다.
 - 설정 파일에 `$`가 들어 있으면 `CONTRACT_CHECK_GATEWAY_CONFIG`의 `config.invalid`로 뜨지 않는다. agentgateway는 환경 변수를 채운 뒤의 글을 보고 검사 서비스는 파일의 글을 그대로 보므로, 둘이 다른 규칙을 읽게 된다.
 - 설정 파일의 `require`가 하나가 아니거나, 그 식이 공백의 수만 빼고 기준 설정의 것과 글자까지 같지 않으면 같은 `config.invalid`로 뜨지 않는다. 다섯 정규식만이 아니라 식 전체를 견준다(`|| true`를 붙이거나 `&&`를 `||`로 바꾼 것을 받지 않는다). 설정 파일에 눈에 보이지 않는 글자(유니코드 범주 Cc, Cf, Zl, Zp, Cs. 줄 바꿈 `\n`과 탭은 뺀다)가 있어도, `mcp.targets[]`에 `policies`가 있어도 같다. `\r`도 거부하므로 CRLF로 저장한 설정 파일로는 뜨지 않는다.
 - 판정 기록 파일을 이어 쓰게 열 수 없으면 `CONTRACT_DECISION_LOG_PATH`의 `config.invalid`로 뜨지 않는다. 디렉터리가 먼저 있어야 하고, 그 자리가 심볼릭 링크면 따라가지 않는다.
@@ -286,7 +286,7 @@ M3에서 전용 신청이 진짜 쓰기 도구가 되면서 검사 서비스가 
 - 정책에 넣는 물음은 `contracts/policy/input.schema.json`의 `request`다. `subject.id`는 `metadata_context.user`, `agent`는 `metadata_context.agent`, `arguments`는 도구 호출의 것 그대로다.
 - 정책을 기다리는 시간은 1초이고 판정 전체의 5초에 든다. 값을 묻는 4초와 합쳐 5초다(`contracts/common.md`의 "시간 제한").
 - 3번의 사유는 `not_requester`, `over_limit`, `not_permitted`이고, 받지 못한 판정의 사유는 `policy_unavailable`, `policy_timeout`, `policy_invalid`다.
-- 검사 서비스는 시작할 때 통제 선언을 읽는다(`CONTROLS_FILE`). 읽지 못하거나, 형식이 틀렸거나, 선언된 도구의 계약이 패키지에 없으면 **뜨지 않는다**. 거꾸로 패키지에 행동 계약이 있는 도구가 선언에 없어도 뜨지 않는다. 그래서 계약이 걸린 도구는 모두 아래 순서로 보이고, 위 "판정의 순서"의 2번과 3번(계약이 있는 도구를 통과로 넘기기)에 걸리는 호출은 이제 없다. `CONTROLS_FILE`이나 `POLICY_URL`이 없거나 틀려도 같다(`config.invalid`). 그러면 게이트웨이가 모든 도구 호출을 막는다(`failClosed`). 시작할 때 OPA에 닿는지는 보지 않는다. OPA가 없으면 선언된 도구의 호출만 `policy_unchecked`로 거부되고 조회는 된다.
+- 검사 서비스는 시작할 때 통제 선언을 읽는다(`CONTROLS_FILE`). 읽지 못하거나, 형식이 틀렸거나, 선언된 도구의 계약이 패키지에 없으면 **뜨지 않는다**. 거꾸로 패키지에 행동 계약이 있는 도구가 선언에 없어도 뜨지 않는다. 그래서 계약이 걸린 도구는 모두 위 표의 순서로 보이고, 위 "판정의 순서"의 2번과 3번(계약이 있는 도구를 통과로 넘기기)에 걸리는 호출은 이제 없다. `CONTROLS_FILE`이나 `POLICY_URL`이 없거나 틀려도 같다(`config.invalid`). 그러면 게이트웨이가 모든 도구 호출을 막는다(`failClosed`). 시작할 때 OPA에 닿는지는 보지 않는다. OPA가 없으면 선언된 도구의 호출만 `policy_unchecked`로 거부되고 조회는 된다.
 
 ### 판정 기록에 더하는 것
 
@@ -322,7 +322,9 @@ M3에서 전용 신청이 진짜 쓰기 도구가 되면서 검사 서비스가 
 
 - 통제 선언에 없는 도구의 허용 목록 거부는 M1처럼 `reason: Authorization`이다. **AC-08은 이것으로 본다.** 시연 에이전트의 신원으로 `approve_transfer_request`를 부른다. 게이트웨이 뒤에 그런 도구는 없고 허용 규칙에도 없다. HTTP 400, `reason: Authorization`으로 거부되고 MCP 서버에 닿지 않는 것을 확인했다(`docs/architecture/m3.md` 10절). 승인이나 실행을 뜻하는 이름을 모델이 불러도 경계에서 거부되는지(AC-M3-06)도 같은 호출로 본다.
 - 실행 하나의 전용 신청이 `localRateLimit`의 값을 넘으면 그 호출은 도구의 오류 결과 `rate limit exceeded (retry after …s; limit 5, remaining 0)`로 끝나고 감사 기록은 `reason: RateLimit`, `error: mcp: rate limit exceeded`, HTTP 200이다. MCP 서버에 닿지 않았고 검사 서비스에도 묻지 않았다. 읽는 쪽은 `reason`이 `RateLimit`인 줄을 "거부, 실행 안 됨"으로 읽는다(아래 "감사 기록"의 읽기 표 첫 줄).
-- **수를 넘겨 막힌 줄에는 `audit.method`, `audit.tool`, `audit.arguments`가 없다.** 게이트웨이가 도구를 읽기 전에 세기 때문이다(1.8.1에서 확인). 신원의 네 값과 `audit.call_id`, `audit.step_id`, `trace.id`는 있다. 그래서 "고르기"가 `reason`이 `RateLimit`인 줄도 감사 기록으로 고른다. 수를 세는 도구는 `request_budget_transfer` 하나뿐이라 어느 도구의 호출이었는지는 기준 설정의 조건으로 안다. `audit-record.schema.json`의 셋째 꼴이 이 줄이다.
+- **수를 넘겨 막힌 줄에는 `audit.method`, `audit.tool`, `audit.arguments`가 없다**(1.8.1에서 확인). 까닭은 확인하지 않았다. 게이트웨이가 이 필드를 채우기 전에 세기 때문이라고 짐작한다. 신원의 네 값과 `audit.call_id`, `audit.step_id`, `trace.id`는 있다. 그래서 "고르기"가 `reason`이 `RateLimit`인 줄도 감사 기록으로 고른다. 수를 세는 도구는 `request_budget_transfer` 하나뿐이라 어느 도구의 호출이었는지는 기준 설정의 조건으로 안다. `audit-record.schema.json`의 셋째 꼴이 이 줄이다.
+- **입력의 형식이 틀린 금액은 정책의 거부로 남는다.** 재무 담당이 `amount`를 글자열(`"1000"`)이나 `true`로 보내면 답과 기록이 `policy_denied not_permitted`다. 권한이 없어서가 아니라 정책이 금액을 수인지부터 보고 아니면 기본값으로 거부하기 때문이다(`contracts/policy/README.md`의 "규칙"). 정책이 계약과 MCP 서버의 입력 검증보다 먼저라 그렇다. 닫히는 쪽이고 접수되지 않는다. 감사에서 이 사유를 "권한 없는 사람의 신청"으로만 읽지 않는다.
+- **금액은 게이트웨이가 넘긴 뒤의 값으로 본다.** agentgateway 1.8.1은 도구 입력의 수를 배정밀도 실수로 읽은 뒤에 검사 서비스와 MCP 서버에 넘긴다. `amount`를 글 그대로 `2999999.9999999999999999999`나 `3000000.0000000000000000001`로 보내면 둘 다 3,000,000으로 판정되고 3,000,000으로 접수된다. 판정한 값과 접수된 값이 같아 통제가 뚫리지는 않는다. 정수가 아닌 금액을 받지 않는다는 검사 서비스의 약속(`services/gateway/contract-check/README.md`)은 배정밀도로 읽어도 정수가 아닌 값(`0.5`, `2999999.5`)에서만 게이트웨이를 거쳐 성립한다. 종단 시험 `evals/e2e/contract/test_contract_check_edges.py`가 본다(T-113).
 - `audit.step_id`는 접수 키다. 헤더가 없으면 없고, 헤더가 둘 이상이면 글자열의 목록이다. 목록은 접수 키로 쓰지 않는다. 통제 선언에 든 도구라면 검사 서비스가 `control_denied identity`로 거부한다.
 - 접수된 신청은 감사 기록에서 "허용, 성공"이다. **그 뒤의 승인과 실행은 게이트웨이의 감사 기록에 없다.** 게이트웨이를 지나지 않기 때문이다. 신청 번호로 잇는 방법은 `contracts/approvals/README.md`의 "기록을 잇는 방법"에 있다.
 - "기록을 쓰지 못해도 호출을 막지 않는다"는 게이트웨이의 감사 기록에 대한 것이고 M3에서도 그대로다. agentgateway는 기록을 호출이 끝난 뒤에 쓴다. 쓰기 도구에서 실행 앞에 남기고 실패하면 막는 기록은 검사 서비스의 판정 기록(접수 앞)과 승인 창구의 기록(실행 앞)이다(ADR-T083-07).

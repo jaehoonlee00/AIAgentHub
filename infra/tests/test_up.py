@@ -32,6 +32,7 @@ fi
 if [ "$command" = logs ]; then
   case "$*" in
     *" expense-ledger") version=$LEDGER; [ ! -f "$CALLS.restarted" ] || version=$AFTER ;;
+    *" expense-ledger-writer") version=$WRITER; [ ! -f "$CALLS.restarted" ] || version=$AFTER ;;
     *) version=new ;;
   esac
   # 앞선 시작의 줄이 남아 있다. 마지막으로 시작할 때의 것만 보아야 한다.
@@ -57,7 +58,7 @@ def up(tools: Path, **env: str) -> tuple[subprocess.CompletedProcess[str], list[
     calls = tools / "calls"
     calls.write_text("", encoding="utf-8")
     settings = {"FAIL": "", "SEEN_BY_CHECK": "same", "SEEN_BY_GATEWAY": "same"}
-    settings |= {"LEDGER": "new", "AFTER": "new"} | env
+    settings |= {"LEDGER": "new", "WRITER": "new", "AFTER": "new"} | env
     result = subprocess.run(
         [tools / "up.sh", "-p", "name"],
         env=os.environ | settings | {"CALLS": str(calls)},
@@ -71,11 +72,12 @@ def test_pair_is_removed_before_anything_is_started(tools: Path) -> None:
     result, calls = up(tools)
     assert result.returncode == 0, result.stderr
     # 공통 옵션은 하위 명령 앞에 그대로 간다.
-    # gateway를 먼저 멈추고, 둘을 지운 뒤에 띄운다. 띄우는 명령은 서비스를 가리지 않는다.
+    # gateway를 먼저 멈추고, 정책 엔진까지 셋을 지운 뒤에 띄운다.
+    # 띄우는 명령은 서비스를 가리지 않는다.
     assert calls == [
         "-p name build",
         "-p name stop gateway",
-        "-p name rm --stop --force gateway contract-check",
+        "-p name rm --stop --force gateway contract-check opa",
         "-p name up --detach --wait",
         f"-p name exec -T contract-check sha256sum {CONFIG}",
         f"-p name exec -T gateway sha256sum {CONFIG}",
@@ -85,18 +87,21 @@ def test_pair_is_removed_before_anything_is_started(tools: Path) -> None:
 
 VERSIONS = [
     f"-p name logs --no-log-prefix --no-color {service}"
-    for service in ("contract-check", "expense-ledger", "runtime")
+    for service in ("contract-check", "expense-ledger", "expense-ledger-writer", "runtime")
 ]
 
 
-def test_service_with_an_old_package_is_restarted(tools: Path) -> None:
-    result, calls = up(tools, LEDGER="old")
+@pytest.mark.parametrize(
+    ("variable", "service"), [("LEDGER", "expense-ledger"), ("WRITER", "expense-ledger-writer")]
+)
+def test_service_with_an_old_package_is_restarted(tools: Path, variable: str, service: str) -> None:
+    result, calls = up(tools, **{variable: "old"})
     assert result.returncode == 0, result.stderr
     # 판이 같은 runtime은 건드리지 않는다.
     assert calls[6:] == [
         *VERSIONS,
-        "-p name restart expense-ledger",
-        "-p name up --detach --wait --no-deps expense-ledger",
+        f"-p name restart {service}",
+        f"-p name up --detach --wait --no-deps {service}",
         *VERSIONS,
     ]
 
@@ -122,7 +127,10 @@ def test_nothing_is_started_when_the_pair_cannot_be_removed(tools: Path, failing
     assert not [call for call in calls if " up " in call]
 
 
-LOGS = "-p name logs --tail 20 migrate expense-ledger contract-check gateway runtime"
+LOGS = (
+    "-p name logs --tail 20 migrate expense-ledger expense-ledger-writer opa contract-check"
+    " gateway approvals runtime"
+)
 
 
 def test_failed_start_shows_the_logs_and_still_compares(tools: Path) -> None:

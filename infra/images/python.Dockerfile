@@ -1,4 +1,4 @@
-# runtime, expense-ledger, migrate, contract-check와 M3의 승인 창구, 실행 서비스가 함께 쓰는 이미지. 무엇을 띄울지는 infra/compose.yaml의 command가 정한다.
+# runtime, expense-ledger, migrate, contract-check, approvals, expense-ledger-writer가 함께 쓰는 이미지. 무엇을 띄울지는 infra/compose.yaml의 command가 정한다.
 # 검사 서비스(contract-check)의 이미지를 따로 두지 않는다. 서비스를 가르는 것은 이미지가 아니라 컨테이너마다 주는 변수와 네트워크다.
 # 마지막 단계가 그 이미지다. 종단 시험은 가짜 서버를 더한 단계 test를 따로 만들어 쓴다.
 # 빌드 맥락은 저장소 루트다. 들어가는 파일은 python.Dockerfile.dockerignore가 정한다.
@@ -48,8 +48,8 @@ USER 10001:10001
 FROM $PYTHON_IMAGE
 COPY --from=build /app/.venv /app/.venv
 ENV PATH=/app/.venv/bin:$PATH PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
-# 검사 서비스의 판정 기록이 놓이는 자리. 빈 볼륨을 붙이면 Docker가 이 디렉터리의 소유자를 볼륨에 옮긴다.
-# 그래서 root가 아닌 검사 서비스가 기록을 쓸 수 있다. 다른 컨테이너에는 볼륨을 붙이지 않는다.
-RUN install -d -m 700 -o 10001 -g 10001 /var/log/contract-check
+# 검사 서비스의 판정 기록과 승인 창구의 기록이 놓이는 자리. 빈 볼륨을 붙이면 Docker가 이 디렉터리의 소유자를 볼륨에 옮긴다.
+# 그래서 root가 아닌 두 서비스가 기록을 쓸 수 있다. 다른 컨테이너에는 볼륨을 붙이지 않는다.
+RUN install -d -m 700 -o 10001 -g 10001 /var/log/contract-check /var/log/approvals
 WORKDIR /app
 USER 10001:10001

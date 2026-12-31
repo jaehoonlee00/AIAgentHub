@@ -34,14 +34,19 @@ NETWORKS = {
     "edge": {"runtime"},
     "boundary": {"runtime", "gateway"},
     "tools": {"gateway", "expense-ledger", "contract-check"},
-    # 정책 엔진에 묻는 길(M3). 승인 창구가 생기면 그것도 붙는다(contracts/policy/README.md).
+    # 정책 엔진에 묻는 길(M3). 묻는 쪽마다 따로 둔다(ADR-T095-01).
     "policy": {"opa", "contract-check"},
+    "policy-approval": {"opa", "approvals"},
+    # 승인과 실행의 길(M3). contracts/common.md의 "프로세스와 네트워크"
+    "approval": {"approvals", "expense-ledger-writer"},
+    "ledger-write": {"expense-ledger-writer", "postgres"},
+    "approvals-port": {"approvals"},
     "db-runtime": {"runtime", "postgres"},
     "db-ledger": {"expense-ledger", "postgres", "migrate"},
     "observe": {"runtime"},
     "postgres-port": {"postgres"},
 }
-NOT_INTERNAL = {"edge", "postgres-port", "langfuse-ui", "fake-otlp-port"}
+NOT_INTERNAL = {"edge", "postgres-port", "approvals-port", "langfuse-ui", "fake-otlp-port"}
 
 # 합칠 때 더 붙는 것. 여기에 없는 것이 플랫폼의 네트워크에 붙으면 실패한다.
 LANGFUSE = {"web", "worker", "postgres", "clickhouse", "valkey", "seaweedfs"}
@@ -60,7 +65,11 @@ ADDED = {
     },
 }
 FULL = NETWORKS.keys() | ADDED["langfuse"].keys()
-PORTS = {"postgres": [("127.0.0.1", 5432)], "runtime": [("127.0.0.1", 8000)]}
+PORTS = {
+    "postgres": [("127.0.0.1", 5432)],
+    "runtime": [("127.0.0.1", 8000)],
+    "approvals": [("127.0.0.1", 8010)],
+}
 ADDED_PORTS = {
     "base": {},
     "langfuse": {"langfuse-web": [("127.0.0.1", 3000)]},
@@ -72,7 +81,9 @@ ADDED_PORTS = {
 }
 
 # 컨텍스트 패키지를 읽는 서비스
-READERS = ("runtime", "expense-ledger", "contract-check")
+READERS = ("runtime", "expense-ledger", "expense-ledger-writer", "contract-check")
+# 그 가운데 계산에 쓸 패키지를 이름으로 받는 서비스
+NAMED = {"expense-ledger", "expense-ledger-writer"}
 
 # contracts/common.md 표의 "쓰는 곳"
 USERS = {
@@ -81,6 +92,8 @@ USERS = {
     "expense-ledger": {"MCP 서버", "원장 MCP 서버"},
     "gateway": {"게이트웨이"},
     "contract-check": {"검사 서비스"},
+    "approvals": {"승인 창구"},
+    "expense-ledger-writer": {"실행 서비스"},
     "migrate": {"`migrate`"},
 }
 
@@ -94,12 +107,16 @@ class Project:
         # 셸의 환경 변수는 만들어 둔 비밀보다 앞서므로 같은 이름을 뺀다. 포트는 빈 것을 고르게 한다.
         self.env = {k: v for k, v in os.environ.items() if k not in self.secrets}
         self.env |= {"LOCAL_DIR": str(local), "MODEL_API_KEY": MODEL_KEY}
-        self.env |= {"POSTGRES_PORT": "0", "API_PORT": "0", "LANGFUSE_PORT": "0"}
+        self.env |= dict.fromkeys(("POSTGRES_PORT", "API_PORT", "APPROVALS_PORT"), "0")
+        self.env |= {"LANGFUSE_PORT": "0", "E2E_APPROVALS_PORT": "0"}
         # 개발용 .env의 값이 섞이지 않게 한다. 여기에는 부르지 않는 주소를 준다.
         self.env |= {"ENV_FILE": "", "MODEL_BASE_URL": "http://127.0.0.1:9/v1", "MODEL_NAME": "m"}
         self.env |= {"LANGFUSE_LOCAL_DIR": str(local / "langfuse")}
         self.env |= {f"E2E_FAKE_{name}_PORT": "0" for name in ("MODEL", "MODEL_2", "OTLP")}
         self.env |= {"E2E_AGENT_DEFS_DIR": str(ROOT / "evals/agent-defs")}
+        # 기본값으로 뜨는 것을 본다.
+        for name in ("AGENT_MAX_TOOL_CALLS_PER_RESPONSE", "AGENT_HUMAN_TEXT_TOOLS"):
+            self.env.pop(name, None)
         # 셸에 남은 값이 붙일 패키지를 바꾸지 않게 지운다. 바꾸는 길은 따로 시험한다.
         self.env.pop("CONTEXT_PACKAGES_DIR", None)
         otlp = str(local / "langfuse/otlp.env")
@@ -163,8 +180,8 @@ def test_each_secret_reaches_only_its_users(
         project.secrets["LEDGER_READER_DB_PASSWORD"]: {"expense-ledger", "migrate"},
         # 신청 줄을 넣는 역할은 접수 도구가 든 원장 MCP 서버만 쓴다.
         project.secrets["LEDGER_INTAKE_DB_PASSWORD"]: {"expense-ledger", "migrate"},
-        # 역할만 만든다. 이 접속을 쓰는 실행 서비스는 아직 구성에 없다.
-        project.secrets["LEDGER_WRITER_DB_PASSWORD"]: {"migrate"},
+        # 결정과 실행을 적는 역할은 실행 서비스만 쓴다. migrate는 역할을 만든다.
+        project.secrets["LEDGER_WRITER_DB_PASSWORD"]: {"expense-ledger-writer", "migrate"},
         project.secrets["SESSION_KEY"]: {"gateway"},
         MODEL_KEY: {"runtime"},
         "tool-token.pem": {"runtime"},
@@ -177,6 +194,16 @@ def test_each_secret_reaches_only_its_users(
     services = {name: json.dumps(service) for name, service in config["services"].items()}
     for value, expected in owners.items():
         assert {name for name, text in services.items() if value in text} == expected
+    # 쓰기 역할의 접속 주소를 받는 서비스는 하나다. 아래 셋은 DB의 주소도 모른다.
+    given = {
+        name: (service.get("environment") or {}).keys()
+        for name, service in config["services"].items()
+    }
+    assert {name for name, names in given.items() if "LEDGER_WRITER_DATABASE_URL" in names} == {
+        "expense-ledger-writer"
+    }
+    for name in ("approvals", "contract-check", "opa"):
+        assert "postgresql://" not in services[name] and "PASSWORD" not in services[name]
 
 
 def test_services_get_only_the_variables_in_the_contract(kind: str, config: dict[str, Any]) -> None:
@@ -200,6 +227,10 @@ def test_services_get_only_the_variables_in_the_contract(kind: str, config: dict
             assert not {name for name in given if name.startswith("TEST_")}
     # 정책 엔진은 변수를 받지 않는다(contracts/common.md의 "OPA에는 환경 변수로 주는 값이 없다").
     assert not config["services"]["opa"].get("environment")
+    # 빈 글로 넘기면 하네스가 뜨지 않는다. 값을 주지 않은 구성에는 기본값이 간다.
+    runtime = config["services"]["runtime"]["environment"]
+    assert runtime["AGENT_HUMAN_TEXT_TOOLS"] == "get_transfer_requests"
+    assert runtime["AGENT_MAX_TOOL_CALLS_PER_RESPONSE"] == "10"
     assert "env_file" not in config["services"]["opa"]
 
 
@@ -256,9 +287,8 @@ def test_mounts_and_privileges(project: Project, kind: str, config: dict[str, An
         assert mounts[name, "/app/packages/context"] == str(ROOT / "packages/context")
         environment = config["services"][name]["environment"]
         assert environment["CONTEXT_PACKAGES_DIR"] == "/app/packages/context"
-    assert (
-        config["services"]["expense-ledger"]["environment"]["CONTEXT_PACKAGE"] == "finance-budget"
-    )
+    for name in NAMED:
+        assert config["services"][name]["environment"]["CONTEXT_PACKAGE"] == "finance-budget"
     # 검사 서비스는 게이트웨이와 같은 설정 파일을 같은 자리에서 읽는다.
     # 다르면 둘이 다른 규칙을 든다.
     assert (
@@ -292,7 +322,7 @@ def test_mounts_and_privileges(project: Project, kind: str, config: dict[str, An
     )
     ledger = config["services"]["expense-ledger"]["environment"]
     assert ledger["TOOL_TOKEN_JWKS_FILE"] == "/etc/expense-ledger/jwks.json"
-    assert len(mounts) == 15
+    assert len(mounts) == 16
     # 기록이 남는 볼륨은 쓰는 서비스에만 붙는다. 다른 컨테이너가 기록을 고치거나 지우지 못한다.
     named = {
         (name, volume["source"]): volume["target"]
@@ -305,7 +335,10 @@ def test_mounts_and_privileges(project: Project, kind: str, config: dict[str, An
         ("postgres", "postgres-data"): "/var/lib/postgresql",
         ("gateway", "gateway-audit"): "/var/log/agentgateway",
         ("contract-check", "contract-decisions"): "/var/log/contract-check",
+        ("approvals", "approval-records"): "/var/log/approvals",
     }
+    environment = config["services"]["approvals"]["environment"]
+    assert environment["APPROVAL_LOG_PATH"].startswith("/var/log/approvals/")
 
 
 def test_shared_image_is_built_by_one_service(config: dict[str, Any]) -> None:
@@ -313,7 +346,7 @@ def test_shared_image_is_built_by_one_service(config: dict[str, Any]) -> None:
     # 라벨이 겨루는 것은 여러 번 만들어야 드러나므로 구성에서 본다.
     services = config["services"]
     sharing = {name for name, service in services.items() if service.get("image") == IMAGE}
-    assert sharing == {"runtime", "expense-ledger", "contract-check", "migrate"}
+    assert sharing == {*READERS, "approvals", "migrate"}
     assert {name for name in sharing if "build" in services[name]} == {"runtime"}
     # 만들지 않은 이미지를 바깥에서 찾지 않는다.
     assert {services[name]["pull_policy"] for name in sharing} == {"never"}
@@ -365,6 +398,15 @@ def test_gateway_waits_for_the_check_service(config: dict[str, Any]) -> None:
         "service_healthy"
     )
     assert "depends_on" not in config["services"]["opa"]
+
+
+def test_deciding_services_wait_for_nothing_and_stop_slowly(config: dict[str, Any]) -> None:
+    services = config["services"]
+    # 띄우는 순서에 기대지 않는다. 닿지 못하는 동안의 요청은 503이다(contracts/common.md).
+    assert "depends_on" not in services["approvals"]
+    # 멈추라는 신호 뒤에 하던 결정을 20초까지 기다린다. 25초보다 길게 준다.
+    for name in ("approvals", "expense-ledger-writer"):
+        assert services[name]["stop_grace_period"] == "30s"
 
 
 def test_policy_engine_is_the_pinned_one_and_runs_as_the_contract_says(
@@ -543,7 +585,7 @@ def test_runtime_cannot_reach_the_check_service(places: Places) -> None:
         for (place, _), address in places.addresses.items()
         if place == "contract-check"
     ]
-    # tools와 policy의 주소 둘이다.
+    # tools와 policy의 주소 둘이다. 승인 창구가 붙는 policy-approval에는 없다.
     assert len(check) == 2
     assert places.reachable("runtime", [*check, ("contract-check", PORT)]) == [False] * 3
     assert places.reachable("gateway", [("contract-check", PORT)]) == [True]
@@ -555,17 +597,34 @@ def test_runtime_cannot_reach_the_check_service(places: Places) -> None:
     ]
 
 
-def test_only_the_check_service_reaches_the_policy_engine(places: Places) -> None:
+def test_only_the_asking_services_reach_the_policy_engine(places: Places) -> None:
     # 정책 엔진은 부르는 쪽을 확인하지 않는다. 하네스나 게이트웨이, 원장 MCP 서버의 자리에서 닿으면
     # 누가 무엇을 할 수 있는지를 마음대로 물어볼 수 있다. 이름으로도 주소로도 닿지 않아야 한다.
     opa = [(address, PORT) for (place, _), address in places.addresses.items() if place == "opa"]
-    assert len(opa) == 1
-    for place in ("runtime", "gateway", "expense-ledger", "postgres", "migrate"):
-        assert places.reachable(place, [*opa, ("opa", PORT)]) == [False, False], place
-    assert places.reachable("contract-check", [*opa, ("opa", PORT)]) == [True, True]
+    assert len(opa) == 2
+    outside = ("runtime", "gateway", "expense-ledger", "expense-ledger-writer", "postgres")
+    for place in (*outside, "migrate"):
+        assert places.reachable(place, [*opa, ("opa", PORT)]) == [False] * 3, place
+    for place in ("contract-check", "approvals"):
+        assert places.reachable(place, [("opa", PORT)]) == [True], place
     # 정책 엔진의 자리에서는 묻는 서비스 말고 어디에도 닿지 않는다.
-    others = [(name, PORT) for name in ("runtime", "gateway", "expense-ledger", "postgres")]
-    assert places.reachable("opa", others) == [False] * len(others)
+    assert places.reachable("opa", [(name, PORT) for name in outside]) == [False] * len(outside)
+
+
+def test_agent_side_cannot_reach_the_approval_side(places: Places) -> None:
+    # 승인 창구는 요청에 적힌 이름을 믿고(단계 1) 실행 서비스는 부르는 쪽을 확인하지 않는다.
+    # 에이전트의 호출이 지나는 자리에서 닿으면 승인을 지어낼 수 있다. 이름으로도 주소로도 막는다.
+    desk = ("approvals", "expense-ledger-writer")
+    targets = [
+        (address, PORT) for (place, _), address in places.addresses.items() if place in desk
+    ] + [(name, PORT) for name in desk]
+    assert len(targets) == 7
+    for place in ("runtime", "gateway", "contract-check", "expense-ledger", "migrate"):
+        assert places.reachable(place, targets) == [False] * len(targets), place
+    # 정해 둔 길은 열려 있다. 승인 창구는 DB에 닿지 않는다.
+    writer = ("expense-ledger-writer", PORT)
+    assert places.reachable("approvals", [writer, ("postgres", PORT)]) == [True, False]
+    assert places.reachable("expense-ledger-writer", [("postgres", PORT)]) == [True]
 
 
 def test_containers_connect_only_through_shared_networks(places: Places) -> None:
@@ -588,7 +647,7 @@ def test_internal_networks_have_no_way_out(places: Places) -> None:
         outside = (address, server.getsockname()[1])
         reached = {
             network: places.reachable(f"only-{network}", [outside]) == [True]
-            for network in FULL - {"postgres-port", "langfuse-ui"}
+            for network in FULL - {"postgres-port", "approvals-port", "langfuse-ui"}
         }
     assert reached == {network: network == "edge" for network in reached}
 
@@ -615,8 +674,8 @@ def test_everything_is_up(running: Project) -> None:
 
 def test_up_again_keeps_the_unchanged_services(running: Project) -> None:
     def containers() -> dict[str, str]:
-        names = ("postgres", "expense-ledger", "runtime", "contract-check", "gateway", "opa")
-        return {name: running.run("ps", "--quiet", name).strip() for name in names}
+        names = running.run("config", "--services").split()
+        return {n: running.run("ps", "--quiet", n).strip() for n in names if n != "migrate"}
 
     def image() -> str:
         return docker("image", "inspect", "--format", "{{.Id}}", IMAGE)
@@ -628,9 +687,9 @@ def test_up_again_keeps_the_unchanged_services(running: Project) -> None:
     after = containers()
     # Compose의 버전에 따라 ID가 달라져도 다시 만들지 않는 것이 있어 따로 본다.
     assert image() == built
-    # gateway와 contract-check는 부를 때마다 함께 새로 만든다(infra/tools/up.sh).
-    kept = {name for name in before if before[name] == after[name]}
-    assert kept == {"postgres", "expense-ledger", "runtime", "opa"}
+    # 셋은 부를 때마다 함께 새로 만든다(infra/tools/up.sh).
+    made = {name for name in before if before[name] != after[name]}
+    assert made == {"gateway", "contract-check", "opa"}
 
 
 def test_missing_model_settings_are_named(running: Project) -> None:
@@ -754,6 +813,19 @@ def test_policy_engine_answers_the_check_service_with_the_repository_policy(
     )
     codes = running.run("exec", "-T", "contract-check", "python", "-c", script).split()
     assert codes == ["401"] * 4
+    # 열려 있는 것은 세 물음이다. 승인 창구의 자리에서도 같다. 그 아래와 옆은 닫혀 있다.
+    script = (
+        "import urllib.request, urllib.error\n"
+        "for name in ('request', 'decide', 'list', '', 'identity_source', 'request/allow'):\n"
+        "    url = 'http://opa:8181/v1/data/aiagenthub/transfer/' + name\n"
+        "    request = urllib.request.Request(url, b'{\"input\": {}}', method='POST')\n"
+        "    try:\n"
+        "        print(urllib.request.urlopen(request, timeout=3).status)\n"
+        "    except urllib.error.HTTPError as error:\n"
+        "        print(error.code)\n"
+    )
+    codes = running.run("exec", "-T", "approvals", "python", "-c", script).split()
+    assert codes == ["200"] * 3 + ["401"] * 3
 
 
 def test_policy_engine_listens_on_one_port_and_changes_nothing(running: Project) -> None:
@@ -774,13 +846,14 @@ def test_policy_engine_listens_on_one_port_and_changes_nothing(running: Project)
     assert running.compose("port", "opa", "8181").returncode != 0
 
 
-def test_only_the_check_service_reaches_the_running_policy_engine(running: Project) -> None:
+def test_only_the_asking_services_reach_the_running_policy_engine(running: Project) -> None:
     script = "import socket; socket.create_connection(('opa', 8181), 3)"
-    for service in ("runtime", "expense-ledger"):
+    for service in ("runtime", "expense-ledger", "expense-ledger-writer"):
         assert running.compose("exec", "-T", service, "python", "-c", script).returncode != 0
     open_port = "exec 3<>/dev/tcp/opa/8181"
     assert running.compose("exec", "-T", "gateway", "bash", "-c", open_port).returncode != 0
-    assert running.compose("exec", "-T", "contract-check", "python", "-c", script).returncode == 0
+    for service in ("contract-check", "approvals"):
+        assert running.compose("exec", "-T", service, "python", "-c", script).returncode == 0
 
 
 def test_check_service_writes_only_its_decision_log(running: Project) -> None:
@@ -862,7 +935,7 @@ def test_context_packages_are_readable_and_not_writable(running: Project, servic
     )
     output = running.run("exec", "-T", service, "python", "-c", script)
     package, text = output.split("\n", 1)
-    assert package == ("finance-budget" if service == "expense-ledger" else "None")
+    assert package == ("finance-budget" if service in NAMED else "None")
     source = ROOT / "packages/context/finance-budget/package.yaml"
     assert text.strip() == source.read_text(encoding="utf-8").strip()
     for write in (
@@ -942,6 +1015,218 @@ def test_up_restarts_the_services_that_read_an_old_package(
         assert result.returncode == 0, result.stderr[-3000:]
         after = versions()
         assert len(after) == 1 and after != before
+    finally:
+        assert running.up().returncode == 0
+
+
+# --- 승인과 실행(M3)
+
+AGENT_SIDE = ("runtime", "gateway", "expense-ledger")
+RESOLVE = "getent hosts {name} >/dev/null && echo yes || echo no"
+
+
+def test_agent_side_does_not_know_the_names_of_the_approval_side(running: Project) -> None:
+    def resolves(service: str, name: str) -> bool:
+        script = RESOLVE.format(name=name)
+        return running.run("exec", "-T", service, "sh", "-c", script).strip() == "yes"
+
+    for service in AGENT_SIDE:
+        for name in ("approvals", "expense-ledger-writer", "opa"):
+            assert not resolves(service, name), (service, name)
+    # 검사 서비스도 정책 엔진만 안다. 승인 창구의 이름은 모른다.
+    assert [resolves("contract-check", name) for name in ("opa", "approvals")] == [True, False]
+    # 같은 방법이 정해 둔 길의 이름은 찾아낸다.
+    assert resolves("gateway", "expense-ledger") and resolves("approvals", "expense-ledger-writer")
+    assert not resolves("approvals", "postgres")
+
+
+def test_deciding_services_run_with_only_what_they_need(running: Project) -> None:
+    for service, port in (("approvals", 8010), ("expense-ledger-writer", 9104)):
+        user, ports = listening_ports(running, service)
+        assert user == "10001" and ports == {port}, service
+    environment = running.run("exec", "-T", "approvals", "env")
+    assert not [name for name, value in running.secrets.items() if value in environment]
+    assert MODEL_KEY not in environment and "DATABASE" not in environment
+    script = (
+        "import os, psycopg;"
+        "print(psycopg.connect(os.environ['LEDGER_WRITER_DATABASE_URL'])"
+        ".execute('SELECT current_user').fetchone()[0])"
+    )
+    output = running.run("exec", "-T", "expense-ledger-writer", "python", "-c", script)
+    assert output.strip() == "ledger_writer"
+    # 실행 서비스의 포트는 호스트에 없다. 승인 창구의 것은 루프백에만 있다.
+    assert running.compose("port", "expense-ledger-writer", "9104").returncode != 0
+    assert running.run("port", "approvals", "8010").startswith("127.0.0.1:")
+    # 기록의 디렉터리는 승인 창구만 읽고 쓴다.
+    listed = running.run("exec", "-T", "approvals", "stat", "-c", "%a %u", "/var/log/approvals")
+    assert listed.strip() == "700 10001"
+
+
+# 하네스의 자리에서 하네스처럼 게이트웨이를 부른다. 토큰은 runtime의 개인 키로 서명한다.
+CALL_AS_HARNESS = """
+import asyncio, json, os, sys, uuid
+from pathlib import Path
+from aiagenthub_api.tokens import TokenSigner
+from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
+from mcp.shared._httpx_utils import create_mcp_http_client
+
+async def main(user, tool, arguments):
+    key = Path(os.environ["TOOL_TOKEN_PRIVATE_KEY_FILE"]).read_bytes()
+    token = TokenSigner(key, os.environ["TOOL_TOKEN_KEY_ID"]).sign(
+        subject=user, agent_id="expense-agent",
+        session_id=str(uuid.uuid4()), run_id=str(uuid.uuid4()))
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "X-Tool-Call-Id": str(uuid.uuid4()), "X-Tool-Step-Id": str(uuid.uuid4()),
+        "traceparent": f"00-{uuid.uuid4().hex}-{uuid.uuid4().hex[:16]}-01"}
+    async with create_mcp_http_client(headers=headers) as http:
+        transport = streamable_http_client(os.environ["MCP_GATEWAY_URL"], http_client=http)
+        async with Client(transport, validate_tool_results=False) as client:
+            result = await client.call_tool(tool, arguments)
+            text = "".join(getattr(item, "text", "") for item in result.content)
+            error = text if result.is_error else None
+            return {"error": error, "content": result.structured_content}
+
+print(json.dumps(asyncio.run(asyncio.wait_for(main(*json.loads(sys.argv[1])), 40))))
+"""
+
+
+def call_tool(running: Project, user: str, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    given = json.dumps([user, tool, arguments])
+    answer = json.loads(
+        running.run("exec", "-T", "runtime", "python", "-c", CALL_AS_HARNESS, given)
+    )
+    return answer
+
+
+# docs/prd/prd-m3.md의 T1
+T1 = {
+    "from_department": "영업2팀",
+    "to_department": "영업3팀",
+    "expense_item": "국내출장비",
+    "quarter": "2026-Q4",
+    "amount": 500_000,
+}
+
+
+def available(running: Project, department: str) -> int:
+    cell = {"department": department, "expense_item": "국내출장비", "quarter": "2026-Q4"}
+    answer = call_tool(running, "fin-kim", "get_budget_status", cell)
+    assert answer["error"] is None
+    return answer["content"]["available"]
+
+
+def decide(running: Project, user: str, *command: str) -> subprocess.CompletedProcess[str]:
+    """승인권자의 명령을 이 컴퓨터에서 부른다. 루프백의 포트로 간다."""
+    address = running.run("port", "approvals", "8010").strip()
+    cli = [sys.executable, "-m", "aiagenthub_approvals.cli", "--url", f"http://{address}"]
+    return subprocess.run(
+        [*cli, "--user", user, "--json", *command], capture_output=True, text=True
+    )
+
+
+def reset_ledger(running: Project) -> subprocess.CompletedProcess[str]:
+    command = ["make", "reset-ledger", f"COMPOSE={COMPOSE} -p {running.name}"]
+    return subprocess.run(command, cwd=ROOT, env=running.env, capture_output=True, text=True)
+
+
+def request_t1(running: Project) -> str:
+    answer = call_tool(running, "fin-kim", "request_budget_transfer", T1)
+    assert answer["error"] is None
+    return answer["content"]["request_id"]
+
+
+def test_transfer_is_requested_approved_executed_and_reset(running: Project) -> None:
+    """신청, 승인, 실행이 띄운 구성에서 끝까지 돈다. 되돌리는 명령 뒤에는 처음 값이다."""
+    first = (available(running, "영업2팀"), available(running, "영업3팀"))
+    assert first == (3_900_000, -500_000)
+    try:
+        request = request_t1(running)
+        assert (available(running, "영업2팀"), available(running, "영업3팀")) == first
+        # 다른 부서의 책임자는 승인하지 못하고 원장은 그대로다.
+        refused = decide(running, "lead-yoon", "approve", request)
+        assert refused.returncode == 1 and "not_permitted" in refused.stderr
+        assert (available(running, "영업2팀"), available(running, "영업3팀")) == first
+
+        approved = decide(running, "lead-park", "approve", request)
+        assert approved.returncode == 0, approved.stderr
+        answer = json.loads(approved.stdout)
+        assert (answer["status"], answer["applied"]) == ("executed", True)
+        assert (available(running, "영업2팀"), available(running, "영업3팀")) == (3_400_000, 0)
+        # 거부된 시도와 받아들인 결정이 기록에 남는다.
+        lines = running.run("exec", "-T", "approvals", "cat", "/var/log/approvals/approvals.jsonl")
+        kinds = [json.loads(line)["kind"] for line in lines.splitlines() if request in line]
+        assert kinds == ["attempt", "attempt", "result"]
+    finally:
+        result = reset_ledger(running)
+    assert result.returncode == 0, result.stderr
+    assert (available(running, "영업2팀"), available(running, "영업3팀")) == first
+    assert decide(running, "lead-park", "show", request).returncode == 1
+
+
+def test_missing_neighbours_never_skip_the_controls(running: Project) -> None:
+    """어느 것이 없어도 그동안의 요청이 거부될 뿐이다. 다시 뜨면 다시 띄우지 않은 쪽도 이어진다."""
+    names = ("opa", "expense-ledger-writer")
+    first = (available(running, "영업2팀"), available(running, "영업3팀"))
+    try:
+        request = request_t1(running)
+        for stopped, code in zip(names, ("policy_unavailable", "ledger_unavailable"), strict=True):
+            running.run("stop", stopped)
+            answer = decide(running, "lead-park", "approve", request)
+            assert answer.returncode == 1 and code in answer.stderr, answer.stderr
+            if stopped == "opa":
+                # 신청도 접수되지 않는다. 조회는 된다.
+                denied = call_tool(running, "fin-kim", "request_budget_transfer", T1)
+                assert "policy_unchecked" in denied["error"]
+            assert (available(running, "영업2팀"), available(running, "영업3팀")) == first
+            running.run("up", "--detach", "--wait", "--no-deps", stopped)
+        assert decide(running, "lead-park", "approve", request).returncode == 0
+        assert available(running, "영업3팀") == 0
+    finally:
+        running.run("up", "--detach", "--wait", "--no-deps", *names)
+        assert reset_ledger(running).returncode == 0
+
+
+POLICY_FILE = """
+services:
+  opa:
+    volumes:
+      - type: bind
+        source: {source}
+        target: /policy/data
+        read_only: true
+        bind: {{ create_host_path: false }}
+"""
+
+
+def test_up_shows_changed_policy_data_to_the_policy_engine(
+    running: Project, tmp_path: Path
+) -> None:
+    """한도를 낮추고 make up을 다시 부르면 새 한도로 판정한다. 파일의 내용만 바뀐다."""
+    data = tmp_path / "data"
+    shutil.copytree(ROOT / "packages/policy/data", data)
+    for path in [tmp_path, data, *data.rglob("*")]:
+        path.chmod(0o755 if path.is_dir() else 0o644)
+    override = tmp_path / "override.yaml"
+    override.write_text(POLICY_FILE.format(source=data), encoding="utf-8")
+    options = ["-f", str(override)]
+    try:
+        result = running.up(*options)
+        assert result.returncode == 0, result.stderr[-3000:]
+        before = ask_policy(running, "fin-kim", 500_000)
+        assert before["allow"] is True
+        file = data / "aiagenthub/org/data.json"
+        content = json.loads(file.read_text(encoding="utf-8"))
+        content["transfer"]["per_request_limit"] = 400_000
+        file.write_text(json.dumps(content, ensure_ascii=False), encoding="utf-8")
+        # 다시 띄우기 전에는 옛 자료로 판정한다. 그래서 make up이 새로 만들어야 한다.
+        assert ask_policy(running, "fin-kim", 500_000) == before
+        result = running.up(*options)
+        assert result.returncode == 0, result.stderr[-3000:]
+        after = ask_policy(running, "fin-kim", 500_000)
+        assert (after["allow"], after["reason"]) == (False, "over_limit")
+        assert after["data_version"] != before["data_version"]
     finally:
         assert running.up().returncode == 0
 
