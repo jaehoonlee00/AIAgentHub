@@ -57,7 +57,7 @@
                 "minLength": 1,
                 "maxLength": 50
               },
-              "description": "단계 2에서만. 위와 같다"
+              "description": "단계 2에서만. 위와 같다. 단계 2에서는 roles와 owns를 비었어도 둘 다 넣는다(빈 목록)"
             }
           }
         },
@@ -116,7 +116,7 @@
                 "minLength": 1,
                 "maxLength": 50
               },
-              "description": "단계 2에서만. 위와 같다"
+              "description": "단계 2에서만. 위와 같다. 단계 2에서는 roles와 owns를 비었어도 둘 다 넣는다(빈 목록)"
             }
           }
         },
@@ -221,7 +221,7 @@
                 "minLength": 1,
                 "maxLength": 50
               },
-              "description": "단계 2에서만. 위와 같다"
+              "description": "단계 2에서만. 위와 같다. 단계 2에서는 roles와 owns를 비었어도 둘 다 넣는다(빈 목록)"
             }
           }
         }
