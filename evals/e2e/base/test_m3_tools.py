@@ -167,7 +167,7 @@ def test_desk_helpers_list_refuse_reject_and_record(stack, tmp_path: Path) -> No
     tokened = stack.desk.call(
         "POST", f"/v1/transfer-requests/{request_id}/approve", APPROVER, headers=headers
     )
-    assert (tokened.status, tokened.code) == (401, "missing_identity")
+    assert (tokened.status, tokened.code) == stack.no_identity
     assert stack.transfer_request(request_id)["status"] == "pending"
 
     # 사유를 적어 거절한다. 거절된 신청의 승인은 거부된다.

@@ -37,7 +37,7 @@ def test_ac_m3_04_policy_refuses_those_who_may_not_request(stack, judged) -> Non
         unknown = stack.request_transfer(agent=agent, user=STRANGER, **T1)
         assert refused.is_error and unknown.is_error
         judged(refused).denied_by_policy("not_requester", version)
-        judged(unknown).denied_by_policy("not_permitted", version)
+        judged(unknown).denied_by_policy(stack.reason_for_unknown("not_requester"), version)
         texts.add(refused.text)
     assert len(texts) == 1
 

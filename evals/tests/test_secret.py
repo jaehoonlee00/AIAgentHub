@@ -39,8 +39,11 @@ import os
 import sys
 from pathlib import Path
 
+import httpx
 import pytest
+from aiagenthub_evals.api_client import ApiClient
 from aiagenthub_evals.approvals import ApprovalDesk
+from aiagenthub_evals.keycloak import Keycloak, read_claims, with_claims_changed
 from aiagenthub_evals.logs import find_secrets
 from aiagenthub_evals.secret import Secret, bearer, dump_json
 
@@ -51,6 +54,15 @@ e2e.ROOT = Path(__file__).parent
 e2e.COMPOSE_TIMEOUT_SECONDS = 0.5
 
 TOKEN, KEY, PASSWORD = (Secret(os.environ.pop(name)) for name in ("TOKEN", "KEY", "PASSWORD"))
+
+
+def keycloak(answer=None):
+    # 답이 정해진 로그인 서버. 주지 않으면 떠 있지 않다.
+    made = Keycloak("http://127.0.0.1:9", PASSWORD, {{"fin-kim": PASSWORD}})
+    if answer is not None:
+        reply = httpx.MockTransport(lambda request: answer)
+        made._http = httpx.Client(base_url="http://keycloak", transport=reply)
+    return made
 
 
 def stack(mode):
@@ -64,20 +76,20 @@ def stack(mode):
 CASES = {
     "run_exits": (
         'stack("exit")._run("exec", stdin=dump_json({"token": TOKEN}))',
-        ["def _run(", f"stdin = {HIDDEN}", "container is gone"],
+        ["def _call(", f"stdin = {HIDDEN}", "container is gone"],
     ),
     "run_times_out": (
         'stack("hang")._run("exec", stdin=dump_json({"token": TOKEN}))',
-        ["def _run(", f"stdin = {HIDDEN}", "TimeoutExpired"],
+        ["def _call(", f"stdin = {HIDDEN}", "TimeoutExpired"],
     ),
     "run_gets_unreadable_output": (
         'stack("binary")._run("exec", stdin=dump_json({"token": TOKEN}))',
-        ["def _run(", f"stdin = {HIDDEN}", "UnicodeDecodeError"],
+        ["def _call(", f"stdin = {HIDDEN}", "UnicodeDecodeError"],
     ),
     "run_cannot_start": (
         'monkeypatch.setattr(e2e, "ROOT", Path("/nonexistent"))\n    '
         'stack("exit")._run("exec", stdin=dump_json({"token": TOKEN}))',
-        ["def _run(", f"stdin = {HIDDEN}", "FileNotFoundError"],
+        ["def _call(", f"stdin = {HIDDEN}", "FileNotFoundError"],
     ),
     "call_tool": (
         'stack("empty").call_tool(TOKEN, "get_budget_status", {})',
@@ -110,6 +122,57 @@ CASES = {
         ["TypeError", "Secret끼리 견준다"],
     ),
     "bearer_of_text": ("bearer(TOKEN.reveal())", ["TypeError", "감싸지 않았다"]),
+    # 답에서 꺼낸 토큰은 형이 Any라 감싸는 것을 잊어도 ty가 잡지 못한다.
+    "call_tool_given_text": (
+        'stack("empty").call_tool(TOKEN.reveal(), "get_budget_status", {})',
+        ["TypeError", "감싸지 않았다"],
+    ),
+    "send_arguments_given_text": (
+        'stack("empty").send_arguments(TOKEN.reveal(), "get_budget_status", "{}")',
+        ["TypeError", "감싸지 않았다"],
+    ),
+    # 로그인. 비밀번호는 폼에, 토큰은 답에 있다.
+    "login_server_is_down": (
+        'keycloak().login("fin-kim")',
+        ["def _send(", f"'password': {HIDDEN}", "ConnectError"],
+    ),
+    "login_is_refused": (
+        'answer = httpx.Response(401, json={"error": PASSWORD.reveal()})\n    '
+        'keycloak(answer).login("fin-kim")',
+        ["def _send(", "HTTP 401"],
+    ),
+    "login_answer_is_not_json": (
+        'keycloak(httpx.Response(200, text=TOKEN.reveal())).login("fin-kim")',
+        ["def _send(", "JSONDecodeError"],
+    ),
+    "login_answer_has_no_token": (
+        'answer = httpx.Response(200, json={"id_token": TOKEN.reveal()})\n    '
+        'keycloak(answer).login("fin-kim")',
+        ["def _token(", "KeyError"],
+    ),
+    "managing_is_refused": (
+        "made = keycloak(httpx.Response(403))\n    made.foreign_token = lambda: TOKEN\n    "
+        'made.change("fin-kim", roles=())',
+        ["def _send(", f"token = {HIDDEN}", "HTTP 403"],
+    ),
+    "claims_of_a_broken_token": ("read_claims(TOKEN)", [f"token = {HIDDEN}", "JWT가 아니다"]),
+    "changing_a_broken_token": (
+        'with_claims_changed(TOKEN, sub="x")',
+        [f"token = {HIDDEN}", "JWT가 아니다"],
+    ),
+    "api_is_down_after_login": (
+        'ApiClient("http://127.0.0.1:9", "fin-kim", lambda user: TOKEN).start("질문")',
+        ["ConnectError"],
+    ),
+    "desk_is_down_after_login": (
+        'ApprovalDesk("http://127.0.0.1:9", lambda user: TOKEN).list("lead-park")',
+        ["ConnectError"],
+    ),
+    "desk_command_fails": (
+        'monkeypatch.setattr("sys.executable", "/nonexistent")\n    '
+        'ApprovalDesk("http://127.0.0.1:9", lambda user: TOKEN).command("lead-park", "list")',
+        ["FileNotFoundError"],
+    ),
     "json_of_bytes": (
         'dump_json({"password": PASSWORD.reveal().encode()})',
         ["TypeError", "JSON으로 적을 수 없다: bytes"],

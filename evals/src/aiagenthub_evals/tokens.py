@@ -2,12 +2,15 @@
 
 토큰은 Secret으로 준다(aiagenthub_evals.secret). 실패한 시험의 출력에 값이 찍히지 않는다.
 시험 키로만 서명한다. 키 파일의 경로는 TEST_TOOL_TOKEN_PRIVATE_KEY_FILE로 받는다.
+
+단계 2의 도구 토큰에는 사용자의 역할과 부서가 언제나 실린다. 그 값은 시험이 적지 않고
+use_identities()로 준 곳(로그인 토큰)에서 온다. 주지 않으면 단계 1의 토큰이다.
 """
 
 import os
 import time
 import uuid
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +21,15 @@ from aiagenthub_evals.secret import Secret
 
 KEY_FILE_VARIABLE = "TEST_TOOL_TOKEN_PRIVATE_KEY_FILE"
 LIFETIME_SECONDS = 300
+
+Identities = Callable[[str], dict[str, list[str]]]
+_identities: Identities | None = None
+
+
+def use_identities(source: Identities | None) -> None:
+    """이 뒤로 만드는 토큰에 source(사용자)가 준 roles와 owns를 싣는다. None이면 싣지 않는다."""
+    global _identities
+    _identities = source
 
 
 def make_token(
@@ -42,6 +54,8 @@ def make_token(
         "iat": now,
         "exp": now + LIFETIME_SECONDS,
     }
+    if _identities is not None:
+        claims |= _identities(user)
     if unknown := set(omit) - claims.keys():
         raise ValueError(f"없는 클레임이다: {', '.join(sorted(unknown))}")
     for name in omit:

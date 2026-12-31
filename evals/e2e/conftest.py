@@ -4,6 +4,10 @@
 고른다. 바꾼 설정, 에이전트 정의, 컨텍스트 패키지, 각본, 멈춘 서비스는 시험이 끝나면 되돌아간다.
 전용 신청을 받은 시험 뒤에는 다음 시험이 시작할 때 원장을 처음으로 되돌린다(M3).
 
+구성은 둘이고 E2E_STAGE가 고른다(aiagenthub_evals.parts). 단계 1에서는 요청에 적은 이름이 신원이고,
+단계 2에서는 Keycloak에 로그인한 토큰이 신원이다. 시험은 어느 쪽이든 사람의 이름만 준다. 신원을 얻는
+곳은 Stack._login 하나다.
+
 개발용 구성과는 프로젝트 이름, 볼륨, 포트, 키가 다르다. `.env`는 읽지 않는다.
 """
 
@@ -22,7 +26,7 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 import yaml
@@ -34,18 +38,21 @@ from aiagenthub_evals.audit import AuditRecord, read_audit
 from aiagenthub_evals.decisions import Decision, read_decisions
 from aiagenthub_evals.fake_model import FakeModel
 from aiagenthub_evals.fake_otlp import FakeOtlp
+from aiagenthub_evals.keycloak import Keycloak
 from aiagenthub_evals.logs import count_tool_received, log_events
-from aiagenthub_evals.parts import part_of
+from aiagenthub_evals.parts import BOTH_STAGES, STAGE1_ONLY, STAGE2_ONLY, STAGES, part_of, runs_in
 from aiagenthub_evals.scenarios import REQUESTER, TRANSFER, TRANSFER_TOOL
 from aiagenthub_evals.scenarios import query as metric_query
-from aiagenthub_evals.scenarios_m3 import ITEM, QUARTER
+from aiagenthub_evals.scenarios_m3 import ITEM, QUARTER, UNKNOWN_USER
 from aiagenthub_evals.secret import Secret, bearer, dump_json, reveal
-from aiagenthub_evals.tokens import KEY_FILE_VARIABLE, make_token
+from aiagenthub_evals.tokens import KEY_FILE_VARIABLE, make_token, use_identities
 from aiagenthub_evals.transfer_trail import Trail, trail_of
 
 ROOT = Path(__file__).resolve().parents[2]
 PROJECT = "aiagenthub-e2e"
-LOCAL = ROOT / "infra/.local/test-keys"  # contracts/common.md의 "서명 키"
+# 구성마다 비밀을 두는 자리(contracts/common.md의 "서명 키")와 정책의 자료
+LOCAL = {1: ROOT / "infra/.local/test-keys", 2: ROOT / "infra/.local/test-keys-stage2"}
+POLICY_SOURCE = {1: "data", 2: "data-token"}
 AGENT_DEFS = ROOT / "infra/.local/e2e-agent-defs"
 FAILURE_LOGS = ROOT / "infra/.local/e2e-logs"
 AUDIT_LOG = "/var/log/agentgateway/audit.log"
@@ -80,11 +87,23 @@ POLICY_DATA_FILE = "aiagenthub/org/data.json"
 # 다시 띄워도 주소가 바뀌지 않게 정해 둔다. 운영체제가 임시로 나눠 주는 범위보다 낮다.
 API_PORT, POSTGRES_PORT, MODEL_PORT, MODEL_2_PORT, OTLP_PORT = 18000, 15432, 19201, 19211, 19202
 APPROVALS_PORT = 18010
+KEYCLOAK_PORT = 18081  # 토큰의 발급자에 들어간다
+# 시험에만 쓰는 이름. 영역에는 정책이 아는 사람과 ops-han만 있어 단계 2에서는 띄우기 전에 더한다.
+TEST_PEOPLE: dict[str, list[str]] = {
+    "finance-01": [],
+    "finance-02": [],
+    "ops-01": ["session_operator"],
+    UNKNOWN_USER: [],
+    "nobody-41": [],
+}
 # 컨테이너 안에서 본 주소
 MODEL_URL = "http://fake-model:9201/v1"
 MODEL_2_URL = "http://fake-model-2:9201/v1"
 GATEWAY_URL = "http://gateway:9102/mcp"
 LEDGER_URL = "http://expense-ledger:9101/mcp"
+
+# 이 구성을 고르는 docker compose의 공통 옵션
+FILES = ("-p", PROJECT, "-f", "infra/compose.e2e.yaml")
 
 # compose 명령 하나를 기다리는 시간. 이미지를 처음 만드는 때를 덮는다.
 COMPOSE_TIMEOUT_SECONDS = 900
@@ -98,6 +117,8 @@ DOWNLOADS = {
     "AGENTGATEWAY_DOWNLOAD_BASE",
     "OPA_BASE_IMAGE",
     "OPA_DOWNLOAD_BASE",
+    "KEYCLOAK_IMAGE",
+    "OPENBAO_IMAGE",
     "BUILD_CA_FILE",
 }
 
@@ -155,19 +176,43 @@ print(json.dumps({"status": answer.status_code, "body": answer.text}))
 """
 
 
+# 정책 엔진에 물어 판정에 쓴 자료의 방식을 읽는다. 승인 창구의 자리에서 부른다.
+ASK_POLICY = """
+import json, os, urllib.request
+body = json.dumps({"input": {"rule": "list", "subject": {"id": "nobody"}}}).encode()
+url = "http://opa:8181/v1/data/aiagenthub/transfer/list"
+sent = urllib.request.Request(url, body, {"Content-Type": "application/json"})
+print(json.load(urllib.request.urlopen(sent, timeout=5))["result"].get("identity_source"))
+"""
+
+
+def chosen_stage() -> str:
+    return os.environ.get("E2E_STAGE") or "1"
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    for name, meaning in (
+        (STAGE1_ONLY, "단계 1의 구성에서만 도는 종단 시험"),
+        (STAGE2_ONLY, "단계 2의 구성(로그인과 금고)에서만 도는 종단 시험"),
+        (BOTH_STAGES, "make e2e가 두 구성에서 모두 돌리는 종단 시험"),
+    ):
+        config.addinivalue_line("markers", f"{name}: {meaning}")
+
+
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     # 표시를 빠뜨린 시험이 make check에서 Docker를 띄우지 않게 여기서 붙인다.
     here = Path(__file__).parent
     ours = [item for item in items if item.path.is_relative_to(here)]
     for item in ours:
         item.add_marker(pytest.mark.e2e)
-    part = os.environ.get("E2E_PART")
-    if part is None:
-        return
     try:
-        _, others = part_of(ours, part)
+        mine = [i for i in ours if runs_in({m.name for m in i.iter_markers()}, chosen_stage())]
+        if part := os.environ.get("E2E_PART"):
+            mine, _ = part_of(mine, part)
     except ValueError as error:
         raise pytest.UsageError(str(error)) from None
+    kept = set(mine)
+    others = [item for item in ours if item not in kept]
     config.hook.pytest_deselected(items=others)
     left_out = set(others)
     items[:] = [item for item in items if item not in left_out]
@@ -212,18 +257,28 @@ class RawCall:
 
 
 class Stack:
-    """띄워 둔 전체 구성."""
+    """띄워 둔 전체 구성. stage가 2면 Keycloak의 로그인과 OpenBao의 금고를 붙인 구성이다."""
 
-    def __init__(self) -> None:
-        command = [sys.executable, str(ROOT / "infra/tools/make_secrets.py"), str(LOCAL)]
+    stage = 1
+
+    def __init__(self, stage: int = 1) -> None:
+        self.stage = stage
+        self.local = LOCAL[stage]
+        command = [sys.executable, str(ROOT / "infra/tools/make_secrets.py")]
+        command += [*(["--stage2"] if stage == 2 else []), str(self.local)]
         subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
-        self.private_key_file = LOCAL / "keys/tool-token.pem"
+        self.private_key_file = self.local / "keys/tool-token.pem"
         self.model_key = Secret(f"e2e-model-key-{secrets.token_hex(12)}")
 
         # 구성이 읽는 이름은 .env.example에 없어도 지운다. 새 변수를 거기에 빠뜨려도 새지 않는다.
         read = "".join(
             (ROOT / name).read_text(encoding="utf-8")
-            for name in ("infra/compose.yaml", "infra/compose.e2e.yaml", "infra/tools/compose.sh")
+            for name in (
+                "infra/compose.yaml",
+                "infra/compose.stage2.yaml",
+                "infra/compose.e2e.yaml",
+                "infra/tools/compose.sh",
+            )
         )
         listed = (ROOT / ".env.example").read_text(encoding="utf-8")
         listed += (ROOT / "scripts/agentgateway.env").read_text(encoding="utf-8")
@@ -236,7 +291,8 @@ class Stack:
         }
         self._defaults: dict[str, str | Secret] = {
             "ENV_FILE": "",
-            "LOCAL_DIR": str(LOCAL),
+            "LOCAL_DIR": str(self.local),
+            "KEYCLOAK_PORT": str(KEYCLOAK_PORT),
             "API_PORT": str(API_PORT),
             "POSTGRES_PORT": str(POSTGRES_PORT),
             "E2E_FAKE_MODEL_PORT": str(MODEL_PORT),
@@ -266,17 +322,53 @@ class Stack:
         # 컨테이너 안에서 본 주소. set_model과 call_tool에 넣는다.
         self.model_url, self.model_2_url = MODEL_URL, MODEL_2_URL
         self.gateway_url, self.ledger_url = GATEWAY_URL, LEDGER_URL
+        self.api_url = f"http://127.0.0.1:{API_PORT}"  # 이 컴퓨터에서 본 진입 API
 
         self.model = FakeModel(f"http://127.0.0.1:{MODEL_PORT}")
         self.model_2 = FakeModel(f"http://127.0.0.1:{MODEL_2_PORT}")
         self.otlp = FakeOtlp(f"http://127.0.0.1:{OTLP_PORT}")
         # 승인 창구. 승인권자의 이름은 부를 때마다 준다: stack.desk.approve("lead-park", 번호)
-        self.desk = ApprovalDesk(f"http://127.0.0.1:{APPROVALS_PORT}")
+        self._keycloak = self._prepare_people() if stage == 2 else None
+        self.desk = ApprovalDesk(f"http://127.0.0.1:{APPROVALS_PORT}", self._login("desk"))
+        # 직접 보내는 도구 토큰의 역할과 부서도 같은 로그인에서 온다.
+        use_identities(None if self._keycloak is None else self._keycloak.claims)
 
     # --- 시험이 보고 부르는 것
 
-    def api(self, user: str = "finance-01") -> ApiClient:
-        return ApiClient(f"http://127.0.0.1:{API_PORT}", user)
+    def api(
+        self,
+        user: str | None = "finance-01",
+        headers: Mapping[str, str | Secret] | None = None,
+    ) -> ApiClient:
+        """user의 신원으로 부르는 진입 API. None이면 신원을 싣지 않는다. headers는 더 싣는다."""
+        return ApiClient(self.api_url, user, self._login("chat"), headers)
+
+    @property
+    def keycloak(self) -> Keycloak:
+        """로그인 서버. 단계 2에만 있다. change()로 바꾼 사용자는 시험이 끝나면 되돌아간다."""
+        assert self._keycloak is not None, "단계 1의 구성에는 로그인 서버가 없다"
+        return self._keycloak
+
+    @property
+    def operator(self) -> str:
+        """남의 세션을 재개하는 운영자. 단계 2에서는 PRD의 ops-han이다."""
+        return "ops-han" if self.stage == 2 else "ops-01"
+
+    def reason_for_unknown(self, reason: str) -> str:
+        """정책의 자료에 없는 UNKNOWN_USER가 거부되는 사유. reason은 역할이 없는 사람의 것이다.
+
+        단계 2의 자료에는 사람의 목록이 없다. 로그인했으면 역할과 부서가 없는 사람일 뿐이다.
+        """
+        return reason if self.stage == 2 else "not_permitted"
+
+    @property
+    def no_identity(self) -> tuple[int, str]:
+        """로그인 토큰이 아닌 토큰(도구 토큰)을 승인 창구에 냈을 때의 상태와 code."""
+        return 401, "invalid_token" if self.stage == 2 else "missing_identity"
+
+    def policy_source(self) -> str:
+        """띄운 정책 엔진이 역할과 부서를 읽는 곳. token이나 policy_data다."""
+        return self._run("exec", "-T", "approvals", "python", "-c", ASK_POLICY).stdout.strip()
 
     def tool_calls(self) -> Counter[str]:
         """이 시험이 시작된 뒤 MCP 서버가 받은 호출 수. 컨테이너를 다시 만들어도 이어서 센다."""
@@ -458,10 +550,14 @@ class Stack:
     ) -> DirectCall:
         """service의 컨테이너 안에서 url로 도구를 직접 부른다. token은 make_token()으로 만든다.
 
+        Secret으로 감싸지 않은 토큰은 받지 않는다. 토큰을 꺼낸 자리의 형이 Any이면 감싸는 것을
+        잊어도 ty가 잡지 못한다. 그때 받은 글을 찍지 않게 자기 프레임을 숨긴다.
+
         step_id는 접수 키(X-Tool-Step-Id)다. 주지 않으면 호출마다 새 값이다. 같은 단계의 재호출을
         만들려면 같은 세션의 토큰과 같은 step_id로 두 번 부른다.
         repeated의 헤더는 이미 있는 것을 덮지 않고 뒤에 한 번 더 싣는다.
         """
+        __tracebackhide__ = _unwrapped(token)
         call_id, trace_id, headers = self._call_headers(token, step_id)
         lines = [*headers.items(), *(repeated or {}).items()]
         # 토큰이 프로세스 목록에 남지 않게 표준 입력으로 준다.
@@ -496,6 +592,7 @@ class Stack:
         MCP 서버가 어느 값으로 실행했는지는 전용 신청으로는 볼 수 없다. 받은 값이 결과에 드러나는
         조회 도구에 같은 꼴을 보내 result로 본다.
         """
+        __tracebackhide__ = _unwrapped(token)
         call_id, trace_id, headers = self._call_headers(token)
         head = '{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": '
         body = f'{head}{{"name": {json.dumps(tool)}, "arguments": {arguments}}}}}'
@@ -762,6 +859,15 @@ class Stack:
         self._policy_changed = True
         self._restart_policy()
 
+    def use_policy_data(self, name: str) -> None:
+        """packages/policy/의 다른 자료(data, data-token)로 바꿔 정책 엔진을 다시 띄운다.
+
+        신원의 방식과 짝이 어긋난 구성을 만든다(ADR-T120-01). 시험 뒤에 되돌아간다.
+        """
+        self._policy_changed = True
+        _refill(POLICY_DATA, ROOT / "packages/policy" / name)
+        self._restart_policy()
+
     def package_version(self) -> str:
         """지금 사본의 판. 서비스가 읽은 판은 context_versions()다."""
         return load_packages(CONTEXT_PACKAGES)[PACKAGE].version
@@ -780,8 +886,15 @@ class Stack:
         self._copy_agent_defs()
         self._copy_context_packages()
         self._copy_policy_data()
-        self._run("build", "--quiet")
-        self._run("up", "--detach", "--wait")
+        if self.stage == 2:
+            # 금고의 준비와 띄우는 차례가 여기에 있다. up만으로는 원장의 두 서비스가 뜨지 않는다.
+            self._call("up.sh", "--stage2", *FILES)
+        else:
+            self._run("build", "--quiet")
+            self._run("up", "--detach", "--wait")
+        # 짝이 어긋난 자료로 돌면 신청과 승인이 모두 닫힌 채로 시험이 돈다(ADR-T120-01).
+        expected = "token" if self.stage == 2 else "policy_data"
+        assert self.policy_source() == expected, "신원의 방식과 정책의 자료가 짝이 아니다"
 
     def stop(self) -> None:
         self._run("down", "--volumes", "--remove-orphans", "--timeout", "5")
@@ -799,6 +912,8 @@ class Stack:
 
     def restore(self) -> None:
         try:
+            if self._keycloak is not None:
+                self._keycloak.restore()
             # 아래에서 다시 띄우는 서비스가 원본을 읽게 먼저 되돌린다.
             self._copy_context_packages()
             if self._policy_changed:
@@ -827,11 +942,35 @@ class Stack:
                 fake.reset()
 
     def save_logs(self) -> None:
-        shutil.rmtree(FAILURE_LOGS, ignore_errors=True)
-        FAILURE_LOGS.mkdir(parents=True)
+        # 두 구성을 잇달아 돌리므로 이름을 달리한다. 비우는 것은 scripts/e2e.sh다.
+        FAILURE_LOGS.mkdir(parents=True, exist_ok=True)
+        prefix = "stage2-" if self.stage == 2 else ""
         for service in self.services():
-            (FAILURE_LOGS / f"{service}.log").write_text(self.logs(service), encoding="utf-8")
+            (FAILURE_LOGS / f"{prefix}{service}.log").write_text(
+                self.logs(service), encoding="utf-8"
+            )
         print(f"\n서비스 로그: {FAILURE_LOGS.relative_to(ROOT)}/", file=sys.stderr)
+
+    def _login(self, client: Literal["chat", "desk"]) -> Callable[[str], Secret] | None:
+        """사람의 이름으로 신원을 얻는 곳. 단계 1에서는 이름이 곧 신원이라 없다."""
+        keycloak = self._keycloak
+        return None if keycloak is None else lambda user: keycloak.token(user, client)
+
+    def _prepare_people(self) -> Keycloak:
+        """영역의 파일에 시험용 이름을 더한다. 부를 때마다 make_secrets.py가 새로 만든다."""
+        directory = self.local / "keycloak"
+        path = directory / "realm.json"
+        realm = json.loads(path.read_text(encoding="utf-8"))
+        given = json.loads((directory / "user-passwords.json").read_text(encoding="utf-8"))
+        passwords = {name: Secret(value) for name, value in given.items()}
+        for name, roles in TEST_PEOPLE.items():
+            passwords[name] = Secret(secrets.token_urlsafe(24))
+            credential = {"type": "password", "value": passwords[name], "temporary": False}
+            person = {"username": name, "enabled": True, "credentials": [credential]}
+            realm["users"].append(person | {"clientRoles": {"aiagenthub": roles}})
+        path.write_text(dump_json(realm).reveal(), encoding="utf-8")  # 주인과 권한은 그대로다
+        admin = Secret((directory / "admin-password").read_text(encoding="ascii"))
+        return Keycloak(f"http://127.0.0.1:{KEYCLOAK_PORT}", admin, passwords)
 
     def _defaults_of(self, service: str) -> dict[str, str | Secret]:
         prefix = CONFIGURED[service]
@@ -882,6 +1021,7 @@ class Stack:
         접수 키(X-Tool-Step-Id)는 주지 않으면 호출마다 새로 만든다. 하네스라면 도구 단계마다 새
         값이다. 그래서 직접 보낸 전용 신청은 입력이 같아도 하나하나가 새 신청이다.
         """
+        __tracebackhide__ = _unwrapped(token)
         call_id, trace_id = str(uuid.uuid4()), secrets.token_hex(16)
         headers: dict[str, str | Secret] = {
             "X-Tool-Call-Id": call_id,
@@ -916,7 +1056,7 @@ class Stack:
         _refill(AGENT_DEFS, ROOT / "packages/agent-defs", ROOT / "evals/agent-defs")
 
     def _copy_policy_data(self) -> None:
-        _refill(POLICY_DATA, ROOT / "packages/policy/data")
+        _refill(POLICY_DATA, ROOT / "packages/policy" / POLICY_SOURCE[self.stage])
 
     def _restart_policy(self) -> None:
         self._run("restart", "--no-deps", "opa")
@@ -936,10 +1076,22 @@ class Stack:
 
         args는 프로세스 목록과 실패한 시험의 출력에 남으므로 비밀을 넣지 않는다.
         """
-        files = ["-p", PROJECT, "-f", "infra/compose.e2e.yaml"]
+        script = "stage2.sh" if self.stage == 2 else "compose.sh"
+        return self._call(script, *FILES, *args, stdin=stdin, text=text, check=check)
+
+    def _call(
+        self,
+        script: str,
+        *args: str,
+        stdin: str | Secret | None = None,
+        text: bool = True,
+        check: bool = True,
+    ) -> subprocess.CompletedProcess[Any]:
+        """infra/tools/의 스크립트를 이 구성의 설정으로 부른다."""
+        name = " ".join([script, *(arg for arg in args if arg not in FILES)][:2])
         try:
             result = subprocess.run(
-                [str(ROOT / "infra/tools/compose.sh"), *files, *args],
+                [str(ROOT / "infra/tools" / script), *args],
                 env=self._shell | {name: reveal(v) for name, v in self._settings.items()},
                 input=None if stdin is None else reveal(stdin),
                 stdin=subprocess.DEVNULL if stdin is None else None,
@@ -951,10 +1103,10 @@ class Stack:
             # subprocess의 프레임은 꺼낸 환경 변수와 표준 입력, 받은 출력을 인자로 갖고 있다.
             # 잇지 않고 여기서 새로 낸다. 잇거나 그대로 두면 pytest가 그 인자를 찍는다.
             problem = f"{type(error).__name__} {getattr(error, 'strerror', None) or ''}".strip()
-            raise RuntimeError(f"docker compose {args[0]}을(를) 마치지 못했다: {problem}") from None
+            raise RuntimeError(f"{name}을(를) 마치지 못했다: {problem}") from None
         if check and result.returncode != 0:
             problem = result.stderr if text else result.stderr.decode("utf-8", "replace")
-            raise RuntimeError(f"docker compose {args[0]}이(가) 실패했다\n{problem[-3000:]}")
+            raise RuntimeError(f"{name}이(가) 실패했다\n{problem[-3000:]}")
         return result
 
 
@@ -963,6 +1115,11 @@ class _PlainDumper(yaml.SafeDumper):
 
     def ignore_aliases(self, data: Any) -> bool:
         return True
+
+
+def _unwrapped(token: object) -> bool:
+    """Secret으로 감싸지 않은 토큰인가. bearer()가 그것을 거부한다."""
+    return token is not None and not isinstance(token, Secret)
 
 
 def _address_order(address: str) -> tuple[int, ...]:
@@ -987,7 +1144,7 @@ def _refill(directory: Path, *sources: Path) -> None:
 
 @pytest.fixture(scope="session")
 def running_stack(request: pytest.FixtureRequest) -> Iterator[Stack]:
-    stack = Stack()
+    stack = Stack(STAGES[chosen_stage()])
     os.environ[KEY_FILE_VARIABLE] = str(stack.private_key_file)
     started = False
     try:

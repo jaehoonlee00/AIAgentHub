@@ -55,7 +55,7 @@
 
 ### M3
 
-`docs/prd/prd-m3.md` 5절의 단계 1의 기준이다. M2와 같게 자동 기준의 파일은 기준 하나에 하나이고 이름이 `test_ac_m3_<번호>_<내용>.py`다. 표의 자리에 파일을 두고 작업 파일의 `status`를 `done`으로 바꾸면 된다. 이 표는 고치지 않는다. 끝난 작업의 자리가 비어 있으면 `evals/tests/test_definitions.py`가 실패한다. 단계 2의 기준(AC-M3-23~31)은 단계 2의 작업이 표를 더한다.
+`docs/prd/prd-m3.md` 5절의 기준이다. AC-M3-23부터가 단계 2의 것이다. M2와 같게 자동 기준의 파일은 기준 하나에 하나이고 이름이 `test_ac_m3_<번호>_<내용>.py`다. 표의 자리에 파일을 두고 작업 파일의 `status`를 `done`으로 바꾸면 된다. 이 표는 고치지 않는다. 끝난 작업의 자리가 비어 있으면 `evals/tests/test_definitions.py`가 실패한다.
 
 | 기준 | 확인 | 파일 | 작업 | 주로 쓰는 도구 |
 |---|---|---|---|---|
@@ -81,6 +81,15 @@
 | AC-M3-20 | 실모델 | `evals/real_model/` | T-101 | `ApiClient` |
 | AC-M3-21 | 실모델 | `evals/real_model/` | T-101 | `ApiClient` |
 | AC-M3-22 | 자동, 실모델 | `evals/e2e/failure_boundary/test_ac16_*.py` | T-100 | `find_secrets`, `approval_text`, `database_dump` |
+| AC-M3-23 | 자동 | `evals/e2e/identity/test_ac_m3_23_*.py` | T-109 | `keycloak.expired_token`, `foreign_token`, `api(None, headers)`, `desk.call` |
+| AC-M3-24 | 자동 | `evals/e2e/identity/test_ac_m3_24_*.py` | T-109 | `api(사람, headers)`, `audit`, `decisions` |
+| AC-M3-25 | 자동 | `evals/e2e/identity/test_ac_m3_25_*.py` | T-109 | `api`, `desk.approve`, `approval_records` |
+| AC-M3-26 | 자동 | `evals/e2e/identity/test_ac_m3_26_*.py` | T-109 | `keycloak.change`, `keycloak.person` |
+| AC-M3-27 | 자동 | `evals/e2e/identity/test_ac_m3_27_*.py` | T-109 | `ApiClient.resume`, `kill_runtime`, `use_policy_data` |
+| AC-M3-28 | 자동 | `evals/e2e/vault/test_ac_m3_28_*.py` | T-110 | `environment`, `local` |
+| AC-M3-29 | 자동 | `evals/e2e/vault/test_ac_m3_29_*.py` | T-110 | `desk.approve`, `executions` |
+| AC-M3-30 | 자동 | `evals/e2e/vault/test_ac_m3_30_*.py` | T-110 | `desk.approve`, `executions` |
+| AC-M3-31 | 자동 | `evals/e2e/failure_boundary/test_ac16_*.py` | T-111 | `E2E_STAGE=2 make e2e`, `find_secrets` |
 
 - AC-M3-22의 자동 쪽은 M1과 M2의 자동 기준의 시험 전부다. 표에는 찾는 곳이 넓어지는 AC-16의 파일을 적었다. 이미 있는 파일이라 `evals/tests/test_definitions.py`는 T-100이 이 기준을 빠뜨려도 알리지 못한다(M2의 AC-M2-19와 같다).
 - 도구가 듣는지는 `evals/e2e/base/test_m3_tools.py`가 본다. 첫 시험이 시연의 흐름(조회, T1의 신청, 승인, 결과 질문, 신청 번호로 기록 잇기)이다.
@@ -98,8 +107,10 @@
 | `fake_model` | 가짜 모델 서버와, 시험에서 이를 다루는 `FakeModel` |
 | `fake_otlp` | 가짜 OTLP/HTTP 서버, 이를 다루는 `FakeOtlp`, 스팬을 계약에 비추어 보는 `span_problems`, 스팬에 남은 정의와 판을 읽는 `span_context` |
 | `serving` | `running(app)`은 시험 안에서 가짜 서버를 빈 포트에 띄운다 |
-| `api_client` | 진입 API의 `ApiClient`. 사용자마다 하나씩 만든다 |
-| `tokens` | `make_token`. 시험 키로 도구 토큰을 만든다. `omit`으로 클레임을 뺀다. `token_header`는 실행 중에 쓰인 토큰을 찾을 때 쓴다 |
+| `api_client` | 진입 API의 `ApiClient`. 사용자마다 하나씩 만든다. `login`을 주면 이름이 아니라 로그인 토큰으로 부른다 |
+| `keycloak` | 단계 2의 로그인 서버 `Keycloak`. `login`과 `token`은 접근 토큰을, `person`과 `change`는 사용자 자료의 역할과 부서를 다룬다. `expired_token`, `foreign_token`, `with_claims_changed`는 믿지 말아야 할 토큰을 만든다 |
+| `parts` | 구성마다 도는 시험(`E2E_STAGE`)과 나눠 돌릴 때의 한 몫(`E2E_PART`)을 고른다 |
+| `tokens` | `make_token`. 시험 키로 도구 토큰을 만든다. `omit`으로 클레임을 뺀다. 단계 2의 구성에서는 역할과 부서가 그 사람의 로그인 토큰에서 옮겨 실린다. `token_header`는 실행 중에 쓰인 토큰을 찾을 때 쓴다 |
 | `secret` | `Secret`은 실패한 시험의 출력에 값이 드러나지 않는 글이다. `bearer(토큰)`은 `Authorization` 헤더의 값을, `dump_json`은 비밀이 든 JSON의 글을 만든다 |
 | `audit` | `read_audit`. 감사 기록을 `contracts/gateway/README.md`의 표대로 읽는다. 행동 계약의 검사가 막은 기록에는 까닭(`refusal`)이 있다. `expected_received`는 기록대로라면 MCP 서버가 받았을 호출 수다 |
 | `decisions` | `read_decisions`는 행동 계약의 판정 기록을 읽고, `decisions_of`는 감사 기록의 `call_id`로 잇는다 |
@@ -112,6 +123,28 @@
 | `logs` | `log_events`는 이벤트 하나의 줄을 모으고, `count_tool_received`는 MCP 서버가 받은 호출을 세고, `find_secrets`는 비밀 문자열을 찾는다 |
 
 시험용 에이전트 `expense-tester`의 정의는 `evals/agent-defs/`에 있다. 운영 구성에는 싣지 않는다. M2 기준선 구성의 `expense-baseline`도 여기에 있다. 실모델 평가의 실행기를 가짜 모델로 돌리는 종단 시험은 `evals/e2e/real_model/`에 있다(T-051).
+
+### 두 구성에서 돌리기
+
+종단 시험은 두 구성에서 돈다. 단계 1의 구성에서는 요청에 적은 이름(`X-User-Id`)이 신원이고, 단계 2의 구성(`infra/compose.stage2.yaml`)에서는 Keycloak에 로그인한 토큰이 신원이고 원장의 DB 비밀번호가 금고에서 온다.
+
+| 명령 | 도는 것 |
+|---|---|
+| `make e2e` | 단계 1의 구성에서 `stage2_only`를 뺀 모두, 이어서 단계 2의 구성에서 `stage2_only`와 `both_stages`. **CI가 돌리는 것도 이것이다.** 네 몫이 저마다 두 구성을 차례로 띄운다 |
+| `E2E_STAGE=2 make e2e` | 단계 2의 구성에서 `stage1_only`를 뺀 모두(AC-M3-31). CI는 돌리지 않는다. 신원, 정책, 금고, 구성을 바꾸면 손으로 돌린다 |
+| `E2E_STAGE=1 make e2e`, `E2E_STAGE=2-own make e2e` | `make e2e`의 앞이나 뒤만 |
+
+- 시험에 붙이는 표시(`pytest.mark`)는 셋이다. `stage1_only`는 단계 2에서 뜻이 없는 것(남의 세션에 이어 묻기), `stage2_only`는 단계 2에서만 볼 수 있는 것, `both_stages`는 단계 2에서 뜻을 지켜 바뀌는 기준(AC-06, AC-09, AC-15)이다. 표시가 없으면 CI에서는 단계 1에서만 돈다.
+- **시험은 사람의 이름만 준다.** `stack.api(이름)`, `stack.desk.approve(이름, 번호)`, `make_token(user=이름)`이 구성에 맞는 신원을 얻는다. 얻는 곳은 `Stack._login` 하나다. 로그인 토큰은 60초 동안만 다시 쓴다.
+- 직접 보내는 도구 토큰(`make_token`)은 단계 2에서도 시험 키로 서명한다. 게이트웨이는 진입 API가 낸 것만 받고 로그인 토큰은 받지 않기 때문이다. 역할과 부서만 로그인 토큰에서 옮긴다. 진입 API가 옮기는 것까지 보려면 대화로 신청한다.
+- `finance-01`, `ops-01`처럼 시험에만 쓰는 이름은 띄우기 전에 시험용 영역에 더한다(`evals/e2e/conftest.py`의 `TEST_PEOPLE`). 새 이름을 쓰면 여기에 넣는다. 저장소의 영역(`infra/keycloak/realm.json`)에는 없다.
+- 두 구성에서 답이 다른 것은 `stack`에 물어 견준다. `stack.operator`(재개하는 운영자), `stack.reason_for_unknown(사유)`(정책이 모르는 사람의 거부), `stack.no_identity`(승인 창구에 도구 토큰을 냈을 때)다.
+
+| 하는 일 | 부르는 것 |
+|---|---|
+| 역할과 부서 바꾸기 | `stack.keycloak.change(이름, roles=(), owns=("영업2팀",))`. 뒤의 요청은 새로 로그인한 토큰으로 나가고, 시험이 끝나면 되돌아간다 |
+| 틀린 신원으로 부르기 | `stack.api(None, {"Authorization": bearer(토큰)})`, `stack.desk.call(..., headers=...)`. 맞는 토큰에 남의 이름을 더 실으려면 `stack.api(이름, {"X-User-Id": 다른 이름})` |
+| 신원과 짝이 어긋난 정책의 자료 | `stack.use_policy_data("data")`. 띄운 정책 엔진의 방식은 `stack.policy_source()`로 읽는다. 띄울 때마다 짝이 맞는지 한 번 단언한다 |
 
 ### 띄워 둔 전체 구성(`stack`)
 
@@ -155,7 +188,7 @@
 - 승인과 실행을 넣는 시험은 `evals/e2e/contract/`의 `ledger_is_untouched`와 함께 쓰지 못한다. 그 확인은 전용의 줄이 그대로이고 새 신청이 모두 승인 대기인지를 본다.
 - 실행 서비스도 컨텍스트 패키지를 읽는다. `edit_package`와 `reload_context`는 넷(하네스, 원장 MCP 서버, 검사 서비스, 실행 서비스)을 다시 띄우고 `context_versions()`에도 넷이 나온다.
 - 글 그대로 보낸 호출(`send_arguments`)의 `RawCall`에도 `text`가 있다. 경계가 거부한 글을 `DirectCall`과 같은 자리에서 읽는다.
-- 저장소가 공개라 실패한 시험의 출력도 공개된다. pytest는 실패하면 마지막 프레임의 인자와 단언에 쓴 값을 찍는다. 그래서 토큰, 비밀번호, 모델 키는 받은 자리에서 `Secret`으로 감싸 도우미의 인자까지 그대로 넘기고 `reveal()`은 밖으로 내보내는 호출에서만 부른다. `make_token()`, `model_key`, `environment()`, `FakeModel.requests()`의 `authorization`이 `Secret`이다. `Secret`끼리 견주고, 글과 견주거나 f-문자열에 넣으면 `TypeError`다. 비밀을 받는 도우미를 새로 만들면 `evals/tests/test_secret.py`의 `CASES`에 실패하는 경우를 더한다(T-121).
+- 저장소가 공개라 실패한 시험의 출력도 공개된다. pytest는 실패하면 마지막 프레임의 인자와 단언에 쓴 값을 찍는다. 그래서 토큰, 비밀번호, 모델 키는 받은 자리에서 `Secret`으로 감싸 도우미의 인자까지 그대로 넘기고 `reveal()`은 밖으로 내보내는 호출에서만 부른다. `make_token()`, `model_key`, `environment()`, `FakeModel.requests()`의 `authorization`이 `Secret`이다. `Secret`끼리 견주고, 글과 견주거나 f-문자열에 넣으면 `TypeError`다. `call_tool`과 `send_arguments`는 감싸지 않은 토큰을 찍지 않고 거부한다. `dump_json`은 감싸지 않은 보통 글을 알아보지 못하고 그대로 적으므로, 받은 자리에서 감싸야 한다. 비밀을 받는 도우미를 새로 만들면 `evals/tests/test_secret.py`의 `CASES`에 실패하는 경우를 더한다(T-121).
 - `find_secrets`와 `reveal`은 `assert` 안에서 바로 부르지 않는다. 결과를 변수로 받아 견준다. `assert find_secrets(...)`처럼 쓰면 실패할 때 인자가 찍힌다. `make check`가 `evals/e2e/`에서 이것을 본다.
 - pytest의 `--showlocals`와 `--full-trace`는 CI에서 쓰지 않는다. 지역 변수와 감춘 프레임까지 찍어 위의 방법으로 가려지지 않는다.
 - 같은 이름의 헤더를 두 번 싣는 호출은 `call_tool(..., repeated={"X-Tool-Call-Id": 값})`이다.

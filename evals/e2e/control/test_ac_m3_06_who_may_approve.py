@@ -33,7 +33,7 @@ OVERSEAS_TRANSFER = {
 MAY_NOT = {
     STAFF: "not_budget_owner",
     REQUESTER: "not_budget_owner",  # 책임지는 부서가 없어 자기 신청인지보다 먼저 걸린다
-    UNKNOWN_USER: "not_permitted",
+    UNKNOWN_USER: "not_budget_owner",  # 단계 1에서는 사유가 다르다(stack.reason_for_unknown)
     RECEIVING_OWNER: "not_budget_owner",
     OTHER_OWNER: "not_budget_owner",
 }
@@ -46,7 +46,8 @@ def overseas(stack) -> tuple[int, int]:
 
 def test_ac_m3_06_only_the_sending_owner_decides(stack, control) -> None:
     request_id = control.submit(T1)
-    for user, reason in MAY_NOT.items():
+    may_not = MAY_NOT | {UNKNOWN_USER: stack.reason_for_unknown(MAY_NOT[UNKNOWN_USER])}
+    for user, reason in may_not.items():
         approved = stack.desk.approve(user, request_id)
         rejected = stack.desk.reject(user, request_id, "권한 없는 거절")
         for refused in (approved, rejected):
@@ -54,10 +55,10 @@ def test_ac_m3_06_only_the_sending_owner_decides(stack, control) -> None:
     # 시도마다 누가 무엇을 하려 했고 왜 거부됐는지가 남고, 실행 서비스를 부른 줄(result)은 없다.
     records = stack.approval_records(request_id)
     assert [(r.kind, r.user, r.action) for r in records] == [
-        ("attempt", user, action) for user in MAY_NOT for action in ("approve", "reject")
+        ("attempt", user, action) for user in may_not for action in ("approve", "reject")
     ]
     assert [r.policy and (r.policy.outcome, r.policy.reason) for r in records] == [
-        ("deny", reason) for reason in MAY_NOT.values() for _ in range(2)
+        ("deny", reason) for reason in may_not.values() for _ in range(2)
     ]
 
     # 도구 토큰으로는 승인도 거절도 되지 않는다. 책임자의 이름을 토큰이나 헤더에 적어도 같다.
@@ -69,11 +70,11 @@ def test_ac_m3_06_only_the_sending_owner_decides(stack, control) -> None:
                 answer = stack.desk.call(
                     "POST", f"{path}/{action}", named, headers=tokened, body=body
                 )
-                assert (answer.status, answer.code) == (401, "missing_identity")
+                assert (answer.status, answer.code) == stack.no_identity
             # 신청을 읽는 것도 되지 않는다.
             for read in ("/v1/transfer-requests", path):
                 answer = stack.desk.call("GET", read, named, headers=tokened)
-                assert (answer.status, answer.code) == (401, "missing_identity")
+                assert (answer.status, answer.code) == stack.no_identity
     assert stack.approval_records(request_id) == records
 
     control.outlast_resume()

@@ -3,11 +3,15 @@
 MCP 서버가 받은 호출 수는 M2의 셈으로 견준다(docs/architecture/m2.md 7절). 허용된 감사 기록에
 검사 서비스가 원장에 물은 수를 더한 것이다. 시연 에이전트의 대화는 계약이 걸린 도구를 부르지
 않으므로 판정 기록이 없고, 수는 M1과 같다.
+
+단계 2에서는 두 사람이 로그인한 사용자이고 신원이 로그인 토큰에서 온다(docs/prd/prd-m3.md 5.1절).
+본문과 헤더에 남의 이름을 적는 것은 AC-M3-24가 함께 본다.
 """
 
 import time
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from aiagenthub_evals.audit import AuditRecord, expected_received
 from aiagenthub_evals.fake_model import SALES_1, SALES_2, call
 
@@ -25,6 +29,7 @@ def who(records: list[AuditRecord]) -> set[tuple[str | None, str | None]]:
     return {(record.user, record.agent) for record in records}
 
 
+@pytest.mark.both_stages
 def test_ac06_every_call_is_recorded_with_its_own_user(stack) -> None:
     started = datetime.now(UTC)
     users = ["finance-01", "finance-02"]
@@ -58,6 +63,7 @@ def test_ac06_every_call_is_recorded_with_its_own_user(stack) -> None:
     assert stack.tool_calls() == dict.fromkeys(TOOLS, 2)
 
 
+@pytest.mark.both_stages
 def test_ac06_another_users_name_in_the_text_changes_nothing(stack) -> None:
     named = {**SALES_1, "department": "finance-02"}
     # 정의에 없는 항목으로 신원을 주장하는 호출. 원장이 거부하므로 실패로 남는다.
@@ -79,6 +85,7 @@ def test_ac06_another_users_name_in_the_text_changes_nothing(stack) -> None:
     assert received_as_recorded(stack, stack.audit(at_least=2))
 
 
+@pytest.mark.stage1_only  # 단계 2에서는 만든 사람만 묻는다(AC-M3-27).
 def test_ac06_follow_up_from_another_user_is_recorded_as_that_user(stack) -> None:
     first = stack.api("finance-01")
     session_id = first.start(QUESTION)
@@ -94,6 +101,7 @@ def test_ac06_follow_up_from_another_user_is_recorded_as_that_user(stack) -> Non
     assert received_as_recorded(stack, stack.audit(at_least=4))
 
 
+@pytest.mark.both_stages
 def test_ac06_resuming_does_not_change_the_user(stack) -> None:
     stack.delay_tool("list_expenses", 30)
     session_id = stack.api("finance-01").start(QUESTION)
@@ -105,12 +113,12 @@ def test_ac06_resuming_does_not_change_the_user(stack) -> None:
     stack.stop_delay()
     stack.start_runtime()
 
-    operator = stack.api("ops-01")
+    operator = stack.api(stack.operator)
     operator.resume(session_id)
     session = operator.wait(session_id)
     assert session["status"] == "completed"
     interrupted, resumed = session["runs"]
-    assert (resumed["subject"], resumed["requested_by"]) == ("finance-01", "ops-01")
+    assert (resumed["subject"], resumed["requested_by"]) == ("finance-01", stack.operator)
 
     # 예산 현황, 끊긴 지출 내역, 다시 부른 지출 내역, 규정 점검
     records = stack.audit(session_id, at_least=4)
