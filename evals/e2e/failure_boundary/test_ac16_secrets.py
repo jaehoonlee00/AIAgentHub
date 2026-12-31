@@ -311,7 +311,8 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
     for given, expected in (
         (names(str(sources["contract-check 환경"])), FROM_THE_IMAGE),
         (names(str(sources["approvals 환경"])), FROM_THE_IMAGE),
-        (writer, FROM_THE_IMAGE | {"LEDGER_WRITER_DATABASE_URL"}),
+        # LEDGER_CREDENTIALS_SOURCE는 자격증명이 오는 곳의 이름(env)이고 비밀이 아니다.
+        (writer, FROM_THE_IMAGE | {"LEDGER_WRITER_DATABASE_URL", "LEDGER_CREDENTIALS_SOURCE"}),
     ):
         assert {name for name in given if CREDENTIAL_NAME.search(name)} == expected
     runtime = stack.environment("runtime")

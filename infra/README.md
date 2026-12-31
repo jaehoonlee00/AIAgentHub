@@ -29,6 +29,8 @@ Langfuse의 서비스를 다룰 때는 `Makefile`의 `LANGFUSE`에 있는 옵션
 
 설정은 `.env.example`을 `.env`로 복사해 바꾼다.
 
+신원과 DB 자격증명의 방식을 고르는 두 변수는 `compose.yaml`에 값으로 적혀 있고 `.env`로 바꾸지 않는다. `runtime`과 `approvals`는 `IDENTITY_MODE=header`(요청에 적힌 이름), `expense-ledger`와 `expense-ledger-writer`는 `LEDGER_CREDENTIALS_SOURCE=env`(환경 변수의 접속 주소)다. 두 변수에는 기본값이 없다(`contracts/common.md`).
+
 ## 컨텍스트 패키지
 
 `packages/context`가 `runtime`, `expense-ledger`, `expense-ledger-writer`, `contract-check`의 `/app/packages/context`에 읽기 전용으로 붙는다. 네 컨테이너는 `CONTEXT_PACKAGES_DIR=/app/packages/context`를, `expense-ledger`와 `expense-ledger-writer`는 `CONTEXT_PACKAGE=finance-budget`도 받는다(`contracts/common.md`).

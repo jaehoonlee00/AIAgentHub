@@ -2,7 +2,7 @@
 id: T-115
 title: 신원과 자격증명의 방식을 고르는 두 변수를 지금의 구성에 먼저 넣기, 단계 2의 의존성 선언
 role: platform-dev
-status: todo
+status: done
 phase: 4
 milestone: M3
 depends_on: [T-103, T-104]

@@ -234,6 +234,22 @@ def test_services_get_only_the_variables_in_the_contract(kind: str, config: dict
     assert "env_file" not in config["services"]["opa"]
 
 
+def test_identity_and_credentials_modes_are_written_down(config: dict[str, Any]) -> None:
+    # 두 변수에는 기본값이 없다. 빠지면 서비스가 뜨지 않는다(contracts/common.md).
+    modes = {
+        (name, variable): service["environment"][variable]
+        for name, service in config["services"].items()
+        for variable in ("IDENTITY_MODE", "LEDGER_CREDENTIALS_SOURCE")
+        if variable in (service.get("environment") or {})
+    }
+    assert modes == {
+        ("runtime", "IDENTITY_MODE"): "header",
+        ("approvals", "IDENTITY_MODE"): "header",
+        ("expense-ledger", "LEDGER_CREDENTIALS_SOURCE"): "env",
+        ("expense-ledger-writer", "LEDGER_CREDENTIALS_SOURCE"): "env",
+    }
+
+
 def test_ports_are_open_only_on_loopback(kind: str, config: dict[str, Any]) -> None:
     ports = {
         name: [(port["host_ip"], port["target"]) for port in service.get("ports", [])]
