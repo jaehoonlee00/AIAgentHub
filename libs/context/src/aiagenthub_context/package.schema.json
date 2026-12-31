@@ -153,6 +153,19 @@
         }
       }
     },
+    "transfer_words": {
+      "type": "object",
+      "description": "전용 신청의 문장에서 보내는 부서와 받는 부서를 가리는 말. 정의가 아니다. id와 해시가 없고, 고르지 않고, 도구가 받지 않는다. 대화의 조회 조건의 '전용 신청의 부서' 줄에만 쓴다. 규칙은 README.md의 '전용 신청의 부서를 가리는 말'에 있다.",
+      "required": ["request", "from", "to", "joins", "budget"],
+      "additionalProperties": false,
+      "properties": {
+        "request": { "$ref": "#/$defs/some_words", "description": "이 말이 든 메시지만 본다. 예: 전용" },
+        "from": { "$ref": "#/$defs/some_words", "description": "부서의 이름이나 예산을 이르는 말 뒤에 붙으면 그 부서가 보내는 부서다. 예: 에서" },
+        "to": { "$ref": "#/$defs/some_words", "description": "부서의 이름 뒤에 붙으면 그 부서가 받는 부서다. 예: 으로" },
+        "joins": { "$ref": "#/$defs/words", "description": "부서의 이름 뒤에 붙어 뒤의 말로 이어 주는 말. 예: 의" },
+        "budget": { "$ref": "#/$defs/words", "description": "부서의 이름 뒤에서 그 부서의 예산을 이르는 말. 비목 축의 값과 비목의 묶음은 적지 않아도 든다. 예: 예산" }
+      }
+    },
     "contracts": {
       "type": "object",
       "description": "행동 계약. 도구 하나에 계약 하나다. 도구 경계의 검사 서비스만 읽고, 모델에게 가는 요청에는 넣지 않는다.",
@@ -184,6 +197,7 @@
     },
     "word": { "type": "string", "minLength": 1, "maxLength": 50, "pattern": "^\\S(.*\\S)?$" },
     "words": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/word" } },
+    "some_words": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/word" } },
     "text": { "type": "string", "minLength": 1, "maxLength": 500, "pattern": "^[^\\r\\n]+$", "description": "한 줄의 글. 이 패턴은 끝의 줄 바꿈과 U+2028 같은 글자를 막지 못한다. 그것은 검사 명령의 규칙 1이 막는다" },
     "argument": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$", "description": "도구 입력의 항목 이름" },
     "dimension": {

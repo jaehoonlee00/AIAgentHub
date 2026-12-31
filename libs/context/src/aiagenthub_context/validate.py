@@ -18,7 +18,7 @@ from jsonschema.protocols import Validator
 
 from . import formula as formula_mod
 from .names import QUARTER_NAMES, normalize
-from .package import DIMENSIONS, names_of
+from .package import DIMENSIONS, TransferArguments, names_of
 from .yamlio import BAD_CHARACTERS_NOTE, bad_characters
 
 type Tools = Mapping[str, frozenset[str]]
@@ -343,6 +343,29 @@ def _check_relative_years(doc: Mapping[str, Any], out: list[Problem]) -> None:
             space.add(name, owner, owner)
 
 
+def _check_transfer_words(doc: Mapping[str, Any], out: list[Problem]) -> None:
+    """규칙 10. 붙는 말(from, to, joins)이 맞추는 꼴로 서로 겹치지 않는다."""
+    written = doc.get("transfer_words")
+    if not written:
+        return
+    seen: dict[str, str] = {}
+    for key in ("from", "to", "joins"):
+        owner = f"transfer_words.{key}"
+        for name in dict.fromkeys(normalize(raw) for raw in written[key]):
+            if name in seen:
+                out.append(Problem(owner, f"말 '{name}'이(가) {seen[name]}와(과) 겹친다"))
+            seen.setdefault(name, owner)
+
+
+def transfer_arguments(bindings: Mapping[str, Any] | None = None) -> dict[str, TransferArguments]:
+    """bindings.json의 transfer_arguments. 보내는 부서와 받는 부서를 받는 도구와 두 입력의 항목."""
+    bindings = default_bindings() if bindings is None else bindings
+    return {
+        tool: TransferArguments(source=names["from"], target=names["to"])
+        for tool, names in bindings["transfer_arguments"].items()
+    }
+
+
 def metric_arguments(bindings: Mapping[str, Any] | None = None) -> dict[str, str]:
     """bindings.json의 metric_arguments. 지표의 이름을 받는 도구와 그 입력의 항목."""
     bindings = default_bindings() if bindings is None else bindings
@@ -420,4 +443,5 @@ def validate_document(
     _check_contracts(doc, tools, problems)
     _check_tool_outputs(doc, bindings, problems)
     _check_relative_years(doc, problems)
+    _check_transfer_words(doc, problems)
     return problems

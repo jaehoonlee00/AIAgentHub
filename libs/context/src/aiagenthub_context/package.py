@@ -95,6 +95,30 @@ class RelativeYear:
 
 
 @dataclass(frozen=True)
+class TransferWords:
+    """전용 신청의 문장에서 보내는 부서와 받는 부서를 가리는 말. 정의가 아니다.
+
+    모두 맞추는 꼴이다. request는 그 문장을 알아보는 말, source와 target은 보내는 쪽과 받는
+    쪽에 붙는 말(패키지의 from과 to), joins는 뒤의 말로 이어 주는 말, budget은 그 부서의
+    예산을 이르는 말이다.
+    """
+
+    request: tuple[str, ...]
+    source: tuple[str, ...]
+    target: tuple[str, ...]
+    joins: tuple[str, ...]
+    budget: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class TransferArguments:
+    """보내는 부서와 받는 부서를 받는 도구의 두 입력 이름. bindings.json의 것이다."""
+
+    source: str
+    target: str
+
+
+@dataclass(frozen=True)
 class MetricValue:
     """지표의 값. 소수 decimals 자리까지 반올림한 값에 10^decimals를 곱한 정수로 든다."""
 
@@ -134,6 +158,7 @@ class Package:
     _scope_names: dict[str, dict[str, ScopeMatch]] = field(init=False, repr=False, compare=False)
     _period_names: dict[str, PeriodMatch] = field(init=False, repr=False, compare=False)
     _relative_years: tuple[RelativeYear, ...] = field(init=False, repr=False, compare=False)
+    _transfer_words: TransferWords | None = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         doc = self.doc
@@ -197,6 +222,23 @@ class Package:
             for body in (doc.get("relative_years") or {}).values()
         )
         put(self, "_relative_years", relative_years)
+        written = doc.get("transfer_words")
+        transfer_words = None
+        if written is not None:
+
+            def words(key: str) -> tuple[str, ...]:
+                return tuple(
+                    dict.fromkeys(name for raw in written[key] if (name := normalize(raw)))
+                )
+
+            transfer_words = TransferWords(
+                request=words("request"),
+                source=words("from"),
+                target=words("to"),
+                joins=words("joins"),
+                budget=words("budget"),
+            )
+        put(self, "_transfer_words", transfer_words)
 
     # 정의와 해시
 
@@ -301,6 +343,15 @@ class Package:
         정의가 아니라서 refs(), definition(), 이름 풀기, 고르기에 들지 않는다.
         """
         return self._relative_years
+
+    # 전용 신청의 부서를 가리는 말
+
+    def transfer_words(self) -> TransferWords | None:
+        """패키지의 transfer_words. 없으면 None이다. 쓰는 곳은 대화의 조회 조건 하나다.
+
+        정의가 아니라서 refs(), definition(), 이름 풀기, 고르기에 들지 않는다.
+        """
+        return self._transfer_words
 
     # 계약
 

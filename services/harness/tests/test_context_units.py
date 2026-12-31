@@ -16,6 +16,7 @@ from aiagenthub_context import (
     load_packages,
     metric_arguments,
     tool_outputs,
+    transfer_arguments,
 )
 from aiagenthub_harness import definition
 from aiagenthub_harness.context import (
@@ -452,3 +453,22 @@ def test_provided_metrics_come_from_the_bindings(package: Package) -> None:
         assert all(package.has(ref) for ref in refs)
     # 지금은 두 목록에 함께 든 도구가 없다. 생기면 6번과 8번의 순서를 시험으로 본다.
     assert not set(outputs) & set(metric_arguments())
+
+
+def test_scope_writes_the_transfer_line_only_with_the_tool(package: Package) -> None:
+    """두 부서를 받는 도구가 에이전트의 도구 목록에 있을 때만 그 줄이 붙는다(ADR-T114-01)."""
+    context = AgentContext(package, ())
+    messages = [
+        "영업3팀 2026년 4분기 국내출장비 얼마나 남았어?",
+        "영업2팀 같은 비목에서 500,000원을 전용 신청해 줘.",
+    ]
+    [(tool, names)] = transfer_arguments().items()
+    line = (
+        f"보내는 부서({names.source})는 영업2팀이고 "
+        f"받는 부서({names.target})는 앞에서 말한 영업3팀이다."
+    )
+    without = context.scope(messages)
+    assert without == context.scope(messages, ["get_budget_status", "query_budget_metric"])
+    assert without and line not in without
+    with_tool = context.scope(messages, ["get_budget_status", tool])
+    assert with_tool.startswith(without) and line in with_tool.removeprefix(without)

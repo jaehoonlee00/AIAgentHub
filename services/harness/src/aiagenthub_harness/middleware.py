@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from contextlib import AbstractContextManager
 from typing import Any, cast
 from uuid import uuid4
@@ -103,7 +103,7 @@ class BoundaryMiddleware(AgentMiddleware):
         attributes = {"gen_ai.request.model": self._settings.model_name}
         if self._context is not None:
             # 스팬을 만드는 이 미들웨어 안에서 붙여야 붙인 글이 스팬에도 남는다.
-            request, stamps = _with_definitions(request, self._context)
+            request, stamps = _with_definitions(request, self._context, self._definitions)
             attributes |= definition_attributes(stamps)
         system = [request.system_message] if request.system_message else []
         attributes["gen_ai.input.messages"] = input_messages([*system, *request.messages])
@@ -286,7 +286,7 @@ def _user_messages(messages: Any) -> list[str]:
 
 
 def _with_definitions(
-    request: ModelRequest[Any], context: AgentContext
+    request: ModelRequest[Any], context: AgentContext, agent_tools: Collection[str]
 ) -> tuple[ModelRequest[Any], tuple[str, ...]]:
     """그 세션의 사용자 메시지에서 정의를 골라 지침 뒤에 붙이고, 그 뒤에 대화의 조회 조건을 붙인다.
 
@@ -296,7 +296,7 @@ def _with_definitions(
     asked = _user_messages(request.messages)
     chosen = context.select(asked)
     # 조회 조건은 고른 정의가 없어도 붙는다. 스팬의 정의 목록에는 넣지 않는다.
-    parts = [part for part in (chosen.text, context.scope(asked)) if part]
+    parts = [part for part in (chosen.text, context.scope(asked, agent_tools)) if part]
     if not parts:
         return request, chosen.stamps
     instructions = str(request.system_message.text) if request.system_message else ""

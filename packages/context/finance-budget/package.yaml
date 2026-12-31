@@ -111,6 +111,14 @@ relative_years:
     label: 내년
     offset: 1
 
+# 전용 신청의 문장에서 보내는 부서와 받는 부서를 가리는 말(ADR-T114-01). 정의가 아니다.
+transfer_words:
+  request: [전용]
+  from: [에서, 한테서, 에게서, 으로부터, 로부터]
+  to: [으로, 로, 에게, 한테, 에]
+  joins: [의]
+  budget: [예산, 비목]
+
 concepts:
   policy_excess:
     label: 규정 초과액

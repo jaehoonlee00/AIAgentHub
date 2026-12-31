@@ -22,6 +22,7 @@ from aiagenthub_context import (
     metric_arguments,
     select,
     tool_outputs,
+    transfer_arguments,
 )
 from psycopg import AsyncConnection
 from psycopg.rows import DictRow
@@ -56,6 +57,8 @@ NOT_PROVIDED = (
 # 도구의 이름을 코드에 적지 않는다.
 _METRIC_ARGUMENTS = metric_arguments()
 _TOOL_OUTPUTS = tool_outputs()
+# 보내는 부서와 받는 부서를 받는 도구와 두 입력의 항목. 조회 조건의 글에만 쓴다(ADR-T114-01).
+_TRANSFER_ARGUMENTS = transfer_arguments()
 
 # 스키마가 search_path에 없으므로(체크포인터의 접속이다) 표의 이름을 다 적는다.
 _RECORD = """
@@ -80,9 +83,16 @@ class AgentContext:
     def select(self, user_messages: list[str]) -> Selection:
         return select(self.package, self.always, user_messages)
 
-    def scope(self, user_messages: list[str]) -> str:
-        """대화의 조회 조건. 붙이지 않을 때는 빈 글이다."""
-        return conversation_scope(self.package, user_messages)
+    def scope(self, user_messages: list[str], agent_tools: Collection[str] = ()) -> str:
+        """대화의 조회 조건. 붙이지 않을 때는 빈 글이다.
+
+        에이전트의 도구 목록(agent_tools)에 두 부서를 받는 도구가 있을 때만 전용 신청의 부서를
+        적는 줄이 붙을 수 있다. 그런 도구가 여럿이면 이름의 순서로 첫 것의 입력 이름을 적는다.
+        모델에게 주는 글일 뿐이다. 도구의 입력을 견주거나 막지 않는다.
+        """
+        tools = sorted(name for name in agent_tools if name in _TRANSFER_ARGUMENTS)
+        transfer = _TRANSFER_ARGUMENTS[tools[0]] if tools else None
+        return conversation_scope(self.package, user_messages, transfer)
 
     def asks_for(self, tool: str, arguments: Any, user_messages: list[str]) -> bool:
         """이 도구 호출이 넘긴 지표가 사용자가 물은 지표인가(계약의 "컨텍스트 패키지" 6번).

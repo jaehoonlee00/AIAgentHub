@@ -14,6 +14,7 @@ from aiagenthub_context import (
     metric_arguments,
     package_schema,
     tool_outputs,
+    transfer_arguments,
 )
 from jsonschema import Draft202012Validator
 
@@ -124,3 +125,13 @@ def test_hash_changes_only_for_the_changed_definition(doc, write) -> None:
     assert after.definition_hash(same) == before.definition_hash(same)
     # 기대는 정의(term.balance)가 바뀐 것은 term.shortage의 해시에 반영하지 않는다. 판이 잡는다.
     assert after.definition_hash("term.shortage") == before.definition_hash("term.shortage")
+
+
+def test_transfer_arguments_name_inputs_of_a_tool_in_the_contract() -> None:
+    """조회 조건의 글에 적는 입력의 이름이 도구 파일에 있다. 어긋나면 없는 이름을 준다."""
+    tools = load_tools(ROOT / "contracts/tools")
+    arguments = transfer_arguments()
+    assert arguments.keys() == _json("bindings.json")["transfer_arguments"].keys() != set()
+    for tool, names in arguments.items():
+        assert names.source != names.target, tool
+        assert {names.source, names.target} <= set(tools[tool]), tool
