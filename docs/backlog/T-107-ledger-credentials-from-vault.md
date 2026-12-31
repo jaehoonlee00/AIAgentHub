@@ -31,7 +31,7 @@ owns: [services/mcp-servers/expense-ledger/, contracts/approvals/writer.openapi.
 
 ## 참고
 
-- 권하는 모델: Fable.
+- 권하는 모델: Opus 5.6, 노력 중간.
 - 채우는 수용 기준: AC-M3-28, 29, 30의 서비스 쪽.
 - T-115(두 변수를 구성에 먼저 넣기, `httpx2` 선언) 뒤에 시작한다. 통합 시험이 두 서비스를 직접 띄우는 자리에 `LEDGER_CREDENTIALS_SOURCE=env`를 넣는다.
 - 계약은 `contracts/vault/README.md`, `contracts/tools/README.md`, `contracts/gateway/README.md`의 "도구 토큰의 수명을 받는 쪽에서도 본다"이고 이유는 ADR-T104-02, ADR-T104-03이다.

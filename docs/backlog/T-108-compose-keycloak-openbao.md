@@ -37,7 +37,7 @@ owns: [infra/, .env.example, contracts/common.md, Makefile, scripts/tests/test_e
 
 ## 참고
 
-- 권하는 모델: Fable. 영역, 매퍼, 금고의 정책을 처음 만든다.
+- 권하는 모델: Opus 5.6, 노력 중간. 영역, 매퍼, 금고의 정책을 처음 만든다.
 - 채우는 수용 기준: AC-M3-26, 28, 29, 30의 구성 쪽.
 - 계약은 `contracts/identity/`, `contracts/vault/`, `contracts/common.md`의 "단계 2에서 더하는 것"이고 이유는 ADR-T104-01, ADR-T104-02다. T-104가 손으로 띄워 본 것은 `docs/spikes/stage-two-check.md`에 있다.
 - T-104가 확인하지 못한 것: `quay.io/keycloak/keycloak:26.8.4`가 클라우드 세션과 GitHub CI에서 받아지는지(Docker Hub의 `keycloak/keycloak:26.8.4`는 받아졌다), 영역을 파일로 읽어 들이는 것(관리 API로 만들었다), 게이트웨이가 도는 동안 `jwks.json`을 다시 읽는지.

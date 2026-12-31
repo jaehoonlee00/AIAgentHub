@@ -29,7 +29,7 @@ owns: [db/, contracts/db/README.md]
 
 ## 참고
 
-- 권하는 모델: Opus.
+- 권하는 모델: Opus 5.6, 노력 중간.
 - T-104가 PostgreSQL 18.7에서 손으로 보았다(`docs/spikes/stage-two-check.md`). `CREATEROLE`이라 새 로그인 역할은 만들 수 있다. 받아들인 위험이다(ADR-T104-02).
 - `infra/`와 `contracts/common.md`를 고치지 않는다. 변수의 줄은 T-104가 계약에 적어 두었고, 단계 2의 구성이 변수를 넘기는 것은 T-108이다. 그래서 T-115와 함께 돌 수 있다.
 - `migrate`가 돌 때마다 세 접속 역할의 비밀번호를 변수의 값으로 정하는 지금의 동작은 바꾸지 않는다. 그 뒤에 금고의 준비를 다시 하는 것은 띄우는 명령의 일이다(T-108).

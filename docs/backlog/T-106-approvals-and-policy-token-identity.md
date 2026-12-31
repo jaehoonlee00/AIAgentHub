@@ -31,7 +31,7 @@ owns: [services/approvals/, packages/policy/, services/gateway/, contracts/gatew
 
 ## 참고
 
-- 권하는 모델: Fable.
+- 권하는 모델: Opus 5.6, 노력 중간.
 - 채우는 수용 기준: AC-M3-23(승인 창구), 25, 26.
 - T-115(두 변수를 구성에 먼저 넣기, `services/approvals/`의 `pyjwt` 선언) 뒤에 시작한다. 통합 시험이 승인 창구를 직접 띄우는 자리에 `IDENTITY_MODE=header`를 넣는다.
 - 계약은 `contracts/identity/`, `contracts/gateway/README.md`, `contracts/approvals/`, `contracts/policy/README.md`의 "자료"이고 이유는 ADR-T104-01이다.

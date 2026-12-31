@@ -29,7 +29,7 @@ owns: [services/api/]
 
 ## 참고
 
-- 권하는 모델: Fable.
+- 권하는 모델: Opus 5.6, 노력 중간.
 - 채우는 수용 기준: AC-M3-23, 24, 25(역할을 싣는 쪽), 27.
 - T-106, T-107, T-116과 함께 돈다. 경로가 겹치지 않는다. T-115(두 변수를 구성에 먼저 넣기) 뒤에 시작한다. `IDENTITY_MODE`에 기본값이 없어서, 구성에 변수가 없으면 이 PR의 `make e2e`가 뜨지 않는다.
 - 계약은 `contracts/identity/`, `contracts/gateway/README.md`의 "역할과 부서를 싣는 길", `contracts/api/openapi.yaml`이고 이유는 ADR-T104-01이다.

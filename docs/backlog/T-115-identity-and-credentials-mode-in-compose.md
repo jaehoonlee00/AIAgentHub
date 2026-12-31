@@ -29,7 +29,7 @@ owns: [infra/, .env.example, contracts/common.md, scripts/tests/test_env_example
 
 ## 참고
 
-- 권하는 모델: Opus. 정해진 값을 정해진 자리에 넣는 일이다.
+- 권하는 모델: Opus 5.6, 노력 중간. 정해진 값을 정해진 자리에 넣는 일이다.
 - 단계 1의 판정(T-103) 뒤에 시작한다. 검증하는 동안 구성을 바꾸지 않으려는 것이다.
 - 이 작업은 `oidc`나 `vault`를 넣지 않는다. 단계 2의 구성은 T-108이 만든다.
 - 서비스의 통합 시험이 프로세스를 직접 띄우는 자리(`services/*/tests/`)는 변수를 읽기 시작하는 작업이 자기 경로에서 고친다.
