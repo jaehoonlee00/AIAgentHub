@@ -38,6 +38,7 @@ owns: [evals/real_model/, evals/agent-defs/, evals/e2e/real_model/]
 
 - 권하는 모델: Opus.
 - T-098~T-100과 함께 돈다. 경로가 겹치지 않는다.
+- PR 104 재검토 댓글의 제안: `test_measures_do_not_block`에 Q1~Q3의 경우를 더하면 R2의 `grounded=False`가 시험에 묶인다.
 
 ## 결과
 

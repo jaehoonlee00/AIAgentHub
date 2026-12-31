@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """도구 경계의 설정 검사.
 
-contracts/gateway/README.md의 "허용"과 "설정 검사가 검사에 관해 보는 것"의 항목을
-운영 설정과 시험 설정에서 확인한다. "설정 검사가 더 보는 것 (M3부터)"에서는 1번과 2번을 본다.
-나머지는 기준 설정의 나머지를 옮기는 작업이 넣는다.
+contracts/gateway/README.md의 "허용", "설정 검사가 검사에 관해 보는 것",
+"설정 검사가 더 보는 것 (M3부터)"의 항목을 운영 설정과 시험 설정에서 확인한다.
 make check에서는 tests/test_check_config.py가 부른다.
 인자로 다른 뿌리 디렉터리를 줄 수 있다(시험에서 쓴다).
 """
@@ -22,7 +21,6 @@ CONFIG = "services/gateway/config.yaml"
 TEST_CONFIG = "services/gateway/config.test.yaml"
 REFERENCE = "contracts/gateway/reference-config.yaml"
 
-FORBIDDEN_TOOL = "request_budget_transfer"
 # contracts/gateway/README.md에 적힌 두 줄. 시험 설정에만 있어야 한다.
 # expense-tester는 M1의 시험용 에이전트, expense-baseline은 M2 기준선 구성의 시험용 에이전트다.
 TEST_RULES = {
@@ -49,6 +47,13 @@ SECRET_HEADER = "authorization"
 # 기준 설정까지 함께 바꿔도 잡는다. 이 검사를 고치는 PR은 security-reviewer 검토를 받는다.
 BACKEND_AUTH = {"passthrough": {}}
 TOKEN_TARGET = "expense-ledger"
+# 접수 키(X-Tool-Step-Id)를 감사 기록과 검사 서비스에 넘기는 식(ADR-T083-02).
+# 빠지면 검사 서비스가 전용 신청을 모두 control_denied identity로 거부하고, 감사 기록에서 접수 키로
+# 신청을 이을 수 없다. 기준 설정까지 함께 바꿔도 잡는다.
+STEP_ID = 'request.headers["x-tool-step-id"]'
+# 다시 보내는 정책의 키. 어디에도 두지 않는다(ADR-T083-06).
+# 쓰기 도구의 호출이 다시 보내지면 안 된다.
+RETRY_KEYS = frozenset({"retry", "retries"})
 # 허용 규칙은 이 모양만 받는다. 다른 모양은 누구에게 무엇을 여는지 검사할 수 없다.
 ALLOW = re.compile(
     r'jwt\.act\.sub == "(?P<agent>[a-z0-9][a-z0-9._-]{0,63})"'
@@ -86,6 +91,21 @@ def dig(node: Any, *keys: str) -> Any:
     for key in keys:
         node = node.get(key) if isinstance(node, dict) else None
     return node
+
+
+def retry_paths(node: Any, path: str = "") -> list[str]:
+    """다시 보내는 정책이 놓인 자리. 어느 깊이에 있든 찾는다."""
+    found: list[str] = []
+    if isinstance(node, dict):
+        for key, value in node.items():
+            where = f"{path}.{key}" if path else str(key)
+            if str(key).lower() in RETRY_KEYS:
+                found.append(where)
+            found.extend(retry_paths(value, where))
+    elif isinstance(node, list):
+        for index, value in enumerate(node):
+            found.extend(retry_paths(value, f"{path}[{index}]"))
+    return found
 
 
 def rules_of(config: Any) -> list[Any]:
@@ -199,6 +219,7 @@ class Checker:
 
         self.check_guardrail(name, config)
         self.check_token_passthrough(name, config)
+        self.check_write_controls(name, config, reference)
 
         rules = rules_of(config)
         requires = values_of(rules, "require")
@@ -275,6 +296,51 @@ class Checker:
                 "대상을 늘리면 도구 토큰이 그 서버에도 넘어간다",
             )
 
+    def check_write_controls(self, name: str, config: Any, reference: Any) -> None:
+        """쓰기 도구를 열면서 더 보는 것. 다시 보내지 않고, 수를 묶고, 접수 키를 넘긴다."""
+        for where in retry_paths(config):
+            self.err(name, f"{where}가 있다. 쓰기 도구의 호출이 다시 보내지면 안 된다")
+        limit = dig(config, "mcp", "policies", "localRateLimit")
+        if not isinstance(limit, dict) or not limit:
+            self.err(
+                name,
+                "mcp.policies.localRateLimit이 없다. "
+                "실행 하나가 내는 전용 신청의 수가 묶이지 않는다",
+            )
+        elif difference(dig(reference, "mcp", "policies", "localRateLimit"), limit):
+            self.err(name, "mcp.policies.localRateLimit의 조건이나 값이 기준 설정과 다르다")
+        logged = dig(config, "frontendPolicies", "accessLog", "add")
+        audit_step = logged.get("audit.step_id") if isinstance(logged, dict) else None
+        if type(audit_step) is not str or audit_step != STEP_ID:
+            self.err(name, f"frontendPolicies.accessLog.add의 audit.step_id가 {STEP_ID}가 아니다")
+        processors = dig(config, "mcp", "policies", "mcpGuardrails", "processors")
+        for index, processor in enumerate(processors if isinstance(processors, list) else []):
+            passed = dig(processor, "metadata", "step_id")
+            if type(passed) is not str or passed != STEP_ID:
+                self.err(
+                    name,
+                    f"mcp.policies.mcpGuardrails.processors[{index}].metadata.step_id가 "
+                    f"{STEP_ID}가 아니다. 검사 서비스가 접수 키를 받지 못한다",
+                )
+
+    def check_production_allow(self, allowed: dict[str, set[str]], reference: Any) -> None:
+        """운영 설정이 여는 것은 기준 설정이 여는 것과 같다. 더하지도 빼지도 않는다."""
+        expected: dict[str, set[str]] = {}
+        for expression in values_of(rules_of(reference), "allow"):
+            match = ALLOW.fullmatch(expression) if isinstance(expression, str) else None
+            if match is None:
+                self.err(REFERENCE, f"allow 규칙의 모양을 읽을 수 없다: {expression}")
+                return
+            expected.setdefault(match["agent"], set()).update(json.loads(f"[{match['tools']}]"))
+        for agent in sorted(expected.keys() | allowed.keys()):
+            ours, theirs = allowed.get(agent, set()), expected.get(agent, set())
+            if extra := sorted(ours - theirs):
+                self.err(
+                    CONFIG, f"{agent}에게 기준 설정에 없는 도구를 허용한다: {', '.join(extra)}"
+                )
+            if missing := sorted(theirs - ours):
+                self.err(CONFIG, f"{agent}에게 기준 설정의 도구가 빠졌다: {', '.join(missing)}")
+
     def check_agent_defs(self, allowed: dict[str, set[str]]) -> int:
         """에이전트 정의가 아직 없으면 볼 것도 없다."""
         base = self.root / "packages/agent-defs"
@@ -317,9 +383,7 @@ class Checker:
         agents = 0
         if not self.errors:
             allowed = self.check_common(CONFIG, production, reference)
-            for expression in values_of(rules_of(production), "allow"):
-                if FORBIDDEN_TOOL in str(expression):
-                    self.err(CONFIG, f"운영 설정에서 {FORBIDDEN_TOOL}를 허용한다")
+            self.check_production_allow(allowed, reference)
             # 모양이 달라 읽지 못한 규칙에 숨겨도 잡히게 규칙의 글도 본다.
             for agent in TEST_RULES:
                 named = any(agent in str(e) for e in values_of(rules_of(production), "allow"))

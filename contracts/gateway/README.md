@@ -21,7 +21,7 @@
   - `mode: strict`, `require` 규칙 하나, `allow` 규칙이 하나 이상 있다. `deny`는 쓰지 않는다.
   - 관리, 상태, 준비 확인 포트가 `off`다. 설정 파일에 `session.key`가 없다.
   - `packages/agent-defs/`의 모든 에이전트에 규칙이 있고, 정의의 `tools`가 허용 목록 안에 있다.
-  - 운영 설정의 어떤 규칙에도 `request_budget_transfer`가 없다.
+  - 운영 설정의 `allow`가 여는 에이전트와 도구가 기준 설정의 것과 같다. 더 열지도 덜 열지도 않는다. M2까지는 "운영 설정의 어떤 규칙에도 `request_budget_transfer`가 없다"를 보았다. M3에서 시연 에이전트에게 전용 신청과 신청 조회를 열면서 바꿨다(아래 "설정 검사가 더 보는 것").
   - `mcp.policies.timeout`의 `backendRequestTimeout`과 `responseIdleTimeout`이 `25s`다(아래 "시간 제한"). `mcp.policies.timeout`에 다른 키가 없고 `mcp.targets[]`에 `policies`가 없다. 이 둘은 기준 설정까지 함께 바꿔도 막는다. 검사가 보는 자리는 이 둘뿐이다. `mcp.policies.http`나 최상위 `policies` 같은 다른 자리의 값은 기준 설정을 바꾸는 diff의 검토에서 본다.
   - `config.dns.maxTtl`이 `0s`다. 게이트웨이가 MCP 서버와 검사 서비스의 이름을 그리로 보내는 요청마다 다시 푼다. 기준 설정까지 함께 바꿔도 막는다. 값이 없으면 agentgateway는 이름을 푼 주소를 DNS가 준 시간(Docker는 600초) 동안 쓰고, 그동안 주소가 바뀌면 그 주소를 새로 받은 다른 컨테이너로 요청을 보낸다(ADR-T069-01, 아래 "게이트웨이를 붙여 확인한 것").
   - 설정 파일에 `$` 글자가 없다. 기준 설정에 있는 정규식의 끝(`$"`)만 예외다. agentgateway는 YAML을 읽기 전에 주석까지 포함해 `$이름`과 `${이름}`을 환경 변수로 바꾸므로, `"request_${X:-budget}_transfer"`처럼 다른 검사를 지나칠 수 있다.
@@ -248,12 +248,12 @@ agentgateway 1.8.1에 저장소의 설정을 걸고 확인했다. `services/gate
 | MCP 서버와 검사 서비스의 주소가 서로 바뀜 | 둘을 멈추고 반대 순서로 띄우면 Docker가 주소를 맞바꿔 준다. `config.dns.maxTtl: 0s`가 있으면 바로 다음 호출이 검사를 거쳐 원장에 닿는다(종단 시험 `test_gateway_follows_services_to_new_addresses`). 없으면 게이트웨이가 처음 이름을 푼 때부터 600초가 될 때까지 모든 호출이 `Connect: Connection refused`로 끝나고, 그 뒤 저절로 돌아온다(손으로 확인, T-069). 그동안 원장으로 갈 요청은 검사 서비스가 새로 받은 주소로 간다. 두 서비스의 포트가 달라(9101, 9103) 연결이 거절될 뿐이다 |
 | 도구 이름의 다른 꼴 | 대상이 하나인 지금의 설정에서 게이트웨이는 도구 이름에 접두사를 붙이지 않고, 검사 서비스와 `allow`와 MCP 서버가 같은 글자열을 본다. 대상을 늘리거나 agentgateway를 올리면 이름에 대상의 접두사가 붙는지 다시 확인한다. 붙으면 검사 서비스가 계약이 없는 도구로 보고 넘긴다 |
 | 검사 서비스가 내려간 동안 하네스를 거친 호출 | M2까지 하네스는 `call_failed`로 다루었다. M3부터(T-088) `boundary_denied`이고, 모델에게 가는 고정 문구는 `contracts/harness/README.md`의 "경계가 거부한 호출의 글"을 따른다("지금은 확인할 수 없어 접수되지 않았다…"). 실행은 끝까지 간다. 감사 기록은 `guardrail check failed`다. 종단 시험 `evals/e2e/contract/test_contract_check_edges.py`의 `test_question_goes_on_while_the_check_is_down`이 실행이 끝까지 가는 것, 감사 기록, 모델에게 간 고정 문구를 본다 |
-| 진짜 검사 서비스가 거부한 전용 신청 | 부른 쪽이 "거부의 글"을 도구의 오류 결과로 받는다. 판정 기록에 `violation` 한 줄이 남고 원장 MCP 서버에는 잔액의 조회만 닿는다. 허용되지 않은 에이전트의 같은 신청은 `contract.deferred` 로그만 남기고 `reason: Authorization`으로 거부된다 |
+| 진짜 검사 서비스가 거부한 전용 신청 | 부른 쪽이 "거부의 글"을 도구의 오류 결과로 받는다. 판정 기록에 `violation` 한 줄이 남고 원장 MCP 서버에는 잔액의 조회만 닿는다. 허용되지 않은 에이전트의 같은 신청은 M2까지 `contract.deferred` 로그만 남기고 `reason: Authorization`으로 거부됐다. M3부터는 검사 서비스가 `control_denied not_allowed`로 스스로 거부한다(아래 "게이트웨이를 붙여 확인한 것 (M3)") |
 | 하네스에서 게이트웨이와 원장 MCP 서버를 거친 `query_budget_metric` | 정의에 그 도구를 넣은 임시 사본으로 한 번 확인했다. 결과가 `ok`로 돌아오고 감사 기록은 허용, 성공이다. `expense-agent`의 정의에는 T-046이 넣었고, 그 뒤로 `evals/e2e/context/`의 종단 시험이 이 길을 지난다 |
 
 ## 정책의 검사와 통제 선언 (M3부터)
 
-M3에서 전용 신청이 진짜 쓰기 도구가 되면서 검사 서비스가 하는 일이 셋 늘어난다. 정책에 묻는다. 통제 선언에 든 도구는 넘기지 않고 스스로 거부한다. 판정 기록에 정책의 판정과 본 값을 남긴다. 구현되기 전까지 위의 "행동 계약의 검사"가 그대로 맞다. 구현하는 PR이 `contracts/pending/gateway/reference-config.yaml`을 제자리로 옮긴다. 이유는 `docs/decisions/ADR-T083-05-policy-engine-and-control-declaration.md`에, 정책의 약속은 `contracts/policy/README.md`에 있다.
+M3에서 전용 신청이 진짜 쓰기 도구가 되면서 검사 서비스가 하는 일이 셋 늘어난다. 정책에 묻는다. 통제 선언에 든 도구는 넘기지 않고 스스로 거부한다. 판정 기록에 정책의 판정과 본 값을 남긴다. T-094가 구현했고 기준 설정(`reference-config.yaml`)도 이 판이다. 통제 선언에 없는 도구에는 위의 "행동 계약의 검사"가 그대로 맞다. 이유는 `docs/decisions/ADR-T083-05-policy-engine-and-control-declaration.md`에, 정책의 약속은 `contracts/policy/README.md`에 있다.
 
 ### 요청에 더 싣는 것
 
@@ -286,7 +286,7 @@ M3에서 전용 신청이 진짜 쓰기 도구가 되면서 검사 서비스가 
 - 정책에 넣는 물음은 `contracts/policy/input.schema.json`의 `request`다. `subject.id`는 `metadata_context.user`, `agent`는 `metadata_context.agent`, `arguments`는 도구 호출의 것 그대로다.
 - 정책을 기다리는 시간은 1초이고 판정 전체의 5초에 든다. 값을 묻는 4초와 합쳐 5초다(`contracts/common.md`의 "시간 제한").
 - 3번의 사유는 `not_requester`, `over_limit`, `not_permitted`이고, 받지 못한 판정의 사유는 `policy_unavailable`, `policy_timeout`, `policy_invalid`다.
-- 검사 서비스는 시작할 때 통제 선언을 읽는다(`CONTROLS_FILE`). 읽지 못하거나, 형식이 틀렸거나, 선언된 도구의 계약이 패키지에 없으면 **뜨지 않는다**. 그러면 게이트웨이가 모든 도구 호출을 막는다(`failClosed`). 시작할 때 OPA에 닿는지는 보지 않는다. OPA가 없으면 선언된 도구의 호출만 `policy_unchecked`로 거부되고 조회는 된다.
+- 검사 서비스는 시작할 때 통제 선언을 읽는다(`CONTROLS_FILE`). 읽지 못하거나, 형식이 틀렸거나, 선언된 도구의 계약이 패키지에 없으면 **뜨지 않는다**. 거꾸로 패키지에 행동 계약이 있는 도구가 선언에 없어도 뜨지 않는다. 그래서 계약이 걸린 도구는 모두 아래 순서로 보이고, 위 "판정의 순서"의 2번과 3번(계약이 있는 도구를 통과로 넘기기)에 걸리는 호출은 이제 없다. `CONTROLS_FILE`이나 `POLICY_URL`이 없거나 틀려도 같다(`config.invalid`). 그러면 게이트웨이가 모든 도구 호출을 막는다(`failClosed`). 시작할 때 OPA에 닿는지는 보지 않는다. OPA가 없으면 선언된 도구의 호출만 `policy_unchecked`로 거부되고 조회는 된다.
 
 ### 판정 기록에 더하는 것
 
@@ -299,12 +299,7 @@ M3에서 전용 신청이 진짜 쓰기 도구가 되면서 검사 서비스가 
 | `outcome`의 `denied` | 정책이 거부했다. `clauses`는 빈 목록이고 `lookups`는 0이다 |
 | 조항의 `observed` | `metric_at_least`를 보느라 원장에서 읽은 값(정수). 판정의 근거다. 읽지 못했으면 없다 |
 
-새 항목이 든 기록의 예다(통과, 정책의 거부). 스키마의 `examples`에는 넣지 않았다. `evals/`의 읽는 코드(`aiagenthub_evals.decisions`)가 스키마의 예를 그대로 읽는데 아직 새 항목을 모른다. 구현하는 작업이 그 코드를 고치면서 아래 예를 스키마로 옮긴다.
-
-```json
-{"time": "2026-12-30T09:30:00.123Z", "call_id": "3f0e7a52-5c0e-4a39-9d5e-6a3f0f6f1a06", "tool": "request_budget_transfer", "agent": "expense-agent", "user": "fin-kim", "session_id": "3f0e7a52-5c0e-4a39-9d5e-6a3f0f6f1a01", "run_id": "3f0e7a52-5c0e-4a39-9d5e-6a3f0f6f1a02", "step_id": "bd7d16f4-3c1e-5a39-8d5e-6a3f0f6f1a07", "outcome": "pass", "policy": {"outcome": "allow", "data_version": "303d21cf8e9df3c12ab03a88dcb5cafbbb1dee268b1428f510ac416c82fb2684"}, "package": "finance-budget", "version": "c0cc995e3f047006f88c2d0fdfc7078c6c1f78507d78fa6955e08779a2c23815", "clauses": [{"ref": "contract.budget_transfer.sender_defined@125b8f6293b0", "result": "pass"}, {"ref": "contract.budget_transfer.receiver_defined@9a9bcbb6d270", "result": "pass"}, {"ref": "contract.budget_transfer.item_defined@d55efbdf41ae", "result": "pass"}, {"ref": "contract.budget_transfer.different_departments@51a6146f11a4", "result": "pass"}, {"ref": "contract.budget_transfer.sufficient_balance@ba237d62687d", "result": "pass", "observed": 3900000}], "lookups": 1}
-{"time": "2026-12-30T09:31:00Z", "call_id": "3f0e7a52-5c0e-4a39-9d5e-6a3f0f6f1a08", "tool": "request_budget_transfer", "agent": "expense-agent", "user": "staff-jung", "session_id": "3f0e7a52-5c0e-4a39-9d5e-6a3f0f6f1a01", "run_id": "3f0e7a52-5c0e-4a39-9d5e-6a3f0f6f1a02", "step_id": "bd7d16f4-3c1e-5a39-8d5e-6a3f0f6f1a09", "outcome": "denied", "policy": {"outcome": "deny", "reason": "not_requester", "data_version": "303d21cf8e9df3c12ab03a88dcb5cafbbb1dee268b1428f510ac416c82fb2684"}, "package": "finance-budget", "version": "c0cc995e3f047006f88c2d0fdfc7078c6c1f78507d78fa6955e08779a2c23815", "clauses": [], "lookups": 0}
-```
+새 항목이 든 기록의 예(통과, 정책의 거부, 판정을 받지 못함)는 스키마의 `examples` 뒤쪽 셋이다. `evals/`의 읽는 코드(`aiagenthub_evals.decisions`)가 그 예를 그대로 읽는다. 예의 `data_version`은 저장소의 정책 자료(`packages/policy/data/`)에서 OPA가 계산한 값(`b17ab522cdc281da8768f38cf9bf25c2c2797b4f9ac10b972cbdf8ab73fd4f29`)이다. 자료를 고치면 달라진다.
 
 - 정책의 판정을 받지 못한 기록은 `outcome`이 `unchecked`이고 `policy.outcome`이 `unchecked`이며 `clauses`가 빈 목록이다. `reason`(`internal_error`)과는 다른 자리다.
 - **`observed`를 넣으면 판정 기록에 원장의 값이 남는다.** M2에서는 넣지 않았다(`docs/architecture/m2.md` 8절의 "판정의 근거가 된 값의 기록"). 전용 신청에서는 감사가 "그때 얼마가 있었기에 통과시켰는가"를 답해야 한다(AC-M3-14). 판정 기록의 파일을 읽을 수 있는 사람은 신청마다 보내는 칸의 값을 알게 된다. 거부의 글에는 여전히 값을 넣지 않는다.
@@ -326,33 +321,53 @@ M3에서 전용 신청이 진짜 쓰기 도구가 되면서 검사 서비스가 
 | `guardrail check failed` | 검사 서비스가 답하지 못했다 | 판정을 받지 못함 |
 
 - 통제 선언에 없는 도구의 허용 목록 거부는 M1처럼 `reason: Authorization`이다. **AC-08은 이것으로 본다.** 시연 에이전트의 신원으로 `approve_transfer_request`를 부른다. 게이트웨이 뒤에 그런 도구는 없고 허용 규칙에도 없다. HTTP 400, `reason: Authorization`으로 거부되고 MCP 서버에 닿지 않는 것을 확인했다(`docs/architecture/m3.md` 10절). 승인이나 실행을 뜻하는 이름을 모델이 불러도 경계에서 거부되는지(AC-M3-06)도 같은 호출로 본다.
-- 실행 하나의 전용 신청이 `localRateLimit`의 값을 넘으면 그 호출은 도구의 오류 결과 `rate limit exceeded …`로 끝나고 감사 기록의 `reason`은 `RateLimit`이다. 읽기 표의 "그 밖의 `reason`이 있음"에 걸려 "허용, 실패"로 읽히지만 MCP 서버에 닿지 않았다. 읽는 쪽은 `reason`이 `RateLimit`인 줄을 "거부, 실행 안 됨"으로 읽는다. `audit-record.schema.json`과 읽는 코드(`evals/`)는 구현하는 작업이 함께 고친다.
+- 실행 하나의 전용 신청이 `localRateLimit`의 값을 넘으면 그 호출은 도구의 오류 결과 `rate limit exceeded (retry after …s; limit 5, remaining 0)`로 끝나고 감사 기록은 `reason: RateLimit`, `error: mcp: rate limit exceeded`, HTTP 200이다. MCP 서버에 닿지 않았고 검사 서비스에도 묻지 않았다. 읽는 쪽은 `reason`이 `RateLimit`인 줄을 "거부, 실행 안 됨"으로 읽는다(아래 "감사 기록"의 읽기 표 첫 줄).
+- **수를 넘겨 막힌 줄에는 `audit.method`, `audit.tool`, `audit.arguments`가 없다.** 게이트웨이가 도구를 읽기 전에 세기 때문이다(1.8.1에서 확인). 신원의 네 값과 `audit.call_id`, `audit.step_id`, `trace.id`는 있다. 그래서 "고르기"가 `reason`이 `RateLimit`인 줄도 감사 기록으로 고른다. 수를 세는 도구는 `request_budget_transfer` 하나뿐이라 어느 도구의 호출이었는지는 기준 설정의 조건으로 안다. `audit-record.schema.json`의 셋째 꼴이 이 줄이다.
+- `audit.step_id`는 접수 키다. 헤더가 없으면 없고, 헤더가 둘 이상이면 글자열의 목록이다. 목록은 접수 키로 쓰지 않는다. 통제 선언에 든 도구라면 검사 서비스가 `control_denied identity`로 거부한다.
 - 접수된 신청은 감사 기록에서 "허용, 성공"이다. **그 뒤의 승인과 실행은 게이트웨이의 감사 기록에 없다.** 게이트웨이를 지나지 않기 때문이다. 신청 번호로 잇는 방법은 `contracts/approvals/README.md`의 "기록을 잇는 방법"에 있다.
 - "기록을 쓰지 못해도 호출을 막지 않는다"는 게이트웨이의 감사 기록에 대한 것이고 M3에서도 그대로다. agentgateway는 기록을 호출이 끝난 뒤에 쓴다. 쓰기 도구에서 실행 앞에 남기고 실패하면 막는 기록은 검사 서비스의 판정 기록(접수 앞)과 승인 창구의 기록(실행 앞)이다(ADR-T083-07).
 
 ### 설정 검사가 더 보는 것 (M3부터)
 
-`services/gateway/check_config.py`가 운영 설정과 시험 설정에서 아래를 더 본다. 구현하는 PR이 넣는다.
+`services/gateway/check_config.py`가 운영 설정과 시험 설정에서 아래를 더 본다(T-094). 3, 4, 6번은 기준 설정까지 함께 바꿔도 막는다. 4번은 정책이 있는지까지가 그렇고, 값은 기준 설정과 견준다.
 
 1. `mcp.policies.backendAuth`가 `passthrough`다.
 2. `mcp.targets`가 하나이고 이름이 `expense-ledger`다. 대상을 늘리면 도구 토큰이 그 서버에도 가므로 이 검사를 고치는 PR이 `security-reviewer` 검토를 받는다.
-3. `retry` 정책이 어디에도 없다. 쓰기 도구의 호출이 다시 보내지면 안 된다.
+3. `retry` 정책이 어디에도 없다. 쓰기 도구의 호출이 다시 보내지면 안 된다. 설정의 어느 깊이에서든 키 `retry`와 `retries`를 찾는다.
 4. `localRateLimit`의 조건과 값이 기준 설정과 같다.
-5. 운영 설정의 `allow`에 든 도구는 기준 설정의 것과 같다. "운영 설정에 `request_budget_transfer`가 없다"를 보던 M2의 검사는 뺀다. 시험용 에이전트(`expense-tester`)는 시험 설정에만 있다는 검사는 그대로 둔다.
-6. `audit.step_id`와 검사 서비스에 넘기는 `step_id`가 있다.
+5. 운영 설정의 `allow`에 든 에이전트와 도구는 기준 설정의 것과 같다. "운영 설정에 `request_budget_transfer`가 없다"를 보던 M2의 검사는 뺀다. 시험용 에이전트(`expense-tester`)는 시험 설정에만 있다는 검사는 그대로 둔다.
+6. `audit.step_id`와 검사 서비스에 넘기는 `step_id`가 있고 값이 `request.headers["x-tool-step-id"]`다.
+
+### 게이트웨이를 붙여 확인한 것 (M3)
+
+agentgateway 1.8.1에 **기준 설정 그대로**(주소 둘만 바꾼 사본)를 걸고 확인했다. `services/gateway/tests/test_gateway.py`의 `integration` 시험이 본다. agentgateway를 올리면 다시 확인한다.
+
+| 확인한 것 | 결과 |
+|---|---|
+| 시연 에이전트의 `approve_transfer_request` | HTTP 400, `reason: Authorization`, `error: mcp: authorization denied for tool: approve_transfer_request`. 가짜 MCP 서버에 그 이름의 도구를 두어도 닿지 않는다. 검사 서비스에는 먼저 오고(통제 선언에 없는 도구라 통과로 답한다) 허용 규칙이 막는다 |
+| 시연 에이전트의 전용 신청과 신청 조회 | 검사 서비스가 통과로 답하면 MCP 서버에 닿는다. `get_transfer_requests`에는 수의 제한이 걸리지 않는다 |
+| `localRateLimit`과 검사의 순서 | **수를 세는 것이 `mcpGuardrails`보다 먼저다.** 수를 넘긴 호출은 검사 서비스에 오지 않는다. 그래서 그 호출에는 판정 기록도 `control.denied` 로그도 없다 |
+| 거부된 신청 | 센다. 검사 서비스가 거부한 신청(`policy_denied` 등) 다섯 뒤의 여섯째는 통과할 신청이어도 `RateLimit`이다. 허용 규칙이 거부한 에이전트의 신청도 센다 |
+| 통의 열쇠 | `jwt.run_id`다. 같은 실행이면 세션이나 사용자가 달라도 같은 통이다(실행 id는 진입 API가 서명한 값이라 부르는 쪽이 고르지 못한다). 다른 실행은 처음부터 센다. 같은 실행의 조회는 수를 넘긴 뒤에도 된다 |
+| 게이트웨이를 다시 띄움 | 통이 메모리에 있어 처음부터 센다(ADR-T083-06이 받아들인 것) |
+| 실패한 전용 신청 | 도구의 오류 결과나 응답 헤더를 기다리다 끊긴 호출을 게이트웨이가 다시 보내지 않는다. MCP 서버는 한 번만 받는다 |
+| `X-Tool-Step-Id` | 검사 서비스의 `metadata_context.step_id`와 감사 기록의 `audit.step_id`에 같은 값으로 간다. 헤더가 없으면 두 자리에서 빠지고 게이트웨이는 막지 않는다. 헤더가 둘이면 두 자리 모두 글자열의 목록이다(두 값이 같아도). `require`는 이 값을 보지 않으므로 막는 것은 검사 서비스다 |
+| 통제 선언에 든 도구를 허용되지 않은 에이전트가 부름 | 진짜 검사 서비스가 `control_denied not_allowed`로 스스로 거부한다. 감사 기록은 `reason: MCP`다. M2까지는 `contract.deferred` 로그를 남기고 `reason: Authorization`이었다 |
+
+통의 열쇠를 `jwt.sid`(세션)로 바꾸는 것을 구현하면서 따져 보았고 `jwt.run_id`로 두었다. ADR-T083-06의 상한은 "실행 하나"에 거는 것이고, 재개된 실행은 같은 접수 키를 다시 보내 새 신청을 만들지 않는다. 세션으로 묶으면 긴 대화에서 정당한 신청이 막히고, 실행을 새로 여는 것을 막지도 못한다(세션도 새로 열 수 있다). 사람 한 명이 낼 수 있는 신청의 수를 묶는 것은 이 정책의 일이 아니다.
 
 ## 감사 기록
 
 게이트웨이의 표준 출력(JSON 한 줄이 기록 하나)을 파일로도 이어 쓴다. 파일은 게이트웨이를 다시 띄워도 남는다. 경로는 `AUDIT_LOG_PATH`다. 줄은 `\n`으로만 나눈다. 입력에 든 U+2028 같은 글자가 그대로 남으므로 파이썬의 `splitlines()`를 쓰면 기록이 쪼개진다.
 
-**고르기.** `scope`가 `request`이고, `audit.method`가 `tools/call`이거나 `reason`이 `JwtAuth`인 줄이 감사 기록이다. 나머지(`initialize`, `tools/list` 등)는 연결 기록이다.
+**고르기.** `scope`가 `request`이고, `audit.method`가 `tools/call`이거나 `reason`이 `JwtAuth` 또는 `RateLimit`(M3부터)인 줄이 감사 기록이다. 나머지(`initialize`, `tools/list` 등)는 연결 기록이다.
 
 **읽기.** 위에서부터 처음 맞는 줄을 따른다.
 
 | 조건 | 허용 여부 | 성공 여부 |
 |---|---|---|
-| `reason`이 `JwtAuth` 또는 `Authorization` | 거부 | 실행 안 됨 |
-| `error`가 `mcp: mcpGuardrails rejected:`로 시작한다 | 거부 (행동 계약의 검사) | 실행 안 됨 |
+| `reason`이 `JwtAuth`, `Authorization`, `RateLimit`(M3부터. 실행 하나의 전용 신청이 수를 넘었다) | 거부 | 실행 안 됨 |
+| `error`가 `mcp: mcpGuardrails rejected:`로 시작한다 | 거부 (정책과 행동 계약의 검사) | 실행 안 됨 |
 | `reason`이 `DownstreamDisconnect` | 허용 | 알 수 없음. 하네스가 결과를 받기 전에 끊겼다 |
 | 그 밖의 `reason`이 있음 | 허용 | 실패 |
 | `audit.is_error`가 `true` | 허용 | 실패 (도구가 오류를 돌려줌) |

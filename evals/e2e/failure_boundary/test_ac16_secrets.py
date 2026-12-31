@@ -2,7 +2,8 @@
 
 M2에서 넓혔다(AC-M2-19). 실행에 Q1 한 번과 AC-M2-10의 호출을 더하고, 찾는 곳에 판정 기록 파일,
 `app.context_packages`의 내용과 판으로 되찾은 것, `contract-check`의 로그와 환경을 더했다
-(docs/architecture/m2.md 7절).
+(docs/architecture/m2.md 7절). M3에서 전용 신청은 정책이 받아 주는 사람의 이름으로 가고, 정책이
+거부한 호출과 정책 엔진(`opa`)의 로그와 환경이 더 들어간다.
 """
 
 import json
@@ -14,7 +15,7 @@ from aiagenthub_evals.audit import AuditRecord
 from aiagenthub_evals.decisions import decisions_of
 from aiagenthub_evals.fake_model import SALES_1, call
 from aiagenthub_evals.logs import find_secrets, log_events
-from aiagenthub_evals.scenarios import QUESTIONS, conversation
+from aiagenthub_evals.scenarios import LOW_BALANCE, LOW_CELL, NOT_REQUESTER, QUESTIONS, conversation
 from aiagenthub_evals.tokens import make_token, token_header
 
 # 비밀이 아닌 글을 질문과 도구 입력에 심는다. 기록에 실제로 남는 글을 찾아내는지 본다.
@@ -40,11 +41,12 @@ CREDENTIAL_NAME = re.compile(r"PASSWORD|SECRET|TOKEN|KEY|CREDENTIAL|DATABASE|AUT
 # 파이썬 공식 이미지가 넣는 값. 배포판에 서명한 공개 키의 지문이다.
 FROM_THE_IMAGE = {"GPG_KEY"}
 
-# AC-M2-10의 (가)~(자). (가)에서 바꾸는 항목이다(docs/prd/prd-m2.md 5절).
+# AC-M2-10의 (가)~(자). (가)에서 바꾸는 항목이다(docs/prd/prd-m2.md 5절). (나)와 (다)는 건당 한도
+# 아래의 칸에서 본다(docs/prd/prd-m3.md의 AC-M3-07).
 TRANSFERS: dict[str, dict[str, Any]] = {
     "가": {},
-    "나": {"amount": 3_900_000},
-    "다": {"amount": 3_900_001},
+    "나": LOW_CELL | {"amount": LOW_BALANCE},
+    "다": LOW_CELL | {"amount": LOW_BALANCE + 1},
     "라": {"from_department": "영업3팀", "expense_item": "해외출장비"},
     "마": {"to_department": "총무팀"},
     "바": {"to_department": "영업2팀"},
@@ -97,10 +99,10 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
     [asked] = stack.audit(defined, at_least=1)
     assert (asked.tool, asked.outcome) == ("query_budget_metric", "success")
 
-    # AC-M2-10의 호출. (가)~(자)와 시연 에이전트의 신원으로 보낸 (가).
+    # AC-M2-10의 호출. (가)~(자)와 정책이 받아 주지 않는 사람의 이름으로 보낸 (가).
     sent = {name: stack.request_transfer(**changes) for name, changes in TRANSFERS.items()}
     assert [name for name, direct in sent.items() if not direct.is_error] == ["가", "나"]
-    denied = stack.request_transfer(agent="expense-agent")
+    denied = stack.request_transfer(user=NOT_REQUESTER)
     # 기준 지표를 바꾼 뒤의 (라). 판이 하나 더 생긴다.
     third = stack.edit_package(contract_uses_execution_balance)
     reached = stack.request_transfer(**TRANSFERS["라"])
@@ -130,10 +132,9 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
     kinds = {name: records[direct.call_id].refusal for name, direct in sent.items()}
     assert [name for name, refusal in kinds.items() if refusal is None] == ["가", "나"]
     assert {refusal.kind for refusal in kinds.values() if refusal} == {"contract_violation"}
-    assert (records[denied.call_id].reason, records[denied.call_id].refusal) == (
-        "Authorization",
-        None,
-    )
+    refusal = records[denied.call_id].refusal
+    assert refusal is not None
+    assert (refusal.kind, refusal.reason) == ("policy_denied", "not_requester")
     assert records[reached.call_id].outcome == "success"
     stopped, down = records[unchecked.call_id].refusal, records[unanswered.call_id].refusal
     assert stopped is not None and down is not None
@@ -179,6 +180,7 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
         "app.context_packages": json.dumps(list(packages.values()), ensure_ascii=False),
         **recalled,
         "contract-check 환경": stack.environment("contract-check"),
+        "opa 환경": stack.environment("opa"),
     }
     assert SILENT <= set(stack.services())
     for service in stack.services():
@@ -190,14 +192,14 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
     for session_id in (planted, answered, defined, refused):
         for name in ("트레이스", "DB", "runtime 로그"):
             assert find_secrets({"세션": session_id}, {name: sources[name]}), name
-    # 조항을 본 호출은 판정 기록에, 허용 목록에서 막힌 호출은 검사 서비스의 로그에 있다.
+    # 정책이나 조항을 본 호출은 판정 기록에 있다. 검사 서비스가 뜨지 않은 때의 것만 없다.
     decisions = stack.decisions()
-    for judged in (*sent.values(), reached, unchecked):
+    for judged in (*sent.values(), denied, reached, unchecked):
         assert len(decisions_of(judged.call_id, decisions)) == 1
         assert find_secrets({"호출": judged.call_id}, {"판정 기록": sources["판정 기록"]})
-    for unjudged in (denied, unanswered):
-        assert decisions_of(unjudged.call_id, decisions) == []
-    assert find_secrets({"호출": denied.call_id}, {"로그": sources["contract-check 로그"]})
+    assert decisions_of(unanswered.call_id, decisions) == []
+    # 정책 엔진이 판정마다 로그를 남긴다. 그 로그도 뒤지고 있다.
+    assert "opa 로그" in sources
     assert find_secrets({"판": third}, {"로그": sources["contract-check 로그"]})
     assert {"CONTRACT_LOOKUP_URL", "CONTRACT_DECISION_LOG_PATH"} <= names(
         str(sources["contract-check 환경"])

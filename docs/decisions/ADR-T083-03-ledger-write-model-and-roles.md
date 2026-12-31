@@ -21,7 +21,7 @@
 8. **코드가 틀려도 DB가 거절하게 한다.** 상태가 가는 길, 접수 열의 불변, 자기 승인, 승인 없는 전용 줄, 신청과 다른 전용 줄을 제약과 방아쇠로 막는다.
 9. **처음의 원장은 전용이 한 건도 없는 원장이다.** 되돌리기는 관리 역할이 두 표를 비우는 명령이다.
 
-표와 권한은 `contracts/pending/db/ledger.sql`과 `contracts/db/README.md`의 "전용"에 있다.
+표와 권한은 `contracts/db/ledger.sql`과 `contracts/db/README.md`의 "전용"에 있다. 이 결정을 쓸 때는 `contracts/pending/db/ledger.sql`에 있었고 T-086(PR 100)이 제자리로 옮겼다. "따를 것"의 PostgreSQL 18에서의 확인도 그 작업의 시험으로 끝났다.
 
 ## 버린 대안
 

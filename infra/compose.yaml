@@ -86,9 +86,66 @@ services:
       timeout: 3s
       retries: 30
 
-  # 행동 계약의 검사 서비스. 게이트웨이가 도구 호출마다 묻는다. 약속은 contracts/gateway/README.md의
-  # "행동 계약의 검사"에 있다. 부르는 쪽을 확인하지 않고 원장 MCP 서버에 토큰 없이 닿으므로,
-  # runtime이 닿지 않는 tools에만 붙이고 포트를 호스트에 열지 않는다. 비밀은 하나도 주지 않는다.
+  # 정책 엔진(OPA. M3). 검사 서비스가 전용 신청마다 묻는다. 약속은 contracts/policy/README.md에 있다.
+  # 부르는 쪽을 확인하지 않으므로 policy에만 붙이고 포트를 호스트에 열지 않는다. runtime, gateway,
+  # expense-ledger에서는 닿지 않는다. 환경 변수는 하나도 주지 않는다. 정책 둘과 자료만 읽기 전용으로 붙인다.
+  # packages/policy 전체를 붙이지 않는다. 통제 선언까지 자료로 읽혀 모든 판정이 틀어진다.
+  # 시작할 때 한 번 읽는다. 정책이나 자료를 고치면 이 컨테이너를 다시 만든다(infra/README.md).
+  opa:
+    image: aiagenthub-opa:local
+    build:
+      context: infra/images
+      dockerfile: opa.Dockerfile
+      args:
+        OPA_BASE_IMAGE: ${OPA_BASE_IMAGE:-debian:13.8-slim}
+        OPA_DOWNLOAD_BASE: ${OPA_DOWNLOAD_BASE:-https://github.com/open-policy-agent/opa/releases/download}
+        # scripts/opa.env의 값과 같게 둔다(infra/tests/test_compose.py가 견준다). 계약이 확인한 버전이다.
+        OPA_VERSION: "1.23.3"
+        OPA_SHA256_LINUX_AMD64: eb9f15fa31dcef64b0becae753dbd3e27ec6fe7641748614d4ea7903af50bd1c
+        OPA_SHA256_LINUX_ARM64: 74ebcc877967025eefbf609436ae620470ddb6a504547d577b717c5610fc85c5
+    # --skip-version-check가 없으면 뜰 때 새 판이 있는지 바깥에 묻는다. --watch는 쓰지 않는다.
+    command:
+      - run
+      - --server
+      - --addr
+      - ":8181"
+      - --authorization=basic
+      - --log-format=json
+      - --skip-version-check
+      - transfer.rego
+      - authz.rego
+      - data
+    networks: [policy]
+    volumes:
+      - type: bind
+        source: packages/policy/transfer.rego
+        target: /policy/transfer.rego
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: packages/policy/authz.rego
+        target: /policy/authz.rego
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: packages/policy/data
+        target: /policy/data
+        read_only: true
+        bind: { create_host_path: false }
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      # 요청을 받는 포트가 열렸는지만 본다. 정책을 읽지 못하면 뜨지 않고 끝나므로 포트도 열리지 않는다.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8181"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # 정책과 행동 계약의 검사 서비스. 게이트웨이가 도구 호출마다 묻는다. 약속은 contracts/gateway/README.md의
+  # "행동 계약의 검사"와 "정책의 검사와 통제 선언"에 있다. 부르는 쪽을 확인하지 않고 원장 MCP 서버에
+  # 토큰 없이 닿으므로, runtime이 닿지 않는 tools와 policy에만 붙이고 포트를 호스트에 열지 않는다.
+  # 비밀은 하나도 주지 않는다.
   contract-check:
     <<: *python-service
     command: [python, -m, aiagenthub_contract_check, --host, 0.0.0.0]
@@ -97,8 +154,20 @@ services:
       CONTRACT_CHECK_GATEWAY_CONFIG: /etc/agentgateway/config.yaml
       CONTRACT_LOOKUP_URL: http://expense-ledger:9101/mcp
       CONTRACT_DECISION_LOG_PATH: /var/log/contract-check/decisions.jsonl
-    networks: [tools]
+      POLICY_URL: http://opa:8181
+      CONTROLS_FILE: /etc/contract-check/controls.yaml
+    networks: [tools, policy]
+    # 정책 엔진이 먼저 뜬다. 없이 떠도 되지만(조회는 되고 전용 신청만 policy_unchecked로 거부된다)
+    # 띄우는 명령이 정책 엔진의 실패를 알리게 한다.
+    depends_on:
+      opa: { condition: service_healthy }
     volumes:
+      # 통제 선언. 통제를 거쳐야 하는 도구가 적혀 있다. 시작할 때 한 번 읽는다.
+      - type: bind
+        source: packages/policy/controls.yaml
+        target: /etc/contract-check/controls.yaml
+        read_only: true
+        bind: { create_host_path: false }
       # 컨텍스트 패키지. 시작할 때 한 번 읽으므로 고치면 다시 띄운다(contracts/context/README.md).
       - type: bind
         source: ${CONTEXT_PACKAGES_DIR:-packages/context}
@@ -249,6 +318,9 @@ networks:
   boundary:
     internal: true
   tools:
+    internal: true
+  # 정책 엔진에 묻는 길(M3). opa와 그것에 묻는 서비스만 붙인다.
+  policy:
     internal: true
   db-runtime:
     internal: true

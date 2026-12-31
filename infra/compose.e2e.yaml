@@ -78,6 +78,16 @@ services:
         read_only: true
         bind: { create_host_path: false }
 
+  opa:
+    healthcheck: *fast-start
+    volumes:
+      # 정책 자료의 자리. 시험이 한도를 바꾼 사본을 붙일 때 쓴다(AC-M3-05). 주지 않으면 저장소의 것이다.
+      - type: bind
+        source: ${E2E_POLICY_DATA_DIR:-packages/policy/data}
+        target: /policy/data
+        read_only: true
+        bind: { create_host_path: false }
+
   contract-check:
     healthcheck: *fast-start
     volumes:

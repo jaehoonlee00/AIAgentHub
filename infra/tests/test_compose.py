@@ -34,6 +34,8 @@ NETWORKS = {
     "edge": {"runtime"},
     "boundary": {"runtime", "gateway"},
     "tools": {"gateway", "expense-ledger", "contract-check"},
+    # 정책 엔진에 묻는 길(M3). 승인 창구가 생기면 그것도 붙는다(contracts/policy/README.md).
+    "policy": {"opa", "contract-check"},
     "db-runtime": {"runtime", "postgres"},
     "db-ledger": {"expense-ledger", "postgres", "migrate"},
     "observe": {"runtime"},
@@ -196,6 +198,9 @@ def test_services_get_only_the_variables_in_the_contract(kind: str, config: dict
         # 계약의 표에 있어도 시험에서만 쓰는 것이다.
         if kind != "e2e":
             assert not {name for name in given if name.startswith("TEST_")}
+    # 정책 엔진은 변수를 받지 않는다(contracts/common.md의 "OPA에는 환경 변수로 주는 값이 없다").
+    assert not config["services"]["opa"].get("environment")
+    assert "env_file" not in config["services"]["opa"]
 
 
 def test_ports_are_open_only_on_loopback(kind: str, config: dict[str, Any]) -> None:
@@ -265,7 +270,21 @@ def test_mounts_and_privileges(project: Project, kind: str, config: dict[str, An
         "CONTRACT_CHECK_GATEWAY_CONFIG": "/etc/agentgateway/config.yaml",
         "CONTRACT_LOOKUP_URL": "http://expense-ledger:9101/mcp",
         "CONTRACT_DECISION_LOG_PATH": "/var/log/contract-check/decisions.jsonl",
+        "POLICY_URL": "http://opa:8181",
+        "CONTROLS_FILE": "/etc/contract-check/controls.yaml",
     }
+    # 통제 선언은 검사 서비스에만 붙는다. 정책 엔진에는 붙이지 않는다(자료로 읽혀 판정이 틀어진다).
+    controls = str(ROOT / "packages/policy/controls.yaml")
+    assert mounts["contract-check", "/etc/contract-check/controls.yaml"] == controls
+    assert {place for place, source in mounts.items() if source == controls} == {
+        ("contract-check", "/etc/contract-check/controls.yaml")
+    }
+    # 정책 엔진에는 정책 둘과 자료만 붙는다. packages/policy 전체도, 다른 것도 붙지 않는다.
+    assert {target: source for (name, target), source in mounts.items() if name == "opa"} == {
+        f"/policy/{name}": str(ROOT / "packages/policy" / name)
+        for name in ("transfer.rego", "authz.rego", "data")
+    }
+    assert "volume" not in {v["type"] for v in config["services"]["opa"]["volumes"]}
     # 원장 MCP 서버는 게이트웨이와 같은 공개 키 파일을 읽는다. 개인 키는 runtime에만 있다.
     assert (
         mounts["expense-ledger", "/etc/expense-ledger/jwks.json"]
@@ -273,7 +292,7 @@ def test_mounts_and_privileges(project: Project, kind: str, config: dict[str, An
     )
     ledger = config["services"]["expense-ledger"]["environment"]
     assert ledger["TOOL_TOKEN_JWKS_FILE"] == "/etc/expense-ledger/jwks.json"
-    assert len(mounts) == 11
+    assert len(mounts) == 15
     # 기록이 남는 볼륨은 쓰는 서비스에만 붙는다. 다른 컨테이너가 기록을 고치거나 지우지 못한다.
     named = {
         (name, volume["source"]): volume["target"]
@@ -340,7 +359,56 @@ def test_gateway_waits_for_the_check_service(config: dict[str, Any]) -> None:
         "service_healthy"
     )
     # 검사 서비스는 원장 MCP 서버와 DB를 기다리지 않는다(docs/architecture/m2.md 4절).
-    assert "depends_on" not in config["services"]["contract-check"]
+    # 기다리는 것은 정책 엔진 하나다(M3).
+    assert config["services"]["contract-check"]["depends_on"].keys() == {"opa"}
+    assert config["services"]["contract-check"]["depends_on"]["opa"]["condition"] == (
+        "service_healthy"
+    )
+    assert "depends_on" not in config["services"]["opa"]
+
+
+def test_policy_engine_is_the_pinned_one_and_runs_as_the_contract_says(
+    config: dict[str, Any],
+) -> None:
+    opa = config["services"]["opa"]
+    # 버전과 해시는 통합 시험이 받는 실행 파일(scripts/opa.env)과 같다.
+    pinned = dict(
+        line.split("=", 1)
+        for line in (ROOT / "scripts/opa.env").read_text(encoding="utf-8").splitlines()
+        if line and not line.startswith("#")
+    )
+    args = opa["build"]["args"]
+    for name in ("OPA_VERSION", "OPA_SHA256_LINUX_AMD64", "OPA_SHA256_LINUX_ARM64"):
+        assert args[name] == pinned[name], name
+    # contracts/policy/README.md의 "OPA를 띄우는 방법"에 적힌 명령이다.
+    contract = (ROOT / "contracts/policy/README.md").read_text(encoding="utf-8")
+    command = "opa " + " ".join(opa["command"])
+    assert f"`{command}`" in contract
+    assert "--skip-version-check" in opa["command"] and "--watch" not in opa["command"]
+    assert "--authorization=basic" in opa["command"]
+    # 넘기는 경로는 셋뿐이다. 디렉터리 전체(.)를 넘기지 않는다.
+    assert opa["command"][-3:] == ["transfer.rego", "authz.rego", "data"]
+    assert "ports" not in opa and opa["read_only"] and opa["cap_drop"] == ["ALL"]
+
+
+def test_policy_data_can_be_replaced_only_in_the_e2e_composition(
+    project: Project, tmp_path: Path
+) -> None:
+    """종단 시험은 한도를 바꾼 자료를 붙인다(AC-M3-05). 개발용 구성은 저장소의 자료만 읽는다."""
+    given = {"E2E_POLICY_DATA_DIR": str(tmp_path), "POLICY_DATA_DIR": str(tmp_path)}
+
+    def data(*options: str) -> dict[str, Any]:
+        result = project.compose(*options, "config", "--format", "json", **given)
+        assert result.returncode == 0, result.stderr[-3000:]
+        volumes = json.loads(result.stdout)["services"]["opa"]["volumes"]
+        [mount] = [volume for volume in volumes if volume["target"] == "/policy/data"]
+        assert len(volumes) == 3
+        return mount
+
+    replaced = data(*project.options["e2e"])
+    assert (replaced["source"], replaced["read_only"]) == (str(tmp_path), True)
+    assert replaced["bind"]["create_host_path"] is False
+    assert data()["source"] == str(ROOT / "packages/policy/data")
 
 
 def test_context_packages_come_from_the_named_directory(project: Project, tmp_path: Path) -> None:
@@ -475,8 +543,9 @@ def test_runtime_cannot_reach_the_check_service(places: Places) -> None:
         for (place, _), address in places.addresses.items()
         if place == "contract-check"
     ]
-    assert len(check) == 1
-    assert places.reachable("runtime", [*check, ("contract-check", PORT)]) == [False, False]
+    # tools와 policy의 주소 둘이다.
+    assert len(check) == 2
+    assert places.reachable("runtime", [*check, ("contract-check", PORT)]) == [False] * 3
     assert places.reachable("gateway", [("contract-check", PORT)]) == [True]
     assert places.reachable("contract-check", [("expense-ledger", PORT)]) == [True]
     # 검사 서비스의 자리에서는 DB와 하네스에 닿지 않는다.
@@ -484,6 +553,19 @@ def test_runtime_cannot_reach_the_check_service(places: Places) -> None:
         False,
         False,
     ]
+
+
+def test_only_the_check_service_reaches_the_policy_engine(places: Places) -> None:
+    # 정책 엔진은 부르는 쪽을 확인하지 않는다. 하네스나 게이트웨이, 원장 MCP 서버의 자리에서 닿으면
+    # 누가 무엇을 할 수 있는지를 마음대로 물어볼 수 있다. 이름으로도 주소로도 닿지 않아야 한다.
+    opa = [(address, PORT) for (place, _), address in places.addresses.items() if place == "opa"]
+    assert len(opa) == 1
+    for place in ("runtime", "gateway", "expense-ledger", "postgres", "migrate"):
+        assert places.reachable(place, [*opa, ("opa", PORT)]) == [False, False], place
+    assert places.reachable("contract-check", [*opa, ("opa", PORT)]) == [True, True]
+    # 정책 엔진의 자리에서는 묻는 서비스 말고 어디에도 닿지 않는다.
+    others = [(name, PORT) for name in ("runtime", "gateway", "expense-ledger", "postgres")]
+    assert places.reachable("opa", others) == [False] * len(others)
 
 
 def test_containers_connect_only_through_shared_networks(places: Places) -> None:
@@ -533,7 +615,7 @@ def test_everything_is_up(running: Project) -> None:
 
 def test_up_again_keeps_the_unchanged_services(running: Project) -> None:
     def containers() -> dict[str, str]:
-        names = ("postgres", "expense-ledger", "runtime", "contract-check", "gateway")
+        names = ("postgres", "expense-ledger", "runtime", "contract-check", "gateway", "opa")
         return {name: running.run("ps", "--quiet", name).strip() for name in names}
 
     def image() -> str:
@@ -548,7 +630,7 @@ def test_up_again_keeps_the_unchanged_services(running: Project) -> None:
     assert image() == built
     # gateway와 contract-check는 부를 때마다 함께 새로 만든다(infra/tools/up.sh).
     kept = {name for name in before if before[name] == after[name]}
-    assert kept == {"postgres", "expense-ledger", "runtime"}
+    assert kept == {"postgres", "expense-ledger", "runtime", "opa"}
 
 
 def test_missing_model_settings_are_named(running: Project) -> None:
@@ -600,6 +682,8 @@ def test_check_service_runs_with_the_gateways_rules(running: Project) -> None:
     # 무엇에 계약이 걸렸는지는 이 줄로 안다.
     [loaded] = [event for event in events if event["event"] == "contract.loaded"]
     assert loaded["tools"] == ["request_budget_transfer"]
+    # 통제 선언에 든 도구. 이 도구의 호출은 정책까지 거친다.
+    assert loaded["controlled"] == ["request_budget_transfer"]
     # 게이트웨이와 같은 파일을 읽는다. 글자까지 같다.
     read = "cat /etc/agentgateway/config.yaml"
     assert running.run("exec", "-T", "contract-check", "sh", "-c", read) == running.run(
@@ -612,8 +696,100 @@ def test_check_service_runs_with_the_gateways_rules(running: Project) -> None:
     assert MODEL_KEY not in environment and "DATABASE" not in environment
 
 
+POLICY_QUESTION = """
+import json, sys, urllib.request
+body = json.dumps({"input": json.loads(sys.argv[1])}).encode()
+request = urllib.request.Request(
+    "http://opa:8181/v1/data/aiagenthub/transfer/request", body,
+    {"Content-Type": "application/json"},
+)
+print(urllib.request.urlopen(request, timeout=3).read().decode())
+"""
+
+
+def ask_policy(running: Project, user: str, amount: int) -> dict[str, Any]:
+    # 도구 호출의 입력 그대로다(contracts/tools/expense-ledger.json의 request_budget_transfer).
+    arguments = {
+        "from_department": "영업2팀",
+        "to_department": "영업1팀",
+        "expense_item": "국내출장비",
+        "quarter": "2026-Q4",
+        "amount": amount,
+    }
+    question = {
+        "rule": "request",
+        "subject": {"id": user},
+        "agent": "expense-agent",
+        "tool": "request_budget_transfer",
+        "arguments": arguments,
+    }
+    command = ["exec", "-T", "contract-check", "python", "-c", POLICY_QUESTION]
+    return json.loads(running.run(*command, json.dumps(question)))["result"]
+
+
+def test_policy_engine_answers_the_check_service_with_the_repository_policy(
+    running: Project,
+) -> None:
+    """진짜 OPA 컨테이너가 저장소의 정책과 자료로 답한다. 검사 서비스의 자리에서 묻는다."""
+    allowed = ask_policy(running, "fin-kim", 3_000_000)
+    assert allowed.keys() == {"allow", "data_version"} and allowed["allow"] is True
+    assert re.fullmatch(r"[0-9a-f]{64}", allowed["data_version"])
+    for user, amount, reason in (
+        ("staff-jung", 100_000, "not_requester"),
+        ("fin-kim", 3_000_001, "over_limit"),
+    ):
+        denied = ask_policy(running, user, amount)
+        assert (denied["allow"], denied["reason"]) == (False, reason)
+        assert denied["data_version"] == allowed["data_version"]
+    # 열어 둔 물음 말고는 답하지 않는다. 자료를 읽거나 고치는 길이 없다.
+    script = (
+        "import urllib.request, urllib.error\n"
+        "for method, path in (('GET', '/v1/data'), ('GET', '/v1/policies'),"
+        " ('PUT', '/v1/data/aiagenthub/org'), ('POST', '/v1/data/aiagenthub/org')):\n"
+        "    request = urllib.request.Request('http://opa:8181' + path, b'{}', method=method)\n"
+        "    try:\n"
+        "        print(urllib.request.urlopen(request, timeout=3).status)\n"
+        "    except urllib.error.HTTPError as error:\n"
+        "        print(error.code)\n"
+    )
+    codes = running.run("exec", "-T", "contract-check", "python", "-c", script).split()
+    assert codes == ["401"] * 4
+
+
+def test_policy_engine_listens_on_one_port_and_changes_nothing(running: Project) -> None:
+    user, ports = listening_ports(running, "opa")
+    assert user == "10003" and ports == {8181}
+    for path in ("/policy/transfer.rego", "/policy/data/new.json", "/policy/new.rego", "/new"):
+        script = f": >> {path}"
+        assert running.compose("exec", "-T", "opa", "sh", "-c", script).returncode != 0, path
+    # 통제 선언은 붙지 않았다. 변수는 이미지가 주는 것 말고 없다.
+    assert running.run("exec", "-T", "opa", "ls", "/policy").split() == [
+        "authz.rego",
+        "data",
+        "transfer.rego",
+    ]
+    names = {line.split("=", 1)[0] for line in running.run("exec", "-T", "opa", "env").splitlines()}
+    assert names <= {"PATH", "HOSTNAME", "HOME"}
+    # 호스트에 연 포트가 없다.
+    assert running.compose("port", "opa", "8181").returncode != 0
+
+
+def test_only_the_check_service_reaches_the_running_policy_engine(running: Project) -> None:
+    script = "import socket; socket.create_connection(('opa', 8181), 3)"
+    for service in ("runtime", "expense-ledger"):
+        assert running.compose("exec", "-T", service, "python", "-c", script).returncode != 0
+    open_port = "exec 3<>/dev/tcp/opa/8181"
+    assert running.compose("exec", "-T", "gateway", "bash", "-c", open_port).returncode != 0
+    assert running.compose("exec", "-T", "contract-check", "python", "-c", script).returncode == 0
+
+
 def test_check_service_writes_only_its_decision_log(running: Project) -> None:
-    for path in ("/etc/agentgateway/config.yaml", "/app/packages/context/new.yaml", "/app/new"):
+    for path in (
+        "/etc/agentgateway/config.yaml",
+        "/etc/contract-check/controls.yaml",
+        "/app/packages/context/new.yaml",
+        "/app/new",
+    ):
         script = f": >> {path}"
         assert running.compose("exec", "-T", "contract-check", "sh", "-c", script).returncode != 0
     # 시작할 때 판정 기록 파일을 만들어 본다. 디렉터리는 검사 서비스만 읽고 쓴다.

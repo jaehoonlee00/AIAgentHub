@@ -207,13 +207,8 @@ def test_allowed_write_tool_missing_from_controls_fails(root: Path, opa: str) ->
 
 
 def test_write_tool_allowed_in_production_without_controls_fails(root: Path, opa: str) -> None:
+    # 운영 설정은 M3부터 시연 에이전트에게 전용 신청을 연다. 선언만 비우면 걸린다.
     (root / CONTROLS).write_text("tools: {}\n", encoding="utf-8")
-    replace(
-        root,
-        CONFIG,
-        '"check_expense_policy"]',
-        '"check_expense_policy", "request_budget_transfer"]',
-    )
     fails_with(check(root, opa), f"request_budget_transfer ({TEST_CONFIG}, {CONFIG}의 allow)")
 
 
@@ -233,8 +228,8 @@ def test_allowed_tool_the_contracts_do_not_know_counts_as_a_write_tool(
     replace(
         root,
         CONFIG,
-        '"check_expense_policy"]',
-        '"check_expense_policy", "approve_transfer_request"]',
+        '"get_transfer_requests"]',
+        '"get_transfer_requests", "approve_transfer_request"]',
     )
     fails_with(check(root, opa), "허용된 쓰기 도구가 통제 선언에 없다: approve_transfer_request")
 

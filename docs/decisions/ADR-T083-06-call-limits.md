@@ -41,5 +41,5 @@ T-082가 확인했다. "응답 하나"를 아는 것은 하네스뿐이다. 게�
 
 ## 따를 것
 
-- `contracts/harness/README.md`의 "쓰기 도구를 부를 때", `contracts/pending/gateway/reference-config.yaml`.
+- `contracts/harness/README.md`의 "쓰기 도구를 부를 때", `contracts/gateway/reference-config.yaml`(T-094가 `contracts/pending/gateway/`에서 옮겼다).
 - 새 쓰기 도구를 더하면 `readOnlyHint`를 `false`로 적는다. 빠뜨리면 2번에 걸리지 않으므로, `make check`가 허용된 도구 가운데 `readOnlyHint`가 `true`가 아닌 것은 통제 선언에 있는지 본다(ADR-T083-05). 거꾸로 `true`로 잘못 적은 쓰기 도구는 리뷰가 막는다.

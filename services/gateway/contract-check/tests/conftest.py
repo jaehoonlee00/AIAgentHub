@@ -1,14 +1,16 @@
 """검사 서비스의 시험이 함께 쓰는 것.
 
-조회 도구(query_budget_metric)를 흉내 내는 MCP 서버, 임시 패키지, gRPC로 묻는 도우미가 있다.
-게이트웨이와 진짜 원장 MCP 서버 없이 돈다.
+조회 도구(query_budget_metric)를 흉내 내는 MCP 서버, 정해진 답을 주는 가짜 OPA, 임시 패키지,
+gRPC로 묻는 도우미가 있다. 게이트웨이, 진짜 원장 MCP 서버, 진짜 OPA 없이 돈다.
 """
 
 import asyncio
+import http.server
 import json
 import shutil
 import socket
 import threading
+import time
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterator, Mapping
 from contextlib import asynccontextmanager
@@ -22,7 +24,9 @@ import pytest
 import uvicorn
 from aiagenthub_context import Package, default_bindings, load_packages
 from aiagenthub_contract_check import ext_mcp_pb2, ext_mcp_pb2_grpc
+from aiagenthub_contract_check.controls import Control, parse_controls
 from aiagenthub_contract_check.lookup import LedgerLookup
+from aiagenthub_contract_check.policy import OpaPolicy
 from aiagenthub_contract_check.record import DecisionLog
 from aiagenthub_contract_check.rules import load_allow_rules
 from aiagenthub_contract_check.service import ContractChecker
@@ -41,6 +45,10 @@ PACKAGE_ID = "finance-budget"
 PACKAGE_FILE = ROOT / "packages/context" / PACKAGE_ID / "package.yaml"
 LOOKUP_TOOL = "query_budget_metric"
 TRANSFER = "request_budget_transfer"
+CONTROLS_FILE = ROOT / "packages/policy/controls.yaml"
+# 정책 자료의 판처럼 생긴 값. 가짜 OPA가 판정마다 돌려준다.
+DATA_VERSION = "b17ab522cdc281da8768f38cf9bf25c2c2797b4f9ac10b972cbdf8ab73fd4f29"
+POLICY_PATH = "/v1/data/aiagenthub/transfer/request"
 
 # 시험 설정(services/gateway/config.test.yaml)과 같은 모양이다.
 # 전용 신청은 시험용 에이전트에게만 열려 있다.
@@ -204,6 +212,110 @@ def ledger() -> Iterator[FakeLedger]:
         yield server
 
 
+def allow() -> dict[str, Any]:
+    return {"allow": True, "data_version": DATA_VERSION}
+
+
+def deny(reason: str) -> dict[str, Any]:
+    return {"allow": False, "reason": reason, "data_version": DATA_VERSION}
+
+
+class FakeOpa:
+    """정해진 답을 주는 가짜 OPA(HTTP). 판정을 스스로 계산하지 않는다.
+
+    result에 준 값을 `{"result": …}`로 돌려준다. body를 주면 그 바이트를 그대로, status로 상태를 바꾸고,
+    delay로 답을 늦추고, hang_up이면 답하지 않고 연결을 끊는다. 받은 물음은 received에 남는다.
+    """
+
+    def __init__(self) -> None:
+        self.received: list[dict[str, Any]] = []
+        self.reset()
+        owner = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self) -> None:  # noqa: N802 (http.server가 정한 이름)
+                length = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(length)
+                owner.received.append(
+                    {
+                        "path": self.path,
+                        "content_type": self.headers.get("Content-Type"),
+                        "authorization": self.headers.get("Authorization"),
+                        "raw": raw,
+                    }
+                )
+                if owner.delay:
+                    time.sleep(owner.delay)
+                if owner.hang_up:
+                    self.connection.close()
+                    return
+                body = owner.body
+                if body is None:
+                    body = json.dumps({"result": owner.result}).encode("utf-8")
+                self.send_response(owner.status)
+                for key, value in owner.headers.items():
+                    self.send_header(key, value)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                try:
+                    self.wfile.write(body)
+                except OSError:
+                    pass
+
+            do_GET = do_POST  # noqa: N815
+
+            def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+                pass
+
+        self._server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._server.daemon_threads = True
+        self.url = f"http://127.0.0.1:{self._server.server_address[1]}"
+        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+
+    def __enter__(self) -> "FakeOpa":
+        self._thread.start()
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self._server.shutdown()
+        self._server.server_close()
+        self._thread.join(timeout=10)
+
+    def reset(self) -> None:
+        self.result: Any = allow()
+        self.body: bytes | None = None
+        self.status = 200
+        self.headers: dict[str, str] = {}
+        self.delay = 0.0
+        self.hang_up = False
+        self.received.clear()
+
+    def questions(self) -> list[Any]:
+        """받은 물음의 input. 수는 적힌 글자 그대로 읽는다."""
+        return [
+            json.loads(entry["raw"].decode("utf-8"), parse_float=str, parse_int=str)["input"]
+            for entry in self.received
+        ]
+
+
+@pytest.fixture(scope="session")
+def opa_server() -> Iterator[FakeOpa]:
+    with FakeOpa() as server:
+        yield server
+
+
+@pytest.fixture
+def opa(opa_server: FakeOpa) -> FakeOpa:
+    opa_server.reset()
+    return opa_server
+
+
+def repository_controls() -> dict[str, Control]:
+    """저장소의 통제 선언(packages/policy/controls.yaml)."""
+    return parse_controls(CONTROLS_FILE.read_text(encoding="utf-8"))
+
+
 def write_package(directory: Path, edit: Callable[[str], str] | None = None) -> Path:
     """저장소의 패키지를 임시 디렉터리에 옮긴다. edit로 글을 바꾼다."""
     text = PACKAGE_FILE.read_text(encoding="utf-8")
@@ -237,6 +349,11 @@ def new_identity() -> dict[str, Any]:
         "run_id": str(uuid.uuid4()),
         "call_id": str(uuid.uuid4()),
     }
+
+
+def new_controlled_identity() -> dict[str, Any]:
+    """접수 키까지 든 값. 통제 선언에 든 도구의 호출에 게이트웨이가 넘기는 것이다."""
+    return new_identity() | {"step_id": str(uuid.uuid4())}
 
 
 def transfer(**changes: Any) -> dict[str, Any]:
@@ -295,9 +412,12 @@ class Service:
     decision_log: Path
     checker: ContractChecker
     answers: list[Answer] = field(default_factory=list)
+    # 통제 선언을 건 채로 띄웠는가. 그러면 묻는 호출에 접수 키를 함께 싣는다.
+    controlled: bool = False
 
     async def ask(self, arguments: Any = None, **options: Any) -> Answer:
-        identity = dict(options.pop("identity", None) or new_identity())
+        fresh = new_controlled_identity() if self.controlled else new_identity()
+        identity = dict(options.pop("identity", None) or fresh)
         request = check_request(arguments, identity=identity, **options)
         result = await self.stub.CheckRequest(request, timeout=15)
         kind = result.WhichOneof("result")
@@ -334,8 +454,14 @@ async def running(
     *,
     edit: Callable[[str], str] | None = None,
     lookup_url: str | None = None,
+    policy_url: str | None = None,
 ) -> AsyncGenerator[Service]:
-    """임시 패키지로 검사 서비스를 띄운다. 조회는 진짜 MCP 클라이언트로 흉내 내는 서버에 간다."""
+    """임시 패키지로 검사 서비스를 띄운다. 조회는 진짜 MCP 클라이언트로 흉내 내는 서버에 간다.
+
+    policy_url을 주면 저장소의 통제 선언을 걸고 정책을 그 주소에 묻는다. 주지 않으면 선언 없이 뜬다.
+    선언 없이 뜬 것은 M2의 순서(선언에 없는 도구)를 보는 시험이 쓴다. 실제로 띄우는 서비스는
+    계약이 있는 도구가 선언에 없으면 뜨지 않는다(test_startup.py).
+    """
     directory = tmp_path / f"run-{uuid.uuid4().hex[:8]}"
     packages = load_packages(write_package(directory / "packages", edit))
     package = packages[PACKAGE_ID]
@@ -350,6 +476,8 @@ async def running(
         load_allow_rules(config),
         LedgerLookup(lookup_url or ledger.url, tool),
         DecisionLog(decision_log),
+        controls=repository_controls() if policy_url else None,
+        policy=OpaPolicy(policy_url) if policy_url else None,
     )
     server = grpc.aio.server()
     ext_mcp_pb2_grpc.add_ExtMcpServicer_to_server(checker, server)
@@ -358,7 +486,7 @@ async def running(
     try:
         async with grpc.aio.insecure_channel(f"127.0.0.1:{port}") as channel:
             stub = ext_mcp_pb2_grpc.ExtMcpStub(channel)
-            yield Service(stub, package, ledger, decision_log, checker)
+            yield Service(stub, package, ledger, decision_log, checker, controlled=bool(policy_url))
     finally:
         await server.stop(None)
         shutil.rmtree(directory, ignore_errors=True)
@@ -367,4 +495,11 @@ async def running(
 @pytest.fixture
 async def service(ledger: FakeLedger, tmp_path: Path) -> AsyncIterator[Service]:
     async with running(ledger, tmp_path) as started:
+        yield started
+
+
+@pytest.fixture
+async def controlled(ledger: FakeLedger, opa: FakeOpa, tmp_path: Path) -> AsyncIterator[Service]:
+    """통제 선언을 걸고 띄운 검사 서비스. 정책은 가짜 OPA에 묻는다."""
+    async with running(ledger, tmp_path, policy_url=opa.url) as started:
         yield started

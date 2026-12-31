@@ -11,7 +11,7 @@
     "trace.id": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
     "http.status": { "type": "integer" },
     "duration": { "type": "string" },
-    "reason": { "type": "string", "description": "실패했을 때만 있다. Authorization, JwtAuth는 거부다. 행동 계약의 검사가 막은 호출은 MCP이고 error의 글로 가린다" },
+    "reason": { "type": "string", "description": "실패했을 때만 있다. Authorization, JwtAuth, RateLimit은 거부다. 정책과 행동 계약의 검사가 막은 호출은 MCP이고 error의 글로 가린다" },
     "error": { "type": "string", "description": "거부나 실패의 사유" },
     "audit.user": { "type": "string" },
     "audit.agent": { "type": "string" },
@@ -19,6 +19,13 @@
     "audit.run_id": { "type": "string" },
     "audit.call_id": {
       "description": "X-Tool-Call-Id 헤더. 헤더가 둘 이상이면 목록이다. 목록은 reason이 Authorization이거나 error가 guardrail check failed인, 실행되지 않은 호출의 기록에 있다",
+      "anyOf": [
+        { "type": "string" },
+        { "type": "array", "items": { "type": "string" }, "minItems": 2 }
+      ]
+    },
+    "audit.step_id": {
+      "description": "M3부터. X-Tool-Step-Id 헤더(접수 키). 헤더가 없으면 없다. 헤더가 둘 이상이면 목록이고, 통제 선언에 든 도구라면 검사 서비스가 control_denied identity로 거부한다",
       "anyOf": [
         { "type": "string" },
         { "type": "array", "items": { "type": "string" }, "minItems": 2 }
@@ -44,6 +51,11 @@
       "title": "토큰 검증에서 거부. 도구와 신원을 읽기 전이라 그 필드가 없다",
       "required": ["reason", "error"],
       "properties": { "reason": { "const": "JwtAuth" } }
+    },
+    {
+      "title": "M3부터. 실행 하나의 전용 신청이 localRateLimit의 수를 넘었다. 게이트웨이가 도구를 읽기 전에 세어서 audit.method, audit.tool, audit.arguments가 없다. 신원은 토큰에 있던 만큼 있다",
+      "required": ["reason", "error"],
+      "properties": { "reason": { "const": "RateLimit" }, "error": { "const": "mcp: rate limit exceeded" } }
     }
   ]
 }

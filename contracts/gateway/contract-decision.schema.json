@@ -163,6 +163,60 @@
       "version": "c0cc995e3f047006f88c2d0fdfc7078c6c1f78507d78fa6955e08779a2c23815",
       "clauses": [],
       "lookups": 0
+    },
+    {
+      "time": "2026-12-30T09:30:00.123Z",
+      "call_id": "3f0e7a52-5c0e-4a39-9d5e-6a3f0f6f1a06",
+      "tool": "request_budget_transfer",
+      "agent": "expense-agent",
+      "user": "fin-kim",
+      "session_id": "3f0e7a52-5c0e-4a39-9d5e-6a3f0f6f1a01",
+      "run_id": "3f0e7a52-5c0e-4a39-9d5e-6a3f0f6f1a02",
+      "step_id": "bd7d16f4-3c1e-5a39-8d5e-6a3f0f6f1a07",
+      "outcome": "pass",
+      "policy": { "outcome": "allow", "data_version": "b17ab522cdc281da8768f38cf9bf25c2c2797b4f9ac10b972cbdf8ab73fd4f29" },
+      "package": "finance-budget",
+      "version": "c0cc995e3f047006f88c2d0fdfc7078c6c1f78507d78fa6955e08779a2c23815",
+      "clauses": [
+        { "ref": "contract.budget_transfer.sender_defined@125b8f6293b0", "result": "pass" },
+        { "ref": "contract.budget_transfer.receiver_defined@9a9bcbb6d270", "result": "pass" },
+        { "ref": "contract.budget_transfer.item_defined@d55efbdf41ae", "result": "pass" },
+        { "ref": "contract.budget_transfer.different_departments@51a6146f11a4", "result": "pass" },
+        { "ref": "contract.budget_transfer.sufficient_balance@ba237d62687d", "result": "pass", "observed": 3900000 }
+      ],
+      "lookups": 1
+    },
+    {
+      "time": "2026-12-30T09:31:00Z",
+      "call_id": "3f0e7a52-5c0e-4a39-9d5e-6a3f0f6f1a08",
+      "tool": "request_budget_transfer",
+      "agent": "expense-agent",
+      "user": "staff-jung",
+      "session_id": "3f0e7a52-5c0e-4a39-9d5e-6a3f0f6f1a01",
+      "run_id": "3f0e7a52-5c0e-4a39-9d5e-6a3f0f6f1a02",
+      "step_id": "bd7d16f4-3c1e-5a39-8d5e-6a3f0f6f1a09",
+      "outcome": "denied",
+      "policy": { "outcome": "deny", "reason": "not_requester", "data_version": "b17ab522cdc281da8768f38cf9bf25c2c2797b4f9ac10b972cbdf8ab73fd4f29" },
+      "package": "finance-budget",
+      "version": "c0cc995e3f047006f88c2d0fdfc7078c6c1f78507d78fa6955e08779a2c23815",
+      "clauses": [],
+      "lookups": 0
+    },
+    {
+      "time": "2026-12-30T09:32:00Z",
+      "call_id": "3f0e7a52-5c0e-4a39-9d5e-6a3f0f6f1a0a",
+      "tool": "request_budget_transfer",
+      "agent": "expense-agent",
+      "user": "fin-kim",
+      "session_id": "3f0e7a52-5c0e-4a39-9d5e-6a3f0f6f1a01",
+      "run_id": "3f0e7a52-5c0e-4a39-9d5e-6a3f0f6f1a02",
+      "step_id": "bd7d16f4-3c1e-5a39-8d5e-6a3f0f6f1a0b",
+      "outcome": "unchecked",
+      "policy": { "outcome": "unchecked", "reason": "policy_timeout" },
+      "package": "finance-budget",
+      "version": "c0cc995e3f047006f88c2d0fdfc7078c6c1f78507d78fa6955e08779a2c23815",
+      "clauses": [],
+      "lookups": 0
     }
   ]
 }

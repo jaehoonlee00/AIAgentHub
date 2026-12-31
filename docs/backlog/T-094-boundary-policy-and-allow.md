@@ -2,7 +2,7 @@
 id: T-094
 title: 검사 서비스에 정책과 통제 선언을 걸고, 시연 에이전트에 전용 신청을 허용한다
 role: backend-dev
-status: todo
+status: done
 phase: 4
 milestone: M3
 depends_on: [T-087, T-091]
@@ -48,4 +48,59 @@ owns: [services/gateway/, contracts/gateway/, contracts/pending/, infra/images/,
 
 ## 결과
 
-(끝낼 때 채운다)
+**한 일.**
+
+- 검사 서비스(`services/gateway/contract-check/`)가 통제 선언(`CONTROLS_FILE`)에 든 도구를 신원과 접수 키, 허용, 정책(OPA), 계약의 조항, 판정 기록의 차례로 본다(ADR-T083-05). 거부의 글은 `control_denied`, `policy_denied`, `policy_unchecked`이고 판정 기록에 `step_id`, `policy`(판정, 사유, 자료의 판), 조항의 `observed`가 남는다. 선언된 도구는 게이트웨이에 넘기지 않고 스스로 거부한다. 패키지에 계약이 있는 도구가 선언에 없거나 선언된 도구의 계약이 패키지에 없으면 뜨지 않는다. `X-Tool-Step-Id`가 둘 이상이면 거부한다(`control_denied identity`).
+- `contracts/pending/gateway/reference-config.yaml`을 글을 바꾸지 않고 `contracts/gateway/`로 옮기고 `services/gateway/config.yaml`, `config.test.yaml`을 맞췄다. 시연 에이전트의 허용 규칙에 `request_budget_transfer`와 `get_transfer_requests`가 들어갔다. `check_config.py`에 설정 검사의 3번부터 6번을 넣었다. `contracts/pending/`을 지웠다.
+- 구성에 `opa` 컨테이너와 `internal` 네트워크 `policy`를 넣고 검사 서비스에 `POLICY_URL`, `CONTROLS_FILE`을 줬다. `opa`는 두 `.rego`와 `data/`만 읽기 전용으로 붙이고, 환경 변수를 받지 않고, 포트를 호스트에 열지 않는다. 종단 시험의 구성에서는 `E2E_POLICY_DATA_DIR`로 자료의 자리를 바꾼다.
+- 평가 도우미(`evals/src/`)가 새 거부와 판정 기록의 새 항목, `RateLimit` 줄을 읽는다. 종단 시험을 M3의 전제로 옮겼다(아래).
+
+**정한 것.**
+
+- **OPA의 이미지.** 공식 이미지를 쓰지 않고 공식 배포 파일(정적 링크판 1.23.3)을 받아 SHA-256을 확인한 뒤 게이트웨이와 같은 바탕(`debian:13.8-slim`)에 얹는다(`infra/images/opa.Dockerfile`). 이미지에 든 것은 바탕과 실행 파일 하나이고, 사용자는 10003이다. OPA는 Apache-2.0이다(저장소의 `LICENSE`로 확인했다). 버전과 해시는 `scripts/opa.env`의 값과 같아야 하고 `infra/tests/test_compose.py`가 견준다. 게이트웨이의 이미지와 같은 방식이라 새 ADR을 쓰지 않았다.
+- **`localRateLimit`의 키는 `jwt.run_id` 그대로 둔다.** 세션(`jwt.sid`)으로 묶으면 긴 세션에서 정당한 신청이 막히고, 통은 게이트웨이를 다시 띄우면 어차피 새로 찬다. 이 상한은 한 실행이 도는 동안의 폭주를 막는 것이고 재개로 통이 새로 차는 것은 받아들인다. 기준 설정의 글이 `pending`과 같다. 까닭은 `contracts/gateway/README.md`의 "게이트웨이를 붙여 확인한 것 (M3)"에 적었다.
+
+**진짜 게이트웨이로 확인한 것**(agentgateway 1.8.1, 기준 설정 그대로. `services/gateway/tests/test_gateway.py`).
+
+- 시연 에이전트의 `approve_transfer_request`는 `reason: Authorization`으로 거부되고 MCP 서버에 닿지 않는다.
+- 도는 차례는 `jwtAuth`, `localRateLimit`, 검사 서비스(`mcpGuardrails`), `mcpAuthorization`이다. 신청 수 제한이 검사 서비스보다 먼저 돌아서 검사 서비스나 허용 목록이 거부한 신청도 통에서 빠진다. 계약의 "거부된 신청도 센다"와 같다. 같은 실행의 여섯 번째 신청은 검사 서비스에 닿지 않고 막힌다. 다시 띄우면 통이 새로 찬다. 실패한 신청을 다시 보내지 않는다.
+- **계약에 더한 것(architect가 볼 것).** 신청 수 제한에 걸린 줄은 `reason: RateLimit`이고 `audit.method`, `audit.tool`, `audit.arguments`가 없다(신원, `call_id`, `step_id`, `trace.id`는 있다). 그래서 감사 기록을 "고르기"가 이 줄을 놓친다. `contracts/gateway/README.md`의 "고르기"와 `audit-record.schema.json`에 `reason == RateLimit`인 줄을 더했다.
+
+**옮긴 종단 시험.** 전용 신청을 직접 보내는 시험은 정책이 받아 주는 `fin-kim`의 이름으로 보낸다(`Stack.request_transfer`의 기본값).
+
+| 시험 | 바꾼 것 |
+|---|---|
+| `contract/test_ac_m2_10_transfer_contract.py`의 (나), (다) | 3,900,000과 3,900,001이 건당 한도를 넘어 정책에서 먼저 거부되므로 2026-Q3의 칸(가용 잔액 700,000)에서 700,000과 700,001로 본다(AC-M3-07) |
+| 같은 파일의 "멈춘 DB" | 함께 보던 "허용 목록의 거부"를 `staff-jung`의 정책 거부로 바꿨다 |
+| 같은 파일의 `…demo_agent_is_denied_by_the_allow_list` | 지웠다. M3에서 성립하지 않는다(prd-m3.md 5.1절). 대신 `contract/test_m3_policy.py`가 정책의 거부를 본다 |
+| `contract/test_contract_check_edges.py` | 겹친 금액과 시간을 재는 신청을 한도 아래의 칸으로 옮겼다. "계약을 지운 패키지로도 뜬다"는 "통제 선언에 든 도구의 계약이 없으면 뜨지 않는다"로 바뀌었다 |
+| `failure_boundary/test_ac08_denied_tool.py` | 대상을 `approve_transfer_request`로 바꿨다(모델이 부르는 쪽과 직접 보내는 쪽 모두). 대조군은 같은 신원의 전용 신청이다 |
+| `failure_boundary/test_ac15_boundary.py` | 검사 서비스의 주소가 둘(`tools`, `policy`)이 됐다. 정책 엔진에 검사 서비스만 닿는 것을 보는 시험을 더했다 |
+| `failure_boundary/test_ac16_secrets.py` | (나), (다)의 칸, 허용 목록의 거부를 정책의 거부로. `opa`의 로그와 환경을 뒤지는 곳에 더했다 |
+| `smoke/test_controls.py`, `base/test_m2_tools.py` | 허용 목록의 거부는 승인 도구로, 허용되지 않은 에이전트의 전용 신청은 `control_denied not_allowed`로 본다. 진입 API로 보내는 시험용 에이전트의 신청은 `fin-kim`이 보낸다 |
+
+새 시험 `contract/test_m3_policy.py`: `staff-jung`과 정책에 없는 이름의 신청이 어느 에이전트의 신원으로도 접수되지 않고 조회는 된다(AC-M3-04의 경계 쪽). 정책, 계약, 허용 목록, 통제의 거부가 감사 기록에서 갈린다. 3,000,000원은 접수되고 3,000,001원은 `over_limit`이며 자료의 한도를 2,000,000원으로 바꾸면 3,000,000원이 거부된다(AC-M3-05). 정책 엔진을 멈추면 `policy_unchecked`로 남고 조회는 된다(AC-M3-07의 마지막 경우). 모델과 하네스를 거치는 AC-M3-04(질문에 이름을 넣는 것, 모델이 받는 도구 결과)는 시연 에이전트의 정의가 바뀐 뒤의 작업(T-096 뒤)이 본다.
+
+**owns 밖에서 고친 것.**
+
+- `scripts/tests/test_check_policy.py`: 운영 설정의 허용 규칙이 바뀌어 시험이 기대던 글이 달라졌다. 고치지 않으면 `make check`가 실패한다.
+- `contracts/README.md`, `docs/03-workflow.md`, `docs/architecture/m3.md`, ADR-T083-03, ADR-T083-06: `contracts/pending/`을 지웠으므로 그 경로를 가리키던 글을 제자리의 경로로 고쳤다(뜻은 그대로다). `docs/backlog/inbox/T-086-pending-paths-in-design-docs.md`가 청한 것이라 그 파일을 지웠다.
+- `contracts/tools/README.md`: PR 103의 지적 가운데 `m3.md`의 절 번호(6절을 4절로) 하나만 고쳤다. 나머지 지적은 원장 MCP 서버의 계약 글이라 건드리지 않았다.
+
+**`git grep contracts/pending`.** 남은 것은 지난 일을 적은 글뿐이다(`docs/architecture/m2.md`, ADR-T034-05, ADR-T079-01, 끝난 작업 파일, `m3.md`와 `03-workflow.md`의 "설계할 때는 …에 있었다"). 코드와 시험이 읽는 곳은 없다.
+
+**검증.**
+
+- `make check`: `2349 passed, 2 skipped, 602 deselected`, 결과 통과.
+- `make check-integration`: `501 passed, 2452 deselected in 639.32s`.
+- `make e2e`: `101 passed in 911.15s`.
+
+**가정한 것과 확인하지 못한 것.**
+
+- 정책에 없는 이름의 신청은 사유가 `not_requester`가 아니라 `not_permitted`다(정책의 기본값). AC-M3-04의 "정책의 거부로 남는다"를 채우는 것으로 보았다.
+- 신청 수 제한에 걸린 줄에 도구 이름이 없어, 그 줄이 전용 신청이었다는 것은 설정(제한이 그 도구에만 걸린다)으로만 안다.
+- 단계 2의 구성(Keycloak의 토큰에서 역할을 읽는 길)은 보지 않았다. T-106의 일이다.
+
+**새로 생긴 일.**
+
+- `docs/backlog/inbox/T-094-up-recreates-policy-engine.md`: 정책이나 자료를 고친 뒤 `make up`이 `opa`를 다시 만들지 않는다. `infra/tools/up.sh`는 owns 밖이다. 지금은 손으로 다시 만드는 명령을 `infra/README.md`에 적어 두었다.

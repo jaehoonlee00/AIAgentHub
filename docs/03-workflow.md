@@ -40,7 +40,7 @@
     | `contracts/context/package.schema.json` | `libs/context/`의 `package.schema.json` | `libs/context/tests/test_copies.py` |
     | `contracts/context/bindings.json` | `libs/context/`의 `bindings.json` | `libs/context/tests/test_copies.py` |
 
-  - 위 세 예외(DB의 표 정의, 게이트웨이의 기준 설정, 사본을 견주는 계약 파일)의 파일에 들어갈 내용을 구현보다 먼저 정해 둬야 하면 `contracts/pending/`에 제자리에 놓일 내용 그대로 둔다. 구현하는 PR이 그것을 통째로 제자리로 옮기고 `pending/`에서 지운다. 옮기는 PR은 `contracts/`를 바꾸므로 옮기기만 해도 `architect` 검토를 받는다. 옮기면서 내용을 바꾸면 그 이유도 PR 설명에 적는다. 옮겨지기 전에는 그 계약을 구현하는 서비스가 제자리의 파일을 읽고, 상대편을 흉내 내는 시험은 `pending/`의 파일을 따른다. 파일마다 옮길 자리와 함께 바꿀 것은 `contracts/pending/README.md`에 적는다. 다 옮기면 디렉터리를 지운다. M2의 것은 모두 옮겨 지금은 디렉터리가 없고, 다시 필요하면 새로 만든다(ADR-T034-05).
+  - 위 세 예외(DB의 표 정의, 게이트웨이의 기준 설정, 사본을 견주는 계약 파일)의 파일에 들어갈 내용을 구현보다 먼저 정해 둬야 하면 `contracts/pending/`에 제자리에 놓일 내용 그대로 둔다. 구현하는 PR이 그것을 통째로 제자리로 옮기고 `pending/`에서 지운다. 옮기는 PR은 `contracts/`를 바꾸므로 옮기기만 해도 `architect` 검토를 받는다. 옮기면서 내용을 바꾸면 그 이유도 PR 설명에 적는다. 옮겨지기 전에는 그 계약을 구현하는 서비스가 제자리의 파일을 읽고, 상대편을 흉내 내는 시험은 `pending/`의 파일을 따른다. 파일마다 옮길 자리와 함께 바꿀 것은 `contracts/pending/README.md`에 적는다. 다 옮기면 디렉터리를 지운다. M2와 M3의 것은 모두 옮겨 지금은 디렉터리가 없고, 다시 필요하면 새로 만든다(ADR-T034-05).
 - **경로로 나눈다.** 같은 역할을 여럿 띄울 수 있다(예: `backend-dev` 셋). 각자의 `owns`가 겹치지 않으면 된다.
 - **작게 자른다.** 작업 하나는 PR 하나로 끝나는 크기로 한다. 한 세션이 며칠씩 끌고 가는 작업은 중간에 어긋난 것을 알아채기 어렵다.
 - **자주 맞춘다.** 브랜치는 병합 전에 `main`을 다시 받아 맞춘다. 맞추는 때는 검토를 청하기 직전이고, Claude 프로젝트의 스레드는 병합 차례를 받은 뒤다(아래 "병합 차례"). 그 뒤에 `main`이 나아갔으면 병합하기 직전에 다시 맞춘다(아래 "검토와 재검토"의 "병합하기 직전에").

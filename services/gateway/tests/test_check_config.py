@@ -11,8 +11,18 @@ ROOT = Path(__file__).resolve().parents[3]
 GATEWAY = Path("services/gateway")
 AGENT_RULE = (
     '      - allow: \'jwt.act.sub == "expense-agent" && mcp.tool.name in '
-    '["query_budget_metric", "get_budget_status", "list_expenses", "check_expense_policy"]\'\n'
+    '["query_budget_metric", "get_budget_status", "list_expenses", "check_expense_policy", '
+    '"request_budget_transfer", "get_transfer_requests"]\'\n'
 )
+RATE_LIMIT = """    localRateLimit:
+      conditional:
+      - condition: 'mcp.methodName == "tools/call" && mcp.tool.name == "request_budget_transfer"'
+        key: jwt.run_id
+        maxTokens: 5
+        tokensPerFill: 1
+        fillInterval: 3600s
+"""
+STEP_ID = 'request.headers["x-tool-step-id"]'
 FILES = (
     "contracts/gateway/reference-config.yaml",
     "services/gateway/config.yaml",
@@ -100,7 +110,7 @@ def test_passes_without_agent_definitions(root: Path) -> None:
         # agentgateway가 읽을 때 금지한 도구의 이름이나 새 규칙으로 바뀐다.
         (
             AGENT_RULE,
-            AGENT_RULE.replace("check_expense_policy", "request_${X:-budget}_transfer"),
+            AGENT_RULE.replace("check_expense_policy", "approve_${X:-transfer}_request"),
             "환경 변수로 바뀌는 글이 있다: ${",
         ),
         ("mcp:\n  port: 9102", "# $XC\nmcp:\n  port: 9102", "환경 변수로 바뀌는 글이 있다: $X"),
@@ -340,15 +350,107 @@ def test_missing_allow_rule_fails(root: Path) -> None:
     assert "config.yaml: allow 규칙이 없다" in output
 
 
-def test_forbidden_tool_in_production_fails(root: Path) -> None:
+def test_production_must_open_what_the_reference_opens(root: Path) -> None:
+    """운영 설정이 기준 설정보다 더 열거나 덜 열면 실패한다. 승인 도구를 여는 것도 여기서 잡힌다."""
     edit(
         root,
         AGENT_RULE,
-        AGENT_RULE.replace('"check_expense_policy"', '"request_budget_transfer"'),
+        AGENT_RULE.replace('"get_transfer_requests"', '"approve_transfer_request"'),
     )
     code, output = check(root)
     assert code == 1
-    assert "운영 설정에서 request_budget_transfer를 허용한다" in output
+    assert "expense-agent에게 기준 설정에 없는 도구를 허용한다: approve_transfer_request" in output
+    assert "expense-agent에게 기준 설정의 도구가 빠졌다: get_transfer_requests" in output
+
+
+def test_production_must_not_open_to_another_agent(root: Path) -> None:
+    rule = AGENT_RULE.replace("expense-agent", "other-agent")
+    edit(root, AGENT_RULE, AGENT_RULE + rule)
+    code, output = check(root)
+    assert code == 1
+    assert "other-agent에게 기준 설정에 없는 도구를 허용한다" in output
+
+
+def change_everywhere(root: Path, old: str, new: str) -> None:
+    for name in FILES:
+        path = root / name
+        text = path.read_text(encoding="utf-8")
+        assert text.count(old) == 1, (name, old)
+        path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        # 다시 보내는 정책은 어느 자리에도 두지 않는다.
+        (
+            "      responseIdleTimeout: 25s\n",
+            "      responseIdleTimeout: 25s\n    retry:\n      attempts: 2\n",
+            "mcp.policies.retry가 있다",
+        ),
+        (
+            "      host: http://expense-ledger:9101/mcp\n",
+            "      host: http://expense-ledger:9101/mcp\n"
+            "    policies:\n      http:\n        retries: 3\n",
+            "mcp.targets[0].policies.http.retries가 있다",
+        ),
+        (
+            "frontendPolicies:\n",
+            "frontendPolicies:\n  retry: {attempts: 2}\n",
+            "frontendPolicies.retry가 있다",
+        ),
+        # 실행 하나가 내는 전용 신청의 수를 묶는 정책이 빠졌다.
+        (RATE_LIMIT, "", "mcp.policies.localRateLimit이 없다"),
+        (RATE_LIMIT, "    localRateLimit: {}\n", "mcp.policies.localRateLimit이 없다"),
+        # 접수 키가 감사 기록과 검사 서비스에 가지 않는다.
+        (
+            f"      audit.step_id: {STEP_ID}\n",
+            "",
+            "frontendPolicies.accessLog.add의 audit.step_id가",
+        ),
+        (
+            f"      audit.step_id: {STEP_ID}\n",
+            '      audit.step_id: request.headers["x-tool-call-id"]\n',
+            "frontendPolicies.accessLog.add의 audit.step_id가",
+        ),
+        (
+            f"          step_id: {STEP_ID}\n",
+            "",
+            "mcp.policies.mcpGuardrails.processors[0].metadata.step_id가",
+        ),
+        (
+            f"          step_id: {STEP_ID}\n",
+            "          step_id: jwt.run_id\n",
+            "mcp.policies.mcpGuardrails.processors[0].metadata.step_id가",
+        ),
+    ],
+)
+def test_write_controls_hold_even_if_reference_changes(
+    root: Path, old: str, new: str, message: str
+) -> None:
+    """기준 설정과 두 설정을 함께 바꿔도 쓰기 도구에 건 것을 빼면 실패한다(M3의 3, 4, 6번)."""
+    change_everywhere(root, old, new)
+    code, output = check(root)
+    assert code == 1, output
+    assert f"config.yaml: {message}" in output
+    assert f"config.test.yaml: {message}" in output
+    assert "기준 설정과 다른 곳" not in output
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("maxTokens: 5", "maxTokens: 500"),
+        ("key: jwt.run_id", "key: jwt.sub"),
+        ('mcp.tool.name == "request_budget_transfer"', 'mcp.tool.name == "list_expenses"'),
+        ("fillInterval: 3600s", "fillInterval: 1s"),
+    ],
+)
+def test_rate_limit_must_match_the_reference(root: Path, old: str, new: str) -> None:
+    edit(root, old, new)
+    code, output = check(root)
+    assert code == 1, output
+    assert "config.yaml: mcp.policies.localRateLimit의 조건이나 값이 기준 설정과 다르다" in output
 
 
 @pytest.mark.parametrize("agent", ["expense-tester", "expense-baseline"])
@@ -380,18 +482,18 @@ def test_agent_definitions_are_checked(root: Path) -> None:
 
 
 def test_agent_tool_outside_allow_list_fails(root: Path) -> None:
-    add_agent(root, "expense-agent", "[get_budget_status, request_budget_transfer]")
+    add_agent(root, "expense-agent", "[get_budget_status, approve_transfer_request]")
     code, output = check(root)
     assert code == 1
-    assert "허용 목록에 없는 도구다: request_budget_transfer" in output
+    assert "허용 목록에 없는 도구다: approve_transfer_request" in output
 
 
 @pytest.mark.parametrize(
     ("old", "new", "message"),
     [
         (
-            '"check_expense_policy", "request_budget_transfer"',
-            '"check_expense_policy"',
+            '"check_expense_policy", "request_budget_transfer"]',
+            '"check_expense_policy"]',
             "expense-tester의 allow 규칙이 계약에 적힌 한 줄이",
         ),
         ('"expense-tester"', '"other-tester"', "expense-tester의 allow 규칙이 계약에 적힌 한 줄이"),

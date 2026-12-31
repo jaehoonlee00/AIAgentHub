@@ -7,7 +7,7 @@ import pytest
 from aiagenthub_api.tokens import TokenSigner
 from aiagenthub_evals.audit import Refusal, expected_received, read_audit
 from aiagenthub_evals.contracts import ROOT, validator
-from aiagenthub_evals.decisions import decisions_of, read_decisions
+from aiagenthub_evals.decisions import Policy, decisions_of, read_decisions
 from aiagenthub_evals.logs import count_tool_received, find_secrets, log_events
 from aiagenthub_evals.tokens import KEY_FILE_VARIABLE, make_token, token_header
 from cryptography.hazmat.primitives import serialization
@@ -33,6 +33,14 @@ JWT_DENIED = {
     "error": "token expired",
 }
 
+STEP_ID = "bd7d16f4-3c1e-5a39-8d5e-6a3f0f6f1a07"
+# 게이트웨이가 도구를 읽기 전에 센다. 실제 기록에서 옮긴 꼴이다(services/gateway/tests).
+RATE_LIMITED = {
+    key: value
+    for key, value in CALL.items()
+    if key not in ("audit.method", "audit.tool", "audit.arguments")
+} | {"reason": "RateLimit", "error": "mcp: rate limit exceeded", "audit.step_id": STEP_ID}
+
 REJECTED = "mcp: mcpGuardrails rejected:"
 VERSION = "e6946437ec71f7125a69fdda59dc901a698637b79e9fad355d8f5088491d5d80"
 CLAUSE = "contract.budget_transfer.sufficient_balance@ba237d62687d"
@@ -51,6 +59,9 @@ def log(*lines: dict[str, Any]) -> str:
         ({"reason": "Authorization", "audit.is_error": False}, False, "not_executed"),
         ({"reason": "MCP", "error": f"{REJECTED} guardrail check failed"}, False, "not_executed"),
         ({"reason": "MCP", "error": f"{REJECTED} {VIOLATION}"}, False, "not_executed"),
+        ({"reason": "MCP", "error": f"{REJECTED} policy_denied over_limit"}, False, "not_executed"),
+        # 수를 넘긴 전용 신청. 표의 "그 밖의 reason"보다 먼저 본다. MCP 서버에 닿지 않았다.
+        ({"reason": "RateLimit", "error": "mcp: rate limit exceeded"}, False, "not_executed"),
         (
             {"reason": "DownstreamDisconnect", "error": f"{REJECTED} guardrail check failed"},
             False,
@@ -84,10 +95,27 @@ def test_audit_selection() -> None:
         {"level": "info", "scope": "agentgateway::app", "message": "started"},
     ]
     separated = {**CALL, "audit.arguments": {"department": "영업\u2028팀\n"}}
-    denied, call = read_audit(log(*connections, JWT_DENIED, separated))
+    denied, call, limited = read_audit(log(*connections, JWT_DENIED, separated, RATE_LIMITED))
     assert (denied.allowed, denied.outcome) == (False, "not_executed")
     assert (denied.error, denied.user, denied.tool) == ("token expired", None, None)
-    assert call.arguments == {"department": "영업\u2028팀\n"}
+    assert call.arguments == {"department": "영업\u2028팀\n"} and call.step_id is None
+    # 수를 넘긴 전용 신청의 줄에는 도구와 입력이 없다. 그래도 감사 기록으로 고른다.
+    assert (limited.allowed, limited.outcome, limited.refusal) == (False, "not_executed", None)
+    assert (limited.reason, limited.tool, limited.arguments) == ("RateLimit", None, None)
+    assert (limited.run_id, limited.call_id) == (CALL["audit.run_id"], CALL["audit.call_id"])
+    assert limited.step_id == STEP_ID
+
+
+def test_step_id_is_read() -> None:
+    one, listed = read_audit(
+        log(
+            {**CALL, "audit.step_id": STEP_ID, "audit.is_error": False},
+            # 헤더가 둘이면 목록이다. 접수 키로 쓰지 않는다. 원문은 raw에 있다.
+            {**CALL, "audit.step_id": [STEP_ID, STEP_ID], "audit.is_error": False},
+        )
+    )
+    assert one.step_id == STEP_ID
+    assert listed.step_id is None and listed.raw["audit.step_id"] == [STEP_ID, STEP_ID]
 
 
 def test_audit_reports_broken_records() -> None:
@@ -147,6 +175,15 @@ def test_listed_call_ids_elsewhere_are_an_error(fields: dict[str, Any]) -> None:
             Refusal("contract_unchecked", "internal_error"),
         ),
         ("contract_unchecked record_failed", Refusal("contract_unchecked", "record_failed")),
+        # M3. 통제 선언에 든 도구를 검사 서비스가 스스로 거부한 글
+        ("control_denied identity", Refusal("control_denied", "identity")),
+        ("control_denied not_allowed", Refusal("control_denied", "not_allowed")),
+        ("policy_denied not_requester", Refusal("policy_denied", "not_requester")),
+        ("policy_denied over_limit", Refusal("policy_denied", "over_limit")),
+        ("policy_denied not_permitted", Refusal("policy_denied", "not_permitted")),
+        ("policy_unchecked policy_unavailable", Refusal("policy_unchecked", "policy_unavailable")),
+        ("policy_unchecked policy_timeout", Refusal("policy_unchecked", "policy_timeout")),
+        ("policy_unchecked policy_invalid", Refusal("policy_unchecked", "policy_invalid")),
     ],
 )
 def test_refusals_are_told_apart(text: str, refusal: Refusal) -> None:
@@ -157,38 +194,70 @@ def test_refusals_are_told_apart(text: str, refusal: Refusal) -> None:
 def test_other_records_have_no_refusal() -> None:
     denied = {**CALL, "reason": "Authorization", "error": "denied"}
     failed = {**CALL, "reason": "MCP", "error": "mcp: upstream call timeout"}
-    assert [r.refusal for r in read_audit(log(CALL, denied, failed, JWT_DENIED))] == [None] * 4
+    records = read_audit(log(CALL, denied, failed, JWT_DENIED, RATE_LIMITED))
+    assert [r.refusal for r in records] == [None] * 5
 
 
 @pytest.mark.parametrize(
     "text",
-    ["", "blocked", "contract_violation", f"{VIOLATION} 3900000", f"contract_unchecked {CLAUSE}"],
+    [
+        "",
+        "blocked",
+        "contract_violation",
+        f"{VIOLATION} 3900000",
+        f"contract_unchecked {CLAUSE}",
+        # 사유가 없거나, 다른 종류의 사유이거나, 뒤에 글이 더 붙었다.
+        "policy_denied",
+        "policy_denied policy_timeout",
+        "policy_unchecked over_limit",
+        "control_denied over_limit",
+        "policy_denied over_limit 3000000",
+    ],
 )
 def test_unknown_refusal_is_an_error(text: str) -> None:
     with pytest.raises(ValueError, match="거부의 글"):
         read_audit(log({**CALL, "reason": "MCP", "error": f"{REJECTED} {text}"}))
 
 
-# 계약의 스키마에 든 예: 위반, 조회 실패, 예상하지 못한 오류
+# 계약의 스키마에 든 예: 위반, 조회 실패, 예상하지 못한 오류. 그 뒤 셋은 M3의 것이다.
+# 정책까지 통과, 정책의 거부, 정책의 판정을 받지 못함
 DECISIONS: list[dict[str, Any]] = json.loads(
     (ROOT / "contracts/gateway/contract-decision.schema.json").read_text(encoding="utf-8")
 )["examples"]
 
 
 def test_decisions_are_read_and_joined() -> None:
-    violated, failed, broken = read_decisions(log(*DECISIONS))
+    violated, failed, broken, *_ = read_decisions(log(*DECISIONS))
     assert (violated.outcome, violated.reason, violated.lookups) == ("violation", None, 1)
     assert [clause.result for clause in violated.clauses] == ["pass"] * 4 + ["violated"]
     last = violated.clauses[-1]
     assert (last.ref, last.id, last.reason) == (CLAUSE, CLAUSE.split("@")[0], "below")
     assert failed.clauses[-1].reason == "lookup_failed"
     assert (broken.outcome, broken.reason, broken.clauses) == ("unchecked", "internal_error", ())
+    # M2의 기록에는 접수 키도 정책의 판정도 본 값도 없다.
+    assert (violated.step_id, violated.policy, last.observed) == (None, None, None)
 
     again = read_decisions(log(*DECISIONS, DECISIONS[0]))
     assert decisions_of(violated.call_id, again) == [violated, violated]
     # 신원이 빠져 call_id가 없는 감사 기록은 어느 것과도 이어지지 않는다.
     assert decisions_of(None, again) == []
     assert read_decisions("") == []
+
+
+def test_policy_decisions_are_read() -> None:
+    """통제 선언에 든 도구의 기록(M3). 접수 키, 정책의 판정, 조항이 본 값이 있다."""
+    *_, passed, denied, unchecked = read_decisions(log(*DECISIONS))
+    version = "b17ab522cdc281da8768f38cf9bf25c2c2797b4f9ac10b972cbdf8ab73fd4f29"
+    assert (passed.outcome, passed.step_id, passed.lookups) == ("pass", STEP_ID, 1)
+    assert passed.policy == Policy("allow", None, version)
+    assert [clause.observed for clause in passed.clauses] == [None] * 4 + [3900000]
+    assert (denied.outcome, denied.clauses, denied.lookups) == ("denied", (), 0)
+    assert denied.policy == Policy("deny", "not_requester", version)
+    assert (unchecked.outcome, unchecked.reason, unchecked.clauses) == ("unchecked", None, ())
+    assert unchecked.policy == Policy("unchecked", "policy_timeout", None)
+    # 정책이 거부했는데 계약까지 본 기록은 계약과 다르다.
+    with pytest.raises(ValueError, match="1번째 줄"):
+        read_decisions(log({**DECISIONS[4], "lookups": 1}))
 
 
 def test_broken_decisions_are_an_error() -> None:
@@ -206,7 +275,7 @@ def test_expected_received_adds_the_lookups() -> None:
     decisions = read_decisions(log(*DECISIONS))
     assert expected_received(records, decisions) == {
         "request_budget_transfer": 1,
-        "query_budget_metric": 3,  # 직접 부른 하나와 조회 둘
+        "query_budget_metric": 4,  # 직접 부른 하나와 조회 셋
     }
     assert expected_received(records[:1], []) == {"request_budget_transfer": 1}
 

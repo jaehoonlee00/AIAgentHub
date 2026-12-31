@@ -71,18 +71,20 @@ def assert_record(
     assert refs == [service.stamp(key) for key in CLAUSES[: len(refs)]]
     if last is None:
         assert len(refs) == len(CLAUSES)
-        assert all(
-            clause == {"ref": clause["ref"], "result": "pass"} for clause in record["clauses"]
-        )
+        assert all(clause["result"] == "pass" for clause in record["clauses"])
     else:
         key, reason = last
         result = "unchecked" if outcome == "unchecked" else "violated"
-        assert record["clauses"][-1] == {
-            "ref": service.stamp(key),
-            "result": result,
-            "reason": reason,
-        }
+        seen = dict(record["clauses"][-1])
+        # 값을 금액과 견준 조항에만 읽은 값이 남는다(M3부터).
+        assert ("observed" in seen) == (reason == "below")
+        seen.pop("observed", None)
+        assert seen == {"ref": service.stamp(key), "result": result, "reason": reason}
         assert all(clause["result"] == "pass" for clause in record["clauses"][:-1])
+    # 원장에서 읽은 값은 값을 묻는 조항에만 있다.
+    for clause in record["clauses"]:
+        if "observed" in clause:
+            assert clause["ref"] == service.stamp("sufficient_balance")
     return record
 
 
@@ -738,9 +740,11 @@ async def test_every_decision_is_recorded_and_counts_its_lookups(service: Servic
         assert "reason" not in record
     # lookups의 합이 흉내 내는 서버가 실제로 받은 수와 같다.
     assert sum(record["lookups"] for record in records) == len(service.ledger.received) == 3
-    # 줄은 \n으로만 나눈다. 입력과 원장의 값은 없다.
+    # 줄은 \n으로만 나눈다. 입력은 없다. 원장의 값은 금액과 견준 조항의 observed뿐이다(M3부터).
     text = service.decision_log.read_text(encoding="utf-8")
     assert text.count("\n") == len(text.splitlines()) == 4
+    assert text.count('"observed":3900000') == text.count("3900000") == 2
+    text = text.replace('"observed":3900000', "")
     for value in (
         "영업",
         "출장비",

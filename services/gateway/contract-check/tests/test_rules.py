@@ -109,9 +109,11 @@ def test_identity_values_the_gateway_rejects(key: str, value: object) -> None:
 def test_reads_the_rules_of_the_repositorys_configs() -> None:
     production = load_allow_rules(ROOT / "services/gateway/config.yaml")
     assert set(production) == {"expense-agent"}
-    assert "request_budget_transfer" not in production["expense-agent"]
+    # M3부터 시연 에이전트가 전용 신청과 신청 조회를 부른다. 승인은 어디에도 열려 있지 않다.
+    assert {"request_budget_transfer", "get_transfer_requests"} <= production["expense-agent"]
     test = load_allow_rules(ROOT / "services/gateway/config.test.yaml")
     assert "request_budget_transfer" in test["expense-tester"]
+    assert not any("approve_transfer_request" in tools for tools in test.values())
     assert test["expense-agent"] == production["expense-agent"]
 
 
@@ -243,6 +245,8 @@ ENV = {
     "CONTRACT_CHECK_GATEWAY_CONFIG": "/etc/agentgateway/config.yaml",
     "CONTRACT_LOOKUP_URL": "http://expense-ledger:9101/mcp",
     "CONTRACT_DECISION_LOG_PATH": "/var/log/contract/decisions.jsonl",
+    "POLICY_URL": "http://opa:8181",
+    "CONTROLS_FILE": "/etc/policy/controls.yaml",
 }
 
 
@@ -251,6 +255,8 @@ def test_settings_from_environment() -> None:
     assert settings.packages_dir == Path("packages/context")
     assert settings.lookup_url == "http://expense-ledger:9101/mcp"
     assert config.load(ENV | {"CONTEXT_PACKAGES_DIR": "/p"}).packages_dir == Path("/p")
+    assert settings.policy_url == "http://opa:8181"
+    assert settings.controls_file == Path("/etc/policy/controls.yaml")
 
 
 @pytest.mark.parametrize("variable", sorted(ENV))
@@ -275,4 +281,25 @@ def test_settings_refuse_lookup_urls_that_are_not_plain_http(url: str) -> None:
     with pytest.raises(config.ConfigError) as caught:
         config.load(ENV | {"CONTRACT_LOOKUP_URL": url})
     assert caught.value.variables == ["CONTRACT_LOOKUP_URL"]
+    assert url not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "opa:8181",
+        "ftp://opa:8181",
+        "http://",
+        "http://user:pw@opa:8181",
+        "http://opa:x",
+        # 질의 인자가 붙은 물음은 판정에 쓰인 자료를 답에 싣게 할 수 있다. OPA도 401로 거부한다.
+        "http://opa:8181?explain=full",
+        "http://opa:8181/?",
+        "http://opa:8181/#x",
+    ],
+)
+def test_settings_refuse_policy_urls_that_are_not_plain_http(url: str) -> None:
+    with pytest.raises(config.ConfigError) as caught:
+        config.load(ENV | {"POLICY_URL": url})
+    assert caught.value.variables == ["POLICY_URL"]
     assert url not in str(caught.value)

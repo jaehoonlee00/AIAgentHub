@@ -14,10 +14,12 @@ from aiagenthub_context import (
 )
 
 from . import config, ext_mcp_pb2_grpc, logs
+from .controls import ControlsError, check_against_contracts, load_controls
 from .lookup import LedgerLookup
+from .policy import OpaPolicy
 from .record import DecisionLog
 from .rules import GatewayConfig, GatewayConfigError
-from .service import ContractChecker
+from .service import ContractChecker, contracts_by_tool
 
 logger = logging.getLogger("aiagenthub_contract_check")
 
@@ -50,6 +52,15 @@ def build(settings: config.Settings) -> ContractChecker:
     except GatewayConfigError:
         logger.error("config.invalid", extra={"variable": "CONTRACT_CHECK_GATEWAY_CONFIG"})
         raise StartupRefused from None
+    try:
+        # 선언을 읽지 못하거나 패키지의 계약과 맞지 않으면 뜨지 않는다.
+        # 그러면 게이트웨이가 모든 호출을 막는다.
+        # 틀린 선언으로 조회만 되는 채로 떠 있으면 틀린 것을 알아채기 어렵다.
+        controls = load_controls(settings.controls_file)
+        check_against_contracts(controls, set(contracts_by_tool(packages)))
+    except ControlsError:
+        logger.error("config.invalid", extra={"variable": "CONTROLS_FILE"})
+        raise StartupRefused from None
     decisions = DecisionLog(settings.decision_log)
     try:
         decisions.probe()
@@ -65,9 +76,13 @@ def build(settings: config.Settings) -> ContractChecker:
         LedgerLookup(settings.lookup_url, tool),
         decisions,
         gateway.unchanged,
+        controls,
+        # OPA에 닿는지는 여기서 보지 않는다. 닿지 못하는 동안 선언된 도구의 호출만 거부된다.
+        OpaPolicy(settings.policy_url),
     )
-    # 계약을 지운 패키지와 처음부터 없는 패키지를 가리지 못한다. 무엇이 걸려 있는지는 이 줄로 안다.
-    logger.info("contract.loaded", extra={"tools": checker.tools})
+    # 무엇이 걸려 있는지는 이 줄로 안다. controlled는 통제 선언에 든 도구다(정책까지 본다).
+    extra = {"tools": checker.tools, "controlled": checker.controlled}
+    logger.info("contract.loaded", extra=extra)
     return checker
 
 

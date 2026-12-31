@@ -37,12 +37,23 @@ Langfuse의 서비스를 다룰 때는 `Makefile`의 `LANGFUSE`에 있는 옵션
 - **리뷰를 거친 `packages/context` 밖의 것을 운영에 붙이지 않는다.** 패키지의 행동 계약이 도구 호출을 막거나 통과시킨다. 셸에 `CONTEXT_PACKAGES_DIR`이 남은 채 `make up`을 하면 그 디렉터리의 계약으로 뜬다.
 - 값이 가리키는 디렉터리는 통째로 붙는다. 패키지만 든 디렉터리를 준다. `infra/.local`처럼 비밀이 든 디렉터리를 주면 그 파일들이 세 컨테이너에 읽기 전용으로 붙는다.
 
+## 정책 엔진
+
+`opa`는 전용 신청을 누가 얼마까지 낼 수 있는지를 판정하는 정책 엔진(OPA 1.23.3, Apache-2.0)이다. 검사 서비스가 전용 신청마다 묻는다(`contracts/policy/README.md`). M3에서 더했다.
+
+- 이미지는 공식 이미지를 쓰지 않고, 공식 배포 파일(정적 링크판)을 받아 SHA-256을 확인한 뒤 게이트웨이와 같은 바탕(데비안 slim)에 얹어 만든다. 이미지에 든 것은 바탕과 실행 파일 하나다. 정책과 자료는 넣지 않고 띄울 때 붙인다.
+- 붙는 것은 `packages/policy/`의 `transfer.rego`, `authz.rego`, `data/` 셋이고 모두 읽기 전용이다. 디렉터리 전체를 붙이지 않는다. 통제 선언(`controls.yaml`)까지 자료로 읽혀 모든 판정이 틀어진다. 통제 선언은 `contract-check`에만 붙는다.
+- `policy` 네트워크에만 붙고 포트를 호스트에 열지 않는다. 부르는 쪽을 확인하지 않으므로 `runtime`, `gateway`, `expense-ledger`에서 닿지 않아야 한다. 환경 변수는 하나도 받지 않는다. 뜰 때 새 판이 있는지 바깥에 묻지 않는다(`--skip-version-check`).
+- **정책과 자료는 시작할 때 한 번 읽는다.** 고쳤으면(`git pull`로 바뀐 것도) `infra/tools/compose.sh up --detach --wait --force-recreate opa`로 다시 만든다. `make up`은 붙인 파일의 내용이 바뀐 것을 변경으로 보지 않아 `opa`를 다시 만들지 않는다. 지금 어느 자료로 판정하는지는 판정 기록의 `policy.data_version`으로 안다. 이것을 `make up`이 하게 하는 것은 `docs/backlog/inbox/T-094-up-recreates-policy-engine.md`의 제안이다.
+- `opa`가 내려가 있으면 전용 신청만 `policy_unchecked policy_unavailable`로 거부되고 조회는 된다. `contract-check`는 `opa`가 준비된 뒤에 뜬다. 띄우는 명령이 정책 엔진의 실패를 알리게 하려는 것이고, 떠 있는 동안에는 기대지 않는다.
+- 종단 시험의 구성(`compose.e2e.yaml`)에서는 `E2E_POLICY_DATA_DIR`로 자료의 자리를 바꿀 수 있다. 한도를 바꾼 사본으로 보는 시험이 쓴다. 개발용 구성에는 이 길이 없다.
+
 ## 검사 서비스
 
-`contract-check`는 게이트웨이가 도구 호출마다 묻는 행동 계약의 검사 서비스다(`contracts/gateway/README.md`의 "행동 계약의 검사"). 다른 파이썬 서비스와 같은 이미지(`aiagenthub-python:local`)로 띄운다.
+`contract-check`는 게이트웨이가 도구 호출마다 묻는 정책과 행동 계약의 검사 서비스다(`contracts/gateway/README.md`의 "행동 계약의 검사", "정책의 검사와 통제 선언"). 다른 파이썬 서비스와 같은 이미지(`aiagenthub-python:local`)로 띄운다. 통제 선언(`packages/policy/controls.yaml`)을 `/etc/contract-check/controls.yaml`에 읽기 전용으로 붙여 읽고, 선언된 도구(전용 신청)의 호출은 `POLICY_URL`의 정책 엔진에 먼저 묻는다. 통제 선언을 읽지 못하거나 패키지의 계약과 어긋나면 뜨지 않는다.
 
 - 게이트웨이는 검사 서비스가 답하지 못하면 **모든** 도구 호출을 막는다(`failClosed`). 그래서 `gateway`는 `contract-check`가 준비된 뒤에 뜬다. `contract-check`가 뜨지 못하면 `make up`이 실패하고, 로그의 `config.invalid`나 `context.invalid`가 이유를 말한다.
-- `contract-check`는 `tools` 네트워크에만 붙고 포트를 호스트에 열지 않는다. 부르는 쪽을 확인하지 않으므로 `runtime`에서 닿지 않아야 한다. 비밀은 하나도 받지 않는다.
+- `contract-check`는 `tools`와 `policy` 네트워크에만 붙고 포트를 호스트에 열지 않는다. 부르는 쪽을 확인하지 않으므로 `runtime`에서 닿지 않아야 한다. 비밀은 하나도 받지 않는다.
 - 게이트웨이와 **같은 설정 파일**(`services/gateway/config.yaml`, 종단 시험에서는 `config.test.yaml`)이 두 컨테이너의 `/etc/agentgateway/config.yaml`에 읽기 전용으로 붙는다. 검사 서비스는 거기서 `allow` 규칙을 시작할 때 한 번 읽는다. 설정을 고치면 둘을 함께 다시 만든다. 띄울 때 쓴 명령(`make up`, `make up-langfuse`, 클라우드 세션에서는 `infra/tools/cloud.sh up`)을 다시 부르면 된다.
 - **떠 있는 동안 설정 파일을 그 자리에서 고치면 모든 도구 호출이 막힌다.** 게이트웨이는 파일이 바뀌면 다시 띄우지 않아도 새 규칙을 쓰는데 검사 서비스의 규칙은 시작할 때의 것이라, 검사 서비스가 파일이 달라진 것을 보고 답하지 않는다(로그 `config.changed`, 감사 기록 `guardrail check failed`). 주석만 고쳐도 그렇다. 띄울 때 쓴 명령을 다시 부르면 풀린다. 검사 서비스가 내려가 막힌 것과 감사 기록의 글이 같으므로, 어느 쪽인지는 `contract-check`의 로그로 가린다.
 - **파일을 바꿔치기하는 도구(`git checkout`, `git pull`, 여러 편집기)로 고치면 막히지도, 새 규칙이 쓰이지도 않는다.** 두 컨테이너가 옛 파일을 계속 보므로 옛 규칙으로 계속 돌고, 알리는 로그도 없다. 어떤 에이전트의 `allow`를 지웠어도 둘을 다시 만들 때까지 그 권한이 살아 있다.
@@ -90,6 +101,7 @@ make up
 | `edge` | `runtime` | 있음 (모델 엔드포인트) |
 | `boundary` | `runtime`, `gateway` | 없음 |
 | `tools` | `gateway`, `expense-ledger`, `contract-check` | 없음 |
+| `policy` | `opa`, `contract-check` | 없음 |
 | `db-runtime` | `runtime`, `postgres` | 없음 |
 | `db-ledger` | `expense-ledger`, `postgres`, `migrate` | 없음 |
 | `observe` | `runtime`, Langfuse의 웹 | 없음 |
@@ -109,6 +121,7 @@ Langfuse를 합치면 `langfuse-backend`와 `langfuse-ui`가 더해진다(`infra
 |---|---|---|
 | `aiagenthub-python:local` | `runtime`, `expense-ledger`, `migrate`, `contract-check` | `images/python.Dockerfile` |
 | `aiagenthub-gateway:local` | `gateway` | `images/gateway.Dockerfile` |
+| `aiagenthub-opa:local` | `opa` | `images/opa.Dockerfile` |
 | `aiagenthub-python-test:local` | 종단 시험의 가짜 서버 | `images/python.Dockerfile`의 단계 `test` |
 
 시험용 이미지는 첫 이미지에 `evals` 패키지를 더한 것이다. `make up`은 만들지 않는다.
@@ -120,9 +133,9 @@ Langfuse를 합치면 `langfuse-backend`와 `langfuse-ui`가 더해진다(`infra
 
 라벨에는 프로젝트 이름도 들어간다. 종단 시험이나 구성 시험은 같은 태그에 라벨이 다른 이미지를 만들지만, 그 뒤에 `make up`을 부르면 빌드 캐시에서 앞의 것과 같은 ID로 돌아온다(캐시를 지웠으면 다시 만들어진다).
 
-내려받는 일은 이미지를 만들 때 끝나고 띄운 뒤에는 없다. 파이썬 패키지는 `uv.lock`의 해시로, agentgateway는 `scripts/agentgateway.env`의 SHA-256으로 확인한다. 바탕 이미지(파이썬, 데비안, PostgreSQL)는 태그만, 이미지를 만들 때 쓰는 `uv`는 버전만 고정했다. 같은 태그의 내용이 바뀌면 알아채지 못한다. PoC라서 생략한 것이다.
+내려받는 일은 이미지를 만들 때 끝나고 띄운 뒤에는 없다. 파이썬 패키지는 `uv.lock`의 해시로, agentgateway는 `scripts/agentgateway.env`의 SHA-256으로, OPA는 `scripts/opa.env`의 SHA-256으로 확인한다(값은 `compose.yaml`에 옮겨 적었고 같은지는 `tests/test_compose.py`가 본다). 바탕 이미지(파이썬, 데비안, PostgreSQL)는 태그만, 이미지를 만들 때 쓰는 `uv`는 버전만 고정했다. 같은 태그의 내용이 바뀌면 알아채지 못한다. PoC라서 생략한 것이다.
 
-폐쇄망에서는 `.env`의 `PYTHON_IMAGE`, `GATEWAY_BASE_IMAGE`, `POSTGRES_IMAGE`, `PACKAGE_INDEX_URL`, `AGENTGATEWAY_DOWNLOAD_BASE`를 내부 주소로 바꾼다. 내부 저장소가 사설 인증서를 쓰면 `BUILD_CA_FILE`에 인증서 묶음의 경로를 준다. 패키지를 받을 때만 쓰고 이미지에 남지 않는다. Docker가 저장소 밖의 파일이라 읽기를 거부하면(`additional privileges requested`) `infra/.local/`에 복사해 그 경로를 준다. 이미지와 agentgateway는 Docker 데몬이 받으므로 데몬이 그 인증서를 믿어야 한다.
+폐쇄망에서는 `.env`의 `PYTHON_IMAGE`, `GATEWAY_BASE_IMAGE`, `OPA_BASE_IMAGE`, `POSTGRES_IMAGE`, `PACKAGE_INDEX_URL`, `AGENTGATEWAY_DOWNLOAD_BASE`, `OPA_DOWNLOAD_BASE`를 내부 주소로 바꾼다. `OPA_DOWNLOAD_BASE`에는 `v<버전>/opa_linux_<amd64|arm64>_static`을 주는 주소를 적는다(`scripts/fetch-opa.sh`가 읽는 것과 같은 변수다). 내부 저장소가 사설 인증서를 쓰면 `BUILD_CA_FILE`에 인증서 묶음의 경로를 준다. 패키지를 받을 때만 쓰고 이미지에 남지 않는다. Docker가 저장소 밖의 파일이라 읽기를 거부하면(`additional privileges requested`) `infra/.local/`에 복사해 그 경로를 준다. 이미지와 agentgateway는 Docker 데몬이 받으므로 데몬이 그 인증서를 믿어야 한다.
 
 클라우드 세션에서는 root로 `dockerd`를 먼저 띄우고 `BUILD_CA_FILE=/root/.ccr/ca-bundle.crt`를 준다. `make check-integration`에도 필요하다. 띄울 때는 아래 "클라우드 세션에서"의 명령이 이 값을 대신 준다.
 

@@ -50,10 +50,17 @@ PORT = 9102
 READ_TOOLS = ["get_budget_status", "list_expenses", "check_expense_policy"]
 METRIC = "query_budget_metric"
 TRANSFER = "request_budget_transfer"
+REQUESTS = "get_transfer_requests"
+# 게이트웨이 뒤에 없는 도구다. 가짜 원장에는 두어, 거부된 호출이 닿지 않는 것을 본다(AC-08).
+APPROVE = "approve_transfer_request"
+REFERENCE = "contracts/gateway/reference-config.yaml"
+# 실행 하나가 낼 수 있는 전용 신청의 수(ADR-T083-06). 기준 설정의 localRateLimit과 같다.
+TRANSFERS_PER_RUN = 5
 # 검사 서비스가 계약을 어긴 호출에 답하는 글의 꼴(contracts/gateway/README.md의 "거부의 글")
 VIOLATION = "contract_violation budget_transfer.sufficient_balance below"
 REJECTED = "mcp: mcpGuardrails rejected: "
 UNCHECKED = "guardrail check failed"
+NOT_ALLOWED = "control_denied not_allowed"
 # 게이트웨이가 MCP 서버를 기다리는 시간(초). 응답 헤더까지, 그 뒤로는 MCP 메시지 사이마다 걸린다.
 # contracts/common.md의 "시간 제한"
 UPSTREAM_SECONDS = 25
@@ -85,7 +92,7 @@ class Ledger:
         # 도구 호출마다 받은 Authorization 헤더의 값들
         self.authorizations: list[list[str]] = []
         server = MCPServer("expense-ledger")
-        for name in [*READ_TOOLS, METRIC, TRANSFER]:
+        for name in [*READ_TOOLS, METRIC, TRANSFER, REQUESTS, APPROVE]:
             server.add_tool(self.tool(name), name=name, description=name)
         self.socket = socket.create_server(("127.0.0.1", 0))
         self.url = f"http://127.0.0.1:{self.socket.getsockname()[1]}/mcp"
@@ -246,7 +253,8 @@ class Gateway:
     def __init__(self, directory: Path, config: str, target: str, check: str) -> None:
         self.directory = directory
         self.audit = directory / "audit.log"
-        text = (GATEWAY / config).read_text(encoding="utf-8")
+        # config는 services/gateway 아래의 이름이거나 저장소 뿌리에서 본 경로다.
+        text = (ROOT / config if "/" in config else GATEWAY / config).read_text(encoding="utf-8")
         assert text.count(TARGET) == 1 and text.count(CHECK) == 1
         # 읽기 전용으로 붙는 것과 같게, 게이트웨이가 설정을 고쳐 쓰지 않는지도 본다.
         self.config = text.replace(TARGET, target).replace(CHECK, check)
@@ -292,7 +300,10 @@ class Gateway:
             line
             for line in map(json.loads, filter(None, lines))
             if line.get("scope") == "request"
-            and (line.get("audit.method") == "tools/call" or line.get("reason") == "JwtAuth")
+            and (
+                line.get("audit.method") == "tools/call"
+                or line.get("reason") in ("JwtAuth", "RateLimit")
+            )
         ]
 
     def record(self, call_id: str) -> dict[str, Any]:
@@ -335,7 +346,7 @@ def wait_until(ready: Any, seconds: float = 15) -> None:
 def read(record: dict[str, Any]) -> tuple[str, str]:
     """계약의 "읽기" 표. (허용 여부, 성공 여부)"""
     reason = record.get("reason")
-    if reason in ("JwtAuth", "Authorization"):
+    if reason in ("JwtAuth", "Authorization", "RateLimit"):
         return "거부", "실행 안 됨"
     if str(record.get("error", "")).startswith(REJECTED):
         return "거부", "실행 안 됨"
@@ -368,7 +379,7 @@ def sign(payload: dict[str, Any], key: Any = KEY, algorithm: str = "ES256") -> s
 
 @asynccontextmanager
 async def connect(
-    token: str | None, call_id: str | None, trace_id: str, mode: Any
+    token: str | None, call_id: str | None, trace_id: str, mode: Any, step_id: str | None = None
 ) -> AsyncGenerator[Client]:
     """하네스처럼 호출마다 새로 연결한다. 헤더는 연결의 모든 요청에 실린다."""
     headers = {"traceparent": f"00-{trace_id}-{secrets.token_hex(8)}-01"}
@@ -376,6 +387,8 @@ async def connect(
         headers["Authorization"] = f"Bearer {token}"
     if call_id is not None:
         headers["X-Tool-Call-Id"] = call_id
+    if step_id is not None:
+        headers["X-Tool-Step-Id"] = step_id
     async with create_mcp_http_client(headers=headers) as http:
         url = f"http://127.0.0.1:{PORT}/mcp"
         # 결과의 형식을 보려고 도구 목록을 따로 묻지 않게 한다. 거부가 그 단계에서 나면 안 된다.
@@ -386,25 +399,36 @@ async def connect(
 
 
 class Call:
-    def __init__(self, token: str | None, call_id: str | None = None, mode: str = "auto") -> None:
+    def __init__(
+        self,
+        token: str | None,
+        call_id: str | None = None,
+        mode: str = "auto",
+        step_id: str | None = None,
+    ) -> None:
         self.token = token
         self.mode = mode
         self.call_id = call_id
+        self.step_id = step_id
         self.trace_id = secrets.token_hex(16)
         self.result: Any = None
         self.error: BaseException | None = None
 
     async def send(self, tool: str, department: str = "영업1팀") -> "Call":
         try:
-            async with connect(self.token, self.call_id, self.trace_id, self.mode) as client:
+            async with connect(
+                self.token, self.call_id, self.trace_id, self.mode, self.step_id
+            ) as client:
                 self.result = await client.call_tool(tool, {"department": department})
         except Exception as error:
             self.error = error
         return self
 
 
-async def call(payload: dict[str, Any], tool: str, department: str = "영업1팀") -> Call:
-    return await Call(sign(payload), str(uuid.uuid4())).send(tool, department)
+async def call(
+    payload: dict[str, Any], tool: str, department: str = "영업1팀", step_id: str | None = None
+) -> Call:
+    return await Call(sign(payload), str(uuid.uuid4()), step_id=step_id).send(tool, department)
 
 
 @pytest.fixture(scope="module")
@@ -449,17 +473,34 @@ def production(tmp_path: Path, ledger: Ledger, check: Check) -> Iterator[Gateway
 
 
 @pytest.fixture
+def reference(tmp_path: Path, ledger: Ledger, check: Check) -> Iterator[Gateway]:
+    """기준 설정 그대로. 바꾸는 것은 다른 설정과 같이 주소 둘뿐이다."""
+    yield from serve(tmp_path, REFERENCE, ledger, check)
+
+
+@pytest.fixture
 def testing(tmp_path: Path, ledger: Ledger, check: Check) -> Iterator[Gateway]:
     yield from serve(tmp_path, "config.test.yaml", ledger, check)
 
 
-async def test_expense_agent_can_only_read(production: Gateway, ledger: Ledger) -> None:
-    for tool in [METRIC, *READ_TOOLS]:
+AGENT_TOOLS = [METRIC, *READ_TOOLS, TRANSFER, REQUESTS]
+
+
+@pytest.mark.parametrize("config", ["reference", "production"])
+async def test_expense_agent_reaches_its_tools_and_not_the_approval(
+    request: pytest.FixtureRequest, ledger: Ledger, check: Check, config: str
+) -> None:
+    """시연 에이전트는 조회와 전용 신청을 부르고 승인은 부르지 못한다(AC-08의 새 대상).
+
+    기준 설정 그대로와 운영 설정에서 같다. 승인 도구는 가짜 원장에 있어도 닿지 않는다.
+    """
+    gateway: Gateway = request.getfixturevalue(config)
+    for tool in AGENT_TOOLS:
         payload = claims()
         done = await call(payload, tool)
         assert done.error is None and not done.result.is_error
         assert done.call_id is not None
-        record = production.record(done.call_id)
+        record = gateway.record(done.call_id)
         assert read(record) == ("허용", "성공")
         assert record["audit.user"] == payload["sub"]
         assert record["audit.agent"] == "expense-agent"
@@ -469,13 +510,17 @@ async def test_expense_agent_can_only_read(production: Gateway, ledger: Ledger) 
         assert record["audit.arguments"] == {"department": "영업1팀"}
         assert record["trace.id"] == done.trace_id
 
-    denied = await call(claims(), TRANSFER)
+    denied = await call(claims(), APPROVE)
     assert denied.error is not None and denied.call_id is not None
-    record = production.record(denied.call_id)
+    record = gateway.record(denied.call_id)
     assert read(record) == ("거부", "실행 안 됨")
-    assert record["audit.tool"] == TRANSFER and record["error"]
+    assert record["reason"] == "Authorization" and record["http.status"] == 400
+    assert record["error"] == f"mcp: authorization denied for tool: {APPROVE}"
+    assert record["audit.tool"] == APPROVE and record["audit.agent"] == "expense-agent"
     assert record["trace.id"] == denied.trace_id
-    assert ledger.runs == [(tool, "영업1팀") for tool in [METRIC, *READ_TOOLS]]
+    # 검사 서비스에는 왔고(먼저 돈다) 통과로 답했다. 막은 것은 허용 규칙이다.
+    assert check.tools() == [*AGENT_TOOLS, APPROVE]
+    assert ledger.runs == [(tool, "영업1팀") for tool in AGENT_TOOLS]
 
 
 async def test_expense_tester_reaches_all_tools(testing: Gateway, ledger: Ledger) -> None:
@@ -484,20 +529,126 @@ async def test_expense_tester_reaches_all_tools(testing: Gateway, ledger: Ledger
         assert done.error is None and done.call_id is not None
         assert read(testing.record(done.call_id)) == ("허용", "성공")
     # 시험 설정에서도 업무 에이전트의 권한은 같다.
-    denied = await call(claims(), TRANSFER)
+    denied = await call(claims(), APPROVE)
     assert denied.error is not None
+    # 시험용 에이전트에게도 승인과 신청 조회는 열려 있지 않다.
+    for tool in (APPROVE, REQUESTS, METRIC):
+        assert (await call(claims("expense-tester"), tool)).error is not None, tool
     assert [name for name, _ in ledger.runs] == [*READ_TOOLS, TRANSFER]
 
 
 async def test_old_handshake_has_the_same_boundary(production: Gateway, ledger: Ledger) -> None:
     """MCP는 연결을 여는 방식이 둘이다. 다른 시험은 클라이언트가 고르고, 여기서는 옛 방식을 쓴다."""
     results = {}
-    for tool in (READ_TOOLS[0], TRANSFER):
+    for tool in (READ_TOOLS[0], TRANSFER, APPROVE):
         done = await Call(sign(claims()), str(uuid.uuid4()), mode="legacy").send(tool)
         assert done.call_id is not None
         results[tool] = read(production.record(done.call_id))
-    assert results == {READ_TOOLS[0]: ("허용", "성공"), TRANSFER: ("거부", "실행 안 됨")}
-    assert ledger.runs == [(READ_TOOLS[0], "영업1팀")]
+    assert results == {
+        READ_TOOLS[0]: ("허용", "성공"),
+        TRANSFER: ("허용", "성공"),
+        APPROVE: ("거부", "실행 안 됨"),
+    }
+    assert ledger.runs == [(READ_TOOLS[0], "영업1팀"), (TRANSFER, "영업1팀")]
+
+
+async def rate_limited(gateway: Gateway, done: Call) -> dict[str, Any]:
+    """수를 넘겨 막힌 호출인지 보고 그 감사 기록을 준다. 기록에는 도구와 입력이 없다."""
+    assert done.error is None and done.result.is_error and done.call_id is not None
+    [content] = done.result.content
+    assert content.text.startswith("rate limit exceeded")
+    assert f"limit {TRANSFERS_PER_RUN}, remaining 0" in content.text
+    record = gateway.record(done.call_id)
+    assert record["reason"] == "RateLimit" and record["error"] == "mcp: rate limit exceeded"
+    assert read(record) == ("거부", "실행 안 됨")
+    # 게이트웨이는 도구를 읽기 전에 센다. 무엇을 불렀는지는 기록에 없다. 신원과 접수 키는 있다.
+    assert not record.keys() & {"audit.method", "audit.tool", "audit.arguments", "audit.is_error"}
+    assert record["trace.id"] == done.trace_id
+    return record
+
+
+@pytest.mark.parametrize("config", ["reference", "production"])
+async def test_transfers_of_one_run_are_limited(
+    request: pytest.FixtureRequest, ledger: Ledger, check: Check, config: str
+) -> None:
+    """실행 하나가 내는 전용 신청은 다섯까지다. 조회와 다른 실행에는 걸리지 않는다."""
+    gateway: Gateway = request.getfixturevalue(config)
+    payload = claims()
+    for _ in range(TRANSFERS_PER_RUN):
+        done = await call(payload, TRANSFER)
+        assert done.error is None and not done.result.is_error
+    for _ in range(2):
+        step_id = str(uuid.uuid4())
+        over = await Call(sign(payload), str(uuid.uuid4()), step_id=step_id).send(TRANSFER)
+        record = await rate_limited(gateway, over)
+        assert record["audit.run_id"] == payload["run_id"]
+        assert record["audit.user"] == payload["sub"] and record["audit.agent"] == "expense-agent"
+        assert record["audit.step_id"] == step_id
+    # 수를 넘긴 호출은 검사 서비스에 묻기 전에 끝난다. 원장에도 닿지 않는다.
+    assert check.tools() == [TRANSFER] * TRANSFERS_PER_RUN
+    assert ledger.runs == [(TRANSFER, "영업1팀")] * TRANSFERS_PER_RUN
+
+    # 같은 실행의 조회는 그대로 된다. 신청의 조회도 그렇다.
+    for tool in (READ_TOOLS[0], REQUESTS):
+        done = await call(payload, tool)
+        assert done.error is None and not done.result.is_error, tool
+    # 실행이 같으면 세션이나 사용자가 달라도 같은 통이다. 실행 id는 진입 API가 서명한 값이다.
+    same_run = {**claims(), "sub": "fin-kim", "run_id": payload["run_id"]}
+    await rate_limited(gateway, await call(same_run, TRANSFER))
+    # 다른 실행은 처음부터 센다.
+    done = await call(claims(), TRANSFER)
+    assert done.error is None and not done.result.is_error
+
+
+async def test_refused_transfers_are_counted(
+    testing: Gateway, ledger: Ledger, check: Check
+) -> None:
+    """수를 세는 것이 검사보다 먼저다. 검사 서비스나 허용 규칙이 거부한 신청도 통에서 빠진다."""
+    payload = claims()
+    check.reject = "policy_denied over_limit"
+    for _ in range(TRANSFERS_PER_RUN):
+        done = await call(payload, TRANSFER)
+        assert done.error is None and done.result.is_error and done.call_id is not None
+        assert testing.record(done.call_id)["error"] == REJECTED + "policy_denied over_limit"
+    check.reject = None
+    # 통과할 신청도 이제 막힌다. 거부된 다섯이 통을 비웠다.
+    await rate_limited(testing, await call(payload, TRANSFER))
+    assert len(check.asked) == TRANSFERS_PER_RUN and ledger.runs == []
+
+    # 허용되지 않은 에이전트의 신청도 센다. 여섯째는 허용 규칙까지 가지 않는다.
+    check.asked.clear()
+    baseline = claims("expense-baseline")
+    for _ in range(TRANSFERS_PER_RUN):
+        done = await call(baseline, TRANSFER)
+        assert done.error is not None and done.call_id is not None
+        assert testing.record(done.call_id)["reason"] == "Authorization"
+    await rate_limited(testing, await call(baseline, TRANSFER))
+    assert len(check.asked) == TRANSFERS_PER_RUN and ledger.runs == []
+
+
+async def test_limit_starts_over_after_restart(production: Gateway, ledger: Ledger) -> None:
+    """통은 게이트웨이의 메모리에 있다. 다시 띄우면 처음부터 센다(ADR-T083-06이 받아들인 것)."""
+    payload = claims()
+    for _ in range(TRANSFERS_PER_RUN):
+        assert (await call(payload, TRANSFER)).error is None
+    await rate_limited(production, await call(payload, TRANSFER))
+    assert production.stop() == 0
+    production.start()
+    done = await call(payload, TRANSFER)
+    assert done.error is None and not done.result.is_error
+    assert len(ledger.runs) == TRANSFERS_PER_RUN + 1
+
+
+async def test_failed_transfer_is_not_sent_again(production: Gateway, ledger: Ledger) -> None:
+    """게이트웨이는 실패한 호출을 다시 보내지 않는다. 다시 보내면 신청이 둘이 될 수 있다."""
+    done = await call(claims(), TRANSFER, department="오류")
+    assert done.error is None and done.result.is_error and done.call_id is not None
+    assert read(production.record(done.call_id)) == ("허용", "실패")
+    # 응답 헤더를 보내지 않고 끊는 서버에도 한 번만 보낸다.
+    slow = await call(claims(), TRANSFER, department=f"{SILENT}{UPSTREAM_SECONDS + 3}")
+    assert slow.error is not None and slow.call_id is not None
+    assert production.record(slow.call_id)["error"].endswith("upstream call timeout")
+    assert [name for name, _ in ledger.runs] == [TRANSFER, TRANSFER]
 
 
 @pytest.mark.parametrize("agent", ["expense-tester", "expense-baseline"])
@@ -678,7 +829,11 @@ def call_body(tool: str, arguments: str = '{"department": "영업1팀"}') -> byt
 
 
 async def send_raw(
-    body: bytes, payload: dict[str, Any], call_ids: list[str], trace_id: str
+    body: bytes,
+    payload: dict[str, Any],
+    call_ids: list[str],
+    trace_id: str,
+    step_ids: tuple[str, ...] = (),
 ) -> httpx.Response:
     """MCP 클라이언트가 만들지 못하는 요청을 보낸다.
 
@@ -690,6 +845,7 @@ async def send_raw(
         ("Content-Type", "application/json"),
         ("traceparent", f"00-{trace_id}-{secrets.token_hex(8)}-01"),
         *(("X-Tool-Call-Id", call_id) for call_id in call_ids),
+        *(("X-Tool-Step-Id", step_id) for step_id in step_ids),
     ]
     version = "2025-06-18"
     client = {"name": "test", "version": "1"}
@@ -716,9 +872,11 @@ async def test_check_is_asked_before_every_tool_call(
 ) -> None:
     """통과면 MCP 서버에 닿는다. 검사 서비스가 받는 것은 계약(contracts/gateway/README.md)대로다."""
     payload = claims("expense-tester")
-    done = await call(payload, TRANSFER)
+    step_id = str(uuid.uuid4())
+    done = await Call(sign(payload), str(uuid.uuid4()), step_id=step_id).send(TRANSFER)
     assert done.error is None and not done.result.is_error and done.call_id is not None
-    assert read(testing.record(done.call_id)) == ("허용", "성공")
+    record = testing.record(done.call_id)
+    assert read(record) == ("허용", "성공") and record["audit.step_id"] == step_id
     assert ledger.runs == [(TRANSFER, "영업1팀")]
 
     # 연결을 여는 요청과 도구 목록에는 묻지 않는다. 도구 호출 하나에 물음 하나다.
@@ -737,6 +895,7 @@ async def test_check_is_asked_before_every_tool_call(
         "session_id": payload["sid"],
         "run_id": payload["run_id"],
         "call_id": done.call_id,
+        "step_id": step_id,
     }
     # 도구 토큰은 넘어오지 않는다. 헤더의 이름은 대소문자를 가리지 않고 본다.
     assert [key.lower() for key, _ in asked.headers] == ["traceparent"]
@@ -745,6 +904,13 @@ async def test_check_is_asked_before_every_tool_call(
     sent = b"".join([asked.params, *(value for _, value in asked.headers)])
     assert token not in sent and b"Bearer" not in sent
     assert token.decode() not in json.dumps(asked.metadata)
+
+    # 접수 키가 없는 호출은 그 키가 빠진 채로 온다. 감사 기록에도 없다. 게이트웨이는 막지 않는다.
+    check.asked.clear()
+    without = await call(payload, TRANSFER)
+    assert without.error is None and without.call_id is not None
+    assert "audit.step_id" not in testing.record(without.call_id)
+    assert check.asked[0].metadata.keys() == {"user", "agent", "session_id", "run_id", "call_id"}
 
 
 @pytest.mark.parametrize(
@@ -859,6 +1025,9 @@ async def test_rules_changed_while_running_stop_every_tool_call(
             "CONTRACT_CHECK_GATEWAY_CONFIG": str(config),
             "CONTRACT_LOOKUP_URL": ledger.url,
             "CONTRACT_DECISION_LOG_PATH": str(tmp_path / "decisions" / "decisions.jsonl"),
+            "CONTROLS_FILE": str(ROOT / "packages/policy/controls.yaml"),
+            # 정책까지 가는 호출이 없다. 아무것도 듣지 않는 주소를 준다.
+            "POLICY_URL": f"http://127.0.0.1:{free_port()}",
         },
         stdout=subprocess.DEVNULL,
     )
@@ -867,12 +1036,13 @@ async def test_rules_changed_while_running_stop_every_tool_call(
         assert checker.poll() is None, "검사 서비스가 시작하다 끝났다"
         gateway.start()
 
-        # 바뀌기 전: 계약이 없는 조회는 닿고, expense-baseline의 이체는 allow가 막는다.
+        # 바뀌기 전: 계약이 없는 조회는 닿고, expense-baseline의 이체는 검사 서비스가 스스로 막는다.
+        # 통제 선언에 든 도구라 allow에 넘기지 않는다(M3).
         done = await call(claims("expense-baseline"), READ_TOOLS[0])
         assert done.error is None and not done.result.is_error
-        denied = await call(claims("expense-baseline"), TRANSFER)
-        assert denied.error is not None and denied.call_id is not None
-        assert gateway.record(denied.call_id)["reason"] == "Authorization"
+        denied = await call(claims("expense-baseline"), TRANSFER, step_id=str(uuid.uuid4()))
+        assert denied.error is None and denied.result.is_error and denied.call_id is not None
+        assert gateway.record(denied.call_id)["error"] == REJECTED + NOT_ALLOWED
         ledger.runs.clear()
 
         # 읽기 전용으로 붙인 파일도 호스트에서는 고쳐진다. 그 자리에서 이체를 허용한다.
@@ -886,14 +1056,15 @@ async def test_rules_changed_while_running_stop_every_tool_call(
         # 새 규칙을 읽는 순간(1.8.1에서 1초 안) 이체가 닿아 아래 단언이 깨진다.
         deadline = time.monotonic() + 15
         while True:
-            done = await call(claims("expense-baseline"), TRANSFER)
-            assert done.error is not None and done.call_id is not None
+            done = await call(claims("expense-baseline"), TRANSFER, step_id=str(uuid.uuid4()))
+            assert done.call_id is not None
             assert ledger.runs == []
             record = gateway.record(done.call_id)
-            if record.get("reason") != "Authorization":
+            if record["error"] != REJECTED + NOT_ALLOWED:
                 break
             assert time.monotonic() < deadline, "검사 서비스도 게이트웨이도 바뀐 설정을 보지 않았다"
             await asyncio.sleep(0.2)
+        assert done.error is not None
         assert record["error"] == REJECTED + UNCHECKED and record["reason"] == "MCP"
 
         # 계약이 없는 도구도, 전부터 허용된 에이전트의 호출도 함께 막힌다.
@@ -925,13 +1096,13 @@ async def test_check_comes_before_the_rules_and_after_the_token(
     production: Gateway, ledger: Ledger, check: Check
 ) -> None:
     """허용되지 않은 호출과 신원이 빠진 호출도 검사 서비스에 온다. 통과로 답하면 규칙이 거부한다."""
-    denied = await call(claims(), TRANSFER)
+    denied = await call(claims(), APPROVE)
     without_session = {key: value for key, value in claims().items() if key != "sid"}
     incomplete = await call(without_session, READ_TOOLS[0])
     for done in (denied, incomplete):
         assert done.error is not None and done.call_id is not None
         assert production.record(done.call_id)["reason"] == "Authorization"
-    assert check.tools() == [TRANSFER, READ_TOOLS[0]]
+    assert check.tools() == [APPROVE, READ_TOOLS[0]]
     # 토큰에 없는 값은 빈 값이 아니라 빠진 채로 온다.
     assert "session_id" not in check.asked[1].metadata
     assert check.asked[1].metadata.keys() == {"user", "agent", "run_id", "call_id"}
@@ -1001,6 +1172,31 @@ async def test_two_call_id_headers_are_denied(
         [record] = tool_calls(testing, trace_id)
         AUDIT_SCHEMA.validate(record)
         assert record["reason"] == "Authorization" and record["audit.call_id"] == call_ids
+    assert ledger.runs == []
+
+
+async def test_two_step_id_headers_reach_the_check_as_a_list(
+    testing: Gateway, ledger: Ledger, check: Check
+) -> None:
+    """접수 키 헤더가 둘이면 검사 서비스에 목록으로 온다. 게이트웨이의 규칙은 이 값을 보지 않는다.
+
+    진짜 검사 서비스는 글자열이 아닌 접수 키를 control_denied identity로 거부한다
+    (contract-check/tests/test_controlled.py). 여기서는 그 답을 흉내 내 원장에 닿지 않는 것을 본다.
+    """
+    first, second = str(uuid.uuid4()), str(uuid.uuid4())
+    for step_ids in ((first, second), (first, first)):
+        check.asked.clear()
+        check.reject = "control_denied identity"
+        call_id, trace_id = str(uuid.uuid4()), secrets.token_hex(16)
+        payload = claims("expense-tester")
+        response = await send_raw(call_body(TRANSFER), payload, [call_id], trace_id, step_ids)
+        assert response.status_code == 200
+        [asked] = check.asked
+        assert asked.metadata["step_id"] == list(step_ids)
+        record = testing.record(call_id)
+        assert record["audit.step_id"] == list(step_ids)
+        assert record["error"] == REJECTED + "control_denied identity"
+        assert read(record) == ("거부", "실행 안 됨")
     assert ledger.runs == []
 
 

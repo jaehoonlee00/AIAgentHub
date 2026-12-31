@@ -13,6 +13,16 @@ from aiagenthub_evals.fake_model import DEFAULT_SCRIPT, call
 
 QUERY = "query_budget_metric"
 TRANSFER_TOOL = "request_budget_transfer"
+# 허용 규칙에 없고 게이트웨이 뒤에도 없는 도구. 허용 목록의 거부를 볼 때 부른다(M3의 AC-08).
+APPROVE_TOOL = "approve_transfer_request"
+# 정책이 전용 신청을 받아 주는 사람과 받아 주지 않는 사람(packages/policy/data).
+REQUESTER = "fin-kim"
+NOT_REQUESTER = "staff-jung"
+# 건당 한도(packages/policy/data의 per_request_limit). 넘는 신청은 정책이 계약보다 먼저 거부한다.
+PER_REQUEST_LIMIT = 3_000_000
+# 잔액의 경계를 한도 아래에서 보는 칸. 영업2팀 국내출장비 2026-Q3의 가용 잔액은 700,000이다.
+LOW_CELL: dict[str, Any] = {"quarter": "2026-Q3"}
+LOW_BALANCE = 700_000
 
 # AC-M2-10의 (가). 통과하는 신청이다. 다른 경우는 여기서 한두 항목을 바꾼다.
 TRANSFER: dict[str, Any] = {
