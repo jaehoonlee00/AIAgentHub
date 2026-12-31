@@ -298,7 +298,7 @@ M3 단계 2(로그인과 금고, T-104)가 더하는 설정, 프로세스, 오�
 | `LEDGER_DATABASE_TARGET` | 원장 MCP 서버, 실행 서비스 | `vault`에서 필수 | 사용자와 비밀번호가 없는 접속 주소 |
 | `LEDGER_ROTATOR_DB_PASSWORD` | `migrate` | 없음 | 금고가 DB에 붙는 역할 `ledger_rotator`의 처음 비밀번호 (비밀). **있을 때만 그 역할을 만든다.** 돌 때마다 이 값으로 다시 정한다. 다른 다섯 역할의 것과 달라야 한다. 단계 1의 구성에는 주지 않는다 |
 
-- **`oidc`인 구성의 OPA에는 `identity_source: token`의 자료를 붙인다.** 변수는 아니지만 같은 스위치다. 어긋나면 권한이 넓어지는 쪽으로 틀린다(`contracts/identity/README.md`의 "방식"). 단계 2의 구성 시험이 본다.
+- **`oidc`인 구성의 OPA에는 `identity_source: token`의 자료를 붙인다.** 변수는 아니지만 같은 스위치다. 어긋나면 권한이 넓어지는 쪽으로 틀린다(`contracts/identity/README.md`의 "방식"). 단계 2의 구성 시험이 본다. 실행 때도 닫힌다(`contracts/policy/README.md`의 "자료의 방식을 확인하기". T-106이 구현한다).
 - **방식을 고르는 두 변수에는 기본값이 없다.** 단계 1의 방식(`header`, `env`)은 약한 쪽이다. 변수가 빠졌을 때 약한 쪽으로 뜨는 일을 막는다.
 - 두 변수(`IDENTITY_MODE`, `LEDGER_CREDENTIALS_SOURCE`)는 위 "M3에서 더하는 것"의 "설정" 표로 옮겼다(T-115). 지금의 구성에는 `header`와 `env`로 들어 있다. 서비스가 필수로 읽기 시작하는 것은 T-105, T-106, T-107부터다. 위 표의 나머지는 단계 2의 구성을 만드는 작업(T-108)이 구성에 넣는다. `LEDGER_ROTATOR_DB_PASSWORD`를 읽는 것은 T-116이 만든다.
 - `vault`에서는 `LEDGER_DATABASE_URL`, `LEDGER_INTAKE_DATABASE_URL`, `LEDGER_WRITER_DATABASE_URL`을 주지 않는다. 있으면 뜨지 않는다.
