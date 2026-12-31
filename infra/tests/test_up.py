@@ -95,7 +95,7 @@ def test_stage2_prepares_the_vault_before_the_ledger_services(stage2: Path) -> N
     assert calls[:7] == [
         "-p name build",
         "-p name stop gateway",
-        "-p name rm --stop --force gateway contract-check opa keycloak openbao",
+        "-p name rm --stop --force gateway contract-check opa keycloak openbao runtime approvals",
         "-p name config --services",
         "-p name up --detach --wait keycloak openbao postgres runtime",
         "vault prepare -p name",

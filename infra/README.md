@@ -104,7 +104,7 @@ infra/tools/compose.sh exec approvals tail -f /var/log/approvals/approvals.jsonl
 `compose.stage2.yaml`이 `compose.yaml` 위에 Keycloak(로그인 서버)과 OpenBao(금고)를 더하고 방식을 바꾼다. 로그인한 사람만 묻고 신청하고 승인하며, 원장의 DB 비밀번호는 금고만 안다. 단계 1의 구성(`make up`)은 시험과 시연에 그대로 쓴다. 까닭은 ADR-T108-01에 있다.
 
 ```
-make up-stage2      # 띄운다. 다시 부르면 Keycloak과 금고를 새로 만들고 금고를 다시 준비한다
+make up-stage2      # 띄운다. 다시 부르면 Keycloak과 금고, 로그인을 확인하는 두 서비스를 새로 만들고 금고를 다시 준비한다
 make down-stage2    # 내린다. 볼륨은 남는다
 infra/tools/stage2.sh logs openbao    # 다른 Compose 명령. compose.sh와 쓰는 법이 같다
 make reset-ledger COMPOSE=./infra/tools/stage2.sh

@@ -70,7 +70,8 @@ owns: [infra/, .env.example, contracts/common.md, Makefile, scripts/tests/test_e
 - 클라우드 세션에서 뜬다. 막는 것은 `quay.io` 하나이고, Docker Hub의 같은 판(`keycloak/keycloak:26.8.4`)을 쓴다. `quay.io`가 GitHub CI에서 받아지는지는 쓰지 않아서 보지 않았다.
 - 장악됐을 때의 복구 절차와 원장 되돌리기를 문서대로 돌려 보았다.
 - 떠 있는 단계 2에 `make up-stage2`를 다시 부르면 가끔 실패했다. 준비하는 동안 unhealthy가 된 실행 서비스를 `up --wait`가 바로 실패로 보았다. 원장의 두 서비스를 새로 만들게 고쳤고, 시험이 unhealthy가 된 뒤에 다시 띄운다.
-- `make check`(3229개)와 `make check-integration`의 세 몫(101, 258, 288개)이 통과했다. `make e2e`는 통합 시험과 함께 돌린 세션에서 하나(`test_ac_m2_10_clause_hash_changes_only_with_the_clause`)가 실패했고, 그 파일만 따로 돌리면 통과한다. 전체의 결과는 병합 전 CI의 것이다.
+- 잇달아 두 번 띄우면 맞는 로그인이 401로 거부될 수 있었다(CI에서 드러났다). 새로 만든 Keycloak의 키를 떠 있던 두 서비스가 60초 동안 다시 읽지 않아서다. 띄우는 명령이 `runtime`과 `approvals`도 새로 만든다.
+- `make check`(3229개)와 `make check-integration`의 세 몫(101, 258, 288개)이 통과했다. `make e2e`는 통합 시험과 함께 돌린 세션에서 하나(`test_ac_m2_10_clause_hash_changes_only_with_the_clause`)가 실패했고, 그 파일만 따로 돌리면 통과한다. 원인은 확정하지 못했다. CI에서는 전체가 통과했다(`9b2b524`).
 
 **확인하지 못한 것**
 

@@ -28,7 +28,9 @@ config=/etc/agentgateway/config.yaml
 # 이미지를 만든 뒤에 하므로, 만들다 실패하면 떠 있던 셋은 그대로다. 처음 띄울 때는 지울 것이 없어 지나간다.
 "$compose" "$@" stop gateway
 # keycloak도 영역의 파일을 뜰 때 한 번 읽는다. openbao는 새로 만들어 빈 금고에서 준비를 시작한다. 쌓인 토큰이 남지 않는다.
-"$compose" "$@" rm --stop --force gateway contract-check opa ${stage2:+keycloak openbao}
+# 새 keycloak은 서명 키도 새것이다. runtime과 approvals는 키를 담아 두고 모르는 키는 60초에 한 번만 다시 읽어서,
+# 그대로 두면 띄운 뒤에도 맞는 로그인이 401로 거부될 수 있다(contracts/identity/README.md). 함께 새로 만든다.
+"$compose" "$@" rm --stop --force gateway contract-check opa ${stage2:+keycloak openbao runtime approvals}
 
 # 단계 2에서는 원장의 두 서비스를 맨 뒤에 띄운다. migrate가 돌 때마다 원장의 DB 비밀번호를 처음 값으로 되돌리므로,
 # 그 뒤에 금고가 바꾸고 토큰을 써 둔 다음이라야 두 서비스가 붙는다. --no-deps가 없으면 migrate가 또 돈다.
