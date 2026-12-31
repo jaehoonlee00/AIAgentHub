@@ -8,7 +8,6 @@
 
 import json
 import os
-import re
 import secrets
 import socket
 import stat
@@ -16,7 +15,6 @@ import subprocess
 import sys
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
 from collections.abc import Iterator
 from pathlib import Path
@@ -25,6 +23,7 @@ from typing import Any
 import pytest
 from aiagenthub_evals import scenarios_m3
 from aiagenthub_evals.scenarios_m3 import APPROVER, QUESTIONS, RECEIVING_OWNER, T1
+from aiagenthub_evals.secret import Secret, bearer, dump_json, reveal
 
 pytestmark = pytest.mark.integration
 
@@ -45,16 +44,24 @@ DB_ROLES = {
 
 
 def http(
-    method: str, url: str, headers: dict[str, str] | None = None, body: bytes | None = None
+    method: str,
+    url: str,
+    headers: dict[str, str | Secret] | None = None,
+    body: bytes | Secret | None = None,
 ) -> tuple[int, Any]:
-    """상태와 JSON 본문. 셸의 프록시 설정을 쓰지 않는다."""
+    """상태와 JSON 본문. 셸의 프록시 설정을 쓰지 않는다. 비밀은 Secret으로 받아 보낼 때만 꺼낸다."""
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    request = urllib.request.Request(url, data=body, headers=headers or {}, method=method)
+    request = urllib.request.Request(url, method=method)
+    for name, value in (headers or {}).items():
+        request.add_header(name, reveal(value))
+    request.data = body.reveal().encode() if isinstance(body, Secret) else body
     try:
         with opener.open(request, timeout=60) as response:
             status, text = response.status, response.read()
     except urllib.error.HTTPError as error:
         status, text = error.code, error.read()
+    if text.startswith(b"event:") or text.startswith(b"id:"):
+        return status, None
     return status, json.loads(text or b"null")
 
 
@@ -92,9 +99,16 @@ class Stack:
         command = [sys.executable, TOOLS / "make_secrets.py", "--stage2", self.local]
         subprocess.run(command, check=True, capture_output=True)
 
-    def call(self, *command: str, text: str | None = None) -> subprocess.CompletedProcess[str]:
+    def call(
+        self, *command: str, text: str | Secret | None = None
+    ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            command, cwd=ROOT, env=self.env, input=text or "", capture_output=True, text=True
+            command,
+            cwd=ROOT,
+            env=self.env,
+            input=reveal(text or ""),
+            capture_output=True,
+            text=True,
         )
 
     def tool(self, name: str, *args: str) -> str:
@@ -104,10 +118,12 @@ class Stack:
         assert result.returncode == 0, f"{reason[-1500:]}\n…\n{result.stderr[-3000:]}"
         return result.stdout
 
-    def compose(self, *args: str, text: str | None = None) -> subprocess.CompletedProcess[str]:
+    def compose(
+        self, *args: str, text: str | Secret | None = None
+    ) -> subprocess.CompletedProcess[str]:
         return self.call(str(TOOLS / "stage2.sh"), *args, text=text)
 
-    def run(self, *args: str, text: str | None = None) -> str:
+    def run(self, *args: str, text: str | Secret | None = None) -> str:
         result = self.compose(*args, text=text)
         assert result.returncode == 0, result.stderr[-3000:]
         return result.stdout
@@ -136,13 +152,14 @@ class Stack:
         result = self.call(*command, *options)
         assert result.returncode == 0, result.stderr
         assert stat.S_IMODE(file.stat().st_mode) == 0o600
-        value = file.read_text(encoding="ascii").strip()
-        assert value not in result.stdout + result.stderr
+        printed = file.read_text(encoding="ascii").strip() in result.stdout + result.stderr
+        assert not printed
         return str(file)
 
-    def bearer(self, client: str, user: str) -> dict[str, str]:
-        token = Path(self.token(client, user)).read_text(encoding="ascii").strip()
-        return {"Authorization": f"Bearer {token}"}
+    def login(self, client: str, user: str) -> dict[str, str | Secret]:
+        """로그인한 사람의 요청 헤더"""
+        token = Secret(Path(self.token(client, user)).read_text(encoding="ascii").strip())
+        return {"Authorization": bearer(token), "Content-Type": "application/json"}
 
     def script(self, *names: str) -> None:
         """가짜 모델의 대본을 바꾼다. 포트가 없어 컨테이너 안에서 부른다."""
@@ -158,19 +175,15 @@ class Stack:
     def ask(self, user: str, *names: str) -> str:
         """로그인한 사람이 물은 세션. 실행이 끝날 때까지 이벤트를 읽는다."""
         self.script(*names)
-        api, headers = self.url("runtime", 8000), self.bearer("chat", user)
+        api, headers = self.url("runtime", 8000), self.login("chat", user)
         session = ""
         for name in names:
             body = json.dumps({"message": QUESTIONS[name]}).encode()
             path = f"/v1/sessions/{session}/messages" if session else "/v1/sessions"
-            json_headers = {**headers, "Content-Type": "application/json"}
-            status, answer = http("POST", api + path, json_headers, body)
+            status, answer = http("POST", api + path, headers, body)
             assert status in (201, 202), answer
             session = session or answer["session_id"]
-            request = urllib.request.Request(f"{api}/v1/sessions/{session}/events", headers=headers)
-            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-            with opener.open(request, timeout=60) as response:
-                response.read()
+            assert http("GET", f"{api}/v1/sessions/{session}/events", headers)[0] == 200
         return session
 
     def request(self) -> str:
@@ -229,12 +242,12 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Stack]:
 @pytest.fixture(scope="module")
 def admin(stack: Stack) -> dict[str, Any]:
     """띄운 Keycloak의 관리 API가 돌려주는 영역, 클라이언트, 프로필. 파일의 글이 아니다."""
-    form = {"grant_type": "password", "client_id": "admin-cli", "username": "admin"}
-    form["password"] = (stack.local / "keycloak/admin-password").read_text(encoding="ascii")
+    password = Secret((stack.local / "keycloak/admin-password").read_text(encoding="ascii"))
+    form = "grant_type=password&client_id=admin-cli&username=admin&password="
     url = f"{stack.keycloak}/realms/master/protocol/openid-connect/token"
-    status, answer = http("POST", url, body=urllib.parse.urlencode(form).encode())
+    status, answer = http("POST", url, body=Secret(form + password.reveal()))
     assert status == 200
-    headers = {"Authorization": f"Bearer {answer['access_token']}"}
+    headers: dict[str, str | Secret] = {"Authorization": bearer(Secret(answer["access_token"]))}
 
     def read(path: str) -> Any:
         status, content = http("GET", f"{stack.keycloak}/admin/realms/aiagenthub{path}", headers)
@@ -286,7 +299,7 @@ def test_realm_has_the_people_of_the_stage1_policy(admin: dict[str, Any]) -> Non
 def test_user_cannot_change_the_department_they_own(stack: Stack) -> None:
     """계정 API로 자기 부서를 적어도 바뀌지 않는다. 다음 토큰의 부서가 그대로다."""
     for client in ("chat", "desk"):
-        headers = {**stack.bearer(client, "staff-jung"), "Content-Type": "application/json"}
+        headers = stack.login(client, "staff-jung")
         body = json.dumps({"username": "lead-park", "attributes": {"owns": ["영업2팀"]}}).encode()
         status, _ = http("POST", f"{stack.keycloak}/realms/aiagenthub/account", headers, body)
         assert status in (400, 401, 403), status
@@ -354,11 +367,10 @@ def test_initial_database_passwords_no_longer_work(stack: Stack) -> None:
         "        found[role] = 'refused' if refused else 'other'\n"
         "print(json.dumps(found))\n"
     )
-    values = stack.secrets
-    given = {role: values[name] for role, name in DB_ROLES.items()}
-    given["runtime"] = values["RUNTIME_DB_PASSWORD"]
+    names = {**DB_ROLES, "runtime": "RUNTIME_DB_PASSWORD"}
+    given = dump_json({role: Secret(stack.secrets[name]) for role, name in names.items()})
     command = ["exec", "-T", "expense-ledger", "python", "-c", script]
-    found = json.loads(stack.run(*command, text=json.dumps(given)))
+    found = json.loads(stack.run(*command, text=given))
     # runtime의 비밀번호는 금고에 넣지 않는다. 같은 방법으로 붙으므로 거부가 비밀번호 때문임을 안다.
     assert found == {**dict.fromkeys(DB_ROLES, "refused"), "runtime": "connected"}
 
@@ -393,14 +405,13 @@ def test_only_the_ledger_services_know_the_vault(stack: Stack) -> None:
 def test_name_without_a_login_token_is_refused(stack: Stack) -> None:
     before = stack.requests()
     body = json.dumps({"message": QUESTIONS["신청"]}).encode()
-    named = {"X-User-Id": REQUESTER, "Content-Type": "application/json"}
+    named: dict[str, str | Secret] = {"X-User-Id": REQUESTER, "Content-Type": "application/json"}
     api, desk = stack.url("runtime", 8000), stack.url("approvals", 8010)
     assert http("POST", f"{api}/v1/sessions", named, body)[0] == 401
     assert http("GET", f"{desk}/v1/transfer-requests", {"X-User-Id": APPROVER})[0] == 401
     # 한쪽에 로그인한 토큰을 다른 쪽이 받지 않는다. 채팅이 쥔 토큰으로 승인하지 못한다.
-    assert http("GET", f"{desk}/v1/transfer-requests", stack.bearer("chat", APPROVER))[0] == 401
-    crossed = {**stack.bearer("desk", REQUESTER), "Content-Type": "application/json"}
-    assert http("POST", f"{api}/v1/sessions", crossed, body)[0] == 401
+    assert http("GET", f"{desk}/v1/transfer-requests", stack.login("chat", APPROVER))[0] == 401
+    assert http("POST", f"{api}/v1/sessions", stack.login("desk", REQUESTER), body)[0] == 401
     assert stack.requests() == before
 
 
@@ -439,42 +450,59 @@ def test_audit_log_says_who_read_what_without_the_values(stack: Stack) -> None:
         for service, roles in VAULT_ROLES.items()
         for role in roles
     }
-    assert not [value for value in tokens(stack) if value in log]
+    leaked = [name for name, value in known_secrets(stack).items() if value.reveal() in log]
+    assert leaked == []
 
 
-def tokens(stack: Stack) -> list[str]:
+def known_secrets(stack: Stack) -> dict[str, Secret]:
     """이 구성이 아는 비밀. 어느 로그에도, 컨테이너의 설정에도 없어야 하는 것."""
-    vault = [path.read_text(encoding="ascii").strip() for path in (stack.local / "vault").iterdir()]
+    files = [stack.local / "keycloak/admin-password", *(stack.local / "vault").iterdir()]
+    files += [path for path in stack.local.iterdir() if path.suffix in (".chat", ".desk")]
+    found = {path.name: path.read_text(encoding="ascii").strip() for path in files}
+    # 로그인 토큰의 조각도 본다. 둘째 조각에 클레임이, 셋째에 서명이 있다.
+    for name, value in list(found.items()):
+        for number, part in enumerate(value.split(".")):
+            if len(part) > 60:
+                found[f"{name}의 조각 {number}"] = part
     passwords = json.loads((stack.local / "keycloak/user-passwords.json").read_bytes())
-    admin = (stack.local / "keycloak/admin-password").read_text(encoding="ascii")
-    logins = [
-        path.read_text(encoding="ascii").strip()
-        for path in stack.local.glob("*.*")
-        if path.suffix in (".chat", ".desk")
-    ]
-    found = [*vault, *passwords.values(), admin, *logins]
-    assert len(vault) == 3 and all(len(value) > 20 for value in found)
-    return found
+    found |= {f"{user}의 비밀번호": value for user, value in passwords.items()}
+    assert {"root-token", "expense-ledger.token", "expense-ledger-writer.token"} <= found.keys()
+    short = [name for name, value in found.items() if len(value) < 20]
+    assert short == []
+    return {name: Secret(value) for name, value in found.items()}
 
 
 def test_secrets_are_not_in_logs_or_container_settings(stack: Stack) -> None:
-    known = tokens(stack)
-    logs = stack.run("-f", "evals/demo/fake-model.yaml", "logs", "--no-color")
+    # 토큰을 적어도 하나씩 쓴 뒤의 로그를 본다. 이 시험만 골라 돌려도 그렇다.
+    stack.login("chat", REQUESTER)
+    stack.decide(APPROVER, "list")
     ids = stack.run("ps", "--all", "--quiet").split()
-    inspected = stack.call("docker", "inspect", *ids).stdout
-    processes = "".join(stack.call("docker", "top", name, "-eo", "pid,args").stdout for name in ids)
-    assert "openbao" in inspected and "bao server" in processes
-    # 로그인 토큰의 서명은 셋째 조각이다. 앞의 둘만 적어도 내용이 드러난다.
-    parts = [part for value in known for part in value.split(".") if len(part) > 60]
-    for value in (*known, *parts):
-        assert value not in logs and value not in inspected and value not in processes
-    # 원장의 DB 비밀번호는 처음 값도 서비스의 설정에 없다. migrate만 받는다.
-    initial = [stack.secrets[name] for name in DB_ROLES.values()]
+    places = {
+        "로그": stack.run("-f", "evals/demo/fake-model.yaml", "logs", "--no-color"),
+        "컨테이너의 설정": stack.call("docker", "inspect", *ids).stdout,
+        "프로세스의 인자": "".join(
+            stack.call("docker", "top", name, "-eo", "pid,args").stdout for name in ids
+        ),
+    }
+    seen = ["bao server" in places["프로세스의 인자"], "keycloak" in places["컨테이너의 설정"]]
+    assert seen == [True, True]
+    known = known_secrets(stack)
+    leaked = [
+        (place, name)
+        for place, text in places.items()
+        for name, value in known.items()
+        if value.reveal() in text
+    ]
+    assert leaked == []
+    # 원장의 DB 비밀번호는 처음 값도 서비스에 없다. migrate만 받는다.
+    initial = {name: Secret(stack.secrets[name]) for name in DB_ROLES.values()}
     for service in VAULT_ROLES:
-        environment = stack.run("exec", "-T", service, "env")
-        assert "PASSWORD" not in environment
-        assert not re.search(r"^LEDGER_\w*DATABASE_URL=", environment, re.M)
-        assert not [value for value in initial if value in environment]
+        environment = Secret(stack.run("exec", "-T", service, "env"))
+        names = {line.partition("=")[0] for line in environment.reveal().splitlines()}
+        wrong = [name for name in names if "PASSWORD" in name or name.endswith("DATABASE_URL")]
+        assert wrong == []
+        leaked = [name for name, value in initial.items() if value.reveal() in environment.reveal()]
+        assert leaked == []
 
 
 # --- 끊기, 다시 띄우기. 구성을 크게 바꾸므로 맨 뒤에 둔다

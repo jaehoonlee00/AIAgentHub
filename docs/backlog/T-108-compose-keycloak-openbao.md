@@ -69,6 +69,8 @@ owns: [infra/, .env.example, contracts/common.md, Makefile, scripts/tests/test_e
 - 도구 토큰의 키를 다시 만들었다. 셋이 새 키(`k2`)를 쥐고 다음 신청과 승인이 된다. 게이트웨이는 도는 동안에도 `jwks.json`을 다시 읽는다(그 자리에서 고치고 5초 뒤에 새 키로 검증했다).
 - 클라우드 세션에서 뜬다. 막는 것은 `quay.io` 하나이고, Docker Hub의 같은 판(`keycloak/keycloak:26.8.4`)을 쓴다. `quay.io`가 GitHub CI에서 받아지는지는 쓰지 않아서 보지 않았다.
 - 장악됐을 때의 복구 절차와 원장 되돌리기를 문서대로 돌려 보았다.
+- 떠 있는 단계 2에 `make up-stage2`를 다시 부르면 가끔 실패했다. 준비하는 동안 unhealthy가 된 실행 서비스를 `up --wait`가 바로 실패로 보았다. 원장의 두 서비스를 새로 만들게 고쳤고, 시험이 unhealthy가 된 뒤에 다시 띄운다.
+- `make check`(3185개)와 `make check-integration`의 세 몫을 돌렸다. `make e2e`는 통합 시험과 함께 돌린 세션에서 하나(`test_ac_m2_10_clause_hash_changes_only_with_the_clause`)가 실패했고, 그 파일만 따로 돌리면 통과한다. 전체의 결과는 병합 전 CI의 것이다.
 
 **확인하지 못한 것**
 
@@ -81,5 +83,6 @@ owns: [infra/, .env.example, contracts/common.md, Makefile, scripts/tests/test_e
 - T-109, T-110: 종단 시험이 단계 2를 띄우려면 `infra/tools/up.sh --stage2 -f infra/compose.e2e.yaml`처럼 `up.sh`를 거친다. `docker compose up`만으로는 금고가 준비되지 않는다. `compose.e2e.yaml`도 `/policy/data`를 바꾸므로 `E2E_POLICY_DATA_DIR`에 `data-token`(이나 그 사본)을 주어야 한다. 주지 않으면 단계 1의 자료가 붙어 모두 닫힌다.
 - 원장의 두 서비스를 다시 띄울 때는 `--no-deps`를 준다. `migrate`나 `openbao`를 다시 돌렸으면 `up.sh --stage2`를 다시 부른다.
 - Keycloak의 포트는 발급자에 들어가서 띄우기 전에 정해야 한다. `test_stage2.py`가 빈 포트를 먼저 고른다.
+- `test_ac16_secrets.py`의 이름 목록은 고치지 않았다. 그 시험은 단계 1의 종단 구성을 정확한 목록과 견주므로 단계 2의 이름을 넣으면 실패한다. 종단 시험이 단계 2를 띄울 때(T-109) `VAULT_TOKEN_FILE`, `LEDGER_DATABASE_TARGET`, `LEDGER_CREDENTIALS_SOURCE`로 나눠 적는다. 지금은 `test_stage2.py`가 같은 것을 본다.
 - 끊긴 금고는 `infra/tools/vault.sh cut`으로 만든다. 승인은 503 `credentials_unavailable`이다.
 - 새로 생긴 제안: `docs/backlog/inbox/T-107-target-arguments-in-vault-contract.md`(T-107의 제안에서 남은 절반).
