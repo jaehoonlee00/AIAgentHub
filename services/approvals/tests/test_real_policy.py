@@ -12,11 +12,13 @@ import subprocess
 import time
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
+from typing import Any
 
+import httpx
 import pytest
 
 from .conftest import ROOT, Desk, closed_port, open_desk, refusal
-from .fakes import FakeWriter
+from .fakes import FakeKeycloak, FakeWriter
 
 pytestmark = pytest.mark.integration
 
@@ -40,8 +42,7 @@ USERS = {
 }
 
 
-@pytest.fixture(scope="module")
-def opa_url() -> Iterator[str]:
+def start_opa(paths: tuple[str, ...]) -> Iterator[str]:
     port = closed_port()
     command = [
         os.environ["OPA_BIN"],
@@ -52,7 +53,7 @@ def opa_url() -> Iterator[str]:
         "--authorization=basic",
         "--log-format=json",
         "--skip-version-check",
-        *POLICY_PATHS,
+        *paths,
     ]
     process = subprocess.Popen(
         command, cwd=POLICY, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE
@@ -84,6 +85,16 @@ def opa_url() -> Iterator[str]:
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait()
+
+
+@pytest.fixture(scope="module")
+def opa_url() -> Iterator[str]:
+    yield from start_opa(POLICY_PATHS)
+
+
+@pytest.fixture(scope="module")
+def token_opa_url() -> Iterator[str]:
+    yield from start_opa(("transfer.rego", "authz.rego", "data-token"))
 
 
 @pytest.fixture
@@ -175,3 +186,52 @@ async def test_a_request_that_does_not_exist_with_the_real_policy(desk: Desk) ->
     for user, reason in (("staff-jung", "not_budget_owner"), (NOBODY, "not_permitted")):
         response = await desk.call("POST", f"{missing}/approve", user)
         assert refusal(response) == (403, "not_permitted", reason)
+
+
+# 단계 2. 부서는 로그인 토큰에서 오고 자료(data-token/)에는 한도만 있다.
+
+
+async def by_token(desk: Desk, token: str, method: str, path: str) -> httpx.Response:
+    headers = {"Authorization": f"Bearer {token}"}
+    return await desk.call(method, path, user=None, headers=headers)
+
+
+async def test_the_departments_in_the_token_decide_with_the_token_data(
+    token_opa_url: str, writer: FakeWriter, keycloak: FakeKeycloak, tmp_path: Path
+) -> None:
+    """AC-M3-26. 코드와 정책의 파일은 그대로이고 토큰의 부서만 다르다."""
+    log = tmp_path / "records" / "approvals.jsonl"
+    async for desk in open_desk(token_opa_url, writer.url, log, keycloak.certs):
+        stored = writer.add()
+        path = f"{LIST}/{stored['request_id']}/approve"
+        denied = (403, "not_permitted", "not_budget_owner")
+        for owns in (None, [], ["영업1팀"], ["영업2팀 "]):
+            token = keycloak.token("lead-park", aiagenthub_owns=owns)
+            assert refusal(await by_token(desk, token, "POST", path)) == denied
+        own = keycloak.token("fin-kim")  # 신청한 사람이 부서의 책임자가 됐다
+        assert refusal(await by_token(desk, own, "POST", path)) == (
+            403,
+            "not_permitted",
+            "self_approval",
+        )
+        token = keycloak.token("someone-new", aiagenthub_owns=["영업1팀", "영업2팀"])
+        listed = await by_token(desk, token, "GET", LIST)
+        assert listed.json() == {"requests": [stored]}
+        approved = await by_token(desk, token, "POST", path)
+        assert (approved.status_code, approved.json()["decided_by"]) == (200, "someone-new")
+
+
+@pytest.mark.parametrize("owns", [["영업2팀"], None], ids=["부서가 있다", "부서를 뺐다"])
+async def test_a_login_with_the_policy_data_is_closed(
+    opa_url: str, writer: FakeWriter, keycloak: FakeKeycloak, tmp_path: Path, owns: Any
+) -> None:
+    """자료에는 lead-park가 영업2팀의 책임자로 있다. 그 자료의 허용을 쓰지 않는다."""
+    log = tmp_path / "records" / "approvals.jsonl"
+    async for desk in open_desk(opa_url, writer.url, log, keycloak.certs):
+        stored = writer.add()
+        token = keycloak.token("lead-park", aiagenthub_owns=owns)
+        closed = (503, "policy_unavailable", None)
+        assert refusal(await by_token(desk, token, "GET", LIST)) == closed
+        path = f"{LIST}/{stored['request_id']}/approve"
+        assert refusal(await by_token(desk, token, "POST", path)) == closed
+        assert writer.decisions == []

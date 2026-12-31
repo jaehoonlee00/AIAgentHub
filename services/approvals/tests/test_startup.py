@@ -17,7 +17,7 @@ import pytest
 from aiagenthub_approvals import cli
 
 from .conftest import closed_port
-from .fakes import DATA_VERSION, FakeOpa, FakeWriter
+from .fakes import DATA_VERSION, ISSUER, FakeKeycloak, FakeOpa, FakeWriter
 
 LEVELS = {"debug", "info", "warning", "error"}
 REASON = "이번 분기에는 어렵다"
@@ -72,6 +72,7 @@ def launch(tmp_path: Path, opa: FakeOpa, writer: FakeWriter) -> Iterator[Callabl
         "POLICY_URL": opa.url,
         "LEDGER_WRITER_URL": writer.url,
         "APPROVAL_LOG_PATH": str(tmp_path / "records" / "approvals.jsonl"),
+        "IDENTITY_MODE": "header",
         # 프록시 변수를 따르지 않음을 본다. 따르면 물음이 닫힌 포트로 가서 실패한다.
         "HTTP_PROXY": "http://127.0.0.1:9",
         "ALL_PROXY": "http://127.0.0.1:9",
@@ -163,7 +164,9 @@ def test_starts_decides_and_logs_without_reasons_or_amounts(
         assert hidden not in output
 
 
-@pytest.mark.parametrize("variable", ["POLICY_URL", "LEDGER_WRITER_URL", "APPROVAL_LOG_PATH"])
+@pytest.mark.parametrize(
+    "variable", ["POLICY_URL", "LEDGER_WRITER_URL", "APPROVAL_LOG_PATH", "IDENTITY_MODE"]
+)
 def test_does_not_start_without_a_required_variable(
     launch: Callable[..., Process], variable: str
 ) -> None:
@@ -200,6 +203,74 @@ def test_does_not_start_with_an_address_it_should_not_call(
     process = launch(**{variable: value})
     assert refused(process) == [("config.invalid", variable)]
     assert "SECRET" not in process.output.read_text("utf-8")
+
+
+@pytest.mark.parametrize("mode", ["Header", "OIDC", " header", "header,oidc", "none"])
+def test_does_not_start_with_a_mode_it_does_not_know(
+    launch: Callable[..., Process], mode: str
+) -> None:
+    assert refused(launch(IDENTITY_MODE=mode)) == [("config.invalid", "IDENTITY_MODE")]
+
+
+def test_login_needs_the_issuer_and_the_address_of_the_keys(launch: Callable[..., Process]) -> None:
+    oidc = {
+        "IDENTITY_MODE": "oidc",
+        "OIDC_ISSUER": ISSUER,
+        "OIDC_JWKS_URL": "http://keycloak/certs",
+    }
+    issuer, keys = ("config.invalid", "OIDC_ISSUER"), ("config.invalid", "OIDC_JWKS_URL")
+    cases: list[tuple[dict[str, str | None], list[tuple[str, str | None]]]] = [
+        ({"OIDC_ISSUER": None, "OIDC_JWKS_URL": None}, [issuer, keys]),
+        ({"OIDC_ISSUER": f"{ISSUER}/"}, [issuer]),
+        ({"OIDC_ISSUER": "keycloak/realms/aiagenthub"}, [issuer]),
+        ({"OIDC_JWKS_URL": ""}, [keys]),
+        ({"OIDC_JWKS_URL": "file:///etc/keys"}, [keys]),
+        ({"OIDC_JWKS_URL": "http://user:SECRET@keycloak/certs"}, [keys]),
+    ]
+    for changes, expected in cases:
+        process = launch(**(oidc | changes))
+        assert refused(process) == expected, changes
+        assert "SECRET" not in process.output.read_text("utf-8")
+
+
+def test_header_mode_does_not_read_the_login_settings(launch: Callable[..., Process]) -> None:
+    launch(OIDC_ISSUER="nonsense", OIDC_JWKS_URL="nonsense").wait_started()
+
+
+def test_starts_before_keycloak_and_takes_only_login_tokens(
+    launch: Callable[..., Process],
+    opa: FakeOpa,
+    writer: FakeWriter,
+    keycloak: FakeKeycloak,
+    tmp_path: Path,
+) -> None:
+    """프록시 변수도 따르지 않는다. 따르면 키를 읽는 요청이 닫힌 포트로 간다."""
+    opa.source = "token"
+    stored = writer.add()
+    oidc = {"IDENTITY_MODE": "oidc", "OIDC_ISSUER": ISSUER}
+    down = f"http://127.0.0.1:{closed_port()}/certs"
+    early = launch(**oidc, OIDC_JWKS_URL=down).wait_started()
+    process = launch(**oidc, OIDC_JWKS_URL=keycloak.certs).wait_started()
+    token_file = tmp_path / "desk.token"
+    token = keycloak.token()
+    token_file.write_text(f"{token}\n", encoding="ascii")
+
+    code, out, err = run_cli(early, "list", token_file=token_file)
+    assert (code, out) == (1, "") and "503" in err and "identity_unavailable" in err
+    assert early.lines()[-1]["event"] == "identity.unavailable"
+
+    code, out, _ = run_cli(process, "list", token_file=token_file)
+    assert code == 0 and stored["request_id"] in out
+    code, out, _ = run_cli(process, "approve", stored["request_id"], token_file=token_file)
+    assert code == 0 and "실행됨" in out
+    assert records(tmp_path)[0]["user"] == "lead-park"
+    # 시험용 신원으로는 아무것도 하지 못한다.
+    code, out, err = run_cli(process, "list", user="lead-park")
+    assert (code, out) == (1, "") and "401" in err and "invalid_token" in err
+    process.stop()
+    rejected = [line for line in process.lines() if line["event"] == "identity.rejected"]
+    assert [(line["level"], line["reason"]) for line in rejected] == [("warning", "missing")]
+    assert token.split(".")[2] not in process.output.read_text("utf-8")
 
 
 def test_does_not_start_when_the_record_cannot_be_written(
@@ -310,11 +381,14 @@ def test_a_running_approval_is_finished_before_the_desk_stops(
 # 명령
 
 
-def run_cli(process: Process, *arguments: str, user: str = "lead-park") -> tuple[int, str, str]:
+def run_cli(
+    process: Process, *arguments: str, user: str = "lead-park", token_file: Path | None = None
+) -> tuple[int, str, str]:
     command = [sys.executable, "-m", "aiagenthub_approvals.cli", "--url", process.url]
     env = {"PATH": os.environ["PATH"], "HTTP_PROXY": "http://127.0.0.1:9", "PYTHONUTF8": "1"}
+    who = ["--user", user] if token_file is None else ["--token-file", str(token_file)]
     done = subprocess.run(
-        [*command, "--user", user, *arguments], env=env, capture_output=True, text=True, timeout=40
+        [*command, *who, *arguments], env=env, capture_output=True, text=True, timeout=40
     )
     return done.returncode, done.stdout, done.stderr
 
@@ -397,3 +471,65 @@ def test_the_command_fails_plainly_when_the_desk_is_down() -> None:
     process.url = f"http://127.0.0.1:{closed_port()}"
     code, out, err = run_cli(process, "list")
     assert (code, out) == (1, "") and "받지 못했다" in err
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        pytest.param(["list"], id="신원이 없다"),
+        pytest.param(["--user", "a", "--token-file", "{good}", "list"], id="둘 다"),
+        pytest.param(["--token", "SECRET.a.b", "list"], id="토큰을 인자에 적었다"),
+        pytest.param(["--token-file", "{none}", "list"], id="없는 파일"),
+        pytest.param(["--token-file", "{folder}", "list"], id="디렉터리"),
+        pytest.param(["--token-file", "{empty}", "list"], id="빈 파일"),
+        pytest.param(["--token-file", "{other}", "list"], id="토큰이 아닌 파일"),
+        pytest.param(["--token-file", "{korean}", "list"], id="ASCII가 아닌 파일"),
+        pytest.param(["--user", "lead-park", "show", "../transfer-requests"], id="경로인 번호"),
+        pytest.param(
+            ["--user", "lead-park", "approve", "TRQ-00000001/approve?x="], id="덧붙인 번호"
+        ),
+        pytest.param(["--user", "lead-park", "approve", "TRQ-00000001\n"], id="줄바꿈이 붙은 번호"),
+    ],
+)
+def test_the_command_sends_nothing_it_should_not(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    arguments: list[str],
+) -> None:
+    """요청을 만들기 전에 2로 끝난다. 파일의 내용은 출력에 없다."""
+    paths = {name: tmp_path / name for name in ("good", "none", "folder", "empty", "other")}
+    paths["korean"] = tmp_path / "korean"
+    paths["good"].write_text("a.b.c", encoding="ascii")
+    paths["folder"].mkdir()
+    paths["empty"].write_text("\n", encoding="ascii")
+    paths["other"].write_text("SECRET=hidden\nX-User-Id: lead-park\n", encoding="ascii")
+    paths["korean"].write_text("SECRET 영업2팀", encoding="utf-8")
+
+    def called(*_: Any, **__: Any) -> None:
+        raise AssertionError("요청을 만들었다")
+
+    monkeypatch.setattr(cli.httpx2, "Client", called)
+    given = [argument.format(**paths) if argument[0] == "{" else argument for argument in arguments]
+    with pytest.raises(SystemExit) as ended:
+        cli.main(given)
+    assert ended.value.code == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    if "--token" not in arguments:
+        assert "SECRET" not in captured.err and "hidden" not in captured.err
+
+
+def test_json_output_spells_out_every_invisible_character(
+    launch: Callable[..., Process], writer: FakeWriter
+) -> None:
+    stored = writer.add(
+        status="rejected",
+        decided_by="lead-park",
+        decided_at="2026-12-30T02:00:00Z",
+        rejection_reason="승인\u202e됨",
+    )
+    process = launch().wait_started()
+    code, out, _ = run_cli(process, "--json", "show", stored["request_id"])
+    assert code == 0 and out.isascii() and "\\u202e" in out
+    assert json.loads(out) == stored

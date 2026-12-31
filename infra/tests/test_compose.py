@@ -807,7 +807,8 @@ def test_policy_engine_answers_the_check_service_with_the_repository_policy(
 ) -> None:
     """진짜 OPA 컨테이너가 저장소의 정책과 자료로 답한다. 검사 서비스의 자리에서 묻는다."""
     allowed = ask_policy(running, "fin-kim", 3_000_000)
-    assert allowed.keys() == {"allow", "data_version"} and allowed["allow"] is True
+    assert allowed.keys() == {"allow", "data_version", "identity_source"}
+    assert allowed["allow"] is True
     assert re.fullmatch(r"[0-9a-f]{64}", allowed["data_version"])
     for user, amount, reason in (
         ("staff-jung", 100_000, "not_requester"),

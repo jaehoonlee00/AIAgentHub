@@ -9,6 +9,8 @@ import uvicorn
 
 from .app import create_app
 from .config import Settings
+from .identity import Identity, LoginIdentity, from_header
+from .jwks import SigningKeys
 from .ledger import CONNECT_SECONDS, DECIDE_SECONDS, Ledger
 from .policy import Policy
 from .record import ApprovalLog
@@ -27,8 +29,15 @@ async def serve(settings: Settings, records: ApprovalLog, host: str, port: int) 
         # 전체 시간은 부르는 쪽이 건다(policy.py, ledger.py). 여기서는 연결만 짧게 건다.
         timeout = httpx2.Timeout(None, connect=CONNECT_SECONDS)
         async with httpx2.AsyncClient(trust_env=False, timeout=timeout) as http:
+            identify: Identity = from_header
+            if settings.oidc is not None:
+                keys = SigningKeys(http, settings.oidc.jwks_url)
+                identify = LoginIdentity(settings.oidc.issuer, keys)
             app = create_app(
-                Policy(http, settings.policy_url), Ledger(http, settings.writer_url), records
+                identify,
+                Policy(http, settings.policy_url),
+                Ledger(http, settings.writer_url),
+                records,
             )
             config = uvicorn.Config(
                 app,

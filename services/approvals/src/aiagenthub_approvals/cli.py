@@ -1,17 +1,21 @@
 """승인권자의 명령. 승인 창구의 API를 불러 목록을 보고, 승인하거나 거절한다.
 
-    python -m aiagenthub_approvals.cli --user lead-park list
+    python -m aiagenthub_approvals.cli --token-file ~/desk.token list
+    python -m aiagenthub_approvals.cli --user lead-park list    (단계 1의 시험용 신원)
 
 승인 창구가 준 값만 보여 준다. 누가 무엇을 볼 수 있는지는 승인 창구가 정책에 물어 정한다.
 """
 
 import argparse
 import json
+import re
 import sys
+from pathlib import Path
 from typing import Any
 
 import httpx2
 
+from .ledger import REQUEST_ID
 from .text import escape_invisible
 
 DEFAULT_URL = "http://127.0.0.1:8010"
@@ -27,9 +31,22 @@ STATUSES = {
 FAILURES = {"insufficient_balance": "보내는 칸의 잔액 부족"}
 
 
-def identity_headers(user: str) -> dict[str, str]:
-    """단계 1의 시험용 신원. 단계 2에서는 이 자리만 로그인 토큰으로 바꾼다."""
-    return {"X-User-Id": user}
+# HTTP의 Bearer 토큰에 쓸 수 있는 글자(RFC 6750). 다른 파일을 잘못 준 것을 보내지 않는다.
+_TOKEN = re.compile(r"[A-Za-z0-9._~+/-]+=*")
+
+
+def identity_headers(user: str | None, token_file: Path | None) -> dict[str, str]:
+    """요청에 싣는 신원. 토큰의 내용은 읽지 않는다. 보낼 수 없는 파일이면 ValueError다."""
+    if token_file is None:
+        return {"X-User-Id": user or ""}
+    try:
+        token = token_file.read_text(encoding="ascii").strip()
+    except (OSError, ValueError):
+        # 예외의 글에 파일의 내용이 실릴 수 있다. 옮기지 않는다.
+        raise ValueError("토큰 파일을 읽을 수 없다") from None
+    if not _TOKEN.fullmatch(token):
+        raise ValueError("토큰 파일의 글이 토큰 하나가 아니다")
+    return {"Authorization": f"Bearer {token}"}
 
 
 def describe(request: dict[str, Any]) -> str:
@@ -67,10 +84,15 @@ def describe(request: dict[str, Any]) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="aiagenthub_approvals.cli", description="승인 창구의 신청을 보고 결정한다"
+        prog="aiagenthub_approvals.cli",
+        description="승인 창구의 신청을 보고 결정한다",
+        # 줄인 이름(--token)으로 토큰을 인자에 적는 일이 없게 한다.
+        allow_abbrev=False,
     )
     parser.add_argument("--url", default=DEFAULT_URL, help=f"승인 창구의 주소. 기본 {DEFAULT_URL}")
-    parser.add_argument("--user", required=True, help="결정하는 사람(단계 1의 시험용 신원)")
+    who = parser.add_mutually_exclusive_group(required=True)
+    who.add_argument("--token-file", type=Path, help="로그인 토큰이 든 파일(단계 2)")
+    who.add_argument("--user", help="결정하는 사람(단계 1의 시험용 신원)")
     parser.add_argument("--json", action="store_true", help="승인 창구의 답을 JSON 그대로 낸다")
     commands = parser.add_subparsers(dest="command", required=True)
     listing = commands.add_parser("list", help="내가 결정할 수 있는 신청의 목록")
@@ -81,6 +103,13 @@ def main(argv: list[str] | None = None) -> int:
         if name == "reject":
             command.add_argument("--reason", required=True, help="거절 사유. 200자까지의 한 줄")
     args = parser.parse_args(argv)
+    try:
+        headers = identity_headers(args.user, args.token_file)
+    except ValueError as error:
+        parser.error(str(error))
+    # 경로에 붙는 값이다. 형식이 다른 글로 다른 경로를 부르지 않는다.
+    if args.command != "list" and not REQUEST_ID.fullmatch(args.request_id):
+        parser.error("신청 번호의 형식이 아니다(예: TRQ-7K2M9QXA)")
 
     path = "/v1/transfer-requests"
     method, params, body = "GET", None, None
@@ -99,7 +128,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.url.rstrip("/") + path,
                 params=params,
                 json=body,
-                headers=identity_headers(args.user),
+                headers=headers,
             )
         answer = response.json()
     except (httpx2.HTTPError, ValueError):
@@ -115,7 +144,8 @@ def main(argv: list[str] | None = None) -> int:
         print(escape_invisible(f"거부됐다({response.status_code}): {shown}"), file=sys.stderr)
         return 1
     if args.json:
-        print(json.dumps(answer, ensure_ascii=False))
+        # 저장된 사유의 방향 제어 글자가 화면을 바꾸지 못하게 ASCII로 적는다. 값은 받은 것과 같다.
+        print(json.dumps(answer, ensure_ascii=True))
     elif args.command == "list":
         requests = answer["requests"]
         print("\n\n".join(map(describe, requests)) if requests else "신청이 없다.")

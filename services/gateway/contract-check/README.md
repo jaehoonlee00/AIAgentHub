@@ -43,7 +43,7 @@ python -m aiagenthub_contract_check [--host 127.0.0.1] [--port 9103]
 | `event` | 때 | 붙는 것 |
 |---|---|---|
 | `context.loaded`, `contract.loaded`, `service.started`, `service.stopped` | 시작과 끝 | 패키지의 id와 판, 계약이 걸린 도구의 목록(`tools`), 통제 선언에 든 도구의 목록(`controlled`) |
-| `control.denied` (`warning`) | 선언된 도구의 호출을 신원이나 접수 키가 틀려서, 또는 허용 규칙에 없어서 스스로 거부했다. 판정 기록은 없다 | `tool`, `reason`(`identity`, `not_allowed`), 형식에 맞을 때만 `call_id` |
+| `control.denied` (`warning`) | 선언된 도구의 호출을 신원, 접수 키, 역할과 부서의 형식이 틀려서, 또는 허용 규칙에 없어서 스스로 거부했다. 판정 기록은 없다 | `tool`, `reason`(`identity`, `not_allowed`), 형식에 맞을 때만 `call_id` |
 | `policy.unchecked` (`warning`) | 정책의 판정을 받지 못했다. 답은 `policy_unchecked` | `call_id`, `tool`, `session_id`, `run_id`, `reason`, 예외나 응답의 종류(`detail`) |
 | `contract.checked` | 조항을 본 호출마다 | `call_id`, `tool`, `outcome`, `session_id`, `run_id` |
 | `contract.deferred` | 계약이 있는 도구인데 신원이 빠졌거나 허용되지 않아 계산 없이 넘긴 호출. 계약이 있는 도구는 모두 통제 선언에 있어야 뜨므로 M3부터는 남지 않는다 | `tool`, 형식에 맞을 때만 `call_id` |
@@ -72,14 +72,16 @@ python -m aiagenthub_contract_check [--host 127.0.0.1] [--port 9103]
 
 - **물을 때마다 HTTP 연결을 새로 연다.** 열어 둔 연결은 OPA만 다시 떴을 때 끊긴 채 남아 다음 신청 하나를 `policy_unavailable`로 막는다. 환경 변수의 프록시를 따르지 않고 리다이렉트를 따라가지 않는다.
 - 1초는 바깥의 타이머 하나가 건다. 다시 묻지 않는다. 넘기면 `policy_timeout`, 연결하지 못했거나 끊겼으면 `policy_unavailable`, 답이 200이 아니거나 64KB를 넘거나 JSON이 아니거나 판정의 꼴이 아니면 `policy_invalid`다.
-- 허용으로 읽는 것은 `result.allow`가 JSON의 `true`이고 `data_version`이 64자리 16진수이며 다른 키가 없을 때뿐이다. `"true"`, `1`, 빈 `result`, 모르는 키가 든 답은 모두 `policy_invalid`다. 거부의 사유는 계약의 셋만 받는다.
+- 허용으로 읽는 것은 `result.allow`가 JSON의 `true`이고 `data_version`이 64자리 16진수이고 `identity_source`가 `policy_data`나 `token`이며 다른 키가 없을 때뿐이다. `"true"`, `1`, 빈 `result`, 모르는 키가 든 답은 모두 `policy_invalid`다. 거부의 사유는 계약의 셋만 받는다.
 - **물음의 `arguments`는 받은 바이트가 아니라 한 번 읽은 값을 다시 적어 보낸다.** OPA는 같은 키가 두 번 든 JSON에서 뒤의 값을 읽는다. 이 서비스는 그런 입력을 읽지 않고 gRPC 오류로 답하므로(아래) 정책과 계약이 다른 값을 보는 일이 없다. 수는 적힌 그대로(`Decimal`) 다시 적는다. `3e6`은 `3E+6`으로 가고 OPA는 같은 수로 읽는다.
+- **도구 토큰에 역할과 부서(`roles`, `owns`)가 실려 왔으면 물음의 `subject`에 그대로 넣고, 판정의 `identity_source`가 `token`이 아니면 쓰지 않는다**(ADR-T120-01). 답은 `policy_unchecked policy_invalid`이고 로그의 `detail`이 `identity_source`다. 값이 아니라 키가 있는지로 가른다. 빈 목록도 로그인 신원이다. 두 키가 모두 없으면(단계 1) 넣지도 견주지도 않는다.
 - 정책이 거부했거나 판정을 받지 못한 호출에는 계약을 계산하지 않고 원장에 묻지 않는다.
 
 ## 계약에 없는데 이 코드가 정한 것
 
 - 통제 선언은 `tools` 하나만 든 객체여야 하고, 도구마다 `policy: request`, `contract: required`, `intake_key: required` 셋이 모두 있어야 한다. 하나라도 빠지거나 다른 값이면 뜨지 않는다. 선언으로 통제를 끄는 길(`contract: optional` 같은 것)을 두지 않는다.
 - 선언된 도구의 호출에서는 접수 키(`step_id`)도 다섯 값과 같은 UUID 정규식으로 본다. 헤더가 둘이라 목록으로 온 값은 형식이 틀린 것이다(`control_denied identity`).
+- 선언된 도구의 호출에서 `roles`와 `owns`는 둘 다 없거나 둘 다 있어야 하고, 있으면 `contracts/policy/input.schema.json`의 형식이어야 한다(글자열의 목록, 역할 8개, 부서 32개, 부서의 이름 1~50자). 아니면 `control_denied identity`다. 맞는 것만 골라 쓰지 않는다. 이름은 값 전체를 견준다(`fullmatch`). 선언에 없는 도구의 호출에서는 보지 않는다. 역할과 부서는 판정 기록과 로그에 남기지 않는다.
 - 선언된 도구의 판정 기록에는 `step_id`와 `policy`가 있고, 잔액을 본 조항에는 읽은 값(`observed`)이 있다. 읽지 못했거나 결과가 계약과 달랐으면 없다.
 
 - **같은 키가 두 번 든 JSON 입력은 어느 값으로도 읽지 않는다.** `params`의 어느 깊이에 있든, 계약이 없는 도구의 호출이어도 gRPC 오류로 답한다. 게이트웨이가 `guardrail check failed`로 막는다. 판정 기록은 없다. 원장 MCP 서버는 같은 입력을 뒤의 값으로 읽는다(T-042). 게이트웨이를 거친 호출에서는 이 거부가 일어나지 않는다. agentgateway 1.8.1이 `params`를 읽어 다시 써서 넘기므로 검사 서비스와 원장에 뒤의 값 하나만 간다(T-045가 확인했다). 게이트웨이가 `params`를 그대로 넘기게 바뀌면 검사 서비스가 거부해 그런 입력은 원장에 닿지 않는다.

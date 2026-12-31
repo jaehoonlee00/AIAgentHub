@@ -264,7 +264,11 @@ def test_closed_requests_changed_nothing(opa: Opa, org: Any) -> None:
         opa.call(method, path, body)
     request = examples()[0]
     result = opa.ask("request", request)
-    assert result == {"allow": True, "data_version": data_version(org)}
+    assert result == {
+        "allow": True,
+        "data_version": data_version(org),
+        "identity_source": "policy_data",
+    }
     over = {**request, "arguments": {**request["arguments"], "amount": 3000001}}
     assert opa.ask("request", over)["reason"] == "over_limit"
 
@@ -297,3 +301,31 @@ def test_without_data_the_answer_has_no_version(
             result = opa.ask(question["rule"], question)
             assert result == {"allow": False, "reason": "not_permitted"}
             assert not result_validator.is_valid(result)
+
+
+def test_the_token_data_judges_by_what_the_question_carries(result_validator: Validator) -> None:
+    """단계 2의 자료(data-token/). 역할과 부서는 물음에서, 한도는 자료에서 온다."""
+    text = (POLICY / "data-token/aiagenthub/org/data.json").read_text(encoding="utf-8")
+    request, decide, listing = examples()
+    officer = {"id": "new-person", "roles": ["finance_officer"], "owns": []}
+    owner = {"id": "new-person", "roles": [], "owns": ["영업2팀"]}
+    known = {"id": "fin-kim"}  # policy_data의 자료에는 재무 담당자로 있다
+    over = {**request, "arguments": {**request["arguments"], "amount": 3000001}}
+    asked: list[tuple[str, Any, Any, str | None]] = [
+        ("request", request, officer, None),
+        ("request", over, officer, "over_limit"),
+        ("request", request, owner, "not_requester"),
+        ("request", request, known, "not_requester"),
+        ("decide", decide, owner, None),
+        ("decide", decide, officer, "not_budget_owner"),
+        ("decide", decide, {"id": "lead-park"}, "not_budget_owner"),
+        ("list", listing, owner, None),
+        ("list", listing, {"id": "lead-park"}, "not_budget_owner"),
+    ]
+    for opa in start(POLICY, ("transfer.rego", "authz.rego", "data-token")):
+        for rule, question, subject, reason in asked:
+            result = opa.ask(rule, {**question, "subject": subject})
+            result_validator.validate(result)
+            assert (result["allow"], result.get("reason")) == (reason is None, reason), subject
+            assert result["identity_source"] == "token"
+            assert result["data_version"] == data_version(json.loads(text))

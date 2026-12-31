@@ -9,17 +9,22 @@ org := data.aiagenthub.org
 # 기본값에는 판이 없어 묻는 쪽이 판정을 받지 못한 것으로 읽는다(result.schema.json).
 data_version := crypto.sha256(json.marshal(org))
 
+# 판정마다 함께 돌려주는 것. 자료의 판과, 역할과 부서를 어디서 읽는 자료였는지다. 로그인 토큰의
+# 신원으로 물은 쪽은 identity_source가 token이 아니면 이 판정을 쓰지 않는다(ADR-T120-01).
+# 자료에 identity_source가 없으면 정의되지 않아 아래의 기본값이 답이 된다.
+stamp := {"data_version": data_version, "identity_source": org.identity_source}
+
 default request := {"allow": false, "reason": "not_permitted"}
 
 default decide := {"allow": false, "reason": "not_permitted"}
 
 default list := {"allow": false, "reason": "not_permitted"}
 
-request := object.union(request_verdict, {"data_version": data_version})
+request := object.union(request_verdict, stamp)
 
-decide := object.union(decide_verdict, {"data_version": data_version})
+decide := object.union(decide_verdict, stamp)
 
-list := object.union(list_verdict, {"data_version": data_version})
+list := object.union(list_verdict, stamp)
 
 # --- 신원. 역할과 책임지는 부서를 어디서 읽는지는 자료의 identity_source가 정한다. 둘을 섞지 않는다.
 
@@ -41,7 +46,7 @@ token_source if {
 }
 
 # 실리지 않은 값은 빈 목록으로 읽는다. 토큰이 사용자를 이미 증명했으므로 역할이 없는 사람이다.
-# 운영자가 재개한 실행은 역할 없이 나가고 그 신청은 not_requester다(ADR-T083-08의 결정 5).
+# 운영자가 재개한 실행은 역할 없이 나가고 그 신청은 not_requester다(ADR-T104-01, ADR-0017).
 raw_roles := object.get(input.subject, "roles", []) if token_source
 
 raw_owns := object.get(input.subject, "owns", []) if token_source

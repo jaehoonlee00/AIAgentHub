@@ -51,6 +51,12 @@ TOKEN_TARGET = "expense-ledger"
 # 빠지면 검사 서비스가 전용 신청을 모두 control_denied identity로 거부하고, 감사 기록에서 접수 키로
 # 신청을 이을 수 없다. 기준 설정까지 함께 바꿔도 잡는다.
 STEP_ID = 'request.headers["x-tool-step-id"]'
+# 역할과 책임지는 부서를 검사 서비스에 넘기는 식(ADR-T104-01). 서명된 토큰에서만 읽는다.
+# 빠지면 검사 서비스가 단계 1의 토큰으로 보고 정책의 자료의 방식을 견주지 않는다(ADR-T120-01).
+# 헤더나 도구의 입력에서 읽으면 부르는 쪽이 역할을 정한다. 기준 설정까지 함께 바꿔도 잡는다.
+CLAIMS = {"roles": "jwt.roles", "owns": "jwt.owns"}
+# require와 allow에 쓰지 않는 말. 역할로 허용을 가르는 것은 정책의 일이다.
+CLAIM_NAME = re.compile(r"(?<![A-Za-z0-9])(?:roles|owns)(?![A-Za-z0-9])")
 # 다시 보내는 정책의 키. 어디에도 두지 않는다(ADR-T083-06).
 # 쓰기 도구의 호출이 다시 보내지면 안 된다.
 RETRY_KEYS = frozenset({"retry", "retries"})
@@ -297,7 +303,7 @@ class Checker:
             )
 
     def check_write_controls(self, name: str, config: Any, reference: Any) -> None:
-        """쓰기 도구를 열면서 더 보는 것. 다시 보내지 않고, 수를 묶고, 접수 키를 넘긴다."""
+        """쓰기 도구를 열면서 더 보는 것. 다시 보내지 않고, 수를 묶고, 접수 키와 역할을 넘긴다."""
         for where in retry_paths(config):
             self.err(name, f"{where}가 있다. 쓰기 도구의 호출이 다시 보내지면 안 된다")
         limit = dig(config, "mcp", "policies", "localRateLimit")
@@ -321,6 +327,21 @@ class Checker:
                     name,
                     f"mcp.policies.mcpGuardrails.processors[{index}].metadata.step_id가 "
                     f"{STEP_ID}가 아니다. 검사 서비스가 접수 키를 받지 못한다",
+                )
+            for key, expression in CLAIMS.items():
+                value = dig(processor, "metadata", key)
+                if type(value) is not str or value != expression:
+                    self.err(
+                        name,
+                        f"mcp.policies.mcpGuardrails.processors[{index}].metadata.{key}가 "
+                        f"{expression}가 아니다. 역할과 부서는 서명된 토큰에서만 읽는다",
+                    )
+        for rule in rules_of(config):
+            if CLAIM_NAME.search(str(rule)):
+                self.err(
+                    name,
+                    "mcpAuthorization의 규칙에 역할이나 부서(roles, owns)가 나온다. "
+                    "역할로 허용을 가르는 것은 정책의 일이다",
                 )
 
     def check_production_allow(self, allowed: dict[str, set[str]], reference: Any) -> None:

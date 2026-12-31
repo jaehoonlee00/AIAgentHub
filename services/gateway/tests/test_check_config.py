@@ -423,6 +423,38 @@ def change_everywhere(root: Path, old: str, new: str) -> None:
             "          step_id: jwt.run_id\n",
             "mcp.policies.mcpGuardrails.processors[0].metadata.step_id가",
         ),
+        # 역할과 부서는 서명된 토큰에서만 넘긴다. 빠지면 자료의 방식을 견주지 않는다.
+        (
+            "          roles: jwt.roles\n",
+            "",
+            "mcp.policies.mcpGuardrails.processors[0].metadata.roles가",
+        ),
+        (
+            "          owns: jwt.owns\n",
+            '          owns: request.headers["x-owns"]\n',
+            "mcp.policies.mcpGuardrails.processors[0].metadata.owns가",
+        ),
+        (
+            "          roles: jwt.roles\n",
+            "          roles: mcp.params.arguments.roles\n",
+            "mcp.policies.mcpGuardrails.processors[0].metadata.roles가",
+        ),
+        (
+            "          roles: jwt.roles\n",
+            "          roles: 'has(jwt.roles) ? jwt.roles : []'\n",
+            "mcp.policies.mcpGuardrails.processors[0].metadata.roles가",
+        ),
+        # 역할로 허용을 가르지 않는다. 정책의 일이다.
+        (
+            AGENT_RULE,
+            AGENT_RULE + "      - allow: '\"finance_officer\" in jwt.roles'\n",
+            "mcpAuthorization의 규칙에 역할이나 부서(roles, owns)가 나온다",
+        ),
+        (
+            AGENT_RULE,
+            AGENT_RULE + "      - require: 'size(jwt.owns) > 0'\n",
+            "mcpAuthorization의 규칙에 역할이나 부서(roles, owns)가 나온다",
+        ),
     ],
 )
 def test_write_controls_hold_even_if_reference_changes(

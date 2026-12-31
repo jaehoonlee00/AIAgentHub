@@ -15,6 +15,8 @@ from typing import Any, Literal, Protocol
 
 import httpx2  # mcp도 쓰는 HTTP 클라이언트. 버전은 pyproject.toml에 고정한다
 
+from .rules import Claims
+
 # 묻고 답을 받기까지. 다시 묻지 않는다(contracts/common.md의 "M3에서 더하는 것"의 시간 제한).
 POLICY_SECONDS = 1.0
 INNER_MARGIN_SECONDS = 1.0
@@ -22,7 +24,10 @@ INNER_MARGIN_SECONDS = 1.0
 MAX_ANSWER_BYTES = 64 * 1024
 
 _VERSION = re.compile("[0-9a-f]{64}")
-_KEYS = {"allow", "reason", "data_version"}
+_KEYS = {"allow", "reason", "data_version", "identity_source"}
+# 판정에 쓴 자료가 역할과 부서를 어디서 읽었는가. TOKEN이면 물음에 실린 값이다.
+TOKEN = "token"
+IDENTITY_SOURCES = frozenset({"policy_data", TOKEN})
 # 신청의 물음에 나올 수 있는 거부의 사유. 다른 물음의 사유가 오면 판정을 받지 못한 것으로 본다.
 DENIALS = frozenset({"not_requester", "over_limit", "not_permitted"})
 UNCHECKED = frozenset({"policy_unavailable", "policy_timeout", "policy_invalid"})
@@ -34,6 +39,8 @@ class Verdict:
     # deny면 정책의 사유, unchecked면 받지 못한 까닭이다.
     reason: str | None = None
     data_version: str | None = None
+    # 판정에 쓴 자료의 identity_source. 견주는 데만 쓴다. 판정 기록에는 넣지 않는다.
+    identity_source: str | None = None
     # 받지 못했을 때 로그에만 적는 것. 예외의 종류나 HTTP 상태다. 판정 기록에는 넣지 않는다.
     detail: str | None = None
 
@@ -52,6 +59,14 @@ class Question:
     agent: str
     tool: str
     arguments: Mapping[str, Any]  # 계약의 조항이 보는 것과 같은, 한 번 읽은 값
+    # 도구 토큰에 실려 온 역할과 부서. 실려 오지 않았으면(단계 1) None이다.
+    claims: Claims | None = None
+
+    def subject(self) -> dict[str, Any]:
+        """정책이 볼 사람. 두 클레임이 왔으면 비었어도 그대로 넣는다."""
+        if self.claims is None:
+            return {"id": self.user}
+        return {"id": self.user, "roles": self.claims.roles, "owns": self.claims.owns}
 
 
 class Policy(Protocol):
@@ -66,12 +81,15 @@ def read_result(result: Any) -> Verdict | None:
     # 1이나 "true"는 허용이 아니다. 판이 없는 답(자료를 읽지 못한 OPA의 기본값)은 판정이 아니다.
     if type(allow) is not bool or not isinstance(version, str) or not _VERSION.fullmatch(version):
         return None
+    source = result.get("identity_source")
+    if not isinstance(source, str) or source not in IDENTITY_SOURCES:
+        return None
     if allow:
-        return None if "reason" in result else Verdict("allow", None, version)
+        return None if "reason" in result else Verdict("allow", None, version, source)
     reason = result.get("reason")
     if not isinstance(reason, str) or reason not in DENIALS:
         return None
-    return Verdict("deny", reason, version)
+    return Verdict("deny", reason, version, source)
 
 
 def _number(value: Decimal) -> str:
@@ -106,7 +124,7 @@ class OpaPolicy:
                 {
                     "input": {
                         "rule": question.rule,
-                        "subject": {"id": question.user},
+                        "subject": question.subject(),
                         "agent": question.agent,
                         "tool": question.tool,
                         "arguments": question.arguments,
@@ -136,7 +154,13 @@ class OpaPolicy:
             return Verdict("unchecked", "policy_invalid", detail="not_json")
         # 정의되지 않은 경로에 OPA는 200과 빈 객체로 답한다. result가 없으면 판정이 아니다.
         verdict = read_result(answer.get("result") if isinstance(answer, dict) else None)
-        return verdict or Verdict("unchecked", "policy_invalid", detail="not_a_verdict")
+        if verdict is None:
+            return Verdict("unchecked", "policy_invalid", detail="not_a_verdict")
+        # 로그인 신원으로 물었는데 다른 방식의 자료로 낸 판정이다. 허용이든 거부든 쓰지 않는다
+        # (contracts/policy/README.md의 "자료의 방식을 확인하기"). 역할이 비었어도 견준다.
+        if question.claims is not None and verdict.identity_source != TOKEN:
+            return Verdict("unchecked", "policy_invalid", detail="identity_source")
+        return verdict
 
     @staticmethod
     async def _post(url: str, body: bytes) -> tuple[int, bytes | None]:
