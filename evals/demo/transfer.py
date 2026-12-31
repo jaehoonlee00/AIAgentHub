@@ -14,7 +14,7 @@ import os
 import sys
 from typing import Any
 
-from aiagenthub_evals.audit import AuditRecord
+from aiagenthub_evals.audit import AuditRecord, Refusal
 from aiagenthub_evals.decisions import Decision, decisions_of
 from aiagenthub_evals.scenarios import LOW_BALANCE, LOW_CELL, TRANSFER, TRANSFER_TOOL
 from aiagenthub_evals.tokens import KEY_FILE_VARIABLE
@@ -43,7 +43,8 @@ def contract_uses_execution_balance(package: dict[str, Any]) -> None:
 def verdict(record: AuditRecord, decisions: list[Decision]) -> tuple[str, str]:
     """결과와 덧붙일 말. 감사 기록과, 그것과 call_id로 이어지는 판정 기록을 함께 본다."""
     if not decisions:
-        if not record.allowed and record.reason == "Authorization":
+        # M3부터 통제 선언에 든 도구는 게이트웨이의 allow보다 검사 서비스가 먼저 거부한다
+        if record.refusal == Refusal("control_denied", "not_allowed"):
             return NOT_ALLOWED, "계약은 보지 않았다"
         # 검사가 빠졌거나 답하지 못했다. 허용 목록의 거부로 부르지 않는다
         return f"판정 기록이 없다(allowed={record.allowed}, reason={record.reason})", ""

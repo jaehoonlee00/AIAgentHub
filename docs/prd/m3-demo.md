@@ -119,10 +119,12 @@ grep -E '^LANGFUSE_INIT_USER_(EMAIL|PASSWORD)=' infra/langfuse/.local/web.env
 ```
 
 - 세션 하나에 조회, 신청, 결과 질문의 실행 셋이 차례로 있다.
-- `request_budget_transfer`를 누르면 출력에 신청 번호와 `pending`이 보인다. 뒤의 `get_transfer_requests`에는 같은 번호와 `executed`가 보인다.
+- `request_budget_transfer`를 누르면 출력에 신청 번호와 `pending`이 보인다. 뒤의 `get_transfer_requests`에서 출력의 `0`을 펼치면 같은 번호와 `executed`가 보인다.
 - 승인과 실행 자체는 대화 밖의 일이라 트레이스에 없다. 그것은 위의 `trail`이 신청 번호로 잇는다.
 
 ![세션 화면. 전용 신청의 도구 호출에 신청 번호와 승인 대기가 보인다](../../evals/demo/images/transfer-session.png)
+
+![승인 뒤에 물은 상태. 같은 신청 번호가 실행됨으로 보인다](../../evals/demo/images/transfer-result.png)
 
 ## 5. 거절과, 막히는 것
 

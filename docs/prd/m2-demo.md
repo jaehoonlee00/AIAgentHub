@@ -36,6 +36,8 @@ V1=$(uv run --all-packages python -m aiagenthub_context check | sed 's/.*@//'); 
 
 한 세션에서 세 질문을 잇는다.
 
+M3부터는 앞서 승인한 전용이 원장에 남아 있으면 값이 달라진다. 그때는 먼저 `make reset-ledger`로 처음의 원장으로 되돌린다(신청과 전용이 모두 지워진다).
+
 ```sh
 uv run --all-packages python -m evals.demo.ask Q1 Q2 Q3
 ```
