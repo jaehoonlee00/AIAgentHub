@@ -90,7 +90,29 @@ CASES = {
     "token_with_a_newline": (
         'broken = Secret(TOKEN.reveal() + "\\n")\n    '
         'stack("empty").call_tool(broken, "get_budget_status", {})',
-        ["def bearer(", f"token = {HIDDEN}", "ValueError"],
+        ["def _call_headers(", f"token = {HIDDEN}", "ValueError"],
+    ),
+    # 감싸는 것을 잊은 글. 잘못 쓴 것을 막는 자리가 그 글을 찍으면 안 된다.
+    "text_equals_secret": (
+        'answer = {"access_token": TOKEN.reveal()}\n    assert answer["access_token"] == TOKEN',
+        ["TypeError", "Secret끼리 견준다"],
+    ),
+    "secret_equals_text": (
+        "text = PASSWORD.reveal()\n    assert PASSWORD == text",
+        ["TypeError", "Secret끼리 견준다"],
+    ),
+    "text_inside_a_dict": (
+        'assert {"key": KEY} == {"key": KEY.reveal()}',
+        ["TypeError", "Secret끼리 견준다"],
+    ),
+    "setting_given_as_text": (
+        'stack("exit")._configure("runtime", MODEL_API_KEY=KEY.reveal())',
+        ["TypeError", "Secret끼리 견준다"],
+    ),
+    "bearer_of_text": ("bearer(TOKEN.reveal())", ["TypeError", "감싸지 않았다"]),
+    "json_of_bytes": (
+        'dump_json({"password": PASSWORD.reveal().encode()})',
+        ["TypeError", "JSON으로 적을 수 없다: bytes"],
     ),
     "desk_is_down": (
         'desk = ApprovalDesk("http://127.0.0.1:9")\n    '
@@ -105,6 +127,15 @@ CASES = {
     "nothing_to_search": (
         'find_secrets({"비밀번호": PASSWORD}, {"로그": TOKEN, "빈 로그": ""})',
         ["비어 있는 출처가 있다: 빈 로그"],
+    ),
+    # 뒤지는 로그는 보통 글이고, 비밀이 섞여 있을 수 있다.
+    "nothing_to_search_in_text": (
+        'find_secrets({"비밀번호": PASSWORD}, {"로그": TOKEN.reveal(), "빈 로그": ""})',
+        ["비어 있는 출처가 있다: 빈 로그"],
+    ),
+    "short_secret": (
+        'find_secrets({"비밀번호": PASSWORD, "짧은 것": "k1"}, {"로그": KEY.reveal()})',
+        ["너무 짧아"],
     ),
     "keys_differ": (
         "assert [bearer(KEY), bearer(TOKEN)] == [bearer(PASSWORD)]",
