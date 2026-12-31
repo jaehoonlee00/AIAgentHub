@@ -1,0 +1,33 @@
+# 하네스와 게이트웨이 사이에 가짜 중계 서버를 끼운다. infra/compose.e2e.yaml 위에 덧붙인다.
+# 이 디렉터리의 conftest.py(intake_proxy)가 부른다. 이 파일 없이 runtime을 다시 띄우면 게이트웨이로 바로 간다.
+services:
+  intake-proxy:
+    image: aiagenthub-python-test:local
+    pull_policy: never
+    command: [python, /intake_proxy.py]
+    environment:
+      INTAKE_PROXY_MODE: ${INTAKE_PROXY_MODE:-hold}
+    networks: [boundary]
+    volumes:
+      - type: bind
+        source: evals/e2e/once/intake_proxy.py
+        target: /intake_proxy.py
+        read_only: true
+        bind: { create_host_path: false }
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # 답을 쥔 채로 멈추라는 신호를 받으면 기다리지 않는다.
+    stop_grace_period: 1s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 9302), 2)"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+      start_interval: 300ms
+
+  runtime:
+    environment:
+      MCP_GATEWAY_URL: http://intake-proxy:9302/mcp
