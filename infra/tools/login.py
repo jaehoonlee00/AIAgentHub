@@ -3,8 +3,9 @@
     python3 infra/tools/login.py chat fin-kim infra/.local/stage2/fin-kim.token
     python3 infra/tools/login.py desk lead-park infra/.local/stage2/lead-park.token
 
-chat의 토큰은 진입 API만, desk의 토큰은 승인 창구만 받는다. 5분 동안 산다. 비밀번호는 make up-stage2가 만든
-파일(infra/.local/stage2/keycloak/user-passwords.json)에서 읽는다. 토큰을 화면에 내지 않는다.
+chat의 토큰은 진입 API만, desk의 토큰은 승인 창구만 받는다. 5분 동안 산다. 비밀번호는
+make up-stage2가 만든 파일(infra/.local/stage2/keycloak/user-passwords.json)에서 읽는다.
+토큰을 화면에 내지 않는다.
 """
 
 import argparse

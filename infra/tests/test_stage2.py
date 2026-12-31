@@ -287,9 +287,9 @@ def test_user_cannot_change_the_department_they_own(stack: Stack) -> None:
         body = json.dumps({"username": "lead-park", "attributes": {"owns": ["영업2팀"]}}).encode()
         status, _ = http("POST", f"{stack.keycloak}/realms/aiagenthub/account", headers, body)
         assert status in (400, 401, 403), status
+    # 책임지는 부서가 있으면 목록이 나온다.
     code, output = stack.decide("staff-jung", "list")
-    assert code == 0, output
-    assert json.loads(output)["requests"] == []
+    assert code == 1 and "not_budget_owner" in output, output
 
 
 # --- 금고
@@ -377,7 +377,11 @@ def test_only_the_ledger_services_know_the_vault(stack: Stack) -> None:
     assert not resolves("runtime", "approvals")
     assert not resolves("expense-ledger", "expense-ledger-writer")
     # 금고의 포트는 호스트에 없다.
-    assert stack.compose("port", "openbao", "8200").returncode != 0
+    container = stack.run("ps", "--quiet", "openbao").strip()
+    [inspected] = json.loads(stack.call("docker", "inspect", container).stdout)
+    assert not inspected["HostConfig"]["PortBindings"]
+    # 이미지가 여는 포트의 이름만 있고 호스트의 자리는 비어 있다.
+    assert not any(inspected["NetworkSettings"]["Ports"].values())
 
 
 # --- 사람
@@ -389,9 +393,9 @@ def test_name_without_a_login_token_is_refused(stack: Stack) -> None:
     named = {"X-User-Id": REQUESTER, "Content-Type": "application/json"}
     api, desk = stack.url("runtime", 8000), stack.url("approvals", 8010)
     assert http("POST", f"{api}/v1/sessions", named, body)[0] == 401
-    assert http("GET", f"{desk}/v1/approvals", {"X-User-Id": APPROVER})[0] == 401
+    assert http("GET", f"{desk}/v1/transfer-requests", {"X-User-Id": APPROVER})[0] == 401
     # 한쪽에 로그인한 토큰을 다른 쪽이 받지 않는다. 채팅이 쥔 토큰으로 승인하지 못한다.
-    assert http("GET", f"{desk}/v1/approvals", stack.bearer("chat", APPROVER))[0] == 401
+    assert http("GET", f"{desk}/v1/transfer-requests", stack.bearer("chat", APPROVER))[0] == 401
     crossed = {**stack.bearer("desk", REQUESTER), "Content-Type": "application/json"}
     assert http("POST", f"{api}/v1/sessions", crossed, body)[0] == 401
     assert stack.requests() == before
@@ -455,7 +459,7 @@ def test_secrets_are_not_in_logs_or_container_settings(stack: Stack) -> None:
     logs = stack.run("-f", "evals/demo/fake-model.yaml", "logs", "--no-color")
     ids = stack.run("ps", "--all", "--quiet").split()
     inspected = stack.call("docker", "inspect", *ids).stdout
-    processes = "".join(stack.call("docker", "top", name, "-eo", "args").stdout for name in ids)
+    processes = "".join(stack.call("docker", "top", name, "-eo", "pid,args").stdout for name in ids)
     assert "openbao" in inspected and "bao server" in processes
     # 로그인 토큰의 서명은 셋째 조각이다. 앞의 둘만 적어도 내용이 드러난다.
     parts = [part for value in known for part in value.split(".") if len(part) > 60]
@@ -477,7 +481,7 @@ def test_cut_service_stops_and_up_brings_it_back(stack: Stack) -> None:
     request = stack.request()
     stack.tool("vault.sh", "cut", "expense-ledger-writer")
     code, output = stack.decide(APPROVER, "approve", request)
-    assert code == 1 and "ledger_unavailable" in output, output
+    assert code == 1 and "credentials_unavailable" in output, output
     assert [row for row in stack.requests() if row["request_id"] == request][0]["status"] == (
         "pending"
     )

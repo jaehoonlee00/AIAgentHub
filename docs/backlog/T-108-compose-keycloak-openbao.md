@@ -2,7 +2,7 @@
 id: T-108
 title: Keycloak과 OpenBao를 구성에 넣기
 role: platform-dev
-status: todo
+status: done
 phase: 4
 milestone: M3
 depends_on: [T-105, T-106, T-107, T-115, T-116]
@@ -54,4 +54,32 @@ owns: [infra/, .env.example, contracts/common.md, Makefile, scripts/tests/test_e
 
 ## 결과
 
-(끝낼 때 채운다)
+단계 2의 구성이 뜬다. Keycloak에서 받은 토큰으로 `fin-kim`이 T1을 신청하고 `lead-park`가 승인하면 실행되고, 이름만 적은 요청은 401이다. 원장의 DB 비밀번호는 금고만 안다. 지금의 서비스 코드를 진짜 Keycloak과 OpenBao에 붙인 것은 처음이고, 서비스 코드는 고치지 않았다.
+
+**만든 것**
+
+- `infra/compose.stage2.yaml`(`compose.yaml`에 덧붙인다), `make up-stage2`, `make down-stage2`, `infra/tools/stage2.sh`. `make up`은 단계 1 그대로다(ADR-T108-01).
+- 영역(`infra/keycloak/`)과 금고의 준비(`infra/openbao/`). 비밀번호와 토큰은 `make_secrets.py --stage2`가 `infra/.local/stage2/`에 만든다.
+- `infra/tools/login.py`(로그인), `vault.sh`(준비, 교체, 끊기), `new_tool_key.sh`(도구 토큰의 키), `cloud.sh --stage2`(클라우드 세션).
+- 계약: 변수 여섯 줄을 시험이 읽는 표로 옮기고, 자료의 방식이 어긋났을 때의 설명을 지금의 동작(닫힌다)으로 고쳤다. `contracts/pending/`을 지웠다.
+
+**확인한 것**
+
+- `infra/tests/test_stage2.py`가 완료 기준의 "띄운 영역에서 읽는다", "띄워서"를 본다. `test_compose.py`의 `stage2`가 구성의 글(방식, 자료, 비밀이 가는 곳, 네트워크, 포트, 볼륨)을 본다.
+- 도구 토큰의 키를 다시 만들었다. 셋이 새 키(`k2`)를 쥐고 다음 신청과 승인이 된다. 게이트웨이는 도는 동안에도 `jwks.json`을 다시 읽는다(그 자리에서 고치고 5초 뒤에 새 키로 검증했다).
+- 클라우드 세션에서 뜬다. 막는 것은 `quay.io` 하나이고, Docker Hub의 같은 판(`keycloak/keycloak:26.8.4`)을 쓴다. `quay.io`가 GitHub CI에서 받아지는지는 쓰지 않아서 보지 않았다.
+- 장악됐을 때의 복구 절차와 원장 되돌리기를 문서대로 돌려 보았다.
+
+**확인하지 못한 것**
+
+- 768시간 뒤 토큰이 끝나는 것은 기다려 보지 않았다. 토큰을 거둔 때의 동작으로 대신 보았다.
+- 단계 2에서 실제 모델로 물어보지 않았다. 가짜 모델로 보았다.
+- `scram-sha-256`은 금고의 연결 설정에서 읽어 확인했다. 빠졌을 때 DB의 로그에 평문이 남는지는 보지 않았다.
+
+**뒤의 작업에**
+
+- T-109, T-110: 종단 시험이 단계 2를 띄우려면 `infra/tools/up.sh --stage2 -f infra/compose.e2e.yaml`처럼 `up.sh`를 거친다. `docker compose up`만으로는 금고가 준비되지 않는다. `compose.e2e.yaml`도 `/policy/data`를 바꾸므로 `E2E_POLICY_DATA_DIR`에 `data-token`(이나 그 사본)을 주어야 한다. 주지 않으면 단계 1의 자료가 붙어 모두 닫힌다.
+- 원장의 두 서비스를 다시 띄울 때는 `--no-deps`를 준다. `migrate`나 `openbao`를 다시 돌렸으면 `up.sh --stage2`를 다시 부른다.
+- Keycloak의 포트는 발급자에 들어가서 띄우기 전에 정해야 한다. `test_stage2.py`가 빈 포트를 먼저 고른다.
+- 끊긴 금고는 `infra/tools/vault.sh cut`으로 만든다. 승인은 503 `credentials_unavailable`이다.
+- 새로 생긴 제안: `docs/backlog/inbox/T-107-target-arguments-in-vault-contract.md`(T-107의 제안에서 남은 절반).

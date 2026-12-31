@@ -14,8 +14,10 @@ SCRIPT = Path(__file__).resolve().parents[1] / "tools/make_secrets.py"
 DB_ROLES = ("RUNTIME_DB", "LEDGER_READER_DB", "LEDGER_INTAKE_DB", "LEDGER_WRITER_DB")
 
 
-def run(directory: Path) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([sys.executable, SCRIPT, directory], capture_output=True, text=True)
+def run(directory: Path, *options: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, SCRIPT, *options, directory], capture_output=True, text=True
+    )
 
 
 def read_settings(directory: Path) -> dict[str, str]:
@@ -125,3 +127,101 @@ def test_mismatched_keys_are_reported(made: Path) -> None:
     result = run(made)
     assert result.returncode != 0
     assert "맞지 않는다" in result.stderr
+
+
+def test_new_tool_key_changes_the_three_together(made: Path) -> None:
+    before = contents(made)
+    result = run(made, "--new-tool-key")
+    assert result.returncode == 0, result.stderr
+    settings = read_settings(made)
+    assert settings["TOOL_TOKEN_KEY_ID"] == "k2"
+    # 키와 이름만 바뀐다. DB 비밀번호와 SESSION_KEY는 그대로다.
+    old = before[made / "secrets.env"].decode()
+    text = (made / "secrets.env").read_text(encoding="utf-8")
+    assert text == old.replace("TOOL_TOKEN_KEY_ID=k1", "TOOL_TOKEN_KEY_ID=k2")
+    jwks = json.loads((made / "keys/jwks.json").read_text(encoding="utf-8"))
+    # 유효한 키는 한 번에 하나다.
+    assert [key["kid"] for key in jwks["keys"]] == ["k2"]
+    assert (made / "keys/tool-token.pem").read_bytes() != before[made / "keys/tool-token.pem"]
+    test_token_signed_with_the_key_verifies_with_the_public_key(made)
+    test_only_the_runtime_user_can_read_the_private_key(made)
+    assert "PRIVATE" not in result.stdout
+    # 다음에 그냥 부르면 그대로다. 또 부르면 다음 이름이다.
+    after = contents(made)
+    assert run(made).returncode == 0 and contents(made) == after
+    assert run(made, "--new-tool-key").returncode == 0
+    assert read_settings(made)["TOOL_TOKEN_KEY_ID"] == "k3"
+
+
+# --- 단계 2
+
+
+@pytest.fixture
+def stage2(tmp_path: Path) -> Path:
+    directory = tmp_path / "stage2"
+    result = run(directory, "--stage2")
+    assert result.returncode == 0, result.stderr
+    for value in known(directory):
+        assert value not in result.stdout + result.stderr
+    return directory
+
+
+def known(directory: Path) -> list[str]:
+    """단계 2에서 더 만든 비밀."""
+    passwords = json.loads((directory / "keycloak/user-passwords.json").read_bytes())
+    files = ("keycloak/admin-password", "vault/root-token")
+    texts = [(directory / file).read_text(encoding="ascii") for file in files]
+    rotator = read_settings(directory)["LEDGER_ROTATOR_DB_PASSWORD"]
+    return [*texts, rotator, *passwords.values()]
+
+
+def test_stage2_secrets_are_distinct_and_only_the_owner_reads_them(stage2: Path) -> None:
+    settings = read_settings(stage2)
+    values = known(stage2) + [value for name, value in settings.items() if "PASSWORD" in name][:5]
+    assert len(set(values)) == len(values) == 3 + 8 + 5
+    assert all(len(value) >= 32 for value in values)
+    modes = {
+        path.relative_to(stage2).as_posix(): stat.S_IMODE(path.stat().st_mode)
+        for path in stage2.rglob("*")
+        if path.is_file()
+    }
+    # 금고의 컨테이너는 이미지의 사용자로 돌아 루트 토큰을 그룹으로 읽는다. 공개 키만 모두 읽는다.
+    assert {name: mode for name, mode in modes.items() if mode != 0o600} == {
+        "vault/root-token": 0o640,
+        "keys/jwks.json": 0o644,
+    }
+    assert (stage2 / "vault/root-token").stat().st_gid == int(settings["VAULT_GID"])
+    for name in ("keycloak/realm.json", "keycloak/admin-password", "vault/expense-ledger.token"):
+        assert (stage2 / name).stat().st_uid == int(settings["RUNTIME_UID"]), name
+    for name in ("keycloak", "vault"):
+        assert stat.S_IMODE((stage2 / name).stat().st_mode) == 0o700
+    # 서비스의 토큰은 금고를 준비할 때 채운다. 비어 있으면 서비스가 뜨지 않는다.
+    assert (stage2 / "vault/expense-ledger-writer.token").read_bytes() == b""
+
+
+def test_stage2_realm_is_the_repository_file_with_passwords(stage2: Path) -> None:
+    source = json.loads((SCRIPT.parents[1] / "keycloak/realm.json").read_bytes())
+    # 저장소의 파일에는 비밀번호가 없다.
+    assert "credentials" not in json.dumps(source) and "secret" not in json.dumps(source)
+    made = json.loads((stage2 / "keycloak/realm.json").read_bytes())
+    passwords = json.loads((stage2 / "keycloak/user-passwords.json").read_bytes())
+    assert {user["username"]: user["credentials"][0]["value"] for user in made["users"]} == (
+        passwords
+    )
+    for user in made["users"]:
+        del user["credentials"], user["enabled"]
+    [profile] = made.pop("components")["org.keycloak.userprofile.UserProfileProvider"]
+    assert "owns" in profile["config"]["kc.user.profile.config"][0]
+    assert made == source
+
+
+def test_stage2_files_are_kept_and_the_service_tokens_are_not_emptied(stage2: Path) -> None:
+    (stage2 / "vault/expense-ledger.token").write_text("given-by-the-vault\n", encoding="ascii")
+    before = contents(stage2)
+    assert run(stage2, "--stage2").returncode == 0
+    assert contents(stage2) == before
+
+
+def test_stage1_makes_nothing_of_stage2(made: Path) -> None:
+    assert not {"LEDGER_ROTATOR_DB_PASSWORD", "VAULT_GID"} & read_settings(made).keys()
+    assert not (made / "keycloak").exists() and not (made / "vault").exists()

@@ -6,9 +6,10 @@
 이미 있는 파일은 덮어쓰지 않는다. 약속은 contracts/common.md의 "서명 키"에 있다.
 예전에 만든 secrets.env에 뒤에 생긴 비밀이 없으면 그 줄만 끝에 더한다. 있던 값은 그대로다.
 
---stage2는 단계 2의 구성이 쓰는 것을 더한다(기본 디렉터리는 infra/.local/stage2). Keycloak의 관리자와
-합성 사용자의 비밀번호, 읽어 들일 영역, 금고의 루트 토큰, 서비스의 금고 토큰이 놓일 빈 파일이다.
---new-tool-key는 도구 토큰의 키를 새 이름(kid)으로 다시 만든다. infra/tools/new_tool_key.sh가 부른다.
+--stage2는 단계 2의 구성이 쓰는 것을 더한다(기본 디렉터리는 infra/.local/stage2).
+Keycloak의 관리자와 합성 사용자의 비밀번호, 읽어 들일 영역, 금고의 루트 토큰,
+서비스의 금고 토큰이 놓일 빈 파일이다.
+--new-tool-key는 도구 토큰의 키를 새 이름(kid)으로 다시 만든다. new_tool_key.sh가 부른다.
 """
 
 import argparse

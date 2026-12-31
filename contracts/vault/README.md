@@ -1,6 +1,6 @@
 # 금고에서 읽는 원장의 자격증명 (M3 단계 2부터)
 
-원장 MCP 서버와 전용의 실행 서비스가 DB의 비밀번호를 환경 변수가 아니라 금고(OpenBao 2.7.4)에서 읽는 약속이다. 이유와 버린 대안은 `docs/decisions/ADR-T104-02-ledger-credentials-from-vault.md`에, 돌려 본 것은 `docs/spikes/stage-two-check.md`에 있다. 구현은 T-107이 한다. 그 전까지 두 서비스는 `env` 방식만 안다.
+원장 MCP 서버와 전용의 실행 서비스가 DB의 비밀번호를 환경 변수가 아니라 금고(OpenBao 2.7.4)에서 읽는 약속이다. 이유와 버린 대안은 `docs/decisions/ADR-T104-02-ledger-credentials-from-vault.md`에, 돌려 본 것은 `docs/spikes/stage-two-check.md`에 있다. 서비스의 구현은 T-107이, 금고와 띄우는 명령은 T-108이 했다(`infra/README.md`의 "단계 2").
 
 기계가 읽는 파일은 없다. 금고의 API는 OpenBao의 것이고, 두 서비스가 쓰는 것은 읽기 하나다.
 
@@ -77,13 +77,13 @@
 | 403(토큰이 거둬졌다, 끝났다, 그 경로를 읽을 권한이 없다) | `vault_denied` |
 | 그 밖의 상태, JSON이 아닌 답, `data`의 형식이 다르다, `username`이 다르다 | `vault_invalid` |
 
-- 로그는 `credentials.unavailable`(`error`) 한 줄에 `role`(DB의 역할)과 `reason`을 남긴다. 받았을 때는 `credentials.read`(`info`)에 `role`만 남긴다. 토큰, 비밀번호, 금고의 답은 남기지 않는다.
+- 로그는 `credentials.unavailable`(`error`) 한 줄에 `role`(DB의 역할)과 `reason`을 남긴다. 받았을 때는 `credentials.read`(`info`)에 `role`만 남긴다. DB에 새 접속을 맺지 못하면 그때마다 `credentials.connect_failed`(`warning`)에 `role`과 `error_type`(예외의 종류)을 남긴다. 토큰, 비밀번호, 금고의 답은 남기지 않는다.
 - **기본 비밀번호나 앞서 가졌던 값으로 물러서지 않는다.** 3번에서 값을 버린 뒤 금고를 읽지 못하면 그 요청은 실패다. 열려 있는 접속은 그대로 쓴다. 그것은 물러서는 것이 아니라 이미 맺은 접속이다.
 
 | 서비스 | 받지 못한 때의 답 |
 |---|---|
 | 원장 MCP 서버 | 도구의 `isError`. 고정 문구이고 DB에 닿지 못한 때의 문구와 같다. 모델에게 금고의 사정을 알리지 않는다. `tool.failed` 로그의 `reason`이 `credentials_unavailable`이다. 접수 도구는 이 호출로 접수된 신청이 없다 |
-| 실행 서비스 | 503 `credentials_unavailable`. **이 요청으로 바뀐 것이 없다**(`contracts/approvals/writer.openapi.yaml`. T-107이 제자리로 옮기기 전까지 바뀔 판은 `contracts/pending/approvals/`에 있다). 승인을 적은 뒤에 실행을 마치지 못한 것은 이 코드가 아니다. 그때는 `ledger_unavailable`의 때와 같이 200이고 `status`가 `approved`다 |
+| 실행 서비스 | 503 `credentials_unavailable`. **이 요청으로 바뀐 것이 없다**(`contracts/approvals/writer.openapi.yaml`). 승인을 적은 뒤에 실행을 마치지 못한 것은 이 코드가 아니다. 그때는 `ledger_unavailable`의 때와 같이 200이고 `status`가 `approved`다 |
 | 승인 창구 | 실행 서비스의 `credentials_unavailable`을 알아보고 같은 코드의 503으로 답한다. 신청은 승인 대기 그대로다. 기록의 `result`에는 결정에 앞서 읽은 상태(`pending`, `applied: false`)가 남는다(`contracts/approvals/README.md`의 "실행 서비스의 답을 읽는 방법"). 원인은 승인 창구의 답(`code`)과 실행 서비스의 로그 `credentials.unavailable`에 남는다. 금고가 돌아온 뒤 같은 승인을 다시 보내면 한 번 실행된다 |
 | 검사 서비스 | 값을 묻는 조회가 `isError`로 온다. 지금처럼 `contract_unchecked`로 거부한다. 금고 탓인지는 원장 MCP 서버의 로그에 있다 |
 
@@ -93,7 +93,7 @@
 
 구성에 넣는 작업(T-108)과 `db/`의 작업(T-116)이 따른다. 모두 돌려 확인한 설정이다(`docs/spikes/stage-two-check.md`).
 
-- **비밀 엔진.** `database` 엔진을 경로 `database`에 켠다. 연결 설정 하나에 정해 둔 역할(static role) 셋을 둔다. 이름은 위 표의 경로 끝(`ledger-reader`, `ledger-intake`, `ledger-writer`)이고 가리키는 DB 역할은 표의 것이다. 호출마다 새 계정을 내는 역할(dynamic role)은 쓰지 않는다.
+- **비밀 엔진.** `database` 엔진을 경로 `database`에 켠다. 연결 설정 하나에 정해 둔 역할(static role) 셋을 둔다. 연결 설정에는 `password_authentication: scram-sha-256`을 넣는다. 빠지면 금고가 바꾼 비밀번호가 평문으로 SQL 문장에 실려 DB의 로그에 남을 수 있다(T-116의 검토. 빠진 때를 돌려 보지는 않았다). 이름은 위 표의 경로 끝(`ledger-reader`, `ledger-intake`, `ledger-writer`)이고 가리키는 DB 역할은 표의 것이다. 호출마다 새 계정을 내는 역할(dynamic role)은 쓰지 않는다.
 - **정책과 토큰.** 서비스마다 정책 하나와 토큰 하나다. 원장 MCP 서버의 정책은 `ledger-reader`와 `ledger-intake` 두 경로의 `read`만, 실행 서비스의 정책은 `ledger-writer` 한 경로의 `read`만 연다. 토큰에 기본 정책(`default`)을 붙이지 않는다. 한 서비스의 토큰으로 다른 서비스의 경로를 읽으면 403이어야 한다. 구성 시험이나 종단 시험이 본다.
 - **서비스를 끊으려면 토큰을 거두고 그 역할을 교체한다.** 토큰을 거두면 그 서비스는 금고에서 더 읽지 못할 뿐이다. 이미 읽은 비밀번호는 프로세스의 메모리에 있고 새 접속도 그 값으로 맺어진다("읽는 때"의 2번). DB에서 끊기는 것은 `database/rotate-role/<역할>`로 비밀번호를 바꾼 때다. 그 뒤의 새 접속은 금고를 다시 읽으려다 403으로 실패한다. 열려 있던 접속은 길어야 300초 더 산다. 원장 MCP 서버를 끊을 때는 두 역할을 모두 교체한다.
 - **교체 주기(`rotation_period`)는 24시간 이하로 둔다.** 새어 나간 비밀번호가 손으로 교체하지 않아도 쓸 수 없게 되는 시간의 상한이다. 돌려 본 값이 24시간이다.

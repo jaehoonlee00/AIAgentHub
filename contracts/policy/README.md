@@ -6,7 +6,7 @@
 |---|---|
 | `org.schema.json` | 정책의 자료. 한도, 사용자의 역할, 책임지는 부서 |
 | `input.schema.json` | 정책에 묻는 물음 |
-| `result.schema.json` | 정책의 판정. 단계 2의 구현과 함께 바뀔 판은 T-106이 옮기기 전까지 `contracts/pending/policy/`에 있다(아래 "자료의 방식을 확인하기") |
+| `result.schema.json` | 정책의 판정. `identity_source`는 아래 "자료의 방식을 확인하기"에 있다 |
 | `controls.schema.json` | 통제 선언. 통제를 거쳐야 하는 도구의 목록 |
 
 정책의 글(Rego), 자료, 통제 선언은 `packages/policy/`에 둔다(`docs/04-module-map.md`). 이 디렉터리를 고치는 PR은 권한에 닿는 변경이므로 `security-reviewer` 검토를 받는다.

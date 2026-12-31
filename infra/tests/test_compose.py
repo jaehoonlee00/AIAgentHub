@@ -1,6 +1,7 @@
 """Compose 구성의 변수, 포트, 네트워크 분리를 확인한다. Docker가 필요하다.
 
-구성을 보는 시험은 셋을 모두 본다. 플랫폼만(base), Langfuse를 합친 것(langfuse), 종단 시험(e2e).
+구성을 보는 시험은 넷을 모두 본다. 플랫폼만(base), Langfuse를 합친 것(langfuse), 종단 시험(e2e),
+로그인과 금고를 붙인 단계 2(stage2). 단계 2를 띄워 보는 시험은 test_stage2.py에 있다.
 네트워크를 실제로 띄워 보는 시험은 Langfuse를 합친 전체로 한다.
 
 개발용으로 띄워 둔 것을 건드리지 않게 프로젝트 이름과 비밀 디렉터리를 따로 쓴다.
@@ -47,6 +48,7 @@ NETWORKS = {
     "postgres-port": {"postgres"},
 }
 NOT_INTERNAL = {"edge", "postgres-port", "approvals-port", "langfuse-ui", "fake-otlp-port"}
+NOT_INTERNAL |= {"identity-port"}
 
 # 합칠 때 더 붙는 것. 여기에 없는 것이 플랫폼의 네트워크에 붙으면 실패한다.
 LANGFUSE = {"web", "worker", "postgres", "clickhouse", "valkey", "seaweedfs"}
@@ -63,6 +65,15 @@ ADDED = {
         "observe": {"fake-otlp"},
         "fake-otlp-port": {"fake-otlp"},
     },
+    # contracts/common.md의 "단계 2에서 더하는 것". 묻는 쪽마다 길이 따로다.
+    "stage2": {
+        "identity-api": {"keycloak", "runtime"},
+        "identity-approval": {"keycloak", "approvals"},
+        "identity-port": {"keycloak"},
+        "vault-ledger": {"openbao", "expense-ledger"},
+        "vault-writer": {"openbao", "expense-ledger-writer"},
+        "vault-db": {"openbao", "postgres"},
+    },
 }
 FULL = NETWORKS.keys() | ADDED["langfuse"].keys()
 PORTS = {
@@ -78,6 +89,8 @@ ADDED_PORTS = {
         "fake-model-2": [("127.0.0.1", 9201)],
         "fake-otlp": [("127.0.0.1", 9202)],
     },
+    # 금고의 포트는 열지 않는다.
+    "stage2": {"keycloak": [("127.0.0.1", 8080)]},
 }
 
 # 컨텍스트 패키지를 읽는 서비스
@@ -98,6 +111,10 @@ USERS = {
 }
 
 
+# 금고의 토큰으로 자격증명을 읽는 서비스
+VAULT_READERS = ("expense-ledger", "expense-ledger-writer")
+
+
 class Project:
     def __init__(self, local: Path) -> None:
         self.name = f"aiagenthub-test-{secrets.token_hex(4)}"
@@ -108,7 +125,7 @@ class Project:
         self.env = {k: v for k, v in os.environ.items() if k not in self.secrets}
         self.env |= {"LOCAL_DIR": str(local), "MODEL_API_KEY": MODEL_KEY}
         self.env |= dict.fromkeys(("POSTGRES_PORT", "API_PORT", "APPROVALS_PORT"), "0")
-        self.env |= {"LANGFUSE_PORT": "0", "E2E_APPROVALS_PORT": "0"}
+        self.env |= {"LANGFUSE_PORT": "0", "E2E_APPROVALS_PORT": "0", "KEYCLOAK_PORT": "18081"}
         # 개발용 .env의 값이 섞이지 않게 한다. 여기에는 부르지 않는 주소를 준다.
         self.env |= {"ENV_FILE": "", "MODEL_BASE_URL": "http://127.0.0.1:9/v1", "MODEL_NAME": "m"}
         self.env |= {"LANGFUSE_LOCAL_DIR": str(local / "langfuse")}
@@ -124,6 +141,7 @@ class Project:
             "base": [],
             "langfuse": ["--env-file", otlp, "-f", "infra/langfuse/compose.yaml"],
             "e2e": ["-f", "infra/compose.e2e.yaml"],
+            "stage2": ["-f", "infra/compose.stage2.yaml"],
         }
 
     def compose(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
@@ -147,13 +165,15 @@ class Project:
 @pytest.fixture(scope="module")
 def project(tmp_path_factory: pytest.TempPathFactory) -> Project:
     local = tmp_path_factory.mktemp("compose") / "local"
-    subprocess.run([sys.executable, ROOT / "infra/tools/make_secrets.py", local], check=True)
+    # 단계 2의 비밀은 단계 1의 것에 더하기만 한다. 다른 구성은 더한 것을 읽지 않는다.
+    make = [sys.executable, ROOT / "infra/tools/make_secrets.py", "--stage2", local]
+    subprocess.run(make, check=True)
     langfuse = [sys.executable, ROOT / "infra/langfuse/make_secrets.py", local / "langfuse"]
     subprocess.run(langfuse, check=True)
     return Project(local)
 
 
-@pytest.fixture(scope="module", params=["base", "langfuse", "e2e"])
+@pytest.fixture(scope="module", params=["base", "langfuse", "e2e", "stage2"])
 def kind(request: pytest.FixtureRequest) -> str:
     return request.param
 
@@ -191,6 +211,22 @@ def test_each_secret_reaches_only_its_users(
     if kind == "langfuse":
         otlp = (project.local / "langfuse/otlp.env").read_text(encoding="utf-8")
         owners |= {line.split("=", 1)[1]: {"runtime"} for line in otlp.splitlines()}
+    if kind == "stage2":
+        # 원장의 세 비밀번호는 migrate만 받는다. 서비스는 금고에서 읽는다(AC-M3-28).
+        for name in ("READER", "INTAKE", "WRITER", "ROTATOR"):
+            owners[project.secrets[f"LEDGER_{name}_DB_PASSWORD"]] = {"migrate"}
+        owners |= {
+            "keycloak/admin-password": {"keycloak"},
+            "keycloak/realm.json": {"keycloak"},
+            "vault/root-token": {"openbao"},
+            **{f"vault/{name}.token": {name} for name in VAULT_READERS},
+        }
+        # 붙이지 않는 파일과, 파일로만 넘기는 값
+        owners["user-passwords.json"] = set()
+        for path in ("keycloak/admin-password", "vault/root-token"):
+            owners[(project.local / path).read_text(encoding="ascii")] = set()
+        passwords = json.loads((project.local / "keycloak/user-passwords.json").read_bytes())
+        owners |= dict.fromkeys(passwords.values(), set())
     services = {name: json.dumps(service) for name, service in config["services"].items()}
     for value, expected in owners.items():
         assert {name for name, text in services.items() if value in text} == expected
@@ -199,9 +235,14 @@ def test_each_secret_reaches_only_its_users(
         name: (service.get("environment") or {}).keys()
         for name, service in config["services"].items()
     }
-    assert {name for name, names in given.items() if "LEDGER_WRITER_DATABASE_URL" in names} == {
-        "expense-ledger-writer"
-    }
+    writers = {name for name, names in given.items() if "LEDGER_WRITER_DATABASE_URL" in names}
+    assert writers == (set() if kind == "stage2" else {"expense-ledger-writer"})
+    if kind == "stage2":
+        for name in VAULT_READERS:
+            assert not [key for key in given[name] if key.endswith("DATABASE_URL")]
+            assert "PASSWORD" not in services[name]
+            target = config["services"][name]["environment"]["LEDGER_DATABASE_TARGET"]
+            assert target == "postgresql://postgres:5432/aiagenthub"
     for name in ("approvals", "contract-check", "opa"):
         assert "postgresql://" not in services[name] and "PASSWORD" not in services[name]
 
@@ -234,8 +275,10 @@ def test_services_get_only_the_variables_in_the_contract(kind: str, config: dict
     assert "env_file" not in config["services"]["opa"]
 
 
-def test_identity_and_credentials_modes_are_written_down(config: dict[str, Any]) -> None:
+def test_identity_and_credentials_modes_are_written_down(kind: str, config: dict[str, Any]) -> None:
     # 두 변수에는 기본값이 없다. 빠지면 서비스가 뜨지 않는다(contracts/common.md).
+    # 단계 2의 구성에 header나 env가 하나라도 남으면 실패한다.
+    identity, source = ("oidc", "vault") if kind == "stage2" else ("header", "env")
     modes = {
         (name, variable): service["environment"][variable]
         for name, service in config["services"].items()
@@ -243,11 +286,21 @@ def test_identity_and_credentials_modes_are_written_down(config: dict[str, Any])
         if variable in (service.get("environment") or {})
     }
     assert modes == {
-        ("runtime", "IDENTITY_MODE"): "header",
-        ("approvals", "IDENTITY_MODE"): "header",
-        ("expense-ledger", "LEDGER_CREDENTIALS_SOURCE"): "env",
-        ("expense-ledger-writer", "LEDGER_CREDENTIALS_SOURCE"): "env",
+        ("runtime", "IDENTITY_MODE"): identity,
+        ("approvals", "IDENTITY_MODE"): identity,
+        ("expense-ledger", "LEDGER_CREDENTIALS_SOURCE"): source,
+        ("expense-ledger-writer", "LEDGER_CREDENTIALS_SOURCE"): source,
     }
+    # 정책의 자료도 같은 스위치다. 어긋나면 신청, 승인, 목록이 모두 닫힌다.
+    [data] = [
+        volume["source"]
+        for volume in config["services"]["opa"]["volumes"]
+        if volume["target"] == "/policy/data"
+    ]
+    name = "data-token" if kind == "stage2" else "data"
+    assert data == str(ROOT / "packages/policy" / name)
+    content = json.loads((Path(data) / "aiagenthub/org/data.json").read_text(encoding="utf-8"))
+    assert content["identity_source"] == ("token" if kind == "stage2" else "policy_data")
 
 
 def test_ports_are_open_only_on_loopback(kind: str, config: dict[str, Any]) -> None:
@@ -284,7 +337,9 @@ def test_mounts_and_privileges(project: Project, kind: str, config: dict[str, An
         assert not service.get("privileged") and "cap_add" not in service
         assert "no-new-privileges:true" in service["security_opt"]
         if name != "postgres" and not name.startswith("langfuse-"):
-            assert service["cap_drop"] == ["ALL"] and service["read_only"]
+            assert service["cap_drop"] == ["ALL"]
+            # Keycloak의 개발 모드는 뜰 때 자기 디렉터리를 고친다.
+            assert service.get("read_only") or name == "keycloak"
         for volume in service.get("volumes", []):
             if volume["type"] == "bind":
                 assert volume["read_only"], (name, volume)
@@ -326,9 +381,11 @@ def test_mounts_and_privileges(project: Project, kind: str, config: dict[str, An
         ("contract-check", "/etc/contract-check/controls.yaml")
     }
     # 정책 엔진에는 정책 둘과 자료만 붙는다. packages/policy 전체도, 다른 것도 붙지 않는다.
+    stage2 = kind == "stage2"
     assert {target: source for (name, target), source in mounts.items() if name == "opa"} == {
-        f"/policy/{name}": str(ROOT / "packages/policy" / name)
-        for name in ("transfer.rego", "authz.rego", "data")
+        "/policy/transfer.rego": str(ROOT / "packages/policy/transfer.rego"),
+        "/policy/authz.rego": str(ROOT / "packages/policy/authz.rego"),
+        "/policy/data": str(ROOT / "packages/policy" / ("data-token" if stage2 else "data")),
     }
     assert "volume" not in {v["type"] for v in config["services"]["opa"]["volumes"]}
     # 원장 MCP 서버는 게이트웨이와 같은 공개 키 파일을 읽는다. 개인 키는 runtime에만 있다.
@@ -338,7 +395,18 @@ def test_mounts_and_privileges(project: Project, kind: str, config: dict[str, An
     )
     ledger = config["services"]["expense-ledger"]["environment"]
     assert ledger["TOOL_TOKEN_JWKS_FILE"] == "/etc/expense-ledger/jwks.json"
-    assert len(mounts) == 16
+    added = {
+        ("keycloak", "/opt/keycloak/data/import/aiagenthub-realm.json"): "keycloak/realm.json",
+        ("keycloak", "/run/secrets/keycloak-admin"): "keycloak/admin-password",
+        ("openbao", "/run/secrets/vault-root-token"): "vault/root-token",
+        **{(name, "/run/secrets/vault-token"): f"vault/{name}.token" for name in VAULT_READERS},
+    }
+    for place, source in added.items():
+        assert mounts.get(place) == (str(project.local / source) if stage2 else None), place
+    if stage2:
+        audit = str(ROOT / "infra/openbao/audit.hcl")
+        assert mounts["openbao", "/etc/openbao/audit.hcl"] == audit
+    assert len(mounts) == (16 + len(added) + 1 if stage2 else 16)
     # 기록이 남는 볼륨은 쓰는 서비스에만 붙는다. 다른 컨테이너가 기록을 고치거나 지우지 못한다.
     named = {
         (name, volume["source"]): volume["target"]
@@ -352,9 +420,49 @@ def test_mounts_and_privileges(project: Project, kind: str, config: dict[str, An
         ("gateway", "gateway-audit"): "/var/log/agentgateway",
         ("contract-check", "contract-decisions"): "/var/log/contract-check",
         ("approvals", "approval-records"): "/var/log/approvals",
-    }
+    } | ({("openbao", "vault-audit"): "/openbao/logs"} if stage2 else {})
     environment = config["services"]["approvals"]["environment"]
     assert environment["APPROVAL_LOG_PATH"].startswith("/var/log/approvals/")
+
+
+def test_stage2_shares_no_volume_with_stage1(project: Project) -> None:
+    """단계 1의 DB에는 인증되지 않은 이름의 세션과 신청이 남아 있다. 이어 쓰면 남의 것이 된다."""
+
+    def names(tool: str) -> tuple[str, set[str]]:
+        # 프로젝트 이름을 주지 않고 부른다. make up과 make up-stage2가 쓰는 이름이다.
+        command = [str(ROOT / "infra/tools" / tool), "config", "--format", "json"]
+        env = {k: v for k, v in project.env.items() if k != "COMPOSE_PROJECT_NAME"}
+        result = subprocess.run(command, env=env, capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr[-3000:]
+        config = json.loads(result.stdout)
+        return config["name"], {volume["name"] for volume in config["volumes"].values()}
+
+    first, second = names("compose.sh"), names("stage2.sh")
+    assert first[0] != second[0]
+    assert len(first[1]) == 4 and len(second[1]) == 5
+    assert not first[1] & second[1]
+
+
+def test_stage2_images_are_the_reviewed_ones(project: Project) -> None:
+    """라이선스를 본 판이다(ADR-0016). 다른 판을 쓰려면 다시 본다."""
+    services = project.config("stage2")["services"]
+    images = {name: services[name]["image"] for name in ("keycloak", "openbao")}
+    assert images == {
+        "keycloak": "keycloak/keycloak:26.8.4",
+        "openbao": "openbao/openbao:2.7.4",
+    }
+    assert not [name for name in images if "build" in services[name]]
+
+
+def test_issuer_is_the_address_people_log_in_at(project: Project) -> None:
+    """Keycloak이 적는 발급자와 두 서비스가 견주는 발급자가 같다. 포트를 바꿔도 따라간다."""
+    services = project.config("stage2")["services"]
+    address = f"http://127.0.0.1:{project.env['KEYCLOAK_PORT']}"
+    assert f"--hostname={address}" in services["keycloak"]["command"]
+    for name in ("runtime", "approvals"):
+        environment = services[name]["environment"]
+        assert environment["OIDC_ISSUER"] == f"{address}/realms/aiagenthub"
+        assert environment["OIDC_JWKS_URL"].startswith("http://keycloak:8080/realms/aiagenthub/")
 
 
 def test_shared_image_is_built_by_one_service(config: dict[str, Any]) -> None:
