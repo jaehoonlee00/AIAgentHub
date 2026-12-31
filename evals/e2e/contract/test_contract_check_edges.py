@@ -1,7 +1,8 @@
 """행동 계약의 검사에서 설계가 확인하지 못하고 넘긴 것을 전체를 띄워 본다.
 
 검사 서비스가 내려간 동안의 질문, 같은 키가 두 번 든 입력, 계약이 걸린 도구의 목록, 판정에 걸리는
-시간이다. AC-M2-10의 경우들은 test_ac_m2_10_transfer_contract.py에 있다.
+시간이다. AC-M2-10의 경우들은 test_ac_m2_10_transfer_contract.py에, M3에서 그것을 이은 AC-M3-07의
+경우들은 evals/e2e/control/test_ac_m3_07_action_contract.py에 있다.
 """
 
 import json
@@ -127,6 +128,7 @@ def test_amount_is_judged_as_the_gateway_passes_it_on(stack, judged) -> None:
         # 검사 서비스가 본 값, 감사 기록의 값, 접수 도구가 받은 값이 모두 한도의 정수다.
         assert found.record.arguments["amount"] == PER_REQUEST_LIMIT
         assert sent.result["structuredContent"]["status"] == "pending"
+        assert sent.result["structuredContent"]["amount"] == PER_REQUEST_LIMIT
     assert stack.tool_calls()[TRANSFER_TOOL] == 2
 
     def refused(amount: str, reason: str) -> None:

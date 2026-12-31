@@ -273,6 +273,7 @@ def test_repeated_key_shows_the_executed_value(stack) -> None:
 def test_places_to_look_for_secrets_in_m2(stack) -> None:
     call = stack.request_transfer()
     assert call.call_id in stack.decision_text()
-    names = {line.partition("=")[0] for line in stack.environment("contract-check").split("\n")}
+    given = stack.environment("contract-check")
+    names = {line.partition("=")[0] for line in given.reveal().split("\n")}
     assert "CONTRACT_LOOKUP_URL" in names
     assert stack.package_version() in stack.database_dump()

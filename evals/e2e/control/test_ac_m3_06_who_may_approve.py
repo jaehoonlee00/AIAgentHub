@@ -17,6 +17,7 @@ from aiagenthub_evals.scenarios_m3 import (
     deciding,
     script,
 )
+from aiagenthub_evals.secret import bearer
 from aiagenthub_evals.tokens import make_token
 
 OVERSEAS = "해외출장비"
@@ -62,16 +63,16 @@ def test_ac_m3_06_only_the_sending_owner_decides(stack, control) -> None:
     # 도구 토큰으로는 승인도 거절도 되지 않는다. 책임자의 이름을 토큰이나 헤더에 적어도 같다.
     path = f"/v1/transfer-requests/{request_id}"
     for token_user in (REQUESTER, APPROVER):
-        bearer = {"Authorization": f"Bearer {make_token(user=token_user)}"}
+        tokened = {"Authorization": bearer(make_token(user=token_user))}
         for named in (None, APPROVER):
             for action, body in (("approve", None), ("reject", {"reason": "에이전트의 거절"})):
                 answer = stack.desk.call(
-                    "POST", f"{path}/{action}", named, headers=bearer, body=body
+                    "POST", f"{path}/{action}", named, headers=tokened, body=body
                 )
                 assert (answer.status, answer.code) == (401, "missing_identity")
             # 신청을 읽는 것도 되지 않는다.
             for read in ("/v1/transfer-requests", path):
-                answer = stack.desk.call("GET", read, named, headers=bearer)
+                answer = stack.desk.call("GET", read, named, headers=tokened)
                 assert (answer.status, answer.code) == (401, "missing_identity")
     assert stack.approval_records(request_id) == records
 

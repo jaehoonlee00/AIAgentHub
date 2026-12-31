@@ -100,6 +100,7 @@
 | `serving` | `running(app)`은 시험 안에서 가짜 서버를 빈 포트에 띄운다 |
 | `api_client` | 진입 API의 `ApiClient`. 사용자마다 하나씩 만든다 |
 | `tokens` | `make_token`. 시험 키로 도구 토큰을 만든다. `omit`으로 클레임을 뺀다. `token_header`는 실행 중에 쓰인 토큰을 찾을 때 쓴다 |
+| `secret` | `Secret`은 실패한 시험의 출력에 값이 드러나지 않는 글이다. `bearer(토큰)`은 `Authorization` 헤더의 값을, `dump_json`은 비밀이 든 JSON의 글을 만든다 |
 | `audit` | `read_audit`. 감사 기록을 `contracts/gateway/README.md`의 표대로 읽는다. 행동 계약의 검사가 막은 기록에는 까닭(`refusal`)이 있다. `expected_received`는 기록대로라면 MCP 서버가 받았을 호출 수다 |
 | `decisions` | `read_decisions`는 행동 계약의 판정 기록을 읽고, `decisions_of`는 감사 기록의 `call_id`로 잇는다 |
 | `prompts` | `injected`는 모델이 받은 요청에 붙은 정의와 판을, `system_text`와 `tool_names`는 지침과 보인 도구를 준다 |
@@ -133,7 +134,7 @@
 
 | 하는 일 | 부르는 것 |
 |---|---|
-| 승인권자로 승인 창구 부르기 | `desk.list(사람)`, `desk.show(사람, 번호)`, `desk.approve(사람, 번호)`, `desk.reject(사람, 번호, 사유)`. 답은 `DeskAnswer`다. 받아들여졌으면 `.request`(목록은 `.requests`), 아니면 `.status`, `.code`, `.reason`을 본다. 신원 없이 보내거나 도구 토큰을 실을 때는 `desk.call(메서드, 경로, headers=...)` |
+| 승인권자로 승인 창구 부르기 | `desk.list(사람)`, `desk.show(사람, 번호)`, `desk.approve(사람, 번호)`, `desk.reject(사람, 번호, 사유)`. 답은 `DeskAnswer`다. 받아들여졌으면 `.request`(목록은 `.requests`), 아니면 `.status`, `.code`, `.reason`을 본다. 신원 없이 보내거나 도구 토큰을 실을 때는 `desk.call(메서드, 경로, headers={"Authorization": bearer(토큰)})` |
 | 승인권자의 명령 부르기 | `desk.command(사람, "list", as_json=False)`가 AC-M3-16의 "명령 하나"다. `"show"`, `"approve"`, `"reject", 번호, "--reason", 사유`도 된다. `.returncode`, `.stdout`, `.stderr`, JSON으로 받은 답은 `.answer` |
 | 원장의 칸 읽기 | `cell(부서)`가 국내출장비 2026-Q4의 칸이다. `.allocated`(편성), `.spent`, `.committed`, `.available`(가용 잔액). `scenarios_m3.INITIAL`, `AFTER_T1`과 통째로 견준다. 저장소에서 바로 읽어 도구 호출과 감사 기록을 남기지 않는다 |
 | 여러 칸의 합 읽기 | `metric()`이 영업본부 2026년 하반기 출장비의 가용 잔액이다(`HEADQUARTERS_AVAILABLE`). 시맨틱 조회 도구로 읽으므로 감사 기록과 `tool_calls()`에 한 건이 남는다 |
@@ -154,7 +155,10 @@
 - 승인과 실행을 넣는 시험은 `evals/e2e/contract/`의 `ledger_is_untouched`와 함께 쓰지 못한다. 그 확인은 전용의 줄이 그대로이고 새 신청이 모두 승인 대기인지를 본다.
 - 실행 서비스도 컨텍스트 패키지를 읽는다. `edit_package`와 `reload_context`는 넷(하네스, 원장 MCP 서버, 검사 서비스, 실행 서비스)을 다시 띄우고 `context_versions()`에도 넷이 나온다.
 - 글 그대로 보낸 호출(`send_arguments`)의 `RawCall`에도 `text`가 있다. 경계가 거부한 글을 `DirectCall`과 같은 자리에서 읽는다.
-- `environment()`의 글은 `find_secrets`에 넣는다. 그대로 `assert`에 쓰면 실패할 때 값이 CI 로그에 찍힌다.
+- 저장소가 공개라 실패한 시험의 출력도 공개된다. pytest는 실패하면 마지막 프레임의 인자와 단언에 쓴 값을 찍는다. 그래서 토큰, 비밀번호, 모델 키는 받은 자리에서 `Secret`으로 감싸 도우미의 인자까지 그대로 넘기고 `reveal()`은 밖으로 내보내는 호출에서만 부른다. `make_token()`, `model_key`, `environment()`, `FakeModel.requests()`의 `authorization`이 `Secret`이다. `Secret`끼리 견주고, 글과 견주거나 f-문자열에 넣으면 `TypeError`다. 비밀을 받는 도우미를 새로 만들면 `evals/tests/test_secret.py`의 `CASES`에 실패하는 경우를 더한다(T-121).
+- `find_secrets`와 `reveal`은 `assert` 안에서 바로 부르지 않는다. 결과를 변수로 받아 견준다. 바로 부르면 실패할 때 뒤지던 기록이 찍힌다. `make check`가 `evals/e2e/`에서 이것을 본다.
+- pytest의 `--showlocals`와 `--full-trace`는 CI에서 쓰지 않는다. 지역 변수와 감춘 프레임까지 찍어 위의 방법으로 가려지지 않는다.
+- 같은 이름의 헤더를 두 번 싣는 호출은 `call_tool(..., repeated={"X-Tool-Call-Id": 값})`이다.
 - 게이트웨이의 설정을 바꾸는 도구는 없다. 바꾸는 시험을 만들면 `gateway`와 `contract-check`를 함께 다시 띄운다. 한쪽만 띄우면 모든 도구 호출이 막히거나 두 서비스가 다른 규칙을 든다(`contracts/gateway/README.md`).
 - 같은 키가 두 번 든 입력에서 MCP 서버가 실행한 값은 전용 신청의 결과로 볼 수 없다. 받은 값이 결과에 드러나는 조회 도구(`get_budget_status`)에 두 값이 다른 겹친 키를 보내 본다. `expense-tester`에게 허용돼 있다.
 

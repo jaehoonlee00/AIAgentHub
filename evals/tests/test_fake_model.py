@@ -6,6 +6,7 @@ import httpx
 import openai
 import pytest
 from aiagenthub_evals.fake_model import SALES_1, SALES_2, FakeModel, call, create_app
+from aiagenthub_evals.secret import Secret, bearer
 from aiagenthub_evals.serving import running
 
 KEY = "sk-eval-canary-0123456789"
@@ -60,7 +61,7 @@ def test_three_tools_then_answer(client: openai.OpenAI, model: FakeModel) -> Non
 
     received = model.requests()
     assert len(received) == 6
-    assert {item["authorization"] for item in received} == {f"Bearer {KEY}"}
+    assert {item["authorization"] for item in received} == {bearer(Secret(KEY))}
     assert received[0]["body"]["messages"] == [{"role": "system", "content": "지침"}, QUESTION]
 
 

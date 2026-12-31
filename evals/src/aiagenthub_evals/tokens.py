@@ -1,5 +1,6 @@
 """게이트웨이를 직접 부르는 시험이 쓰는 도구 토큰(contracts/gateway/token.schema.json).
 
+토큰은 Secret으로 준다(aiagenthub_evals.secret). 실패한 시험의 출력에 값이 찍히지 않는다.
 시험 키로만 서명한다. 키 파일의 경로는 TEST_TOOL_TOKEN_PRIVATE_KEY_FILE로 받는다.
 """
 
@@ -13,6 +14,8 @@ from typing import Any
 import jwt
 from cryptography.hazmat.primitives.asymmetric import ec
 
+from aiagenthub_evals.secret import Secret
+
 KEY_FILE_VARIABLE = "TEST_TOOL_TOKEN_PRIVATE_KEY_FILE"
 LIFETIME_SECONDS = 300
 
@@ -24,9 +27,9 @@ def make_token(
     session_id: str | None = None,
     run_id: str | None = None,
     omit: Collection[str] = (),
-    key: str | None = None,
+    key: Secret | None = None,
     key_id: str = "k1",
-) -> str:
+) -> Secret:
     """토큰을 만든다. omit에 적은 클레임은 뺀다. key(PEM)가 없으면 시험 키 파일을 읽는다."""
     now = int(time.time())
     claims: dict[str, Any] = {
@@ -44,8 +47,8 @@ def make_token(
     for name in omit:
         del claims[name]
     if key is None:
-        key = Path(os.environ[KEY_FILE_VARIABLE]).read_text(encoding="ascii")
-    return jwt.encode(claims, key, algorithm="ES256", headers={"kid": key_id})
+        key = Secret(Path(os.environ[KEY_FILE_VARIABLE]).read_text(encoding="ascii"))
+    return Secret(jwt.encode(claims, key.reveal(), algorithm="ES256", headers={"kid": key_id}))
 
 
 def token_header(key_id: str = "k1") -> str:
