@@ -156,7 +156,7 @@
 - 실행 서비스도 컨텍스트 패키지를 읽는다. `edit_package`와 `reload_context`는 넷(하네스, 원장 MCP 서버, 검사 서비스, 실행 서비스)을 다시 띄우고 `context_versions()`에도 넷이 나온다.
 - 글 그대로 보낸 호출(`send_arguments`)의 `RawCall`에도 `text`가 있다. 경계가 거부한 글을 `DirectCall`과 같은 자리에서 읽는다.
 - 저장소가 공개라 실패한 시험의 출력도 공개된다. pytest는 실패하면 마지막 프레임의 인자와 단언에 쓴 값을 찍는다. 그래서 토큰, 비밀번호, 모델 키는 받은 자리에서 `Secret`으로 감싸 도우미의 인자까지 그대로 넘기고 `reveal()`은 밖으로 내보내는 호출에서만 부른다. `make_token()`, `model_key`, `environment()`, `FakeModel.requests()`의 `authorization`이 `Secret`이다. `Secret`끼리 견주고, 글과 견주거나 f-문자열에 넣으면 `TypeError`다. 비밀을 받는 도우미를 새로 만들면 `evals/tests/test_secret.py`의 `CASES`에 실패하는 경우를 더한다(T-121).
-- `find_secrets`와 `reveal`은 `assert` 안에서 바로 부르지 않는다. 결과를 변수로 받아 견준다. 바로 부르면 실패할 때 뒤지던 기록이 찍힌다. `make check`가 `evals/e2e/`에서 이것을 본다.
+- `find_secrets`와 `reveal`은 `assert` 안에서 바로 부르지 않는다. 결과를 변수로 받아 견준다. `assert find_secrets(...)`처럼 쓰면 실패할 때 인자가 찍힌다. `make check`가 `evals/e2e/`에서 이것을 본다.
 - pytest의 `--showlocals`와 `--full-trace`는 CI에서 쓰지 않는다. 지역 변수와 감춘 프레임까지 찍어 위의 방법으로 가려지지 않는다.
 - 같은 이름의 헤더를 두 번 싣는 호출은 `call_tool(..., repeated={"X-Tool-Call-Id": 값})`이다.
 - 게이트웨이의 설정을 바꾸는 도구는 없다. 바꾸는 시험을 만들면 `gateway`와 `contract-check`를 함께 다시 띄운다. 한쪽만 띄우면 모든 도구 호출이 막히거나 두 서비스가 다른 규칙을 든다(`contracts/gateway/README.md`).
