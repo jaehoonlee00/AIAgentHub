@@ -296,10 +296,12 @@ M3 단계 2(로그인과 금고, T-104)가 더하는 설정, 프로세스, 오�
 | `VAULT_ADDR` | 원장 MCP 서버, 실행 서비스 | `vault`에서 필수 | 금고의 주소 |
 | `VAULT_TOKEN_FILE` | 원장 MCP 서버, 실행 서비스 | `vault`에서 필수 | 그 서비스의 금고 토큰이 든 파일 (비밀). 서비스마다 다른 파일을 읽기 전용으로 붙인다 |
 | `LEDGER_DATABASE_TARGET` | 원장 MCP 서버, 실행 서비스 | `vault`에서 필수 | 사용자와 비밀번호가 없는 접속 주소 |
+| `LEDGER_ROTATOR_DB_PASSWORD` | `migrate` | 없음 | 금고가 DB에 붙는 역할 `ledger_rotator`의 처음 비밀번호 (비밀). **있을 때만 그 역할을 만든다.** 돌 때마다 이 값으로 다시 정한다. 다른 다섯 역할의 것과 달라야 한다. 단계 1의 구성에는 주지 않는다 |
 
 - **방식을 고르는 두 변수에는 기본값이 없다.** 단계 1의 방식(`header`, `env`)은 약한 쪽이다. 변수가 빠졌을 때 약한 쪽으로 뜨는 일을 막는다.
-- 두 변수는 구현보다 먼저 구성에 들어가야 한다. 서비스가 변수를 필수로 읽기 시작하는 PR(T-105, T-106, T-107)이 `infra/`를 고치지 못하고, 변수가 구성에 없으면 그 PR에서 종단 시험이 뜨지 않는다. 그래서 `infra/`의 작업 하나가 먼저 `IDENTITY_MODE=header`와 `LEDGER_CREDENTIALS_SOURCE=env`를 구성과 `.env.example`에 넣고, 그 PR에서 두 변수를 위 "M3에서 더하는 것"의 표로 옮긴다(시험이 그 표와 구성을 견준다). 서비스가 아직 읽지 않는 변수는 있어도 해가 없다. 나머지 다섯은 단계 2의 구성을 만드는 작업(T-108)이 넣는다.
+- 두 변수는 구현보다 먼저 구성에 들어가야 한다. 서비스가 변수를 필수로 읽기 시작하는 PR(T-105, T-106, T-107)이 `infra/`를 고치지 못하고, 변수가 구성에 없으면 그 PR에서 종단 시험이 뜨지 않는다. 그래서 `infra/`의 작업 하나(T-115)가 먼저 `IDENTITY_MODE=header`와 `LEDGER_CREDENTIALS_SOURCE=env`를 구성과 `.env.example`에 넣고, 그 PR에서 두 변수를 위 "M3에서 더하는 것"의 표로 옮긴다(시험이 그 표와 구성을 견준다). 서비스가 아직 읽지 않는 변수는 있어도 해가 없다. 나머지는 단계 2의 구성을 만드는 작업(T-108)이 넣는다. `LEDGER_ROTATOR_DB_PASSWORD`를 읽는 것은 T-116이 만든다.
 - `vault`에서는 `LEDGER_DATABASE_URL`, `LEDGER_INTAKE_DATABASE_URL`, `LEDGER_WRITER_DATABASE_URL`을 주지 않는다. 있으면 뜨지 않는다.
+- `migrate`는 단계 2에서도 돌 때마다 접속 역할의 비밀번호를 변수의 값으로 정한다(위 "DB 준비"). 금고가 바꾼 값이 그때 처음 값으로 돌아가므로, **단계 2의 띄우는 명령은 `migrate`가 돈 뒤마다 금고의 준비를 다시 한다**(연결 설정, `rotate-root`, 세 역할의 교체. `contracts/vault/README.md`의 "다시 띄울 때"). 준비가 끝나면 변수의 값은 DB가 받지 않는 처음 값이다.
 - `runtime`에는 `VAULT_ADDR`, `VAULT_TOKEN_FILE`을, 원장의 두 서비스에는 `OIDC_*`를 주지 않는다. 검사 서비스, 게이트웨이, OPA에는 위의 어느 것도 주지 않는다. 검사 서비스에는 신원의 방식을 알리는 설정이 없다. 도구 토큰에 실려 온 것만 본다(`contracts/gateway/README.md`의 "역할과 부서를 싣는 길").
 
 ### 프로세스와 네트워크

@@ -75,7 +75,7 @@
 | 서비스 | 받지 못한 때의 답 |
 |---|---|
 | 원장 MCP 서버 | 도구의 `isError`. 고정 문구이고 DB에 닿지 못한 때의 문구와 같다. 모델에게 금고의 사정을 알리지 않는다. `tool.failed` 로그의 `reason`이 `credentials_unavailable`이다. 접수 도구는 이 호출로 접수된 신청이 없다 |
-| 실행 서비스 | 503 `credentials_unavailable`. **이 요청으로 바뀐 것이 없다**(`contracts/pending/approvals/writer.openapi.yaml`. T-107이 제자리로 옮긴다). 승인을 적은 뒤에 실행을 마치지 못한 것은 이 코드가 아니다. 그때는 `ledger_unavailable`의 때와 같이 200이고 `status`가 `approved`다 |
+| 실행 서비스 | 503 `credentials_unavailable`. **이 요청으로 바뀐 것이 없다**(`contracts/approvals/writer.openapi.yaml`. T-107이 제자리로 옮기기 전까지 바뀔 판은 `contracts/pending/approvals/`에 있다). 승인을 적은 뒤에 실행을 마치지 못한 것은 이 코드가 아니다. 그때는 `ledger_unavailable`의 때와 같이 200이고 `status`가 `approved`다 |
 | 승인 창구 | 실행 서비스의 `credentials_unavailable`을 알아보고 같은 코드의 503으로 답한다. 신청은 승인 대기 그대로다. 기록의 `result`에는 결정에 앞서 읽은 상태(`pending`, `applied: false`)가 남는다(`contracts/approvals/README.md`의 "실행 서비스의 답을 읽는 방법"). 원인은 승인 창구의 답(`code`)과 실행 서비스의 로그 `credentials.unavailable`에 남는다. 금고가 돌아온 뒤 같은 승인을 다시 보내면 한 번 실행된다 |
 | 검사 서비스 | 값을 묻는 조회가 `isError`로 온다. 지금처럼 `contract_unchecked`로 거부한다. 금고 탓인지는 원장 MCP 서버의 로그에 있다 |
 
@@ -83,12 +83,12 @@
 
 ## 금고를 준비하는 쪽이 지킬 것
 
-구성에 넣는 작업(T-108)과 `db/`의 작업이 따른다. 모두 돌려 확인한 설정이다(`docs/spikes/stage-two-check.md`).
+구성에 넣는 작업(T-108)과 `db/`의 작업(T-116)이 따른다. 모두 돌려 확인한 설정이다(`docs/spikes/stage-two-check.md`).
 
 - **비밀 엔진.** `database` 엔진을 경로 `database`에 켠다. 연결 설정 하나에 정해 둔 역할(static role) 셋을 둔다. 이름은 위 표의 경로 끝(`ledger-reader`, `ledger-intake`, `ledger-writer`)이고 가리키는 DB 역할은 표의 것이다. 호출마다 새 계정을 내는 역할(dynamic role)은 쓰지 않는다.
 - **정책과 토큰.** 서비스마다 정책 하나와 토큰 하나다. 원장 MCP 서버의 정책은 `ledger-reader`와 `ledger-intake` 두 경로의 `read`만, 실행 서비스의 정책은 `ledger-writer` 한 경로의 `read`만 연다. 토큰에 기본 정책(`default`)을 붙이지 않는다. 한 서비스의 토큰으로 다른 서비스의 경로를 읽으면 403이어야 한다. 구성 시험이나 종단 시험이 본다.
 - **토큰 파일.** 서비스마다 다른 파일이다. 그 서비스의 실행 사용자만 읽게 하고 하나씩 읽기 전용으로 붙인다. 루트 토큰을 서비스에 붙이지 않는다. 로컬에서 만들고 커밋하지 않는다.
-- **금고가 DB에 붙는 역할.** 관리 역할을 쓰지 않는다. 세 접속 역할의 비밀번호를 바꿀 수 있을 뿐인 역할(`ledger_rotator`)을 따로 둔다. PostgreSQL 18에서 `CREATEROLE`에 세 역할의 `ADMIN` 옵션만 주면(`INHERIT FALSE, SET FALSE`) 세 역할의 비밀번호는 바꾸고, 관리 역할의 비밀번호 바꾸기와 세 역할로 바꿔 타기(`SET ROLE`)는 거절된다. 연결 설정을 넣은 뒤 `rotate-root`로 이 역할의 비밀번호를 금고만 알게 한다. 이 역할을 만드는 것은 `db/`의 일이다.
+- **금고가 DB에 붙는 역할.** 관리 역할을 쓰지 않는다. 세 접속 역할의 비밀번호를 바꿀 수 있을 뿐인 역할(`ledger_rotator`)을 따로 둔다. PostgreSQL 18에서 `CREATEROLE`에 세 역할의 `ADMIN` 옵션만 주면(`INHERIT FALSE, SET FALSE`) 세 역할의 비밀번호는 바꾸고, 관리 역할의 비밀번호 바꾸기와 세 역할로 바꿔 타기(`SET ROLE`)는 거절된다. 연결 설정을 넣은 뒤 `rotate-root`로 이 역할의 비밀번호를 금고만 알게 한다. 이 역할을 만드는 것은 `db/`의 일이다(T-116). `migrate`는 `LEDGER_ROTATOR_DB_PASSWORD`가 있을 때만 이 역할을 만들고, 돌 때마다 그 값으로 비밀번호를 다시 정한다(`contracts/common.md`의 "단계 2에서 더하는 것"). 금고를 새로 띄워 `rotate-root`로 바꾼 값을 잃었을 때 준비를 다시 하는 길이 이것이다.
 - **처음의 비밀번호.** 금고는 정해 둔 역할을 만들면서 그 DB 역할의 비밀번호를 바로 바꾼다. `migrate`가 정한 처음 값은 그때부터 쓸 수 없다. **띄우는 명령이 끝났을 때 세 접속 역할과 `ledger_rotator`의 지금 비밀번호는 금고에만 있어야 한다.** 환경 변수, 띄우는 설정, 로컬의 비밀 파일에 남은 값은 처음 값이고 DB가 받지 않는다(AC-M3-28).
 - **감사 기록.** OpenBao 2.7.4는 감사 기록을 API로 켜지 못한다. 설정 파일에 `audit` 블록으로 선언한다. 켜면 누가(`auth.display_name`, `auth.policies`) 어느 경로를 언제 읽었는지가 남고, 토큰과 비밀번호는 HMAC으로 남는다. 서비스가 자격증명을 받은 것을 이 기록으로 본다(AC-M3-28).
 - **다시 띄울 때.** 개발 모드의 금고는 메모리에만 둔다. 다시 띄우면 엔진, 역할, 정책, 토큰을 모두 잃고 DB의 역할은 앞의 비밀번호를 그대로 갖는다. 띄우는 명령은 금고가 새로 뜰 때마다 준비(연결 설정, `rotate-root`, 역할 셋, 정책, 토큰)를 다시 하고 토큰 파일을 새로 쓴다. 서비스는 토큰을 읽을 때마다 파일에서 읽으므로 다시 띄우지 않아도 된다. `migrate`가 역할의 비밀번호를 처음 값으로 되돌리는 구성이면 그 뒤에도 준비를 다시 한다.

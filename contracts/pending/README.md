@@ -11,10 +11,18 @@
 
 ## 옮기는 방법
 
-- 기준 설정은 T-106이, 실행 서비스의 명세는 T-107이 옮긴다. 파일을 통째로 옮긴다. 옮기면서 내용을 바꾸지 않는다. 바꿔야 하면 그 PR에서 `architect` 검토를 받고 이유를 PR 설명에 적는다.
-- 옮긴 파일은 여기서 지우고 위 표에서 그 줄을 뺀다. 제자리의 글이 이 디렉터리를 가리키는 문장도 함께 고친다(기준 설정은 `contracts/gateway/README.md`의 "역할과 부서를 싣는 길" 첫 문단, 실행 서비스의 명세는 제자리 파일의 설명에 있던 한 줄. 옮기면 그 줄은 사라진다). **둘 가운데 뒤에 옮기는 PR이 이 디렉터리를 이 글까지 통째로 지우고**, `contracts/README.md`의 "규칙"에 있는 `pending/`의 문장을 "지금은 없다"로 되돌린다. 두 작업은 함께 돌 수 있다. 뒤에 병합되는 쪽이 `main`을 받아 맞출 때 남은 파일이 없으면 지운다.
+세 작업이 서로 다른 경로만 고치게 나눴다. 함께 돌아도 부딪히지 않는다.
+
+| 작업 | 하는 일 | 고치는 경로 |
+|---|---|---|
+| T-106 | 기준 설정을 제자리로 옮기고 `gateway/`를 지운다 | `contracts/pending/gateway/`, `contracts/gateway/reference-config.yaml` |
+| T-107 | 실행 서비스의 명세를 제자리로 옮기고 `approvals/`를 지운다 | `contracts/pending/approvals/`, `contracts/approvals/writer.openapi.yaml` |
+| T-108 | 둘이 옮겨진 뒤 이 글을 지우고(디렉터리가 사라진다) `contracts/README.md`의 "규칙"에 있는 `pending/`의 문장을 "지금은 없다"로 되돌린다 | `contracts/pending/README.md`, `contracts/README.md` |
+
+- 파일을 통째로 옮긴다. 옮기면서 내용을 바꾸지 않는다. 바꿔야 하면 그 PR에서 `architect` 검토를 받고 이유를 PR 설명에 적는다.
+- **T-106과 T-107은 이 글과 `contracts/README.md`를 고치지 않는다.** 위 표의 줄도 빼지 않는다. 표의 파일이 이 디렉터리에 없으면 이미 옮겨진 것이다.
 - 인증, 권한, 도구 경계, 비밀에 닿는다. 옮기는 PR은 `architect`와 `security-reviewer` 검토를 받는다(`docs/03-workflow.md`의 "계약 먼저").
-- 제자리의 글(`contracts/gateway/README.md`의 "역할과 부서를 싣는 길")에는 단계 2의 약속이 이미 적혀 있다. 옮기는 PR은 그 글을 고치지 않아도 된다. 구현하다 글과 다르게 해야 하면 `architect` 검토를 받는다.
+- 제자리의 글(`contracts/gateway/README.md`의 "역할과 부서를 싣는 길", `contracts/vault/README.md`)에는 단계 2의 약속이 이미 적혀 있고, 이 디렉터리를 가리키는 문장은 옮긴 뒤에도 틀리지 않게 적었다("옮기기 전까지"). 옮기는 PR은 그 글을 고치지 않아도 된다. 구현하다 글과 다르게 해야 하면 `architect` 검토를 받는다.
 
 ## 순서
 

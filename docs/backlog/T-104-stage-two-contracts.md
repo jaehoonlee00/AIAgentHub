@@ -57,13 +57,19 @@ ADR-T083-08(임시)의 방향을 돌려 본 뒤 계약으로 굳힌다. 단계 2
 - 단계 1의 `Authorization` 거부와 `invalid_token`: `header`에서는 지금 그대로(401 `missing_identity`), `oidc`에서는 `X-User-Id`를 읽지 않고 401 `invalid_token`이다. 한 프로세스가 두 방식을 함께 받지 않는다.
 - 승인 창구의 `Host`: 보지 않는다. 토큰에 맡긴다(ADR-T104-01의 10번).
 - `credentials_unavailable`: `ledger_unavailable`과 같은 보장(바뀐 것이 없다)이고 승인 창구가 알아보는 코드에 넣는다. 구현은 T-106(`_REFUSALS`)과 T-107이다.
-- `contracts/pending/README.md`와 T-106의 `owns`: 제안에 적었다.
+- `contracts/pending/README.md`와 T-106의 `owns`: `pending/`의 파일 둘은 T-106과 T-107이 하나씩 옮기고, 남은 README와 `contracts/README.md`의 문장은 T-108이 정리하게 나눴다. 세 작업의 `owns`가 겹치지 않는다.
 - `inbox/T-091-token-lifetime-and-session-owner.md`: 여기서 정했다(ADR-T104-03). 있던 가정을 글과 확인으로 옮기는 것이고 원칙을 바꾸지 않아 사람에게 올리지 않았다. 파일은 지웠다.
 - PR 108의 검토가 남긴 옛 글 여섯을 고쳤다. `m3.md` 10절의 Docker 구성 줄, `common.md`의 "세 서비스 모두"와 DB 준비의 `expense-ledger-writer`, ADR-T087-01의 네트워크, `.env.example`과 `common.md`의 `AGENT_HUMAN_TEXT_TOOLS` 설명, `infra/README.md`의 `approvals-port` 줄.
 
 **경로 밖을 고친 것.** `.env.example`의 주석 한 곳, `infra/README.md`의 한 문장, `docs/backlog/inbox/`의 파일 둘(하나 지우고 하나 더함). 조정자가 이 작업에 함께 맡긴 것이다.
 
-**T-105~T-111과 맞춰 본 것.** `docs/backlog/inbox/T-104-stage-two-task-adjustments.md`에 있다. 큰 것은 넷이다. 방식을 고르는 두 변수를 구성에 먼저 넣는 작업이 T-105~T-107 앞에 서야 한다. `ledger_rotator`를 만드는 `db/` 작업이 T-108 앞에 서야 한다. T-106의 `owns`에 `contracts/pending/` 전체와 `contracts/README.md`, `contracts/gateway/README.md`가, T-107의 `owns`에 `contracts/approvals/writer.openapi.yaml`과 `contracts/pending/`이 들어가야 한다. T-107의 "시작할 때 읽는다"가 계약과 다르고, 원장 MCP 서버가 선택 클레임이 든 도구 토큰을 받게 고쳐야 한다(지금의 구현은 거부한다).
+**T-105~T-111과 맞춰 본 것.** 조정자의 요청으로 제안으로 두지 않고 이 PR에서 백로그에 바로 반영했다.
+
+- 새 작업 둘. T-115(방식을 고르는 두 변수를 지금의 구성에 먼저 넣기, 의존성 선언 둘. T-105~T-107 앞)와 T-116(금고가 DB에 붙는 역할 `ledger_rotator`. T-108 앞).
+- T-105, T-106, T-107의 `depends_on`에 T-115를, T-108의 `depends_on`에 T-115와 T-116을 더했다.
+- T-106의 `owns`에서 `contracts/pending/gateway/`는 그대로다. T-107의 `owns`에 `contracts/approvals/writer.openapi.yaml`과 `contracts/pending/approvals/`를, T-108의 `owns`에 `contracts/pending/README.md`와 `contracts/README.md`를 더했다.
+- T-107의 "시작할 때 읽는다"와 "서버가 뜨지 않거나"를 계약(뜰 때 읽지 않는다)에 맞췄고, 원장 MCP 서버가 선택 클레임이 든 도구 토큰을 받게 고치는 일을 넣었다(지금의 구현은 거부한다).
+- T-105~T-111의 본문과 참고에 계약의 자리, 답의 코드, 더할 시험을 적었다.
 
 **확인하지 못한 것.** `docs/spikes/stage-two-check.md`의 끝에 있다. 서비스의 코드가 없어 계약대로 도는지는 보지 못했다. 기준 설정 전체에 두 줄을 넣어 진짜 검사 서비스와 띄우지 않았다(시험 설정의 사본과 가짜 검사 서비스로 보았다). 연결 풀이 접속마다 새 비밀번호를 받게 하는 방법, 화면 로그인, Keycloak의 서명 키 교체, `quay.io`에서 이미지가 받아지는지도 보지 않았다.
 

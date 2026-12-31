@@ -360,7 +360,7 @@ agentgateway 1.8.1에 **기준 설정 그대로**(주소 둘만 바꾼 사본)�
 
 ## 역할과 부서를 싣는 길 (M3 단계 2부터)
 
-단계 2에서 사용자의 역할과 책임지는 부서는 정책의 자료가 아니라 로그인 토큰에서 온다(`contracts/identity/README.md`). 신청을 판정하는 검사 서비스는 도구 토큰만 본다. 그래서 진입 API가 두 값을 도구 토큰의 선택 클레임에 옮겨 싣고, 게이트웨이가 검사 서비스에 넘기고, 검사 서비스가 정책의 물음에 넣는다. 이유는 `docs/decisions/ADR-T104-01-login-token-and-session-owner.md`에 있다. 구현은 T-105(진입 API)와 T-106(게이트웨이, 검사 서비스)이 한다. 기준 설정의 바뀔 판은 `contracts/pending/gateway/reference-config.yaml`에 있다.
+단계 2에서 사용자의 역할과 책임지는 부서는 정책의 자료가 아니라 로그인 토큰에서 온다(`contracts/identity/README.md`). 신청을 판정하는 검사 서비스는 도구 토큰만 본다. 그래서 진입 API가 두 값을 도구 토큰의 선택 클레임에 옮겨 싣고, 게이트웨이가 검사 서비스에 넘기고, 검사 서비스가 정책의 물음에 넣는다. 이유는 `docs/decisions/ADR-T104-01-login-token-and-session-owner.md`에 있다. 구현은 T-105(진입 API)와 T-106(게이트웨이, 검사 서비스)이 한다. 기준 설정의 바뀔 판은 T-106이 제자리로 옮기기 전까지 `contracts/pending/gateway/`에 있다.
 
 | 자리 | 하는 일 |
 |---|---|
