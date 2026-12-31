@@ -18,7 +18,16 @@ from .loader import (
 )
 from .mentions import Mention, YearWord, mentioned_refs, mentions, year_words
 from .names import normalize
-from .package import MetricMatch, MetricValue, Package, PeriodMatch, RelativeYear, ScopeMatch
+from .package import (
+    MetricMatch,
+    MetricValue,
+    Package,
+    PeriodMatch,
+    RelativeYear,
+    ScopeMatch,
+    TransferArguments,
+    TransferWords,
+)
 from .scope import SCOPE_HEADING, conversation_scope
 from .select import (
     Selection,
@@ -37,6 +46,7 @@ from .validate import (
     package_schema,
     tool_output_metrics,
     tool_outputs,
+    transfer_arguments,
     validate_document,
 )
 
@@ -82,5 +92,8 @@ __all__ = [
     "metric_arguments",
     "tool_output_metrics",
     "tool_outputs",
+    "transfer_arguments",
+    "TransferArguments",
+    "TransferWords",
     "validate_document",
 ]

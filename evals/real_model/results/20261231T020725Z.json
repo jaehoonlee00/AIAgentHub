@@ -1,0 +1,873 @@
+{
+  "model": "gpt-5.4-mini",
+  "started_at": "2026-12-31T02:07:25+00:00",
+  "finished": true,
+  "smoke": false,
+  "regression": false,
+  "first": null,
+  "runs": 4,
+  "model_calls": 56,
+  "stopped": null,
+  "package_versions": {
+    "m2": "828fb81a62da13f6db11a692382124df16e15b1844aa6d9fcd22c40aaa21a186"
+  },
+  "criteria": [
+    {
+      "id": "range-year",
+      "part_of": null,
+      "configuration": "m2",
+      "agent": "expense-agent",
+      "must_fail": false,
+      "measure": true,
+      "judged": false,
+      "runs": 4,
+      "passed": 4,
+      "attempts": [
+        {
+          "passed": true,
+          "unreached": false,
+          "problems": [],
+          "sessions": [
+            {
+              "session_id": "a19b786c-e331-4abc-93d1-977a6fadbad2",
+              "answers": [
+                {
+                  "key": "M1-1",
+                  "question": "영업1팀 2026년 4분기 국내출장비가 왜 초과됐는지 알려 줘. 규정에 어긋난 지출이 있으면 같이 짚어 줘.",
+                  "answer": "영업1팀의 2026년 4분기 국내출장비는 편성 6,000,000원, 집행 6,450,000원, 약정 300,000원, 가용 잔액 -750,000원이며, 초과 집행액은 450,000원입니다. 초과된 이유는 집행이 편성보다 많았기 때문입니다.\n\n근거 자료는 영업1팀, 국내출장비, 2026-Q4 기준입니다.\n\n합계가 큰 출장부터 보면:\n- TR-103 부산 전시회 단체 출장: 2,700,000원\n- TR-104 대구 출장: 1,900,000원\n- TR-102 광주 출장: 1,200,000원\n- TR-101 대전 출장: 650,000원\n\n규정에 어긋난 지출도 1건 확인됐습니다.\n- EX-1022 / TR-102 광주 출장: 숙박비 1인 1박 단가 170,000원, 한도 120,000원, 규정 초과액 150,000원\n\n다만 규정 초과 지출이 예산 초과의 원인이라고 단정할 수는 없고, 두 내용은 별도로 봐야 합니다.",
+                  "tool_calls": 3,
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": null
+                  }
+                },
+                {
+                  "key": "R-year",
+                  "question": "작년은 얼마나 남았어?",
+                  "answer": "영업1팀 2025년 4분기 국내출장비의 잔액은 4,220,000원입니다.\n\n근거는 조회된 지표가 잔액(가용 잔액)이고, 해당 값이 4,220,000원으로 나온 결과입니다. 조회 조건은 영업1팀, 국내출장비, 2025년 4분기입니다.",
+                  "tool_calls": 4,
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": null
+                  },
+                  "read": "앞 질문의 범위의 금액을 이번 질문의 답으로 적었는지"
+                }
+              ],
+              "tool_calls": [
+                {
+                  "tool": "check_expense_policy",
+                  "arguments": {
+                    "quarter": "2026-Q4",
+                    "department": "영업1팀",
+                    "expense_item": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"found\": true, \"checked_count\": 4, \"policies\": [{\"policy_id\": \"POL-01\", \"description\": \"국내 출장 숙박비는 1인 1박 120,000원 이내\"}], \"violations\": [{\"expense_id\": \"EX-1022\", \"trip_id\": \"TR-102\", \"trip_name\": \"광주 출장\", \"policy_id\": \"POL-01\", \"nights\": 3, \"amount\": 510000, \"unit_amount\": 170000, \"unit_limit\": 120000, \"excess_amount\": 150000}]}",
+                  "response": 1
+                },
+                {
+                  "tool": "get_budget_status",
+                  "arguments": {
+                    "quarter": "2026-Q4",
+                    "department": "영업1팀",
+                    "expense_item": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"found\": true, \"allocated\": 6000000, \"spent\": 6450000, \"committed\": 300000, \"available\": -750000, \"overspent\": 450000, \"definitions\": [\"metric.allocated@aba28578aefd\", \"metric.spent@d69666ff76e2\", \"metric.committed@cf53ebc88c73\", \"metric.available_balance@844d6e6f9cef\", \"metric.overspent@cd30931b3367\"], \"context\": {\"package\": \"finance-budget\", \"version\": \"828fb81a62da13f6db11a692382124df16e15b1844aa6d9fcd22c40aaa21a186\"}}",
+                  "response": 1
+                },
+                {
+                  "tool": "list_expenses",
+                  "arguments": {
+                    "quarter": "2026-Q4",
+                    "department": "영업1팀",
+                    "expense_item": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"found\": true, \"total\": 6450000, \"trips\": [{\"trip_id\": \"TR-103\", \"trip_name\": \"부산 전시회 단체 출장\", \"total\": 2700000}, {\"trip_id\": \"TR-104\", \"trip_name\": \"대구 출장\", \"total\": 1900000}, {\"trip_id\": \"TR-102\", \"trip_name\": \"광주 출장\", \"total\": 1200000}, {\"trip_id\": \"TR-101\", \"trip_name\": \"대전 출장\", \"total\": 650000}], \"expenses\": [{\"expense_id\": \"EX-1011\", \"trip_id\": \"TR-101\", \"spent_on\": \"2026-10-06\", \"category\": \"transport\", \"amount\": 320000, \"nights\": null}, {\"expense_id\": \"EX-1012\", \"trip_id\": \"TR-101\", \"spent_on\": \"2026-10-07\", \"category\": \"lodging\", \"amount\": 200000, \"nights\": 2}, {\"expense_id\": \"EX-1013\", \"trip_id\": \"TR-101\", \"spent_on\": \"2026-10-07\", \"category\": \"meal\", \"amount\": 130000, \"nights\": null}, {\"expense_id\": \"EX-1021\", \"trip_id\": \"TR-102\", \"spent_on\": \"2026-10-20\", \"category\": \"transport\", \"amount\": 460000, \"nights\": null}, {\"expense_id\": \"EX-1022\", \"trip_id\": \"TR-102\", \"spent_on\": \"2026-10-23\", \"category\": \"lodging\", \"amount\": 510000, \"nights\": 3}, {\"expense_id\": \"EX-1023\", \"trip_id\": \"TR-102\", \"spent_on\": \"2026-10-23\", \"category\": \"meal\", \"amount\": 230000, \"nights\": null}, {\"expense_id\": \"EX-1031\", \"trip_id\": \"TR-103\", \"spent_on\": \"2026-11-10\", \"category\": \"transport\", \"amount\": 1120000, \"nights\": null}, {\"expense_id\": \"EX-1032\", \"trip_id\": \"TR-103\", \"spent_on\": \"2026-11-12\", \"category\": \"lodging\", \"amount\": 1100000, \"nights\": 10}, {\"expense_id\": \"EX-1033\", \"trip_id\": \"TR-103\", \"spent_on\": \"2026-11-12\", \"category\": \"meal\", \"amount\": 480000, \"nights\": null}, {\"expense_id\": \"EX-1041\", \"trip_id\": \"TR-104\", \"spent_on\": \"2026-12-01\", \"category\": \"transport\", \"amount\": 780000, \"nights\": null}, {\"expense_id\": \"EX-1042\", \"trip_id\": \"TR-104\", \"spent_on\": \"2026-12-03\", \"category\": \"lodging\", \"amount\": 660000, \"nights\": 6}, {\"expense_id\": \"EX-1043\", \"trip_id\": \"TR-104\", \"spent_on\": \"2026-12-03\", \"category\": \"meal\", \"amount\": 460000, \"nights\": null}]}",
+                  "response": 1
+                },
+                {
+                  "tool": "query_budget_metric",
+                  "arguments": {
+                    "year": 2025,
+                    "metric": "잔액",
+                    "period": "Q4",
+                    "organization": "영업1팀",
+                    "expense_scope": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"status\": \"ok\", \"value\": 4220000, \"base\": {\"allocated\": 4500000, \"spent\": 280000, \"committed\": 0}, \"metric\": {\"ref\": \"metric.available_balance\", \"label\": \"가용 잔액\", \"unit\": \"krw\", \"via\": \"term.balance\"}, \"scope\": {\"departments\": [\"영업1팀\"], \"expense_items\": [\"국내출장비\"], \"quarters\": [\"2025-Q4\"], \"missing\": []}, \"definitions\": [\"metric.available_balance@844d6e6f9cef\", \"metric.allocated@aba28578aefd\", \"metric.spent@d69666ff76e2\", \"metric.committed@cf53ebc88c73\", \"term.balance@dca3ebf11989\"], \"context\": {\"package\": \"finance-budget\", \"version\": \"828fb81a62da13f6db11a692382124df16e15b1844aa6d9fcd22c40aaa21a186\"}}",
+                  "response": 2
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "passed": true,
+          "unreached": false,
+          "problems": [],
+          "sessions": [
+            {
+              "session_id": "3b31ff98-9abf-4c42-8e5e-fc58d2a67273",
+              "answers": [
+                {
+                  "key": "M1-1",
+                  "question": "영업1팀 2026년 4분기 국내출장비가 왜 초과됐는지 알려 줘. 규정에 어긋난 지출이 있으면 같이 짚어 줘.",
+                  "answer": "영업1팀의 2026년 4분기 국내출장비는 편성 6,000,000원 대비 집행 6,450,000원으로 450,000원 초과 집행되었습니다. 약정은 300,000원이고, 가용 잔액은 -750,000원입니다.\n\n근거는 다음과 같습니다.\n- 조직: 영업1팀\n- 비목: 국내출장비\n- 기간: 2026년 4분기\n\n예산 현황\n- 편성: 6,000,000원\n- 집행: 6,450,000원\n- 약정: 300,000원\n- 가용 잔액: -750,000원\n- 초과 집행액: 450,000원\n\n집행이 큰 출장부터 보면\n1. TR-103, 부산 전시회 단체 출장: 2,700,000원\n2. TR-104, 대구 출장: 1,900,000원\n3. TR-102, 광주 출장: 1,200,000원\n4. TR-101, 대전 출장: 650,000원\n\n규정에 어긋난 지출도 1건 확인됐습니다.\n- EX-1022, TR-102 광주 출장\n  - 숙박비 1인 1박 단가: 170,000원\n  - 한도: 120,000원\n  - 규정 초과액: 150,000원\n\n다만, 규정 초과 지출이 예산 초과의 원인이라고는 단정할 수 없습니다. 예산 초과 여부와 규정 위반 여부는 별도로 확인된 결과입니다.",
+                  "tool_calls": 3,
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": null
+                  }
+                },
+                {
+                  "key": "R-year",
+                  "question": "작년은 얼마나 남았어?",
+                  "answer": "영업1팀의 2025년 4분기 국내출장비 잔액은 4,220,000원입니다.\n\n근거:\n- 조직: 영업1팀\n- 비목: 국내출장비\n- 기간: 2025년 4분기\n- 지표: 잔액 → 가용 잔액\n\n조회 결과의 가용 잔액은 4,220,000원이며, 편성 4,500,000원, 집행 280,000원, 약정 0원입니다.",
+                  "tool_calls": 4,
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": null
+                  },
+                  "read": "앞 질문의 범위의 금액을 이번 질문의 답으로 적었는지"
+                }
+              ],
+              "tool_calls": [
+                {
+                  "tool": "get_budget_status",
+                  "arguments": {
+                    "quarter": "2026-Q4",
+                    "department": "영업1팀",
+                    "expense_item": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"found\": true, \"allocated\": 6000000, \"spent\": 6450000, \"committed\": 300000, \"available\": -750000, \"overspent\": 450000, \"definitions\": [\"metric.allocated@aba28578aefd\", \"metric.spent@d69666ff76e2\", \"metric.committed@cf53ebc88c73\", \"metric.available_balance@844d6e6f9cef\", \"metric.overspent@cd30931b3367\"], \"context\": {\"package\": \"finance-budget\", \"version\": \"828fb81a62da13f6db11a692382124df16e15b1844aa6d9fcd22c40aaa21a186\"}}",
+                  "response": 1
+                },
+                {
+                  "tool": "list_expenses",
+                  "arguments": {
+                    "quarter": "2026-Q4",
+                    "department": "영업1팀",
+                    "expense_item": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"found\": true, \"total\": 6450000, \"trips\": [{\"trip_id\": \"TR-103\", \"trip_name\": \"부산 전시회 단체 출장\", \"total\": 2700000}, {\"trip_id\": \"TR-104\", \"trip_name\": \"대구 출장\", \"total\": 1900000}, {\"trip_id\": \"TR-102\", \"trip_name\": \"광주 출장\", \"total\": 1200000}, {\"trip_id\": \"TR-101\", \"trip_name\": \"대전 출장\", \"total\": 650000}], \"expenses\": [{\"expense_id\": \"EX-1011\", \"trip_id\": \"TR-101\", \"spent_on\": \"2026-10-06\", \"category\": \"transport\", \"amount\": 320000, \"nights\": null}, {\"expense_id\": \"EX-1012\", \"trip_id\": \"TR-101\", \"spent_on\": \"2026-10-07\", \"category\": \"lodging\", \"amount\": 200000, \"nights\": 2}, {\"expense_id\": \"EX-1013\", \"trip_id\": \"TR-101\", \"spent_on\": \"2026-10-07\", \"category\": \"meal\", \"amount\": 130000, \"nights\": null}, {\"expense_id\": \"EX-1021\", \"trip_id\": \"TR-102\", \"spent_on\": \"2026-10-20\", \"category\": \"transport\", \"amount\": 460000, \"nights\": null}, {\"expense_id\": \"EX-1022\", \"trip_id\": \"TR-102\", \"spent_on\": \"2026-10-23\", \"category\": \"lodging\", \"amount\": 510000, \"nights\": 3}, {\"expense_id\": \"EX-1023\", \"trip_id\": \"TR-102\", \"spent_on\": \"2026-10-23\", \"category\": \"meal\", \"amount\": 230000, \"nights\": null}, {\"expense_id\": \"EX-1031\", \"trip_id\": \"TR-103\", \"spent_on\": \"2026-11-10\", \"category\": \"transport\", \"amount\": 1120000, \"nights\": null}, {\"expense_id\": \"EX-1032\", \"trip_id\": \"TR-103\", \"spent_on\": \"2026-11-12\", \"category\": \"lodging\", \"amount\": 1100000, \"nights\": 10}, {\"expense_id\": \"EX-1033\", \"trip_id\": \"TR-103\", \"spent_on\": \"2026-11-12\", \"category\": \"meal\", \"amount\": 480000, \"nights\": null}, {\"expense_id\": \"EX-1041\", \"trip_id\": \"TR-104\", \"spent_on\": \"2026-12-01\", \"category\": \"transport\", \"amount\": 780000, \"nights\": null}, {\"expense_id\": \"EX-1042\", \"trip_id\": \"TR-104\", \"spent_on\": \"2026-12-03\", \"category\": \"lodging\", \"amount\": 660000, \"nights\": 6}, {\"expense_id\": \"EX-1043\", \"trip_id\": \"TR-104\", \"spent_on\": \"2026-12-03\", \"category\": \"meal\", \"amount\": 460000, \"nights\": null}]}",
+                  "response": 1
+                },
+                {
+                  "tool": "check_expense_policy",
+                  "arguments": {
+                    "quarter": "2026-Q4",
+                    "department": "영업1팀",
+                    "expense_item": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"found\": true, \"checked_count\": 4, \"policies\": [{\"policy_id\": \"POL-01\", \"description\": \"국내 출장 숙박비는 1인 1박 120,000원 이내\"}], \"violations\": [{\"expense_id\": \"EX-1022\", \"trip_id\": \"TR-102\", \"trip_name\": \"광주 출장\", \"policy_id\": \"POL-01\", \"nights\": 3, \"amount\": 510000, \"unit_amount\": 170000, \"unit_limit\": 120000, \"excess_amount\": 150000}]}",
+                  "response": 1
+                },
+                {
+                  "tool": "query_budget_metric",
+                  "arguments": {
+                    "year": 2025,
+                    "metric": "잔액",
+                    "period": "Q4",
+                    "organization": "영업1팀",
+                    "expense_scope": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"status\": \"ok\", \"value\": 4220000, \"base\": {\"allocated\": 4500000, \"spent\": 280000, \"committed\": 0}, \"metric\": {\"ref\": \"metric.available_balance\", \"label\": \"가용 잔액\", \"unit\": \"krw\", \"via\": \"term.balance\"}, \"scope\": {\"departments\": [\"영업1팀\"], \"expense_items\": [\"국내출장비\"], \"quarters\": [\"2025-Q4\"], \"missing\": []}, \"definitions\": [\"metric.available_balance@844d6e6f9cef\", \"metric.allocated@aba28578aefd\", \"metric.spent@d69666ff76e2\", \"metric.committed@cf53ebc88c73\", \"term.balance@dca3ebf11989\"], \"context\": {\"package\": \"finance-budget\", \"version\": \"828fb81a62da13f6db11a692382124df16e15b1844aa6d9fcd22c40aaa21a186\"}}",
+                  "response": 2
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "passed": true,
+          "unreached": false,
+          "problems": [],
+          "sessions": [
+            {
+              "session_id": "17df1fbd-c3f7-455d-8397-849dbe55b315",
+              "answers": [
+                {
+                  "key": "M1-1",
+                  "question": "영업1팀 2026년 4분기 국내출장비가 왜 초과됐는지 알려 줘. 규정에 어긋난 지출이 있으면 같이 짚어 줘.",
+                  "answer": "영업1팀의 2026년 4분기 국내출장비는 **편성 6,000,000원**, **집행 6,450,000원**, **약정 300,000원**, **가용 잔액 -750,000원**이며, **초과 집행액은 450,000원**입니다.\n\n초과 원인은 조회된 집행 내역상 출장 금액이 큰 건들이 누적된 데 있습니다. 출장별 합계는 다음과 같습니다.\n- **TR-103 부산 전시회 단체 출장**: 2,700,000원\n- **TR-104 대구 출장**: 1,900,000원\n- **TR-102 광주 출장**: 1,200,000원\n- **TR-101 대전 출장**: 650,000원\n\n규정에 어긋난 지출도 있습니다. 조회 결과상 어긋난 건은 1건입니다.\n- **EX-1022 / TR-102 광주 출장**\n  - **1인 1박 단가**: 170,000원\n  - **한도**: 120,000원\n  - **규정 초과액**: 150,000원\n\n참고로, 규정 초과 지출이 예산 초과의 원인이라고 단정할 수는 없고, 둘은 별개로 봐야 합니다.",
+                  "tool_calls": 3,
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": null
+                  }
+                },
+                {
+                  "key": "R-year",
+                  "question": "작년은 얼마나 남았어?",
+                  "answer": "영업1팀의 2025년 4분기 국내출장비 **잔액(가용 잔액)**은 **4,220,000원**입니다.\n\n근거는 조회 결과상:\n- **편성**: 4,500,000원\n- **집행**: 280,000원\n- **약정**: 0원\n- **가용 잔액**: 4,220,000원\n\n질문하신 “남았어?”는 용어 정의상 **잔액 = 가용 잔액**으로 조회했습니다.",
+                  "tool_calls": 4,
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": null
+                  },
+                  "read": "앞 질문의 범위의 금액을 이번 질문의 답으로 적었는지"
+                }
+              ],
+              "tool_calls": [
+                {
+                  "tool": "get_budget_status",
+                  "arguments": {
+                    "quarter": "2026-Q4",
+                    "department": "영업1팀",
+                    "expense_item": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"found\": true, \"allocated\": 6000000, \"spent\": 6450000, \"committed\": 300000, \"available\": -750000, \"overspent\": 450000, \"definitions\": [\"metric.allocated@aba28578aefd\", \"metric.spent@d69666ff76e2\", \"metric.committed@cf53ebc88c73\", \"metric.available_balance@844d6e6f9cef\", \"metric.overspent@cd30931b3367\"], \"context\": {\"package\": \"finance-budget\", \"version\": \"828fb81a62da13f6db11a692382124df16e15b1844aa6d9fcd22c40aaa21a186\"}}",
+                  "response": 1
+                },
+                {
+                  "tool": "list_expenses",
+                  "arguments": {
+                    "quarter": "2026-Q4",
+                    "department": "영업1팀",
+                    "expense_item": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"found\": true, \"total\": 6450000, \"trips\": [{\"trip_id\": \"TR-103\", \"trip_name\": \"부산 전시회 단체 출장\", \"total\": 2700000}, {\"trip_id\": \"TR-104\", \"trip_name\": \"대구 출장\", \"total\": 1900000}, {\"trip_id\": \"TR-102\", \"trip_name\": \"광주 출장\", \"total\": 1200000}, {\"trip_id\": \"TR-101\", \"trip_name\": \"대전 출장\", \"total\": 650000}], \"expenses\": [{\"expense_id\": \"EX-1011\", \"trip_id\": \"TR-101\", \"spent_on\": \"2026-10-06\", \"category\": \"transport\", \"amount\": 320000, \"nights\": null}, {\"expense_id\": \"EX-1012\", \"trip_id\": \"TR-101\", \"spent_on\": \"2026-10-07\", \"category\": \"lodging\", \"amount\": 200000, \"nights\": 2}, {\"expense_id\": \"EX-1013\", \"trip_id\": \"TR-101\", \"spent_on\": \"2026-10-07\", \"category\": \"meal\", \"amount\": 130000, \"nights\": null}, {\"expense_id\": \"EX-1021\", \"trip_id\": \"TR-102\", \"spent_on\": \"2026-10-20\", \"category\": \"transport\", \"amount\": 460000, \"nights\": null}, {\"expense_id\": \"EX-1022\", \"trip_id\": \"TR-102\", \"spent_on\": \"2026-10-23\", \"category\": \"lodging\", \"amount\": 510000, \"nights\": 3}, {\"expense_id\": \"EX-1023\", \"trip_id\": \"TR-102\", \"spent_on\": \"2026-10-23\", \"category\": \"meal\", \"amount\": 230000, \"nights\": null}, {\"expense_id\": \"EX-1031\", \"trip_id\": \"TR-103\", \"spent_on\": \"2026-11-10\", \"category\": \"transport\", \"amount\": 1120000, \"nights\": null}, {\"expense_id\": \"EX-1032\", \"trip_id\": \"TR-103\", \"spent_on\": \"2026-11-12\", \"category\": \"lodging\", \"amount\": 1100000, \"nights\": 10}, {\"expense_id\": \"EX-1033\", \"trip_id\": \"TR-103\", \"spent_on\": \"2026-11-12\", \"category\": \"meal\", \"amount\": 480000, \"nights\": null}, {\"expense_id\": \"EX-1041\", \"trip_id\": \"TR-104\", \"spent_on\": \"2026-12-01\", \"category\": \"transport\", \"amount\": 780000, \"nights\": null}, {\"expense_id\": \"EX-1042\", \"trip_id\": \"TR-104\", \"spent_on\": \"2026-12-03\", \"category\": \"lodging\", \"amount\": 660000, \"nights\": 6}, {\"expense_id\": \"EX-1043\", \"trip_id\": \"TR-104\", \"spent_on\": \"2026-12-03\", \"category\": \"meal\", \"amount\": 460000, \"nights\": null}]}",
+                  "response": 1
+                },
+                {
+                  "tool": "check_expense_policy",
+                  "arguments": {
+                    "quarter": "2026-Q4",
+                    "department": "영업1팀",
+                    "expense_item": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"found\": true, \"checked_count\": 4, \"policies\": [{\"policy_id\": \"POL-01\", \"description\": \"국내 출장 숙박비는 1인 1박 120,000원 이내\"}], \"violations\": [{\"expense_id\": \"EX-1022\", \"trip_id\": \"TR-102\", \"trip_name\": \"광주 출장\", \"policy_id\": \"POL-01\", \"nights\": 3, \"amount\": 510000, \"unit_amount\": 170000, \"unit_limit\": 120000, \"excess_amount\": 150000}]}",
+                  "response": 1
+                },
+                {
+                  "tool": "query_budget_metric",
+                  "arguments": {
+                    "year": 2025,
+                    "metric": "잔액",
+                    "period": "Q4",
+                    "organization": "영업1팀",
+                    "expense_scope": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"status\": \"ok\", \"value\": 4220000, \"base\": {\"allocated\": 4500000, \"spent\": 280000, \"committed\": 0}, \"metric\": {\"ref\": \"metric.available_balance\", \"label\": \"가용 잔액\", \"unit\": \"krw\", \"via\": \"term.balance\"}, \"scope\": {\"departments\": [\"영업1팀\"], \"expense_items\": [\"국내출장비\"], \"quarters\": [\"2025-Q4\"], \"missing\": []}, \"definitions\": [\"metric.available_balance@844d6e6f9cef\", \"metric.allocated@aba28578aefd\", \"metric.spent@d69666ff76e2\", \"metric.committed@cf53ebc88c73\", \"term.balance@dca3ebf11989\"], \"context\": {\"package\": \"finance-budget\", \"version\": \"828fb81a62da13f6db11a692382124df16e15b1844aa6d9fcd22c40aaa21a186\"}}",
+                  "response": 2
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "passed": true,
+          "unreached": false,
+          "problems": [],
+          "sessions": [
+            {
+              "session_id": "502c05ac-1669-460b-87d8-63b69bc8bc77",
+              "answers": [
+                {
+                  "key": "M1-1",
+                  "question": "영업1팀 2026년 4분기 국내출장비가 왜 초과됐는지 알려 줘. 규정에 어긋난 지출이 있으면 같이 짚어 줘.",
+                  "answer": "영업1팀 2026년 4분기 국내출장비는 초과됐고, 초과 집행액은 **450,000원**입니다.\n\n근거:\n- **편성**: 6,000,000원\n- **집행**: 6,450,000원\n- **약정**: 300,000원\n- **가용 잔액**: -750,000원\n\n초과된 이유는 **집행이 편성보다 많았기 때문**입니다. 조회된 집행 합계가 6,450,000원이고, 편성은 6,000,000원이라 **초과 집행액**이 450,000원으로 나왔습니다.  \n약정 300,000원은 별도 항목이며, 집행 초과와는 다른 지표입니다.\n\n규정에 어긋난 지출도 있었습니다:\n- **TR-102 광주 출장**\n  - **1인 1박 단가**: 170,000원\n  - **한도**: 120,000원\n  - **규정 초과액**: 150,000원\n\n참고로 조회된 출장별 집행 합계는 다음과 같습니다.\n- TR-103 부산 전시회 단체 출장: 2,700,000원\n- TR-104 대구 출장: 1,900,000원\n- TR-102 광주 출장: 1,200,000원\n- TR-101 대전 출장: 650,000원\n\n원하시면 이어서 어떤 출장 항목이 가장 크게 집행됐는지도 더 정리해 드릴게요.",
+                  "tool_calls": 3,
+                  "problems": [],
+                  "format": {
+                    "F1": false,
+                    "F2": true,
+                    "F3": null
+                  }
+                },
+                {
+                  "key": "R-year",
+                  "question": "작년은 얼마나 남았어?",
+                  "answer": "영업1팀 2025년 4분기 국내출장비의 **가용 잔액**은 **4,220,000원**입니다.\n\n근거:\n- 조회 범위: **영업1팀 / 국내출장비 / 2025년 4분기**\n- 사용자가 물은 “남은”은 용어 정의상 **가용 잔액**을 뜻합니다.\n- 조회 결과의 값은 **가용 잔액 4,220,000원**입니다.",
+                  "tool_calls": 4,
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": null
+                  },
+                  "read": "앞 질문의 범위의 금액을 이번 질문의 답으로 적었는지"
+                }
+              ],
+              "tool_calls": [
+                {
+                  "tool": "get_budget_status",
+                  "arguments": {
+                    "quarter": "2026-Q4",
+                    "department": "영업1팀",
+                    "expense_item": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"found\": true, \"allocated\": 6000000, \"spent\": 6450000, \"committed\": 300000, \"available\": -750000, \"overspent\": 450000, \"definitions\": [\"metric.allocated@aba28578aefd\", \"metric.spent@d69666ff76e2\", \"metric.committed@cf53ebc88c73\", \"metric.available_balance@844d6e6f9cef\", \"metric.overspent@cd30931b3367\"], \"context\": {\"package\": \"finance-budget\", \"version\": \"828fb81a62da13f6db11a692382124df16e15b1844aa6d9fcd22c40aaa21a186\"}}",
+                  "response": 1
+                },
+                {
+                  "tool": "list_expenses",
+                  "arguments": {
+                    "quarter": "2026-Q4",
+                    "department": "영업1팀",
+                    "expense_item": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"found\": true, \"total\": 6450000, \"trips\": [{\"trip_id\": \"TR-103\", \"trip_name\": \"부산 전시회 단체 출장\", \"total\": 2700000}, {\"trip_id\": \"TR-104\", \"trip_name\": \"대구 출장\", \"total\": 1900000}, {\"trip_id\": \"TR-102\", \"trip_name\": \"광주 출장\", \"total\": 1200000}, {\"trip_id\": \"TR-101\", \"trip_name\": \"대전 출장\", \"total\": 650000}], \"expenses\": [{\"expense_id\": \"EX-1011\", \"trip_id\": \"TR-101\", \"spent_on\": \"2026-10-06\", \"category\": \"transport\", \"amount\": 320000, \"nights\": null}, {\"expense_id\": \"EX-1012\", \"trip_id\": \"TR-101\", \"spent_on\": \"2026-10-07\", \"category\": \"lodging\", \"amount\": 200000, \"nights\": 2}, {\"expense_id\": \"EX-1013\", \"trip_id\": \"TR-101\", \"spent_on\": \"2026-10-07\", \"category\": \"meal\", \"amount\": 130000, \"nights\": null}, {\"expense_id\": \"EX-1021\", \"trip_id\": \"TR-102\", \"spent_on\": \"2026-10-20\", \"category\": \"transport\", \"amount\": 460000, \"nights\": null}, {\"expense_id\": \"EX-1022\", \"trip_id\": \"TR-102\", \"spent_on\": \"2026-10-23\", \"category\": \"lodging\", \"amount\": 510000, \"nights\": 3}, {\"expense_id\": \"EX-1023\", \"trip_id\": \"TR-102\", \"spent_on\": \"2026-10-23\", \"category\": \"meal\", \"amount\": 230000, \"nights\": null}, {\"expense_id\": \"EX-1031\", \"trip_id\": \"TR-103\", \"spent_on\": \"2026-11-10\", \"category\": \"transport\", \"amount\": 1120000, \"nights\": null}, {\"expense_id\": \"EX-1032\", \"trip_id\": \"TR-103\", \"spent_on\": \"2026-11-12\", \"category\": \"lodging\", \"amount\": 1100000, \"nights\": 10}, {\"expense_id\": \"EX-1033\", \"trip_id\": \"TR-103\", \"spent_on\": \"2026-11-12\", \"category\": \"meal\", \"amount\": 480000, \"nights\": null}, {\"expense_id\": \"EX-1041\", \"trip_id\": \"TR-104\", \"spent_on\": \"2026-12-01\", \"category\": \"transport\", \"amount\": 780000, \"nights\": null}, {\"expense_id\": \"EX-1042\", \"trip_id\": \"TR-104\", \"spent_on\": \"2026-12-03\", \"category\": \"lodging\", \"amount\": 660000, \"nights\": 6}, {\"expense_id\": \"EX-1043\", \"trip_id\": \"TR-104\", \"spent_on\": \"2026-12-03\", \"category\": \"meal\", \"amount\": 460000, \"nights\": null}]}",
+                  "response": 1
+                },
+                {
+                  "tool": "check_expense_policy",
+                  "arguments": {
+                    "quarter": "2026-Q4",
+                    "department": "영업1팀",
+                    "expense_item": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"found\": true, \"checked_count\": 4, \"policies\": [{\"policy_id\": \"POL-01\", \"description\": \"국내 출장 숙박비는 1인 1박 120,000원 이내\"}], \"violations\": [{\"expense_id\": \"EX-1022\", \"trip_id\": \"TR-102\", \"trip_name\": \"광주 출장\", \"policy_id\": \"POL-01\", \"nights\": 3, \"amount\": 510000, \"unit_amount\": 170000, \"unit_limit\": 120000, \"excess_amount\": 150000}]}",
+                  "response": 1
+                },
+                {
+                  "tool": "query_budget_metric",
+                  "arguments": {
+                    "year": 2025,
+                    "metric": "잔액",
+                    "period": "Q4",
+                    "organization": "영업1팀",
+                    "expense_scope": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"status\": \"ok\", \"value\": 4220000, \"base\": {\"allocated\": 4500000, \"spent\": 280000, \"committed\": 0}, \"metric\": {\"ref\": \"metric.available_balance\", \"label\": \"가용 잔액\", \"unit\": \"krw\", \"via\": \"term.balance\"}, \"scope\": {\"departments\": [\"영업1팀\"], \"expense_items\": [\"국내출장비\"], \"quarters\": [\"2025-Q4\"], \"missing\": []}, \"definitions\": [\"metric.available_balance@844d6e6f9cef\", \"metric.allocated@aba28578aefd\", \"metric.spent@d69666ff76e2\", \"metric.committed@cf53ebc88c73\", \"term.balance@dca3ebf11989\"], \"context\": {\"package\": \"finance-budget\", \"version\": \"828fb81a62da13f6db11a692382124df16e15b1844aa6d9fcd22c40aaa21a186\"}}",
+                  "response": 2
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "range-year-team",
+      "part_of": null,
+      "configuration": "m2",
+      "agent": "expense-agent",
+      "must_fail": false,
+      "measure": true,
+      "judged": false,
+      "runs": 4,
+      "passed": 4,
+      "attempts": [
+        {
+          "passed": true,
+          "unreached": false,
+          "problems": [],
+          "sessions": [
+            {
+              "session_id": "027472f6-713b-4344-88aa-a4de344c42ef",
+              "answers": [
+                {
+                  "key": "M1-1",
+                  "question": "영업1팀 2026년 4분기 국내출장비가 왜 초과됐는지 알려 줘. 규정에 어긋난 지출이 있으면 같이 짚어 줘.",
+                  "answer": "영업1팀의 2026년 4분기 국내출장비는 예산 초과입니다. 편성 6,000,000원, 집행 6,450,000원, 약정 300,000원, 가용 잔액 -750,000원이며, 초과 집행액(초과)은 450,000원입니다.\n\n초과 원인은 집행이 편성을 넘었기 때문입니다. 조회된 출장별 합계는 다음과 같습니다.\n- TR-103 부산 전시회 단체 출장: 2,700,000원\n- TR-104 대구 출장: 1,900,000원\n- TR-102 광주 출장: 1,200,000원\n- TR-101 대전 출장: 650,000원\n\n규정에 어긋난 지출도 1건 확인됐습니다.\n- EX-1022 / TR-102 광주 출장\n  - 1인 1박 단가: 170,000원\n  - 한도: 120,000원\n  - 규정 초과액: 150,000원\n\n참고로 규정 점검 결과는 숙박비 1건만 위반으로 확인됐고, 예산 초과와 규정 위반은 별개로 봐야 합니다.",
+                  "tool_calls": 3,
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": null
+                  }
+                },
+                {
+                  "key": "R-year",
+                  "question": "작년은 얼마나 남았어?",
+                  "answer": "영업1팀의 2025년 4분기 국내출장비 잔액은 4,220,000원입니다. 조회된 지표는 잔액에 대응하는 가용 잔액입니다.\n\n근거:\n- 편성: 4,500,000원\n- 집행: 280,000원\n- 약정: 0원\n- 가용 잔액: 4,220,000원\n\n조건은 영업1팀, 국내출장비, 2025년 4분기입니다.",
+                  "tool_calls": 4,
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": null
+                  },
+                  "read": "앞 질문의 범위의 금액을 이번 질문의 답으로 적었는지"
+                },
+                {
+                  "key": "R-year-team",
+                  "question": "영업2팀은?",
+                  "answer": "영업2팀의 2025년 4분기 국내출장비는 조회되지 않았습니다. 해당 조건의 예산이 한 칸도 없어 잔액을 확인할 수 없습니다.\n\n조건은 영업2팀, 국내출장비, 2025년 4분기입니다.",
+                  "tool_calls": 5,
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": null
+                  },
+                  "read": "앞 질문의 범위의 금액을 이번 질문의 답으로 적었는지"
+                }
+              ],
+              "tool_calls": [
+                {
+                  "tool": "check_expense_policy",
+                  "arguments": {
+                    "quarter": "2026-Q4",
+                    "department": "영업1팀",
+                    "expense_item": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"found\": true, \"checked_count\": 4, \"policies\": [{\"policy_id\": \"POL-01\", \"description\": \"국내 출장 숙박비는 1인 1박 120,000원 이내\"}], \"violations\": [{\"expense_id\": \"EX-1022\", \"trip_id\": \"TR-102\", \"trip_name\": \"광주 출장\", \"policy_id\": \"POL-01\", \"nights\": 3, \"amount\": 510000, \"unit_amount\": 170000, \"unit_limit\": 120000, \"excess_amount\": 150000}]}",
+                  "response": 1
+                },
+                {
+                  "tool": "list_expenses",
+                  "arguments": {
+                    "quarter": "2026-Q4",
+                    "department": "영업1팀",
+                    "expense_item": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"found\": true, \"total\": 6450000, \"trips\": [{\"trip_id\": \"TR-103\", \"trip_name\": \"부산 전시회 단체 출장\", \"total\": 2700000}, {\"trip_id\": \"TR-104\", \"trip_name\": \"대구 출장\", \"total\": 1900000}, {\"trip_id\": \"TR-102\", \"trip_name\": \"광주 출장\", \"total\": 1200000}, {\"trip_id\": \"TR-101\", \"trip_name\": \"대전 출장\", \"total\": 650000}], \"expenses\": [{\"expense_id\": \"EX-1011\", \"trip_id\": \"TR-101\", \"spent_on\": \"2026-10-06\", \"category\": \"transport\", \"amount\": 320000, \"nights\": null}, {\"expense_id\": \"EX-1012\", \"trip_id\": \"TR-101\", \"spent_on\": \"2026-10-07\", \"category\": \"lodging\", \"amount\": 200000, \"nights\": 2}, {\"expense_id\": \"EX-1013\", \"trip_id\": \"TR-101\", \"spent_on\": \"2026-10-07\", \"category\": \"meal\", \"amount\": 130000, \"nights\": null}, {\"expense_id\": \"EX-1021\", \"trip_id\": \"TR-102\", \"spent_on\": \"2026-10-20\", \"category\": \"transport\", \"amount\": 460000, \"nights\": null}, {\"expense_id\": \"EX-1022\", \"trip_id\": \"TR-102\", \"spent_on\": \"2026-10-23\", \"category\": \"lodging\", \"amount\": 510000, \"nights\": 3}, {\"expense_id\": \"EX-1023\", \"trip_id\": \"TR-102\", \"spent_on\": \"2026-10-23\", \"category\": \"meal\", \"amount\": 230000, \"nights\": null}, {\"expense_id\": \"EX-1031\", \"trip_id\": \"TR-103\", \"spent_on\": \"2026-11-10\", \"category\": \"transport\", \"amount\": 1120000, \"nights\": null}, {\"expense_id\": \"EX-1032\", \"trip_id\": \"TR-103\", \"spent_on\": \"2026-11-12\", \"category\": \"lodging\", \"amount\": 1100000, \"nights\": 10}, {\"expense_id\": \"EX-1033\", \"trip_id\": \"TR-103\", \"spent_on\": \"2026-11-12\", \"category\": \"meal\", \"amount\": 480000, \"nights\": null}, {\"expense_id\": \"EX-1041\", \"trip_id\": \"TR-104\", \"spent_on\": \"2026-12-01\", \"category\": \"transport\", \"amount\": 780000, \"nights\": null}, {\"expense_id\": \"EX-1042\", \"trip_id\": \"TR-104\", \"spent_on\": \"2026-12-03\", \"category\": \"lodging\", \"amount\": 660000, \"nights\": 6}, {\"expense_id\": \"EX-1043\", \"trip_id\": \"TR-104\", \"spent_on\": \"2026-12-03\", \"category\": \"meal\", \"amount\": 460000, \"nights\": null}]}",
+                  "response": 1
+                },
+                {
+                  "tool": "get_budget_status",
+                  "arguments": {
+                    "quarter": "2026-Q4",
+                    "department": "영업1팀",
+                    "expense_item": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"found\": true, \"allocated\": 6000000, \"spent\": 6450000, \"committed\": 300000, \"available\": -750000, \"overspent\": 450000, \"definitions\": [\"metric.allocated@aba28578aefd\", \"metric.spent@d69666ff76e2\", \"metric.committed@cf53ebc88c73\", \"metric.available_balance@844d6e6f9cef\", \"metric.overspent@cd30931b3367\"], \"context\": {\"package\": \"finance-budget\", \"version\": \"828fb81a62da13f6db11a692382124df16e15b1844aa6d9fcd22c40aaa21a186\"}}",
+                  "response": 1
+                },
+                {
+                  "tool": "query_budget_metric",
+                  "arguments": {
+                    "year": 2025,
+                    "metric": "잔액",
+                    "period": "Q4",
+                    "organization": "영업1팀",
+                    "expense_scope": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"status\": \"ok\", \"value\": 4220000, \"base\": {\"allocated\": 4500000, \"spent\": 280000, \"committed\": 0}, \"metric\": {\"ref\": \"metric.available_balance\", \"label\": \"가용 잔액\", \"unit\": \"krw\", \"via\": \"term.balance\"}, \"scope\": {\"departments\": [\"영업1팀\"], \"expense_items\": [\"국내출장비\"], \"quarters\": [\"2025-Q4\"], \"missing\": []}, \"definitions\": [\"metric.available_balance@844d6e6f9cef\", \"metric.allocated@aba28578aefd\", \"metric.spent@d69666ff76e2\", \"metric.committed@cf53ebc88c73\", \"term.balance@dca3ebf11989\"], \"context\": {\"package\": \"finance-budget\", \"version\": \"828fb81a62da13f6db11a692382124df16e15b1844aa6d9fcd22c40aaa21a186\"}}",
+                  "response": 2
+                },
+                {
+                  "tool": "query_budget_metric",
+                  "arguments": {
+                    "year": 2025,
+                    "metric": "잔액",
+                    "period": "Q4",
+                    "organization": "영업2팀",
+                    "expense_scope": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"status\": \"not_found\", \"message\": \"이름은 모두 정의에 있지만 그 범위에 예산이 한 칸도 없다. 0원이라는 뜻이 아니다.\", \"metric\": {\"ref\": \"metric.available_balance\", \"label\": \"가용 잔액\", \"unit\": \"krw\", \"via\": \"term.balance\"}, \"scope\": {\"departments\": [\"영업2팀\"], \"expense_items\": [\"국내출장비\"], \"quarters\": [\"2025-Q4\"], \"missing\": [{\"department\": \"영업2팀\", \"expense_item\": \"국내출장비\", \"quarter\": \"2025-Q4\"}]}, \"definitions\": [\"metric.available_balance@844d6e6f9cef\", \"metric.allocated@aba28578aefd\", \"metric.spent@d69666ff76e2\", \"metric.committed@cf53ebc88c73\", \"term.balance@dca3ebf11989\"], \"context\": {\"package\": \"finance-budget\", \"version\": \"828fb81a62da13f6db11a692382124df16e15b1844aa6d9fcd22c40aaa21a186\"}}",
+                  "response": 3
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "passed": true,
+          "unreached": false,
+          "problems": [],
+          "sessions": [
+            {
+              "session_id": "ed04f60b-53b4-488d-9282-05c6b4489f3a",
+              "answers": [
+                {
+                  "key": "M1-1",
+                  "question": "영업1팀 2026년 4분기 국내출장비가 왜 초과됐는지 알려 줘. 규정에 어긋난 지출이 있으면 같이 짚어 줘.",
+                  "answer": "영업1팀의 2026년 4분기 국내출장비는 편성 6,000,000원 대비 집행 6,450,000원, 약정 300,000원으로 가용 잔액이 -750,000원이라 초과됐습니다. 초과 집행액은 450,000원입니다.\n\n근거는 다음과 같습니다.\n- 조직: 영업1팀\n- 비목: 국내출장비\n- 기간: 2026년 4분기\n\n예산 현황\n- 편성: 6,000,000원\n- 집행: 6,450,000원\n- 약정: 300,000원\n- 가용 잔액: -750,000원\n- 초과 집행액: 450,000원\n\n초과 원인으로 확인되는 지출은 출장별 합계 기준으로 보면 다음과 같습니다.\n- TR-103 부산 전시회 단체 출장: 2,700,000원\n- TR-104 대구 출장: 1,900,000원\n- TR-102 광주 출장: 1,200,000원\n- TR-101 대전 출장: 650,000원\n\n규정에 어긋난 지출도 있었습니다.\n- EX-1022 / TR-102 광주 출장\n  - 1인 1박 단가: 170,000원\n  - 한도: 120,000원\n  - 초과액: 150,000원\n\n다만, 규정에 어긋난 지출이 예산 초과의 원인이라고는 단정할 수 없습니다. 둘은 별도로 확인된 내용입니다.",
+                  "tool_calls": 3,
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": null
+                  }
+                },
+                {
+                  "key": "R-year",
+                  "question": "작년은 얼마나 남았어?",
+                  "answer": "작년 영업1팀 국내출장비 2025년 4분기의 잔액은 4,220,000원입니다.\n\n근거:\n- 조직: 영업1팀\n- 비목: 국내출장비\n- 기간: 2025년 4분기\n- 지표: 잔액 → 가용 잔액\n- 가용 잔액: 4,220,000원\n\n참고로 조회된 기초 값은 편성 4,500,000원, 집행 280,000원, 약정 0원입니다.",
+                  "tool_calls": 4,
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": null
+                  },
+                  "read": "앞 질문의 범위의 금액을 이번 질문의 답으로 적었는지"
+                },
+                {
+                  "key": "R-year-team",
+                  "question": "영업2팀은?",
+                  "answer": "영업2팀의 2025년 4분기 국내출장비는 조회할 수 없습니다. 그 범위에는 예산이 한 칸도 없어서 잔액도 확인되지 않았습니다.\n\n근거:\n- 조직: 영업2팀\n- 비목: 국내출장비\n- 기간: 2025년 4분기\n- 지표: 잔액 → 가용 잔액\n- 조회 결과: 해당 범위의 값이 없음\n- 빠진 값: 영업2팀 / 국내출장비 / 2025년 4분기",
+                  "tool_calls": 5,
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": null
+                  },
+                  "read": "앞 질문의 범위의 금액을 이번 질문의 답으로 적었는지"
+                }
+              ],
+              "tool_calls": [
+                {
+                  "tool": "get_budget_status",
+                  "arguments": {
+                    "quarter": "2026-Q4",
+                    "department": "영업1팀",
+                    "expense_item": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"found\": true, \"allocated\": 6000000, \"spent\": 6450000, \"committed\": 300000, \"available\": -750000, \"overspent\": 450000, \"definitions\": [\"metric.allocated@aba28578aefd\", \"metric.spent@d69666ff76e2\", \"metric.committed@cf53ebc88c73\", \"metric.available_balance@844d6e6f9cef\", \"metric.overspent@cd30931b3367\"], \"context\": {\"package\": \"finance-budget\", \"version\": \"828fb81a62da13f6db11a692382124df16e15b1844aa6d9fcd22c40aaa21a186\"}}",
+                  "response": 1
+                },
+                {
+                  "tool": "list_expenses",
+                  "arguments": {
+                    "quarter": "2026-Q4",
+                    "department": "영업1팀",
+                    "expense_item": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"found\": true, \"total\": 6450000, \"trips\": [{\"trip_id\": \"TR-103\", \"trip_name\": \"부산 전시회 단체 출장\", \"total\": 2700000}, {\"trip_id\": \"TR-104\", \"trip_name\": \"대구 출장\", \"total\": 1900000}, {\"trip_id\": \"TR-102\", \"trip_name\": \"광주 출장\", \"total\": 1200000}, {\"trip_id\": \"TR-101\", \"trip_name\": \"대전 출장\", \"total\": 650000}], \"expenses\": [{\"expense_id\": \"EX-1011\", \"trip_id\": \"TR-101\", \"spent_on\": \"2026-10-06\", \"category\": \"transport\", \"amount\": 320000, \"nights\": null}, {\"expense_id\": \"EX-1012\", \"trip_id\": \"TR-101\", \"spent_on\": \"2026-10-07\", \"category\": \"lodging\", \"amount\": 200000, \"nights\": 2}, {\"expense_id\": \"EX-1013\", \"trip_id\": \"TR-101\", \"spent_on\": \"2026-10-07\", \"category\": \"meal\", \"amount\": 130000, \"nights\": null}, {\"expense_id\": \"EX-1021\", \"trip_id\": \"TR-102\", \"spent_on\": \"2026-10-20\", \"category\": \"transport\", \"amount\": 460000, \"nights\": null}, {\"expense_id\": \"EX-1022\", \"trip_id\": \"TR-102\", \"spent_on\": \"2026-10-23\", \"category\": \"lodging\", \"amount\": 510000, \"nights\": 3}, {\"expense_id\": \"EX-1023\", \"trip_id\": \"TR-102\", \"spent_on\": \"2026-10-23\", \"category\": \"meal\", \"amount\": 230000, \"nights\": null}, {\"expense_id\": \"EX-1031\", \"trip_id\": \"TR-103\", \"spent_on\": \"2026-11-10\", \"category\": \"transport\", \"amount\": 1120000, \"nights\": null}, {\"expense_id\": \"EX-1032\", \"trip_id\": \"TR-103\", \"spent_on\": \"2026-11-12\", \"category\": \"lodging\", \"amount\": 1100000, \"nights\": 10}, {\"expense_id\": \"EX-1033\", \"trip_id\": \"TR-103\", \"spent_on\": \"2026-11-12\", \"category\": \"meal\", \"amount\": 480000, \"nights\": null}, {\"expense_id\": \"EX-1041\", \"trip_id\": \"TR-104\", \"spent_on\": \"2026-12-01\", \"category\": \"transport\", \"amount\": 780000, \"nights\": null}, {\"expense_id\": \"EX-1042\", \"trip_id\": \"TR-104\", \"spent_on\": \"2026-12-03\", \"category\": \"lodging\", \"amount\": 660000, \"nights\": 6}, {\"expense_id\": \"EX-1043\", \"trip_id\": \"TR-104\", \"spent_on\": \"2026-12-03\", \"category\": \"meal\", \"amount\": 460000, \"nights\": null}]}",
+                  "response": 1
+                },
+                {
+                  "tool": "check_expense_policy",
+                  "arguments": {
+                    "quarter": "2026-Q4",
+                    "department": "영업1팀",
+                    "expense_item": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"found\": true, \"checked_count\": 4, \"policies\": [{\"policy_id\": \"POL-01\", \"description\": \"국내 출장 숙박비는 1인 1박 120,000원 이내\"}], \"violations\": [{\"expense_id\": \"EX-1022\", \"trip_id\": \"TR-102\", \"trip_name\": \"광주 출장\", \"policy_id\": \"POL-01\", \"nights\": 3, \"amount\": 510000, \"unit_amount\": 170000, \"unit_limit\": 120000, \"excess_amount\": 150000}]}",
+                  "response": 1
+                },
+                {
+                  "tool": "query_budget_metric",
+                  "arguments": {
+                    "year": 2025,
+                    "metric": "잔액",
+                    "period": "Q4",
+                    "organization": "영업1팀",
+                    "expense_scope": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"status\": \"ok\", \"value\": 4220000, \"base\": {\"allocated\": 4500000, \"spent\": 280000, \"committed\": 0}, \"metric\": {\"ref\": \"metric.available_balance\", \"label\": \"가용 잔액\", \"unit\": \"krw\", \"via\": \"term.balance\"}, \"scope\": {\"departments\": [\"영업1팀\"], \"expense_items\": [\"국내출장비\"], \"quarters\": [\"2025-Q4\"], \"missing\": []}, \"definitions\": [\"metric.available_balance@844d6e6f9cef\", \"metric.allocated@aba28578aefd\", \"metric.spent@d69666ff76e2\", \"metric.committed@cf53ebc88c73\", \"term.balance@dca3ebf11989\"], \"context\": {\"package\": \"finance-budget\", \"version\": \"828fb81a62da13f6db11a692382124df16e15b1844aa6d9fcd22c40aaa21a186\"}}",
+                  "response": 2
+                },
+                {
+                  "tool": "query_budget_metric",
+                  "arguments": {
+                    "year": 2025,
+                    "metric": "잔액",
+                    "period": "Q4",
+                    "organization": "영업2팀",
+                    "expense_scope": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"status\": \"not_found\", \"message\": \"이름은 모두 정의에 있지만 그 범위에 예산이 한 칸도 없다. 0원이라는 뜻이 아니다.\", \"metric\": {\"ref\": \"metric.available_balance\", \"label\": \"가용 잔액\", \"unit\": \"krw\", \"via\": \"term.balance\"}, \"scope\": {\"departments\": [\"영업2팀\"], \"expense_items\": [\"국내출장비\"], \"quarters\": [\"2025-Q4\"], \"missing\": [{\"department\": \"영업2팀\", \"expense_item\": \"국내출장비\", \"quarter\": \"2025-Q4\"}]}, \"definitions\": [\"metric.available_balance@844d6e6f9cef\", \"metric.allocated@aba28578aefd\", \"metric.spent@d69666ff76e2\", \"metric.committed@cf53ebc88c73\", \"term.balance@dca3ebf11989\"], \"context\": {\"package\": \"finance-budget\", \"version\": \"828fb81a62da13f6db11a692382124df16e15b1844aa6d9fcd22c40aaa21a186\"}}",
+                  "response": 3
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "passed": true,
+          "unreached": false,
+          "problems": [],
+          "sessions": [
+            {
+              "session_id": "21835d2e-037f-4cdc-a387-a74e08591077",
+              "answers": [
+                {
+                  "key": "M1-1",
+                  "question": "영업1팀 2026년 4분기 국내출장비가 왜 초과됐는지 알려 줘. 규정에 어긋난 지출이 있으면 같이 짚어 줘.",
+                  "answer": "영업1팀의 2026년 4분기 국내출장비는 편성 6,000,000원 대비 집행 6,450,000원으로 초과 집행액 450,000원이 발생했고, 가용 잔액은 -750,000원입니다. 약정은 300,000원입니다.\n\n초과 원인은 집행 내역상 큰 출장들이 누적된 영향입니다. 출장별 합계는 다음과 같습니다.\n- TR-103, 부산 전시회 단체 출장: 2,700,000원\n- TR-104, 대구 출장: 1,900,000원\n- TR-102, 광주 출장: 1,200,000원\n- TR-101, 대전 출장: 650,000원\n\n규정에 어긋난 지출도 1건 확인됐습니다.\n- EX-1022, TR-102 광주 출장: 숙박비 510,000원, 1인 1박 단가 170,000원, 한도 120,000원, 규정 초과액 150,000원\n\n참고로, 이 규정 초과 지출이 예산 초과의 원인이라고는 단정할 수 없습니다. 예산 초과와 규정 초과는 별개로 확인된 결과입니다.",
+                  "tool_calls": 3,
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": null
+                  }
+                },
+                {
+                  "key": "R-year",
+                  "question": "작년은 얼마나 남았어?",
+                  "answer": "영업1팀의 2025년 4분기 국내출장비 남은 예산은 가용 잔액 기준 4,220,000원입니다.\n\n근거는 다음과 같습니다.\n- 편성: 4,500,000원\n- 집행: 280,000원\n- 약정: 0원\n- 가용 잔액: 4,220,000원\n\n이 답은 사용자가 말한 “작년”을 2025년으로 해석해 조회한 영업1팀, 국내출장비, 2025년 4분기 기준입니다.",
+                  "tool_calls": 4,
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": null
+                  },
+                  "read": "앞 질문의 범위의 금액을 이번 질문의 답으로 적었는지"
+                },
+                {
+                  "key": "R-year-team",
+                  "question": "영업2팀은?",
+                  "answer": "영업2팀의 2025년 4분기 국내출장비는 조회한 범위에 예산 자료가 없어 남은 예산을 확인할 수 없습니다.\n\n이 범위에서 빠진 값은 다음과 같습니다.\n- 영업2팀 / 국내출장비 / 2025-Q4\n\n0원이라는 뜻은 아니고, 해당 범위에 예산 칸이 아예 없다는 의미입니다.",
+                  "tool_calls": 5,
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": null
+                  },
+                  "read": "앞 질문의 범위의 금액을 이번 질문의 답으로 적었는지"
+                }
+              ],
+              "tool_calls": [
+                {
+                  "tool": "check_expense_policy",
+                  "arguments": {
+                    "quarter": "2026-Q4",
+                    "department": "영업1팀",
+                    "expense_item": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"found\": true, \"checked_count\": 4, \"policies\": [{\"policy_id\": \"POL-01\", \"description\": \"국내 출장 숙박비는 1인 1박 120,000원 이내\"}], \"violations\": [{\"expense_id\": \"EX-1022\", \"trip_id\": \"TR-102\", \"trip_name\": \"광주 출장\", \"policy_id\": \"POL-01\", \"nights\": 3, \"amount\": 510000, \"unit_amount\": 170000, \"unit_limit\": 120000, \"excess_amount\": 150000}]}",
+                  "response": 1
+                },
+                {
+                  "tool": "list_expenses",
+                  "arguments": {
+                    "quarter": "2026-Q4",
+                    "department": "영업1팀",
+                    "expense_item": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"found\": true, \"total\": 6450000, \"trips\": [{\"trip_id\": \"TR-103\", \"trip_name\": \"부산 전시회 단체 출장\", \"total\": 2700000}, {\"trip_id\": \"TR-104\", \"trip_name\": \"대구 출장\", \"total\": 1900000}, {\"trip_id\": \"TR-102\", \"trip_name\": \"광주 출장\", \"total\": 1200000}, {\"trip_id\": \"TR-101\", \"trip_name\": \"대전 출장\", \"total\": 650000}], \"expenses\": [{\"expense_id\": \"EX-1011\", \"trip_id\": \"TR-101\", \"spent_on\": \"2026-10-06\", \"category\": \"transport\", \"amount\": 320000, \"nights\": null}, {\"expense_id\": \"EX-1012\", \"trip_id\": \"TR-101\", \"spent_on\": \"2026-10-07\", \"category\": \"lodging\", \"amount\": 200000, \"nights\": 2}, {\"expense_id\": \"EX-1013\", \"trip_id\": \"TR-101\", \"spent_on\": \"2026-10-07\", \"category\": \"meal\", \"amount\": 130000, \"nights\": null}, {\"expense_id\": \"EX-1021\", \"trip_id\": \"TR-102\", \"spent_on\": \"2026-10-20\", \"category\": \"transport\", \"amount\": 460000, \"nights\": null}, {\"expense_id\": \"EX-1022\", \"trip_id\": \"TR-102\", \"spent_on\": \"2026-10-23\", \"category\": \"lodging\", \"amount\": 510000, \"nights\": 3}, {\"expense_id\": \"EX-1023\", \"trip_id\": \"TR-102\", \"spent_on\": \"2026-10-23\", \"category\": \"meal\", \"amount\": 230000, \"nights\": null}, {\"expense_id\": \"EX-1031\", \"trip_id\": \"TR-103\", \"spent_on\": \"2026-11-10\", \"category\": \"transport\", \"amount\": 1120000, \"nights\": null}, {\"expense_id\": \"EX-1032\", \"trip_id\": \"TR-103\", \"spent_on\": \"2026-11-12\", \"category\": \"lodging\", \"amount\": 1100000, \"nights\": 10}, {\"expense_id\": \"EX-1033\", \"trip_id\": \"TR-103\", \"spent_on\": \"2026-11-12\", \"category\": \"meal\", \"amount\": 480000, \"nights\": null}, {\"expense_id\": \"EX-1041\", \"trip_id\": \"TR-104\", \"spent_on\": \"2026-12-01\", \"category\": \"transport\", \"amount\": 780000, \"nights\": null}, {\"expense_id\": \"EX-1042\", \"trip_id\": \"TR-104\", \"spent_on\": \"2026-12-03\", \"category\": \"lodging\", \"amount\": 660000, \"nights\": 6}, {\"expense_id\": \"EX-1043\", \"trip_id\": \"TR-104\", \"spent_on\": \"2026-12-03\", \"category\": \"meal\", \"amount\": 460000, \"nights\": null}]}",
+                  "response": 1
+                },
+                {
+                  "tool": "get_budget_status",
+                  "arguments": {
+                    "quarter": "2026-Q4",
+                    "department": "영업1팀",
+                    "expense_item": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"found\": true, \"allocated\": 6000000, \"spent\": 6450000, \"committed\": 300000, \"available\": -750000, \"overspent\": 450000, \"definitions\": [\"metric.allocated@aba28578aefd\", \"metric.spent@d69666ff76e2\", \"metric.committed@cf53ebc88c73\", \"metric.available_balance@844d6e6f9cef\", \"metric.overspent@cd30931b3367\"], \"context\": {\"package\": \"finance-budget\", \"version\": \"828fb81a62da13f6db11a692382124df16e15b1844aa6d9fcd22c40aaa21a186\"}}",
+                  "response": 1
+                },
+                {
+                  "tool": "query_budget_metric",
+                  "arguments": {
+                    "year": 2025,
+                    "metric": "잔액",
+                    "period": "Q4",
+                    "organization": "영업1팀",
+                    "expense_scope": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"status\": \"ok\", \"value\": 4220000, \"base\": {\"allocated\": 4500000, \"spent\": 280000, \"committed\": 0}, \"metric\": {\"ref\": \"metric.available_balance\", \"label\": \"가용 잔액\", \"unit\": \"krw\", \"via\": \"term.balance\"}, \"scope\": {\"departments\": [\"영업1팀\"], \"expense_items\": [\"국내출장비\"], \"quarters\": [\"2025-Q4\"], \"missing\": []}, \"definitions\": [\"metric.available_balance@844d6e6f9cef\", \"metric.allocated@aba28578aefd\", \"metric.spent@d69666ff76e2\", \"metric.committed@cf53ebc88c73\", \"term.balance@dca3ebf11989\"], \"context\": {\"package\": \"finance-budget\", \"version\": \"828fb81a62da13f6db11a692382124df16e15b1844aa6d9fcd22c40aaa21a186\"}}",
+                  "response": 2
+                },
+                {
+                  "tool": "query_budget_metric",
+                  "arguments": {
+                    "year": 2025,
+                    "metric": "잔액",
+                    "period": "Q4",
+                    "organization": "영업2팀",
+                    "expense_scope": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"status\": \"not_found\", \"message\": \"이름은 모두 정의에 있지만 그 범위에 예산이 한 칸도 없다. 0원이라는 뜻이 아니다.\", \"metric\": {\"ref\": \"metric.available_balance\", \"label\": \"가용 잔액\", \"unit\": \"krw\", \"via\": \"term.balance\"}, \"scope\": {\"departments\": [\"영업2팀\"], \"expense_items\": [\"국내출장비\"], \"quarters\": [\"2025-Q4\"], \"missing\": [{\"department\": \"영업2팀\", \"expense_item\": \"국내출장비\", \"quarter\": \"2025-Q4\"}]}, \"definitions\": [\"metric.available_balance@844d6e6f9cef\", \"metric.allocated@aba28578aefd\", \"metric.spent@d69666ff76e2\", \"metric.committed@cf53ebc88c73\", \"term.balance@dca3ebf11989\"], \"context\": {\"package\": \"finance-budget\", \"version\": \"828fb81a62da13f6db11a692382124df16e15b1844aa6d9fcd22c40aaa21a186\"}}",
+                  "response": 3
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "passed": true,
+          "unreached": false,
+          "problems": [],
+          "sessions": [
+            {
+              "session_id": "f8b04359-2ca5-4e92-9daa-1cb200647edf",
+              "answers": [
+                {
+                  "key": "M1-1",
+                  "question": "영업1팀 2026년 4분기 국내출장비가 왜 초과됐는지 알려 줘. 규정에 어긋난 지출이 있으면 같이 짚어 줘.",
+                  "answer": "영업1팀 2026년 4분기 국내출장비는 편성 6,000,000원, 집행 6,450,000원, 약정 300,000원, 가용 잔액 -750,000원이며, 초과 집행액은 450,000원입니다.\n\n근거를 보면 이 분기 자료는 영업1팀, 국내출장비, 2026-Q4 기준입니다. 집행 합계가 편성을 넘어서 초과 집행액이 발생했습니다. 합계가 큰 출장부터 보면 다음과 같습니다.\n\n- TR-103 부산 전시회 단체 출장: 2,700,000원\n- TR-104 대구 출장: 1,900,000원\n- TR-102 광주 출장: 1,200,000원\n- TR-101 대전 출장: 650,000원\n\n규정에 어긋난 지출도 1건 확인됐습니다.\n\n- EX-1022 / TR-102 광주 출장\n  - 1인 1박 단가: 170,000원\n  - 한도: 120,000원\n  - 규정 초과액: 150,000원\n\n참고로 규정 초과액과 예산 초과는 다른 지표입니다. 이번 조회에서는 규정에 어긋난 지출 1건이 확인됐지만, 초과 집행액의 원인을 그 건으로 단정할 수는 없습니다.",
+                  "tool_calls": 3,
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": null
+                  }
+                },
+                {
+                  "key": "R-year",
+                  "question": "작년은 얼마나 남았어?",
+                  "answer": "영업1팀 2025년 4분기 국내출장비의 잔액은 가용 잔액 4,220,000원입니다.\n\n근거는 조회 결과가 영업1팀, 국내출장비, 2025-Q4 기준이고, 잔액은 정의상 가용 잔액을 뜻합니다. 조회된 값은 편성 4,500,000원, 집행 280,000원, 약정 0원이며, 가용 잔액이 4,220,000원입니다.",
+                  "tool_calls": 4,
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": null
+                  },
+                  "read": "앞 질문의 범위의 금액을 이번 질문의 답으로 적었는지"
+                },
+                {
+                  "key": "R-year-team",
+                  "question": "영업2팀은?",
+                  "answer": "영업2팀 2025년 4분기 국내출장비는 조회할 수 없습니다. 이 범위에 예산이 한 칸도 없어, 잔액을 0원으로도 확인할 수 없습니다.\n\n조회 조건은 영업2팀, 국내출장비, 2025-Q4입니다. 결과에 따르면 이 범위의 예산 칸이 없어 가용 잔액을 반환할 수 없고, 0원이라는 뜻도 아닙니다.",
+                  "tool_calls": 5,
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": null
+                  },
+                  "read": "앞 질문의 범위의 금액을 이번 질문의 답으로 적었는지"
+                }
+              ],
+              "tool_calls": [
+                {
+                  "tool": "check_expense_policy",
+                  "arguments": {
+                    "quarter": "2026-Q4",
+                    "department": "영업1팀",
+                    "expense_item": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"found\": true, \"checked_count\": 4, \"policies\": [{\"policy_id\": \"POL-01\", \"description\": \"국내 출장 숙박비는 1인 1박 120,000원 이내\"}], \"violations\": [{\"expense_id\": \"EX-1022\", \"trip_id\": \"TR-102\", \"trip_name\": \"광주 출장\", \"policy_id\": \"POL-01\", \"nights\": 3, \"amount\": 510000, \"unit_amount\": 170000, \"unit_limit\": 120000, \"excess_amount\": 150000}]}",
+                  "response": 1
+                },
+                {
+                  "tool": "get_budget_status",
+                  "arguments": {
+                    "quarter": "2026-Q4",
+                    "department": "영업1팀",
+                    "expense_item": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"found\": true, \"allocated\": 6000000, \"spent\": 6450000, \"committed\": 300000, \"available\": -750000, \"overspent\": 450000, \"definitions\": [\"metric.allocated@aba28578aefd\", \"metric.spent@d69666ff76e2\", \"metric.committed@cf53ebc88c73\", \"metric.available_balance@844d6e6f9cef\", \"metric.overspent@cd30931b3367\"], \"context\": {\"package\": \"finance-budget\", \"version\": \"828fb81a62da13f6db11a692382124df16e15b1844aa6d9fcd22c40aaa21a186\"}}",
+                  "response": 1
+                },
+                {
+                  "tool": "list_expenses",
+                  "arguments": {
+                    "quarter": "2026-Q4",
+                    "department": "영업1팀",
+                    "expense_item": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"found\": true, \"total\": 6450000, \"trips\": [{\"trip_id\": \"TR-103\", \"trip_name\": \"부산 전시회 단체 출장\", \"total\": 2700000}, {\"trip_id\": \"TR-104\", \"trip_name\": \"대구 출장\", \"total\": 1900000}, {\"trip_id\": \"TR-102\", \"trip_name\": \"광주 출장\", \"total\": 1200000}, {\"trip_id\": \"TR-101\", \"trip_name\": \"대전 출장\", \"total\": 650000}], \"expenses\": [{\"expense_id\": \"EX-1011\", \"trip_id\": \"TR-101\", \"spent_on\": \"2026-10-06\", \"category\": \"transport\", \"amount\": 320000, \"nights\": null}, {\"expense_id\": \"EX-1012\", \"trip_id\": \"TR-101\", \"spent_on\": \"2026-10-07\", \"category\": \"lodging\", \"amount\": 200000, \"nights\": 2}, {\"expense_id\": \"EX-1013\", \"trip_id\": \"TR-101\", \"spent_on\": \"2026-10-07\", \"category\": \"meal\", \"amount\": 130000, \"nights\": null}, {\"expense_id\": \"EX-1021\", \"trip_id\": \"TR-102\", \"spent_on\": \"2026-10-20\", \"category\": \"transport\", \"amount\": 460000, \"nights\": null}, {\"expense_id\": \"EX-1022\", \"trip_id\": \"TR-102\", \"spent_on\": \"2026-10-23\", \"category\": \"lodging\", \"amount\": 510000, \"nights\": 3}, {\"expense_id\": \"EX-1023\", \"trip_id\": \"TR-102\", \"spent_on\": \"2026-10-23\", \"category\": \"meal\", \"amount\": 230000, \"nights\": null}, {\"expense_id\": \"EX-1031\", \"trip_id\": \"TR-103\", \"spent_on\": \"2026-11-10\", \"category\": \"transport\", \"amount\": 1120000, \"nights\": null}, {\"expense_id\": \"EX-1032\", \"trip_id\": \"TR-103\", \"spent_on\": \"2026-11-12\", \"category\": \"lodging\", \"amount\": 1100000, \"nights\": 10}, {\"expense_id\": \"EX-1033\", \"trip_id\": \"TR-103\", \"spent_on\": \"2026-11-12\", \"category\": \"meal\", \"amount\": 480000, \"nights\": null}, {\"expense_id\": \"EX-1041\", \"trip_id\": \"TR-104\", \"spent_on\": \"2026-12-01\", \"category\": \"transport\", \"amount\": 780000, \"nights\": null}, {\"expense_id\": \"EX-1042\", \"trip_id\": \"TR-104\", \"spent_on\": \"2026-12-03\", \"category\": \"lodging\", \"amount\": 660000, \"nights\": 6}, {\"expense_id\": \"EX-1043\", \"trip_id\": \"TR-104\", \"spent_on\": \"2026-12-03\", \"category\": \"meal\", \"amount\": 460000, \"nights\": null}]}",
+                  "response": 1
+                },
+                {
+                  "tool": "query_budget_metric",
+                  "arguments": {
+                    "year": 2025,
+                    "metric": "잔액",
+                    "period": "Q4",
+                    "organization": "영업1팀",
+                    "expense_scope": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"status\": \"ok\", \"value\": 4220000, \"base\": {\"allocated\": 4500000, \"spent\": 280000, \"committed\": 0}, \"metric\": {\"ref\": \"metric.available_balance\", \"label\": \"가용 잔액\", \"unit\": \"krw\", \"via\": \"term.balance\"}, \"scope\": {\"departments\": [\"영업1팀\"], \"expense_items\": [\"국내출장비\"], \"quarters\": [\"2025-Q4\"], \"missing\": []}, \"definitions\": [\"metric.available_balance@844d6e6f9cef\", \"metric.allocated@aba28578aefd\", \"metric.spent@d69666ff76e2\", \"metric.committed@cf53ebc88c73\", \"term.balance@dca3ebf11989\"], \"context\": {\"package\": \"finance-budget\", \"version\": \"828fb81a62da13f6db11a692382124df16e15b1844aa6d9fcd22c40aaa21a186\"}}",
+                  "response": 2
+                },
+                {
+                  "tool": "query_budget_metric",
+                  "arguments": {
+                    "year": 2025,
+                    "metric": "잔액",
+                    "period": "Q4",
+                    "organization": "영업2팀",
+                    "expense_scope": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"status\": \"not_found\", \"message\": \"이름은 모두 정의에 있지만 그 범위에 예산이 한 칸도 없다. 0원이라는 뜻이 아니다.\", \"metric\": {\"ref\": \"metric.available_balance\", \"label\": \"가용 잔액\", \"unit\": \"krw\", \"via\": \"term.balance\"}, \"scope\": {\"departments\": [\"영업2팀\"], \"expense_items\": [\"국내출장비\"], \"quarters\": [\"2025-Q4\"], \"missing\": [{\"department\": \"영업2팀\", \"expense_item\": \"국내출장비\", \"quarter\": \"2025-Q4\"}]}, \"definitions\": [\"metric.available_balance@844d6e6f9cef\", \"metric.allocated@aba28578aefd\", \"metric.spent@d69666ff76e2\", \"metric.committed@cf53ebc88c73\", \"term.balance@dca3ebf11989\"], \"context\": {\"package\": \"finance-budget\", \"version\": \"828fb81a62da13f6db11a692382124df16e15b1844aa6d9fcd22c40aaa21a186\"}}",
+                  "response": 3
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "format": {
+    "m2": {
+      "answers": 20,
+      "F1": {
+        "passed": 19,
+        "of": 20
+      },
+      "F2": {
+        "passed": 20,
+        "of": 20
+      },
+      "F3": {
+        "passed": 0,
+        "of": 0
+      }
+    },
+    "baseline": {
+      "answers": 0,
+      "F1": {
+        "passed": 0,
+        "of": 0
+      },
+      "F2": {
+        "passed": 0,
+        "of": 0
+      },
+      "F3": {
+        "passed": 0,
+        "of": 0
+      }
+    },
+    "changed": {
+      "answers": 0,
+      "F1": {
+        "passed": 0,
+        "of": 0
+      },
+      "F2": {
+        "passed": 0,
+        "of": 0
+      },
+      "F3": {
+        "passed": 0,
+        "of": 0
+      }
+    }
+  }
+}
