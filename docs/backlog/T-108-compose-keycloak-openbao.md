@@ -27,7 +27,7 @@ owns: [infra/, .env.example, contracts/common.md, Makefile, scripts/tests/test_e
 
 ## 완료 기준
 
-- 구성 시험: **단계 2의 구성에서 OPA에 붙은 자료가 `data-token/`의 것이고 `identity_source`가 `token`이다.** `header`가 없음을 보는 시험과 같은 자리에 둔다. 어긋나면 권한이 넓어지는 쪽으로 틀리고 정상 흐름에서는 드러나지 않는다(`contracts/identity/README.md`의 "방식").
+- 구성 시험: **단계 2의 구성에서 OPA에 붙은 자료가 `data-token/`의 것이고 `identity_source`가 `token`이다.** `header`가 없음을 보는 시험과 같은 자리에 둔다. 어긋나면 T-106 뒤로는 신청, 승인, 목록이 모두 닫힌다(`contracts/identity/README.md`의 "방식"). 띄우기 전에 알려 주는 것은 이 시험이다. `contracts/common.md`의 "단계 2에서 더하는 것"에 옛 까닭("권한이 넓어지는 쪽으로 틀린다")만 남아 있으면 함께 고친다.
 - 구성 시험(띄운 영역에서 읽는다): 이름 고치기와 가입이 꺼져 있다, 두 클라이언트의 `fullScopeAllowed`가 꺼져 있다, 서비스 계정을 켠 클라이언트가 없다, 접근 토큰의 수명이 300초 이하다, 추측 방어가 켜져 있다. 금고의 세 역할의 교체 주기가 24시간 이하다.
 - 단계 2의 구성은 단계 1의 구성과 DB의 볼륨을 함께 쓰지 않고 처음의 DB에서 시작한다.
 - 구성 시험: Keycloak의 포트를 루프백 밖에 열지 않고 금고의 포트는 호스트에 열지 않는다. 한 서비스의 금고 토큰으로 다른 서비스의 경로를 읽으면 403이다. `runtime`에서 금고에 닿지 않는다. 띄우는 설정, 서비스의 환경 변수, 비밀 파일에 원장의 DB 비밀번호가 없다(AC-M3-28).

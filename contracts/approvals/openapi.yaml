@@ -58,7 +58,7 @@ paths:
     get:
       operationId: getTransferRequest
       summary: 신청 하나
-      description: 목록에 나올 수 있는 신청만 보인다. 아니면 403이다. 없는 번호와 볼 수 없는 번호를 구별해 주지 않으려고, 없는 번호도 책임지는 부서가 있는 사람에게만 404다.
+      description: 목록에 나올 수 있는 신청만 보인다. 아니면 403이다. 없는 번호는 책임지는 부서가 있는 사람에게만 404이고 그 밖의 사람에게는 403이다. 책임지는 부서가 있는 사람은 남의 부서의 번호(403)와 없는 번호(404)를 구별할 수 있다(README.md).
       responses:
         '200':
           description: 신청
@@ -103,7 +103,7 @@ paths:
       summary: 사유를 적어 거절한다
       description: |
         이미 거절된 신청을 다시 거절하면 처음의 사유를 그대로 둔 채 지금의 상태를 200으로 돌려준다.
-        `reason`은 `RejectionReason`의 규칙에 더해 유니코드 일반 범주 Cf(방향 제어 글자, 폭 없는 글자)와 Cs의 글자가 있으면 400이다(README.md의 "거절 사유"). 본문은 8KiB까지다.
+        `reason`은 `RejectionReason`의 규칙에 더해 유니코드 일반 범주 Cf(방향 제어 글자, 폭 없는 글자)와 Cs의 글자가 있으면 400이다(README.md의 "거절 사유"). 본문은 8KiB까지이고 넘으면 400 `invalid_request`다.
       requestBody:
         required: true
         content:
@@ -284,4 +284,7 @@ components:
         reason:
           type: string
           enum: [not_budget_owner, self_approval, not_permitted]
-          description: code가 not_permitted일 때만. 정책이 낸 사유다.
+          description: |
+            code가 not_permitted일 때만. 정책이 낸 사유다. 정책이 내지 않은 것이 둘 있다.
+            신청 하나의 조회에서 보내는 부서가 내가 책임지는 부서가 아니면 승인 창구가 not_budget_owner를 낸다.
+            결정에서 실행 서비스가 자기 승인을 막으면 self_approval이다.
