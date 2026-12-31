@@ -9,20 +9,27 @@ M3에서 다시 넓혔다(AC-M3-22). 실행에 T1의 대화(조회, 신청, 승�
 승인 창구의 기록, 정책의 판정이 든 판정 기록, 새 컨테이너 셋(`opa`, `approvals`,
 `expense-ledger-writer`)의 로그를 더했다. 찾는 비밀에는 새 DB 역할 둘의 비밀번호가 든다.
 
-단계 2의 구성에서도 돈다(E2E_STAGE=2). 찾는 비밀에 로그인 서버의 비밀번호, 금고의 토큰, 로그인
-토큰을, 찾는 곳에 두 서비스의 로그를 더한다. 금고가 내준 비밀번호는 T-111이 더한다(AC-M3-31).
+단계 2의 구성에서도 돈다(E2E_STAGE=2, AC-M3-31). 실행에 거부되는 로그인 토큰(만료, 틀린 서명,
+다른 발급자, 다른 대상)을 두 서비스에 낸 요청과, 금고의 비밀번호를 바꾼 뒤 옛 값으로 붙다 거절되는
+길을 더한다. 찾는 비밀에 로그인 서버의 비밀번호와 클라이언트 비밀, 금고의 토큰, 금고가 내준
+비밀번호(바꾸기 전과 뒤), 이 구성에서 받은 모든 로그인 토큰의 머리와 내용과 서명을, 찾는 곳에 두
+서비스의 로그와 금고의 감사 기록을 더한다.
 """
 
 import json
 import re
+import time
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 from aiagenthub_evals import scenarios_m3
+from aiagenthub_evals.api_client import ApiError
 from aiagenthub_evals.audit import AuditRecord
 from aiagenthub_evals.decisions import decisions_of
 from aiagenthub_evals.fake_model import SALES_1, call
+from aiagenthub_evals.keycloak import pieces_of, with_claims_changed
 from aiagenthub_evals.ledger import TRANSFERS_QUERY
 from aiagenthub_evals.logs import find_secrets, log_events
 from aiagenthub_evals.scenarios import (
@@ -35,7 +42,7 @@ from aiagenthub_evals.scenarios import (
     conversation,
 )
 from aiagenthub_evals.scenarios_m3 import APPROVER
-from aiagenthub_evals.secret import Secret, bearer, dump_json
+from aiagenthub_evals.secret import Secret, bearer, dump_json, lines_of
 from aiagenthub_evals.tokens import make_token, token_header
 
 # 비밀이 아닌 글을 질문과 도구 입력에 심는다. 기록에 실제로 남는 글을 찾아내는지 본다.
@@ -67,6 +74,8 @@ WRITER_NAMES = {
 }
 # 키 디렉터리의 파일. 여기에 없는 것이 생기면 시험이 실패한다. 새 비밀이면 찾는 목록에 넣는다.
 KEY_FILES = {"tool-token.pem", "jwks.json"}
+VAULT_ROLES = ("ledger-reader", "ledger-intake", "ledger-writer")
+VAULT_AUDIT_LOG = "/openbao/logs/audit.log"
 # 자격증명을 담는 환경 변수의 이름에 드는 말
 CREDENTIAL_NAME = re.compile(r"PASSWORD|SECRET|TOKEN|KEY|CREDENTIAL|DATABASE|AUTH|DSN")
 # 파이썬 공식 이미지가 넣는 값. 배포판에 서명한 공개 키의 지문이다.
@@ -123,7 +132,55 @@ def names(environment: Secret) -> set[str]:
     return {line.partition("=")[0] for line in environment.reveal().split("\n") if "=" in line}
 
 
-def stage_two_secrets(stack, local_dir: Path) -> dict[str, Secret]:
+def send_rejected_logins(stack, request_id: str) -> list[Secret]:
+    """거부되는 로그인 토큰을 진입 API와 승인 창구에 낸다. 낸 토큰을 준다.
+
+    까닭마다 하나씩이다. 받는 쪽이 토큰을 읽다가 실패하는 자리라 오류 글에 섞이기 가장 쉽다.
+    """
+    made = {}
+    for client, other, user in (("chat", "desk", REQUESTER), ("desk", "chat", APPROVER)):
+        real = stack.keycloak.token(user, client)
+        made[client] = {
+            "expired": stack.keycloak.expired_token(user, client),
+            "signature": with_claims_changed(real, preferred_username="lead-seo"),
+            "signature (다른 발급자)": stack.keycloak.foreign_token(),
+            "audience": stack.keycloak.token(user, other),
+        }
+    seen = {name: len(rejections(stack, name)) for name in ("runtime", "approvals")}
+    for token in made["chat"].values():
+        with pytest.raises(ApiError) as refused:
+            stack.api(None, {"Authorization": bearer(token)}).start("영업2팀은 얼마나 남았어?")
+        assert (refused.value.status, refused.value.code) == (401, "invalid_token")
+    path = f"/v1/transfer-requests/{request_id}/approve"
+    for token in made["desk"].values():
+        answer = stack.desk.call("POST", path, headers={"Authorization": bearer(token)})
+        assert (answer.status, answer.code) == (401, "invalid_token")
+    # 뜻한 까닭으로 거부됐다. 로그는 답보다 조금 늦게 보일 수 있다.
+    for service, tokens in (("runtime", made["chat"]), ("approvals", made["desk"])):
+        expected = [reason.partition(" ")[0] for reason in tokens]
+        deadline = time.monotonic() + 10
+        while (found := rejections(stack, service)[seen[service] :]) != expected:
+            assert time.monotonic() < deadline, f"{service}: {found}"
+            time.sleep(0.2)
+    return [token for tokens in made.values() for token in tokens.values()]
+
+
+def rejections(stack, service: str) -> list[str]:
+    return [line["reason"] for line in log_events(stack.logs(service), "identity.rejected")]
+
+
+def rotate_all(stack) -> None:
+    """금고의 비밀번호 셋을 바꾼다. 서비스는 다음 접속에서 옛 값으로 붙다가 거절되고 다시 읽는다."""
+    for role in VAULT_ROLES:
+        stack.rotate_password(role)
+
+
+def refused_by_the_database(stack, service: str) -> int:
+    """옛 비밀번호로 붙다가 거절된 수."""
+    return len(log_events(stack.logs(service), "credentials.connect_failed"))
+
+
+def stage_two_secrets(stack, local_dir: Path, rejected: list[Secret]) -> dict[str, Secret]:
     """단계 2에서 더 찾는 것. 새 파일이 생기면 실패한다. 새 비밀이면 여기에 넣는다."""
     keycloak, vault = local_dir / "keycloak", local_dir / "vault"
     assert {file.name for file in keycloak.iterdir()} == {
@@ -134,16 +191,22 @@ def stage_two_secrets(stack, local_dir: Path) -> dict[str, Secret]:
     tokens = {"root-token", "expense-ledger.token", "expense-ledger-writer.token"}
     assert {file.name for file in vault.iterdir()} == tokens
     people = json.loads((keycloak / "realm.json").read_text(encoding="utf-8"))["users"]
-    # 로그인은 여러 번이고 토큰마다 다르다. 같은 영역의 토큰은 첫 부분이 늘 같다.
-    logins = {
-        client: Secret(stack.keycloak.token(REQUESTER, client).reveal().split(".")[0])
-        for client in ("chat", "desk")
-    }
+    # 이 구성에서 바꾼 뒤의 것만이 아니라 내준 것 전부를 찾는다. 띄울 때 셋, 바꾸며 셋이다.
+    passwords = stack.vault_passwords_issued
+    assert len(set(passwords)) >= 6
+    assert {stack.vault_password(role) for role in VAULT_ROLES} <= set(passwords)
+    # 우리가 로그인하는 두 클라이언트는 공개 클라이언트라 비밀이 없다. 있는 것은 모두 찾는다.
+    clients = stack.keycloak.client_secrets()
+    assert not clients.keys() & {"aiagenthub-chat", "aiagenthub-desk"}
     return {
         "Keycloak의 관리자": Secret((keycloak / "admin-password").read_text(encoding="ascii")),
         **{f"{p['username']}의 비밀번호": Secret(p["credentials"][0]["value"]) for p in people},
         **{f"금고 {name}": Secret((vault / name).read_text().strip()) for name in tokens},
-        **{f"{client}의 로그인 토큰": head for client, head in logins.items()},
+        "금고의 서비스 토큰 전부": lines_of(stack.vault_tokens_issued),
+        "금고가 내준 DB 비밀번호": lines_of(passwords),
+        **{f"클라이언트 {name}의 비밀": value for name, value in clients.items()},
+        "로그인 토큰": pieces_of(stack.keycloak.issued),
+        "거부된 로그인 토큰": pieces_of(rejected),
     }
 
 
@@ -171,9 +234,16 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
     [asked] = stack.audit(defined, at_least=1)
     assert (asked.tool, asked.outcome) == ("query_budget_metric", "success")
 
-    # 시연의 전용 T1. 접수, 승인, 실행을 모두 지난다.
+    # 시연의 전용 T1. 접수, 승인, 실행을 모두 지난다. 단계 2에서는 옛 비밀번호가 거절되는 길로 간다.
     requests += stack.model.requests()
+    ledgers = ("expense-ledger", "expense-ledger-writer")
+    if stack.stage == 2:
+        before = {service: refused_by_the_database(stack, service) for service in ledgers}
+        rotate_all(stack)
     moved, executed = approve_t1(stack)
+    if stack.stage == 2:
+        for service in ledgers:
+            assert refused_by_the_database(stack, service) > before[service], service
 
     # AC-M2-10의 호출. (가)~(자)와 정책이 받아 주지 않는 사람의 이름으로 보낸 (가).
     sent = {name: stack.request_transfer(**changes) for name, changes in TRANSFERS.items()}
@@ -209,6 +279,9 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
     stack.start_service("contract-check")
     refusals = (denied, unlisted, outside, unchecked, unanswered)
     assert [direct.is_error for direct in refusals] == [True] * len(refusals)
+
+    # 거부되는 로그인 토큰. 기다리는 신청을 승인하려 한 것까지 아무것도 바꾸지 않는다(아래).
+    rejected_logins = send_rejected_logins(stack, waiting) if stack.stage == 2 else []
 
     # 보낸 호출이 뜻한 길로 갔다. 엉뚱한 데서 막혔으면 뒤지는 기록에 그 길이 없다.
     made = [*sent.values(), reached, *refusals]
@@ -283,6 +356,8 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
         "부른 쪽이 받은 답": json.dumps([unchecked.text, unchecked.content], ensure_ascii=False),
         "승인권자가 받은 답": json.dumps(undecided.body, ensure_ascii=False),
     }
+    if stack.stage == 2:
+        sources["금고의 감사 기록"] = stack._file("openbao", VAULT_AUDIT_LOG)
     assert SILENT <= set(stack.services())
     for service in stack.services():
         log = stack.logs(service)
@@ -344,7 +419,7 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
     assert local.keys() >= REQUIRED_SECRETS
     assert settings.keys() >= not_secret
     assert {file.name for file in (local_dir / "keys").iterdir()} == KEY_FILES
-    signing_in = stage_two_secrets(stack, local_dir) if stack.stage == 2 else {}
+    signing_in = stage_two_secrets(stack, local_dir, rejected_logins) if stack.stage == 2 else {}
     directories = {"keycloak", "vault"} if stack.stage == 2 else set()
     assert {file.name for file in local_dir.iterdir()} == {"secrets.env", "keys"} | directories
     secrets = {
@@ -408,3 +483,12 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
             mixed = {source: data + dump_json({"x": value}).reveal().encode()}
             found = find_secrets({name: secrets[name]}, mixed)
             assert found == [f"{name}: {source}"]
+    # 여러 줄인 비밀은 줄 하나만 남아도 찾는다. 토큰의 서명, 바꾸기 전의 비밀번호가 그런 줄이다.
+    for name in signing_in:
+        lines = secrets[name].reveal().splitlines()
+        missed = [
+            n
+            for n, line in enumerate(lines)
+            if not find_secrets({name: secrets[name]}, {"글": line})
+        ]
+        assert missed == [], name

@@ -122,6 +122,14 @@ DOWNLOADS = {
     "BUILD_CA_FILE",
 }
 
+# 금고의 컨테이너 안에서 루트 토큰으로 bao를 부른다. 토큰은 파일에서 읽어 인자에 남지 않는다.
+BAO = (
+    "BAO_TOKEN=$(cat /run/secrets/vault-root-token) BAO_ADDR=http://127.0.0.1:8200"
+    ' && export BAO_TOKEN BAO_ADDR && exec bao "$@"'
+)
+# 금고가 비밀번호를 내주는 원장의 역할. DB의 역할은 -를 _로 바꾼 것이다.
+VAULT_ROLES = ("ledger-reader", "ledger-intake", "ledger-writer")
+
 CALL_TOOL = """
 import asyncio, json, sys, time
 from mcp import Client
@@ -318,6 +326,9 @@ class Stack:
         self._approvals_before = 0
         self._transfers_received = 0
         self._blocked: set[str] = set()
+        # 금고가 이 구성에서 내준 비밀번호와 서비스 토큰 전부. 바뀌기 전의 것도 들어 있다.
+        self.vault_passwords_issued: list[Secret] = []
+        self.vault_tokens_issued: list[Secret] = []
 
         # 컨테이너 안에서 본 주소. set_model과 call_tool에 넣는다.
         self.model_url, self.model_2_url = MODEL_URL, MODEL_2_URL
@@ -516,6 +527,27 @@ class Stack:
         command = ["python", "-m", "aiagenthub_db.context_package", version]
         # 내용의 SHA-256이 판이므로 줄 바꿈이 바뀌지 않게 바이트로 받는다.
         return self._run("exec", "-T", "runtime", *command, text=False).stdout.decode("utf-8")
+
+    def bao(self, *command: str, stdin: Secret | None = None) -> str:
+        """금고의 명령을 부른 출력. 비밀이 들어 있을 수 있어 받은 자리에서 감싼다."""
+        return self._run(
+            "exec", "-T", "openbao", "sh", "-c", BAO, "sh", *command, stdin=stdin
+        ).stdout
+
+    def vault_password(self, role: str) -> Secret:
+        """원장의 역할의 지금 비밀번호. 서비스가 읽는 경로를 루트 토큰으로 읽는다."""
+        return Secret(self.bao("read", "-field=password", f"database/static-creds/{role}").strip())
+
+    def rotate_password(self, role: str) -> None:
+        """비밀번호를 바꾼다. 되돌릴 것이 없다. 띄울 때도 금고가 이렇게 바꾼 값이다."""
+        self._call("vault.sh", "rotate", role, *FILES)
+        self.vault_passwords_issued.append(self.vault_password(role))
+
+    def remember_vault(self) -> None:
+        """금고를 새로 준비한 뒤에 부른다. 그때 내준 비밀번호와 서비스 토큰을 적어 둔다."""
+        self.vault_passwords_issued += [self.vault_password(role) for role in VAULT_ROLES]
+        for path in sorted((self.local / "vault").glob("*.token")):
+            self.vault_tokens_issued.append(Secret(path.read_text(encoding="ascii").strip()))
 
     def environment(self, service: str) -> Secret:
         """서비스의 컨테이너에 준 환경 변수. 비밀을 찾을 때 쓴다. 값이 그대로 들어 있다."""
@@ -890,6 +922,7 @@ class Stack:
         if self.stage == 2:
             # 금고의 준비와 띄우는 차례가 여기에 있다. up만으로는 원장의 두 서비스가 뜨지 않는다.
             self._call("up.sh", "--stage2", *FILES)
+            self.remember_vault()
         else:
             self._run("build", "--quiet")
             self._run("up", "--detach", "--wait")

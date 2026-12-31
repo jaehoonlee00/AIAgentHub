@@ -1,11 +1,13 @@
 """AC-M3-29: 금고가 없으면 실행되지 않고 원인이 구별되어 남으며, 금고를 올리면 한 번 실행된다."""
 
+import json
 import time
 from typing import Any
 
 import pytest
 from aiagenthub_evals.audit import Refusal
 from aiagenthub_evals.fake_model import SALES_1
+from aiagenthub_evals.logs import find_secrets
 from aiagenthub_evals.scenarios import LOW_BALANCE, LOW_CELL, NOT_REQUESTER, REQUESTER
 from aiagenthub_evals.scenarios_m3 import (
     AFTER_T1,
@@ -15,12 +17,14 @@ from aiagenthub_evals.scenarios_m3 import (
     RECEIVING_OWNER,
     T1,
 )
+from aiagenthub_evals.secret import Secret, lines_of
 from aiagenthub_evals.tokens import make_token
 
 pytestmark = pytest.mark.stage2_only
 
 AGENT = "expense-agent"
 LEDGER, WRITER = "expense-ledger", "expense-ledger-writer"
+CALLERS = ("approvals", "contract-check", "gateway")
 OVER_BALANCE = T1 | LOW_CELL | {"amount": LOW_BALANCE + 1}
 
 
@@ -107,3 +111,17 @@ def test_ac_m3_29_nothing_runs_without_the_vault(stack, vault) -> None:
     assert (approved["status"], approved["applied"]) == ("executed", True)
     assert stack.executions(request_id) == stack.executions() == 1
     assert vault.cells() == AFTER_T1
+
+    # 금고를 부르다 실패한 자리에서 토큰이나 앞서 읽은 비밀번호가 로그와 답에 섞이지 않았다.
+    # vault.start()가 새로 만든 컨테이너의 앞선 로그도 stack.logs()에 들어 있다.
+    sources: dict[str, str | bytes | Secret] = {
+        "승인권자가 받은 답": json.dumps(answer.body, ensure_ascii=False),
+        "도구를 부른 쪽이 받은 답": looked.text,
+        **{f"{service} 로그": stack.logs(service) for service in (*CALLERS, LEDGER, WRITER)},
+    }
+    secrets = {
+        "금고가 내준 비밀번호": lines_of(stack.vault_passwords_issued),
+        "금고의 서비스 토큰": lines_of(stack.vault_tokens_issued),
+    }
+    leaked = find_secrets(secrets, sources)
+    assert leaked == []

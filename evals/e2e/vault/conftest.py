@@ -36,12 +36,6 @@ RECREATED = (
     WRITER,
 )
 
-# 금고의 컨테이너 안에서 루트 토큰으로 bao를 부른다. 토큰은 파일에서 읽어 인자에 남지 않는다.
-BAO = (
-    "BAO_TOKEN=$(cat /run/secrets/vault-root-token) BAO_ADDR=http://127.0.0.1:8200"
-    ' && export BAO_TOKEN BAO_ADDR && exec bao "$@"'
-)
-
 # DB의 역할마다 비밀번호로 접속해 본다. 비밀번호가 틀린 것과 다른 까닭의 실패를 가린다.
 CONNECT = """
 import json, sys, psycopg
@@ -68,20 +62,21 @@ class Vault:
     # --- 금고에 시키는 것
 
     def password(self, role: str) -> Secret:
-        """그 역할의 지금 비밀번호. 서비스가 읽는 경로를 루트 토큰으로 읽는다."""
-        return Secret(self._bao("read", "-field=password", f"{CREDENTIALS}{role}").strip())
+        """그 역할의 지금 비밀번호."""
+        return self._stack.vault_password(role)
 
     def passwords(self) -> dict[str, Secret]:
         return {role: self.password(role) for roles in VAULT_ROLES.values() for role in roles}
 
     def recorded_as(self, value: Secret) -> str:
         """감사 기록에 이 값이 적히는 모습(HMAC). 값을 몰라도 같은 값인지 견줄 수 있다."""
-        answer = self._bao("write", "-format=json", "sys/audit-hash/main", "-", input=value)
+        given = dump_json({"input": value})
+        answer = self._stack.bao("write", "-format=json", "sys/audit-hash/main", "-", stdin=given)
         return json.loads(answer)["data"]["hash"]
 
     def rotate(self, role: str) -> None:
-        """비밀번호를 바꾼다. 되돌릴 것이 없다. 띄울 때도 금고가 이렇게 바꾼 값이다."""
-        self._stack._call("vault.sh", "rotate", role, *FILES)
+        """비밀번호를 바꾼다."""
+        self._stack.rotate_password(role)
 
     def stop(self) -> None:
         """금고를 내리고 원장의 두 서비스를 다시 띄운다. 쥐고 있던 비밀번호가 사라진다.
@@ -109,6 +104,7 @@ class Vault:
         finally:
             self._stack._old_logs |= kept  # 올리지 못했을 때 남기는 서비스 로그에도 들어가게 한다
         self._stack.keycloak._kept.clear()
+        self._stack.remember_vault()
         self._down = False
 
     def restore(self) -> None:
@@ -184,11 +180,6 @@ class Vault:
 
     def _started(self, service: str) -> list[dict[str, Any]]:
         return self.events(service, "service.started")
-
-    def _bao(self, *command: str, input: Secret | None = None) -> str:
-        given = None if input is None else dump_json({"input": input})
-        run = ["exec", "-T", "openbao", "sh", "-c", BAO, "sh", *command]
-        return self._stack._run(*run, stdin=given).stdout
 
 
 @pytest.fixture

@@ -11,6 +11,7 @@ pytest의 출력에서 숨긴다.
 
 import json
 import re
+from collections.abc import Iterable
 from typing import Any, final
 
 HIDDEN = "<비밀>"
@@ -64,6 +65,11 @@ def bearer(token: Secret) -> Secret:
     if not HEADER_SAFE.fullmatch(token.reveal()):
         raise ValueError("토큰이 비었거나, 헤더에 실을 수 없는 글자나 빈칸이 있다")
     return Secret(f"Bearer {token.reveal()}")
+
+
+def lines_of(secrets: Iterable[Secret]) -> Secret:
+    """여러 비밀을 한 줄에 하나씩 적은 글. find_secrets는 줄마다 찾는다."""
+    return Secret("\n".join(secret.reveal() for secret in secrets))
 
 
 def dump_json(value: Any) -> Secret:
