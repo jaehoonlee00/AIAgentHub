@@ -39,7 +39,7 @@ packages/policy/
 ## 자료
 
 - `identity_source`가 `policy_data`이면(단계 1) 역할과 책임지는 부서를 자료의 `users`에서 읽는다. **물음의 `subject.roles`와 `subject.owns`는 읽지 않는다.** 물음에 "재무 담당자"를 끼워 넣어도 판정이 바뀌지 않는다(확인했다. `docs/architecture/m3.md` 10절).
-- `token`이면(단계 2) 물음의 `subject.roles`와 `subject.owns`에서 읽고 `users`는 비어 있어야 한다. 실리지 않은 값은 빈 목록으로 읽는다. 역할 없이 나간 신청(운영자가 재개한 실행)은 `not_requester`다(ADR-T083-08). 이 값은 로그인 토큰에서 온 것이어야 하고, 그 길은 ADR-T083-08에 있다.
+- `token`이면(단계 2) 물음의 `subject.roles`와 `subject.owns`에서 읽고 `users`는 비어 있어야 한다. 실리지 않은 값은 빈 목록으로 읽는다. 역할 없이 나간 신청(운영자가 재개한 실행)은 `not_requester`다(ADR-0017). 이 값은 로그인 토큰에서 온 것이어야 한다. 접수의 물음에는 진입 API가 도구 토큰에 옮겨 싣고 게이트웨이가 검사 서비스에 넘긴 값이(`contracts/gateway/README.md`의 "역할과 부서를 싣는 길"), 승인의 물음에는 승인 창구가 로그인 토큰에서 읽은 값이 온다(`contracts/identity/README.md`). 묻는 쪽은 형식에 맞는 값만 넣는다. 정책은 형식을 다시 보지 않는다.
 - `owns`의 부서 이름은 컨텍스트 패키지(`finance-budget`)에 정의된 부서의 이름과 글자까지 같아야 한다. 별칭은 안 된다. `make check`가 본다(아래 "검사").
 - 자료의 판(`data_version`)은 OPA가 계산해 판정마다 함께 돌려준다. 묻는 쪽은 그 값을 기록에 옮겨 적기만 하고 스스로 계산하지 않는다. 같은 값을 파일에서 얻으려면 자료를 키 순서로, 빈칸 없이, 한글을 그대로 둔 JSON으로 적어 SHA-256을 구한다(파이썬에서는 `json.dumps(자료, sort_keys=True, separators=(",", ":"), ensure_ascii=False)`. OPA 1.23.3과 같은 값이 나오는 것을 한글이 든 자료로 확인했다).
 - 정책의 글(Rego)의 판은 판정에 싣지 않는다. Git의 커밋이 대신한다(`docs/prd/prd-m3.md` 6절의 "리뷰를 거친 판").

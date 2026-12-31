@@ -2,7 +2,7 @@
 id: T-104
 title: 단계 2(로그인과 금고)의 계약 굳히기
 role: architect
-status: todo
+status: done
 phase: 2
 milestone: M3
 depends_on: [T-092, T-093, T-095]
@@ -43,4 +43,28 @@ ADR-T083-08(임시)의 방향을 돌려 본 뒤 계약으로 굳힌다. 단계 2
 
 ## 결과
 
-(끝낼 때 채운다)
+**한 일.** Keycloak 26.8.4, OpenBao 2.7.4, PostgreSQL 18.7, agentgateway 1.8.1을 손으로 띄워 ADR-T083-08의 방향을 돌려 보고(`docs/spikes/stage-two-check.md`) 계약으로 굳혔다.
+
+- 새 계약: `contracts/identity/`(로그인 토큰, `IDENTITY_MODE`, 세션의 소유자, Keycloak이 지킬 것), `contracts/vault/`(`LEDGER_CREDENTIALS_SOURCE`, 읽는 때, `credentials_unavailable`, 금고가 지킬 것), `contracts/pending/`(게이트웨이의 기준 설정과 실행 서비스의 명세의 바뀔 판, 옮기는 방법. 둘 다 구현 쪽과 검사가 견주는 파일이라 제자리에서 먼저 바꾸지 못한다).
+- 고친 계약: 도구 토큰의 선택 클레임(`gateway/token.schema.json`), `gateway/README.md`의 "역할과 부서를 싣는 길"과 뒤의 세 절, `api/openapi.yaml`, `approvals/`의 넷, `tools/README.md`, `policy/`의 둘, `common.md`의 "단계 2에서 더하는 것"(변수, 네트워크, 오류 코드, 시간 제한, 로깅).
+- 결정: ADR-T104-01(로그인 토큰과 세션의 소유자), ADR-T104-02(금고), ADR-T104-03(도구 토큰의 수명, 세션과 사용자의 묶음, 키 교체), ADR-0017(운영자의 재개. 임시). ADR-T083-08은 대체됨으로 바꿨다.
+- `docs/architecture/m3.md`: ADR 표, 6절의 단계 2 위험, 7절(AC-M3-23~31의 모듈과 계약, AC-06과 AC-09와 AC-15의 단계 2), 9절의 순서, 10절.
+
+**방향에서 달라진 것 하나.** ADR-T083-08의 8번은 "시작할 때" 금고를 읽는다고 했다. 계약은 뜰 때 읽지 않고 새 접속을 맺을 때 읽는다(ADR-T104-02). 금고가 내려가 있어도 서비스는 뜨고 요청이 `credentials_unavailable`로 끝난다.
+
+**참고에 온 것의 처리.**
+
+- 단계 1의 `Authorization` 거부와 `invalid_token`: `header`에서는 지금 그대로(401 `missing_identity`), `oidc`에서는 `X-User-Id`를 읽지 않고 401 `invalid_token`이다. 한 프로세스가 두 방식을 함께 받지 않는다.
+- 승인 창구의 `Host`: 보지 않는다. 토큰에 맡긴다(ADR-T104-01의 10번).
+- `credentials_unavailable`: `ledger_unavailable`과 같은 보장(바뀐 것이 없다)이고 승인 창구가 알아보는 코드에 넣는다. 구현은 T-106(`_REFUSALS`)과 T-107이다.
+- `contracts/pending/README.md`와 T-106의 `owns`: 제안에 적었다.
+- `inbox/T-091-token-lifetime-and-session-owner.md`: 여기서 정했다(ADR-T104-03). 있던 가정을 글과 확인으로 옮기는 것이고 원칙을 바꾸지 않아 사람에게 올리지 않았다. 파일은 지웠다.
+- PR 108의 검토가 남긴 옛 글 여섯을 고쳤다. `m3.md` 10절의 Docker 구성 줄, `common.md`의 "세 서비스 모두"와 DB 준비의 `expense-ledger-writer`, ADR-T087-01의 네트워크, `.env.example`과 `common.md`의 `AGENT_HUMAN_TEXT_TOOLS` 설명, `infra/README.md`의 `approvals-port` 줄.
+
+**경로 밖을 고친 것.** `.env.example`의 주석 한 곳, `infra/README.md`의 한 문장, `docs/backlog/inbox/`의 파일 둘(하나 지우고 하나 더함). 조정자가 이 작업에 함께 맡긴 것이다.
+
+**T-105~T-111과 맞춰 본 것.** `docs/backlog/inbox/T-104-stage-two-task-adjustments.md`에 있다. 큰 것은 넷이다. 방식을 고르는 두 변수를 구성에 먼저 넣는 작업이 T-105~T-107 앞에 서야 한다. `ledger_rotator`를 만드는 `db/` 작업이 T-108 앞에 서야 한다. T-106의 `owns`에 `contracts/pending/` 전체와 `contracts/README.md`, `contracts/gateway/README.md`가, T-107의 `owns`에 `contracts/approvals/writer.openapi.yaml`과 `contracts/pending/`이 들어가야 한다. T-107의 "시작할 때 읽는다"가 계약과 다르고, 원장 MCP 서버가 선택 클레임이 든 도구 토큰을 받게 고쳐야 한다(지금의 구현은 거부한다).
+
+**확인하지 못한 것.** `docs/spikes/stage-two-check.md`의 끝에 있다. 서비스의 코드가 없어 계약대로 도는지는 보지 못했다. 기준 설정 전체에 두 줄을 넣어 진짜 검사 서비스와 띄우지 않았다(시험 설정의 사본과 가짜 검사 서비스로 보았다). 연결 풀이 접속마다 새 비밀번호를 받게 하는 방법, 화면 로그인, Keycloak의 서명 키 교체, `quay.io`에서 이미지가 받아지는지도 보지 않았다.
+
+**사람 결정.** ADR-0017(운영자가 재개한 실행이 전용 신청까지 이어 주는가)을 스레드에서 카드로 물었다. 답이 오기 전이라 권장안(조회만 이어 준다)으로 진행했고 상태는 임시다.

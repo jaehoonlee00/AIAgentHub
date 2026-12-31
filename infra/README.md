@@ -142,7 +142,7 @@ make up
 Langfuse를 합치면 `langfuse-backend`와 `langfuse-ui`가 더해진다(`infra/langfuse/README.md`).
 
 - 정책 엔진으로 가는 네트워크는 둘이다. 하나로 두면 `contract-check`에서 `approvals`에 닿아, 검사 서비스를 장악한 쪽이 책임자의 이름을 적어 승인할 수 있다(ADR-T095-01).
-- `internal` 네트워크에만 붙은 컨테이너는 포트를 열 수 없어 `postgres-port`와 `approvals-port`를 따로 두었다. 하나를 함께 쓰면 승인 창구가 PostgreSQL에 닿는다. 주소 변환을 꺼서 바깥과 연결을 맺지 못하지만 완전한 차단은 아니다. 응답이 필요 없는 패킷과 이 컴퓨터로 가는 연결은 막지 않는다.
+- `internal` 네트워크에만 붙은 컨테이너는 포트를 열 수 없어 `postgres-port`와 `approvals-port`를 따로 두었다. 하나를 함께 쓰면 승인 창구가 PostgreSQL에 닿는다. 주소 변환을 꺼서 바깥과 연결을 맺지 못하지만 완전한 차단은 아니다. 응답이 필요 없는 패킷과 이 컴퓨터로 가는 연결은 막지 않는다. 이름 풀이도 남는다. 이런 네트워크의 컨테이너는 Docker의 DNS로 바깥 이름을 풀 수 있어, 승인 창구가 장악되면 이름 풀이에 실어 적은 양의 자료를 내보낼 수 있다. 승인 창구에 비밀이 없고 `postgres-port`도 같은 방식이라 막지 않았다. 폐쇄망 검증에서 다시 본다.
 - `internal`은 컨테이너에서 이 컴퓨터로 가는 연결까지 막지는 않는다. 모든 주소(`0.0.0.0`)에 연 이 컴퓨터의 서비스에는 닿을 수 있다.
 - `~/.docker/config.json`에 `proxies`가 있으면 Docker가 `HTTP_PROXY`, `HTTPS_PROXY`를 모든 컨테이너에 넣는다. `compose config`에는 보이지 않는다. 이 구성을 띄울 때는 그 설정을 쓰지 않는다.
 - 밖에 여는 포트는 진입 API(`API_PORT`, 8000), 승인 창구(`APPROVALS_PORT`, 8010), PostgreSQL(`POSTGRES_PORT`, 5432), Langfuse 화면(`LANGFUSE_PORT`, 3000)이고 모두 `127.0.0.1`에만 연다.

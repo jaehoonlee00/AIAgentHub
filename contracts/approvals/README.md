@@ -21,8 +21,8 @@
 | 하는 일 | 사람을 인증한다. 정책에 묻는다. 기록을 남긴다. 실행 서비스를 부른다 | 신청을 읽는다. 승인이나 거절을 적는다. 전용을 실행한다 |
 | 아는 것 | 누가 요청했는가 | 원장의 표와 지표의 식 |
 | 모르는 것 | 원장의 SQL, DB의 자격증명 | 누가 승인해도 되는가(정책), 사람의 인증 |
-| 가진 비밀 | 없다(단계 2에서도 Keycloak의 공개 키뿐이다) | `ledger_writer`의 접속 주소 |
-| 닿는 곳 | OPA, 실행 서비스 | PostgreSQL |
+| 가진 비밀 | 없다(단계 2에서도 Keycloak의 공개 키뿐이다. 주소에서 읽고 비밀이 아니다) | `ledger_writer`의 접속 주소. 단계 2에서는 그 대신 자기 역할 하나만 읽는 금고의 토큰(`contracts/vault/README.md`) |
+| 닿는 곳 | OPA, 실행 서비스. 단계 2에서는 Keycloak(공개 키 읽기) | PostgreSQL. 단계 2에서는 금고 |
 
 - 실행 서비스는 원장 MCP 서버와 같은 코드 묶음(`services/mcp-servers/expense-ledger/`)의 다른 실행 파일이다. 지표를 계산하는 코드와 패키지를 읽는 코드를 함께 쓴다. **프로세스와 컨테이너는 따로다.** 원장 MCP 서버(게이트웨이 뒤, 모델의 호출을 받는다)는 쓰기 역할을 갖지 않는다.
 - 승인 창구는 DB에 닿지 않는다. 신청을 읽는 것도 실행 서비스를 거친다.
@@ -33,13 +33,13 @@
 
 | 순서 | 하는 일 | 걸리면 |
 |---|---|---|
-| 1 | 사람을 인증한다. 단계 1은 `X-User-Id`, 단계 2는 Keycloak의 토큰이다. 단계 1에서 `Authorization`을 실은 요청은 `X-User-Id`가 함께 있어도 받지 않는다 | 401 |
+| 1 | 사람을 인증한다. `IDENTITY_MODE`가 `header`이면(단계 1) `X-User-Id`, `oidc`이면(단계 2) Keycloak의 로그인 토큰이다(`contracts/identity/README.md`). `header`에서 `Authorization`을 실은 요청은 `X-User-Id`가 함께 있어도 받지 않는다. `oidc`에서는 `X-User-Id`를 읽지 않는다 | 401. `header`는 `missing_identity`, `oidc`는 `invalid_token`. `oidc`에서 공개 키를 읽지 못해 확인하지 못하면 503 `identity_unavailable` |
 | 2 | 경로와 본문의 형식을 본다. 거절이면 사유가 있어야 한다 | 400 |
 | 3 | 실행 서비스에서 신청을 읽는다. 3초를 기다린다 | 없으면 4번을 `list`로 물어 책임지는 부서가 있는 사람에게만 404, 아니면 403(판정을 받지 못하면 503 `policy_unavailable`). 닿지 못하거나 쓸 수 있는 답을 받지 못하면 503 `ledger_unavailable` |
 | 4 | 정책에 묻는다(`decide`). `request`에는 3번에서 읽은 값을 넣는다 | 여기서는 끝나지 않는다. 허용, 거부, 받지 못함을 들고 5번으로 간다 |
 | 5 | 기록에 `attempt` 한 줄을 쓰고 디스크까지 내린다. 4번의 판정이 무엇이든 쓴다 | 쓰지 못하면 503 `record_failed` |
 | | 4번의 판정이 허용이 아니면 여기서 끝난다 | 거부면 403 `not_permitted`. 받지 못했으면 503 `policy_unavailable` |
-| 6 | 실행 서비스를 부른다(`approve`나 `reject`). `decided_by`는 1번의 사람, `decision_id`는 5번의 값이다 | 409면 409 `already_decided`. 503 `ledger_unavailable`이거나 연결하지 못했으면 503 `ledger_unavailable`. 답을 받지 못하면 503 `execution_unknown`. 아래 "실행 서비스의 답을 읽는 방법"에 모두 있다 |
+| 6 | 실행 서비스를 부른다(`approve`나 `reject`). `decided_by`는 1번의 사람, `decision_id`는 5번의 값이다 | 409면 409 `already_decided`. 503 `ledger_unavailable`이거나 연결하지 못했으면 503 `ledger_unavailable`. 503 `credentials_unavailable`이면(단계 2) 같은 코드의 503. 답을 받지 못하면 503 `execution_unknown`. 아래 "실행 서비스의 답을 읽는 방법"에 모두 있다 |
 | 7 | 기록에 `result` 한 줄을 쓴다 | 쓰지 못해도 답은 6번의 결과다. `approval.record_failed`(`error`) 로그를 남긴다 |
 | 8 | 지금의 신청을 200으로 돌려준다 | |
 
@@ -51,6 +51,8 @@
 - 이미 같은 쪽으로 결정된 신청(승인된 것의 승인, 거절된 것의 거절)에는 실행 서비스가 지금의 신청을 그대로 돌려준다. 승인 창구는 200으로 답한다. 이때 신청 줄의 `decided_by`와 `decision_id`는 **처음의 결정**이다. 두 번째 요청의 `attempt`와 `result`는 기록에 남지만 신청 줄을 바꾸지 않는다.
 - 같은 승인 둘이 동시에 와도 실행은 한 번이다. 실행 서비스의 조건부 갱신과 DB의 제약이 정한다(`contracts/db/README.md`의 "전용").
 - 목록과 신청 하나의 조회(`GET`)는 정책의 `list`로 묻고, 돌려받은 부서로 실행 서비스에서 읽는다. 신청 하나는 읽은 뒤 보내는 부서가 그 부서들에 없으면 403 `not_permitted`이고 `reason`은 `not_budget_owner`다. 조회는 기록에 남기지 않는다. 조회가 본 것이 무엇인지는 감사의 범위 밖이다(`docs/architecture/m3.md` 8절).
+- **단계 2에서 정책의 물음의 `subject`는 모두 로그인 토큰에서 온다.** `id`는 `preferred_username`, `roles`는 `aiagenthub_roles`, `owns`는 `aiagenthub_owns`다. 없는 클레임은 넣지 않는다. 4번의 `decide`와 조회의 `list`가 같다. 기록(`approval-record.schema.json`)의 사람도 그 `id`다. 역할과 부서는 기록에 적지 않는다. 정책의 판정과 자료의 판은 지금처럼 남는다. `header`에서는 `id`만 넣는다.
+- 자기 승인은 정책이 `subject.id`와 신청 줄의 `requested_by`를 글자로 견줘 막고(4번), 실행 서비스와 DB가 한 번 더 막는다. 두 값은 단계 2에서 모두 로그인 토큰의 `preferred_username`에서 나온다. 신청 쪽은 진입 API가 도구 토큰의 `sub`에 실은 값이다. Keycloak이 이름을 소문자로 저장하므로 대소문자로 갈리지 않는다(`docs/spikes/stage-two-check.md`).
 - 승인 창구는 받은 요청의 본문에서 신청의 값(금액, 부서, 신청한 사람)을 받지 않는다. 보여 주는 값은 실행 서비스가 저장소에서 읽어 준 것이다. 모델이 답에 적은 요약은 여기에 닿는 길이 없다.
 
 ### 실행 서비스의 답을 읽는 방법
@@ -68,6 +70,7 @@
 | 연결하지 못했다(보낸 것이 없다) | 503 `ledger_unavailable` | 503 `ledger_unavailable` | 3번에서 읽은 값 |
 | 그 밖의 모든 것. 시간 초과(읽기 3초, 결정 15초), 보낸 뒤의 끊김, 500, 짝이 맞지 않는 코드, 형식에 맞지 않는 200, 목록에 섞인 묻지 않은 부서나 상태의 신청 | 503 `ledger_unavailable` | 503 `execution_unknown` | `unknown`과 `null` |
 
+- 단계 2에서 표에 한 줄이 더해진다. 실행 서비스의 503 `credentials_unavailable`은 `ledger_unavailable`과 같은 보장(이 요청으로 바뀐 것이 없다)이다. 읽기(3번, `GET`)에서는 503 `credentials_unavailable`, 결정(6번)에서도 503 `credentials_unavailable`이고 `result`에는 3번에서 읽은 값을 적는다. 승인 창구가 이 코드를 모르면 "그 밖의 모든 것"으로 읽어 `execution_unknown`이 되고, 금고가 없어 실행되지 않은 것이 "반영됐을 수 있다"로 전해진다(AC-M3-29). 3번의 읽기에서 이 코드를 받으면 결정은 4번으로 가지 않고 거기서 끝난다. `ledger_unavailable`과 같다.
 - "3번에서 읽은 값"은 실행 서비스가 바뀐 것이 없다고 답했을 때 적는다. 3번과 6번 사이에 다른 결정이 끼어들어 409가 됐으면 그 값은 끼어든 결정의 앞의 것이다. `conflict`가 그것을 알리고, 지금의 상태는 신청 줄에 있다.
 - 읽기에서는 무엇이 틀렸든 바뀐 것이 없으므로 모두 `ledger_unavailable`이다. 결정에서는 보낸 뒤의 일을 알 수 없으면 `execution_unknown`이다. 반영되지 않았다고 미루어 답하지 않는다.
 
@@ -93,7 +96,9 @@ python -m aiagenthub_approvals.cli --user lead-park reject TRQ-7K2M9QXA --reason
 - `--url`로 승인 창구의 주소를 준다. 기본은 `http://127.0.0.1:8010`이다. `--json`을 주면 승인 창구의 답을 JSON 그대로 낸다. 셋 다 `list` 같은 하위 명령의 앞에 둔다.
 - 받아들여지면 0으로, 거부되거나 답을 받지 못하면 1로 끝나고 표준 오류에 `code`와 `reason`을 적는다. 인자가 틀리면 2로 끝난다. 승인 창구를 25초 기다린다.
 - **`approve`의 0은 "실행됨"이 아니다.** 승인 창구가 200으로 답했다는 뜻이고, 그때의 `status`는 `executed`일 수도 `failed`(잔액 부족)나 `approved`(승인됐고 실행을 기다린다)일 수도 있다. 실행됐는지는 출력의 `status`와 `applied`로 본다.
-- `--user`는 단계 1의 시험용 신원이다. 단계 2에서 로그인 토큰으로 바뀐다.
+- `--user`는 `header` 방식의 시험용 신원이다. `X-User-Id`로 보낸다.
+- **단계 2에서는 `--token-file <경로>`로 로그인 토큰이 든 파일을 준다**(T-106). 명령은 파일의 글을 `Authorization: Bearer`로 보낸다. 토큰을 인자로 받지 않는다. 인자는 프로세스 목록에 보인다. `--user`와 `--token-file`은 하나만 준다. 둘 다 주거나 둘 다 빼면 2로 끝난다. 명령은 토큰을 스스로 받지 않고, 내용을 읽거나 출력하지도 않는다. 토큰은 승인권자가 Keycloak에서 클라이언트 `aiagenthub-desk`로 받는다. 수명이 300초라 명령마다 새로 받는 것이 보통이다.
+- 어느 방식인지는 승인 창구가 정한다. `oidc`의 승인 창구에 `--user`로 부르면 401 `invalid_token`, `header`의 승인 창구에 `--token-file`로 부르면 401 `missing_identity`다.
 
 ## 실행 서비스
 

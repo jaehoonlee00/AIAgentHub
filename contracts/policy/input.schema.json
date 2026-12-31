@@ -47,7 +47,7 @@
                 "type": "string",
                 "pattern": "^[a-z][a-z0-9_]{0,39}$"
               },
-              "description": "단계 2에서만. 로그인 토큰에서 온 값. identity_source가 policy_data이면 정책이 읽지 않는다"
+              "description": "단계 2에서만. 로그인 토큰에서 온 값(contracts/identity/README.md의 '역할과 부서'). 검사 서비스는 도구 토큰의 roles를, 승인 창구는 로그인 토큰의 aiagenthub_roles를 넣는다. identity_source가 policy_data이면 정책이 읽지 않는다"
             },
             "owns": {
               "type": "array",
@@ -106,7 +106,7 @@
                 "type": "string",
                 "pattern": "^[a-z][a-z0-9_]{0,39}$"
               },
-              "description": "단계 2에서만. 로그인 토큰에서 온 값. identity_source가 policy_data이면 정책이 읽지 않는다"
+              "description": "단계 2에서만. 로그인 토큰에서 온 값(contracts/identity/README.md의 '역할과 부서'). 검사 서비스는 도구 토큰의 roles를, 승인 창구는 로그인 토큰의 aiagenthub_roles를 넣는다. identity_source가 policy_data이면 정책이 읽지 않는다"
             },
             "owns": {
               "type": "array",
@@ -174,7 +174,7 @@
                   "type": "string"
                 },
                 "amount": {
-                  "description": "도구가 받은 값 그대로. 정책은 1 이상의 정수가 아니면 거부한다"
+                  "description": "저장된 신청의 금액. 실행 서비스가 신청 줄에서 읽은 값이고 승인 창구가 형식을 본 뒤에 넣는다. decide는 금액을 판정에 쓰지 않는다. 한도는 신청의 규칙(request)이고 승인에서 다시 보지 않는다(ADR-T087-01)"
                 }
               }
             }
@@ -211,7 +211,7 @@
                 "type": "string",
                 "pattern": "^[a-z][a-z0-9_]{0,39}$"
               },
-              "description": "단계 2에서만. 로그인 토큰에서 온 값. identity_source가 policy_data이면 정책이 읽지 않는다"
+              "description": "단계 2에서만. 로그인 토큰에서 온 값(contracts/identity/README.md의 '역할과 부서'). 검사 서비스는 도구 토큰의 roles를, 승인 창구는 로그인 토큰의 aiagenthub_roles를 넣는다. identity_source가 policy_data이면 정책이 읽지 않는다"
             },
             "owns": {
               "type": "array",
