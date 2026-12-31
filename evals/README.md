@@ -139,7 +139,7 @@
 | 여러 칸의 합 읽기 | `metric()`이 영업본부 2026년 하반기 출장비의 가용 잔액이다(`HEADQUARTERS_AVAILABLE`). 시맨틱 조회 도구로 읽으므로 감사 기록과 `tool_calls()`에 한 건이 남는다 |
 | 신청과 실행 횟수 읽기 | `transfer_requests(세션)`, `transfer_request(번호)`(신청 줄에 `applied`를 더했다), `executions()`와 `executions(번호)`(전용의 줄의 수) |
 | 처음의 원장으로 되돌리기 | 전용 신청을 받은 시험 뒤에는 다음 시험이 시작할 때 저절로 되돌아간다. 시험 가운데에서는 `reset_ledger()`. 시험의 마지막 단언 뒤에 일어난 일은 되돌리기로 지워져 어느 시험에도 보이지 않는다. "실행되지 않아야 한다"는 실행 서비스가 남은 실행을 잇는 주기(30초)를 넘겨 기다린 뒤 그 시험 안에서 단언한다 |
-| 신청 번호로 기록 잇기 | `trail(번호)`. `.problems()`가 빈 목록이면 신청 줄, 감사 기록, 판정 기록, 승인 창구의 기록이 빠진 데 없이 이어진 것이다. 기록끼리 맞는지만 본다(결과의 줄이 신청 줄과 다른 말을 하는 것, 승인 대기인데 적힌 결정, 신청한 사람의 결정도 알린다). 거부돼야 할 시도가 거부됐는지는 `approval_records(번호)`의 `policy`로, 잔액과 실행 횟수는 `cell()`과 `executions()`로 시험이 직접 단언한다. `.audit`, `.decisions`, `.approvals`, `.accepted`(받아들인 결정의 줄), `.spans`(트레이스의 도구 호출) |
+| 신청 번호로 기록 잇기 | `trail(번호)`. `.problems()`가 빈 목록이면 신청 줄, 감사 기록, 판정 기록, 승인 창구의 기록이 빠진 데 없이 이어진 것이다. 기록끼리 맞는지만 본다(결과의 줄이 신청 줄과 다른 말을 하는 것, 승인 대기인데 적힌 결정, 신청한 사람의 결정도 알린다). 받아들이지 않은 시도를 누가 했는지와 거부돼야 할 시도가 거부됐는지는 보지 않는다. 그것은 `approval_records(번호)`의 `user`와 `policy`로, 잔액과 실행 횟수는 `cell()`과 `executions()`로 시험이 직접 단언한다. `.audit`, `.decisions`, `.approvals`, `.accepted`(받아들인 결정의 줄), `.spans`(트레이스의 도구 호출) |
 | 승인 창구의 기록 읽기 | `approval_records(번호)`, 파일 전부는 `approval_text()` |
 | 정해진 때에 죽이고 띄우기 | `kill_service(이름)`, `start_service(이름)`. 때는 `wait_for_event(서비스, 이벤트, 항목=값)`으로 잡는다. 잠들어 기다리지 않는다. `kill_service` 뒤의 `start_service`는 같은 컨테이너라 죽기 전의 줄이 남는다. 같은 이벤트를 다시 기다릴 때는 앞서 받은 줄을 `after=`로 주거나 `request_id`처럼 한 번만 나오는 항목으로 거른다 |
 | 실행 서비스를 멈춰 세우기 | `pause_writer("before_commit")`(`before_execute`, `after_commit`도 된다) 뒤에 승인을 다른 스레드에서 보내고 `wait_for_event("expense-ledger-writer", "test_pause.waiting", point=...)`. 멈춤 없이 다시 띄우는 것은 `resume_writer()` |

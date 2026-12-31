@@ -93,6 +93,7 @@ PENDING = {
     "decision_id": None,
     "applied": False,
 }
+WAITING_RESULT = {**APPROVALS[1], "status": "approved", "applied": False}
 DENIED_ID = APPROVALS[2]["decision_id"]
 OTHER_ID = "3f0e7a52-5c0e-4a39-9d5e-6a3f0f6f1b0f"
 # 실행된 신청에 다른 결정의 거절이 충돌 없이 받아들여졌다고 적힌 기록
@@ -207,6 +208,13 @@ def test_pending_and_rejected_requests_are_joined() -> None:
         changed(APPROVALS[1], decision_id=DECISION_ID[:-1] + "9", action="reject", conflict=True),
     ]
     assert trail(approvals=again).problems() == []
+    # 반대로 끝난 신청의 결정이 실행 서비스에 닿지 못하면 앞서 읽은 값이 충돌 없이 적힌다.
+    unreached = [
+        *APPROVALS[:2],
+        OTHER_REJECTION[0],
+        changed(APPROVALS[1], decision_id=OTHER_ID, action="reject"),
+    ]
+    assert trail(approvals=unreached).problems() == []
     # 응답을 받기 전에 부른 쪽이 끊긴 접수는 감사 기록에 unknown으로 남는다. 어긋난 것이 아니다.
     unknown = {key: value for key, value in AUDIT.items() if key != "audit.is_error"}
     assert trail(audit=[changed(unknown, reason="DownstreamDisconnect")]).problems() == []
@@ -290,6 +298,26 @@ def test_pending_and_rejected_requests_are_joined() -> None:
             {"approvals": [*APPROVALS[:2], *OTHER_REJECTION]},
             "상태(rejected)가 신청 줄(executed)과 어긋난다",
         ),
+        (
+            {"approvals": [APPROVALS[0], changed(APPROVALS[1], status="pending", applied=False)]},
+            "받아들여지지 않았다고 한다(pending)",
+        ),
+        (
+            {
+                "request": changed(REQUEST, status="rejected", applied=False),
+                "approvals": [APPROVALS[0], WAITING_RESULT],
+            },
+            "상태(approved)가 신청 줄(rejected)과 어긋난다",
+        ),
+        (
+            {"approvals": [APPROVALS[0], changed(APPROVALS[1], applied=False)]},
+            "상태(executed)와 반영(False)이 어긋난다",
+        ),
+        (
+            {"approvals": [APPROVALS[0], changed(APPROVALS[1], status="approved")]},
+            "상태(approved)와 반영(True)이 어긋난다",
+        ),
+        ({"approvals": [APPROVALS[0], *APPROVALS]}, "같은 decision_id의 시도가 두 줄 이상이다"),
     ],
 )
 def test_each_broken_link_is_reported(given: dict[str, Any], problem: str) -> None:
@@ -415,6 +443,17 @@ def test_command_joins_by_request_number(
     # 볼 수 없는 사람에게는 신청을 읽어 주지 않는다. 기록만으로 잇지 않는다.
     assert transfer_trail.main([REQUEST_ID, "--user", "lead-yoon", *arguments[3:]]) == 1
     assert "신청을 읽지 못했다: 403 not_permitted" in capsys.readouterr().err
+    # 승인 창구가 물은 것과 다른 신청을 주면 잇지 않는다(가짜는 무엇을 물어도 같은 신청을 준다).
+    assert transfer_trail.main(["TRQ-7K2M9QXB", *arguments[1:]]) == 1
+    assert "승인 창구가 다른 신청을 주었다" in capsys.readouterr().err
+    # 어긋난 곳을 알리는 글에서도 기록의 글이 화면을 바꾸지 못한다.
+    (tmp_path / "decision").write_text(lines(PASSED), encoding="utf-8")
+    forged = changed(AUDIT, **{"audit.tool": "a\x1b[2Jb"})
+    (tmp_path / "audit").write_text(lines(forged), encoding="utf-8")
+    assert transfer_trail.main(arguments) == 1
+    printed = capsys.readouterr()
+    assert "감사 기록의 도구가 a\\x1b[2Jb이다" in printed.err
+    assert "\x1b" not in printed.err + printed.out
     # 신청 번호의 꼴이 아니면 승인 창구를 부르지 않는다.
     assert transfer_trail.main(["TRQ-1?status=x", *arguments[1:]]) == 1
     assert "신청 번호의 꼴이 아니다" in capsys.readouterr().err
@@ -423,7 +462,7 @@ def test_command_joins_by_request_number(
 def test_printed_text_cannot_change_the_screen() -> None:
     # 도구 이름은 부른 쪽이 정한 글이다. 방향을 바꾸는 글자와 ESC를 풀어 적는다.
     shown = trail(audit=[changed(AUDIT, **{"audit.tool": "a\u202e\x1b[2Jb"})]).describe()
-    assert "a\\u202e\\u001b[2Jb" in shown and "\x1b" not in shown and "\n" in shown
+    assert "a\\u202e\\x1b[2Jb" in shown and "\x1b" not in shown and "\n" in shown
 
 
 def test_module_runs_as_a_command() -> None:

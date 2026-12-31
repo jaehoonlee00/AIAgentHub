@@ -138,6 +138,8 @@ class Trail:
     def _approval_problems(self) -> list[str]:
         request, found = self.request, []
         attempts = {r.decision_id: r for r in self.approvals if r.kind == "attempt"}
+        if len(attempts) != sum(r.kind == "attempt" for r in self.approvals):
+            found.append("같은 decision_id의 시도가 두 줄 이상이다")
         for record in self.approvals:
             if record.kind == "result" and record.decision_id not in attempts:
                 found.append(f"시도의 줄이 없는 결과가 있다({record.decision_id})")
@@ -186,8 +188,12 @@ class Trail:
         if not agrees:
             status = request["status"]
             found.append(f"{where}의 상태({result.status})가 신청 줄({status})과 어긋난다")
-        if not result.conflict and result.status not in AFTER[result.action]:
+        # 받아들이지 않은 결정의 결과는 충돌이 아니어도 반대쪽의 상태일 수 있다. 결정에 앞서 읽은
+        # 뒤 실행 서비스에 닿지 못하면 읽은 값이 그대로 적힌다. 그래서 받아들인 결정만 본다.
+        if accepted and result.status not in AFTER[result.action]:
             found.append(f"{where}의 상태({result.status})가 그 결정({result.action})과 어긋난다")
+        if (result.status == "executed") != bool(result.applied):
+            found.append(f"{where}의 상태({result.status})와 반영({result.applied})이 어긋난다")
         return found
 
     def describe(self) -> str:
@@ -236,9 +242,9 @@ class Trail:
 
 
 def visible(text: str) -> str:
-    """보이지 않는 글자를 \\uXXXX로 풀어 적는다. 기록의 글이 화면을 바꾸지 못하게 한다."""
+    """보이지 않는 글자를 \\x1b, \\u202e의 꼴로 풀어 적는다. 화면을 바꾸지 못하게 한다."""
     return "".join(
-        f"\\u{ord(char):04x}" if unicodedata.category(char) in _INVISIBLE else char for char in text
+        ascii(char)[1:-1] if unicodedata.category(char) in _INVISIBLE else char for char in text
     )
 
 
