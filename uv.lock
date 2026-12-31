@@ -91,6 +91,7 @@ dependencies = [
     { name = "fastapi" },
     { name = "httpx2" },
     { name = "pydantic" },
+    { name = "pyjwt", extra = ["crypto"] },
     { name = "uvicorn" },
 ]
 
@@ -99,6 +100,7 @@ requires-dist = [
     { name = "fastapi", specifier = "==0.170.1" },
     { name = "httpx2", specifier = "==2.18.4" },
     { name = "pydantic", specifier = "==2.14.4" },
+    { name = "pyjwt", extras = ["crypto"], specifier = "==2.15.1" },
     { name = "uvicorn", specifier = "==0.58.0" },
 ]
 
@@ -593,6 +595,7 @@ version = "0.0.0"
 source = { editable = "services/mcp-servers/expense-ledger" }
 dependencies = [
     { name = "aiagenthub-context" },
+    { name = "httpx2" },
     { name = "jsonschema" },
     { name = "mcp" },
     { name = "psycopg", extra = ["binary"] },
@@ -606,6 +609,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "aiagenthub-context", editable = "libs/context" },
+    { name = "httpx2", specifier = "==2.18.4" },
     { name = "jsonschema", specifier = "==4.26.0" },
     { name = "mcp", specifier = "==2.4.1" },
     { name = "psycopg", extras = ["binary"], specifier = "==3.3.11" },

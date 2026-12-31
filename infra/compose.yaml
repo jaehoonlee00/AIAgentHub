@@ -213,6 +213,8 @@ services:
     <<: *python-service
     command: [python, -m, expense_ledger, --host, 0.0.0.0]
     environment:
+      # DB의 자격증명이 오는 곳(contracts/vault/README.md). env는 아래의 접속 주소다. 기본값이 없는 변수라 적는다.
+      LEDGER_CREDENTIALS_SOURCE: env
       LEDGER_DATABASE_URL: postgresql://ledger_reader:${LEDGER_READER_DB_PASSWORD:?make up이 만든다}@postgres:5432/${POSTGRES_DB:-aiagenthub}
       # 전용 신청의 줄을 넣는 역할(M3). 접수 도구만 쓴다. 원장의 값은 이 역할로도 바꾸지 못한다.
       LEDGER_INTAKE_DATABASE_URL: postgresql://ledger_intake:${LEDGER_INTAKE_DB_PASSWORD:?make up이 만든다}@postgres:5432/${POSTGRES_DB:-aiagenthub}
@@ -250,6 +252,8 @@ services:
     <<: *python-service
     command: [python, -m, expense_ledger.writer, --host, 0.0.0.0, --port, "9104"]
     environment:
+      # 원장 MCP 서버의 것과 같은 뜻이다.
+      LEDGER_CREDENTIALS_SOURCE: env
       LEDGER_WRITER_DATABASE_URL: postgresql://ledger_writer:${LEDGER_WRITER_DB_PASSWORD:?make up이 만든다}@postgres:5432/${POSTGRES_DB:-aiagenthub}
       CONTEXT_PACKAGES_DIR: /app/packages/context
       CONTEXT_PACKAGE: finance-budget
@@ -279,6 +283,8 @@ services:
     <<: *python-service
     command: [python, -m, aiagenthub_approvals, --host, 0.0.0.0, --port, "8010"]
     environment:
+      # runtime의 것과 같은 뜻이다. 둘의 방식이 같아야 한다.
+      IDENTITY_MODE: header
       POLICY_URL: http://opa:8181
       LEDGER_WRITER_URL: http://expense-ledger-writer:9104
       APPROVAL_LOG_PATH: /var/log/approvals/approvals.jsonl
@@ -314,6 +320,9 @@ services:
     # 개인 키 파일의 주인과 같아야 읽을 수 있다. 값은 infra/tools/make_secrets.py가 정한다.
     user: "${RUNTIME_UID:?make up이 만든다}:10001"
     environment:
+      # 사람의 신원을 얻는 방식(contracts/identity/README.md). header는 X-User-Id에 적힌 이름이고 인증이 아니다.
+      # 기본값이 없는 변수라 적는다. 셸이나 .env로 바꾸는 길은 두지 않는다. 정책의 자료와 짝이 맞아야 한다.
+      IDENTITY_MODE: header
       DATABASE_URL: postgresql://runtime:${RUNTIME_DB_PASSWORD:?make up이 만든다}@postgres:5432/${POSTGRES_DB:-aiagenthub}
       DEFAULT_AGENT_ID: ${DEFAULT_AGENT_ID:-expense-agent}
       TOOL_TOKEN_PRIVATE_KEY_FILE: /run/secrets/tool-token.pem
