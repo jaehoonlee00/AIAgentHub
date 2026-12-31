@@ -110,7 +110,7 @@ infra/tools/stage2.sh logs openbao    # 다른 Compose 명령. compose.sh와 쓰
 make reset-ledger COMPOSE=./infra/tools/stage2.sh
 ```
 
-프로젝트 이름(`aiagenthub-stage2`), 볼륨, 비밀의 디렉터리(`infra/.local/stage2/`)가 단계 1과 다르다. 단계 1의 DB에는 확인하지 않은 이름의 세션과 신청이 있어서 이어 쓰지 않는다. 호스트의 포트는 같으므로 둘을 함께 띄우려면 한쪽의 포트를 바꾼다.
+프로젝트 이름(`aiagenthub-stage2`), 볼륨, 비밀의 디렉터리(`infra/.local/stage2/`)가 단계 1과 다르다. 단계 1의 DB에는 확인하지 않은 이름의 세션과 신청이 있어서 이어 쓰지 않는다. 볼륨은 프로젝트 이름으로만 나뉘므로 단계 2를 띄울 때 `COMPOSE_PROJECT_NAME`이나 `-p`로 단계 1의 이름(`aiagenthub`)을 주지 않는다. 호스트의 포트는 같으므로 둘을 함께 띄우려면 한쪽의 포트를 바꾼다.
 
 ```mermaid
 flowchart LR
@@ -130,7 +130,7 @@ flowchart LR
   writer --> postgres
 ```
 
-바뀌는 것은 넷이다. `runtime`과 `approvals`가 `IDENTITY_MODE=oidc`, 원장의 두 서비스가 `LEDGER_CREDENTIALS_SOURCE=vault`, `opa`의 자료가 `packages/policy/data-token`, `migrate`가 `ledger_rotator`를 만든다. 앞의 셋이 어긋나면 신청, 승인, 목록이 닫힌다.
+바뀌는 것은 넷이다. `runtime`과 `approvals`가 `IDENTITY_MODE=oidc`, 원장의 두 서비스가 `LEDGER_CREDENTIALS_SOURCE=vault`, `opa`의 자료가 `packages/policy/data-token`, `migrate`가 `ledger_rotator`를 만든다. 신원의 방식 둘과 `opa`의 자료는 짝이 맞아야 한다. 어긋나면 신청, 승인, 목록이 닫힌다(`contracts/identity/README.md`).
 
 | 네트워크 | 붙는 것 | 바깥 통신 |
 |---|---|---|
@@ -157,7 +157,8 @@ uv run python -m aiagenthub_approvals.cli --token-file /tmp/lead-park.token list
 - 토큰은 5분 산다. 끝나면 다시 로그인한다. `chat`의 토큰은 진입 API만, `desk`의 토큰은 승인 창구만 받는다. `X-User-Id`만 적은 요청은 401이다.
 - 사용자, 역할, 부서는 `infra/keycloak/realm.json`에, 사용자 프로필은 `user-profile.json`에 있다. 고치고 `make up-stage2`를 다시 부르면 쓰인다. **Keycloak의 자료는 컨테이너 안에만 있다.** 관리 화면에서 고친 것은 다음에 띄울 때 사라진다. 관리자는 `admin`이고 비밀번호는 `infra/.local/stage2/keycloak/admin-password`다.
 - 틀린 비밀번호를 거듭 넣으면 그 계정이 잠시 잠긴다. 시간이 지나면 풀린다.
-- `KEYCLOAK_PORT`는 토큰의 발급자에 들어간다. 바꾸면 `make up-stage2`를 다시 부른다. 발급자의 끝에 `/`를 붙이면 서비스는 뜨지만 모든 토큰이 거부된다.
+- Keycloak의 이벤트 기록(로그인 성공, 관리 화면의 변경)은 켜지 않았다. 로그에는 실패한 로그인만 남는다. PoC에서 생략한 것이다. 도구 호출과 승인의 기록은 단계 1과 같이 남는다.
+- `KEYCLOAK_PORT`는 토큰의 발급자에 들어간다. 바꾸면 `make up-stage2`를 다시 부른다. `login.py`도 셸의 이 변수를 읽는다. `.env`에만 적었으면 `--url http://127.0.0.1:포트`를 준다. 발급자의 끝에 `/`를 붙이면 서비스는 뜨지만 모든 토큰이 거부된다.
 
 ### 금고
 

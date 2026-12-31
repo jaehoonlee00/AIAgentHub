@@ -6,6 +6,7 @@
 개발용으로 띄워 둔 것을 건드리지 않게 프로젝트 이름과 비밀 디렉터리를 따로 쓴다.
 """
 
+import base64
 import json
 import os
 import secrets
@@ -282,7 +283,7 @@ def test_running_realm_keeps_the_names_and_limits_the_tokens(admin: dict[str, An
     assert profile["username"]["permissions"]["edit"] == ["admin"]
 
 
-def test_realm_has_the_people_of_the_stage1_policy(admin: dict[str, Any]) -> None:
+def test_realm_has_the_people_of_the_stage1_policy(stack: Stack, admin: dict[str, Any]) -> None:
     """이름, 역할, 부서가 단계 1의 정책 자료와 같다. 운영자만 단계 2에서 더한다."""
     text = (ROOT / "packages/policy/data/aiagenthub/org/data.json").read_text(encoding="utf-8")
     org = json.loads(text)
@@ -294,10 +295,22 @@ def test_realm_has_the_people_of_the_stage1_policy(admin: dict[str, Any]) -> Non
         for name, user in found.items()
         if user.get("attributes", {}).get("owns")
     } == owns
+    # 역할은 로그인 토큰에 실린 것으로 견준다. 토큰은 단언에 넣지 않는다.
+    roles = {name: sorted(user["roles"]) for name, user in org["users"].items()}
+    roles["ops-han"] = ["session_operator"]
+    carried = {}
+    for name in roles:
+        payload = Path(stack.token("chat", name)).read_text(encoding="ascii").split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+        carried[name] = sorted(claims.get("aiagenthub_roles", []))
+    assert carried == roles
 
 
-def test_user_cannot_change_the_department_they_own(stack: Stack) -> None:
-    """계정 API로 자기 부서를 적어도 바뀌지 않는다. 다음 토큰의 부서가 그대로다."""
+def test_login_token_does_not_open_the_account_api(stack: Stack) -> None:
+    """두 로그인의 토큰은 계정 API의 것이 아니다. 자기 부서를 적는 요청이 닿지 못한다.
+
+    부서를 관리자만 고치는 것은 영역의 설정을 읽는 위의 시험이 본다.
+    """
     for client in ("chat", "desk"):
         headers = stack.login(client, "staff-jung")
         body = json.dumps({"username": "lead-park", "attributes": {"owns": ["영업2팀"]}}).encode()

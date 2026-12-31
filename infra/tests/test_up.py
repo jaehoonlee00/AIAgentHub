@@ -113,6 +113,7 @@ def test_stage2_does_not_start_the_ledger_services_on_an_unprepared_vault(
     assert "띄우지 못했다" in result.stderr
     assert not [call for call in calls if "--no-deps" in call]
     assert f"{LOGS} keycloak openbao" in calls
+    assert ("금고를 준비하지 못했다" in result.stderr) == (failing == "vault")
 
 
 def test_pair_is_removed_before_anything_is_started(tools: Path) -> None:

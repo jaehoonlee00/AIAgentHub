@@ -222,6 +222,16 @@ def test_stage2_files_are_kept_and_the_service_tokens_are_not_emptied(stage2: Pa
     assert contents(stage2) == before
 
 
+def test_stage2_fills_in_a_directory_made_by_stage1(made: Path) -> None:
+    before = read_settings(made)
+    result = run(made, "--stage2")
+    assert result.returncode == 0, result.stderr
+    after = read_settings(made)
+    assert after.keys() - before.keys() == {"LEDGER_ROTATOR_DB_PASSWORD", "VAULT_GID"}
+    kept = [name for name in before if after[name] != before[name]]
+    assert kept == []
+
+
 def test_stage1_makes_nothing_of_stage2(made: Path) -> None:
     assert not {"LEDGER_ROTATOR_DB_PASSWORD", "VAULT_GID"} & read_settings(made).keys()
     assert not (made / "keycloak").exists() and not (made / "vault").exists()

@@ -44,7 +44,11 @@ start() {
     others=$(printf '%s\n' "$services" | grep -vx -e expense-ledger -e expense-ledger-writer -e migrate) &&
     # shellcheck disable=SC2086
     "$compose" "$@" up --detach --wait $others &&
-    "$tools/vault.sh" prepare "$@" &&
+    { "$tools/vault.sh" prepare "$@" || {
+      # migrate는 돌았고 금고가 비밀번호를 다 바꾸지 못했다.
+      echo "금고를 준비하지 못했다. 원장의 DB가 secrets.env의 처음 비밀번호를 아직 받을 수 있다. 다시 부르거나 내린다." >&2
+      false
+    }; } &&
     "$compose" "$@" up --detach --wait --no-deps --force-recreate expense-ledger expense-ledger-writer
 }
 

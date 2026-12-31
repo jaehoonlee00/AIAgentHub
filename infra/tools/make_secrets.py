@@ -216,7 +216,10 @@ def main() -> None:
         "TOOL_TOKEN_KEY_ID": KEY_ID,
         "RUNTIME_UID": str(runtime_uid),
     }
+    added_later = [*ADDED_LATER]
     if stage2:
+        # 단계 1이 만든 디렉터리를 받아도 모자란 채로 두지 않는다.
+        added_later += ["LEDGER_ROTATOR_DB_PASSWORD", "VAULT_GID"]
         settings |= {
             "LEDGER_ROTATOR_DB_PASSWORD": secrets.token_hex(32),
             # 금고의 컨테이너가 루트 토큰의 파일을 읽을 그룹(infra/compose.stage2.yaml)
@@ -230,7 +233,7 @@ def main() -> None:
     if create(directory / "secrets.env", text.encode(), 0o600):
         created.append("secrets.env")
     else:
-        later = {name: settings[name] for name in ADDED_LATER}
+        later = {name: settings[name] for name in added_later}
         created += [
             f"secrets.env의 {name}" for name in add_missing(directory / "secrets.env", later)
         ]

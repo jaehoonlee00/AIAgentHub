@@ -194,8 +194,8 @@ M2에서 게이트웨이가 도구 호출을 MCP 서버로 넘기기 전에 검�
 | `AGENT_MAX_TOOL_CALLS_PER_RESPONSE` | 하네스 | `10` | 모델의 응답 하나에 든 도구 호출의 상한. 넘으면 그 응답의 호출을 하나도 보내지 않는다. 1 이상 50 이하 |
 | `AGENT_HUMAN_TEXT_TOOLS` | 하네스 | `get_transfer_requests` | 사람이 쓴 글을 결과에 싣는 도구의 이름. 쉼표로 나눈다. 이 도구의 결과를 모델에게 준 실행에서는 쓰기 도구를 부르지 않는다(`contracts/harness/README.md`). 빈 값을 주면 `config.invalid`로 뜨지 않는다. **적은 값은 기본값에 더해지지 않고 기본값을 갈음한다.** `get_transfer_requests`를 뺀 값을 주면 그 도구에 대해서는 규칙이 조용히 꺼진다. 다른 도구를 더할 때는 `get_transfer_requests`를 함께 적는다. 구성 시험은 빈 글로 넘기는 것만 막는다 |
 | `TOOL_TOKEN_JWKS_FILE` | 원장 MCP 서버 | 필수 | 도구 토큰의 공개 키(`jwks.json`). 게이트웨이가 읽는 것과 같은 파일을 읽기 전용으로 붙인다 |
-| `LEDGER_INTAKE_DATABASE_URL` | 원장 MCP 서버 | 필수 | `ledger_intake` 역할의 접속 주소 (비밀). 접수 도구만 쓴다 |
-| `LEDGER_WRITER_DATABASE_URL` | 실행 서비스 | 필수 | `ledger_writer` 역할의 접속 주소 (비밀). **이 변수를 받는 프로세스는 실행 서비스 하나다.** 읽기도 이 역할로 한다. 실행 서비스에는 다른 DB 접속 주소를 주지 않는다 |
+| `LEDGER_INTAKE_DATABASE_URL` | 원장 MCP 서버 | `env`에서 필수 | `ledger_intake` 역할의 접속 주소 (비밀). 접수 도구만 쓴다 |
+| `LEDGER_WRITER_DATABASE_URL` | 실행 서비스 | `env`에서 필수 | `ledger_writer` 역할의 접속 주소 (비밀). **이 변수를 받는 프로세스는 실행 서비스 하나다.** 읽기도 이 역할로 한다. 실행 서비스에는 다른 DB 접속 주소를 주지 않는다 |
 | `CONTEXT_PACKAGES_DIR`, `CONTEXT_PACKAGE` | 실행 서비스 | 원장 MCP 서버와 같다 | 실행할 때 다시 보는 기준 지표의 식을 읽는다. 원장 MCP 서버와 같은 패키지를 붙인다 |
 | `LEDGER_INTAKE_DB_PASSWORD`, `LEDGER_WRITER_DB_PASSWORD` | `migrate` | 필수 | 두 접속 역할의 비밀번호 (비밀). 다섯 역할의 것이 서로 달라야 한다 |
 | `POLICY_URL` | 검사 서비스, 승인 창구 | 필수 | OPA의 주소. 예: `http://opa:8181` |
@@ -213,8 +213,8 @@ M2에서 게이트웨이가 도구 호출을 MCP 서버로 넘기기 전에 검�
 | `TEST_WRITER_PAUSE`, `TEST_WRITER_PAUSE_SECONDS` | 실행 서비스 | 없음 | 시험에서만. 종단 시험의 구성에만 넘긴다(`approvals/README.md`의 "실행 서비스"). 빈 글이면 꺼진 것이다 |
 
 - 승인 창구에는 DB의 접속 주소나 비밀번호, 서명 키, 모델 키를 주지 않는다. 검사 서비스도 그대로 주지 않는다. OPA에는 환경 변수로 주는 값이 없다.
-- `runtime`에는 위의 어느 변수도 주지 않는다(`AGENT_MAX_TOOL_CALLS_PER_RESPONSE`, `AGENT_HUMAN_TEXT_TOOLS`, `IDENTITY_MODE`만 예외다). 특히 `POLICY_URL`, `LEDGER_WRITER_URL`을 주지 않고, 그 서비스들이 붙은 네트워크에 `runtime`을 붙이지 않는다.
-- 원장 MCP 서버는 `LEDGER_INTAKE_DATABASE_URL`이나 `TOOL_TOKEN_JWKS_FILE`이 없으면 `config.invalid`로 뜨지 않는다. 접수 도구만 못 쓰는 채로 뜨지 않는다.
+- `runtime`에는 위의 어느 변수도 주지 않는다(`AGENT_MAX_TOOL_CALLS_PER_RESPONSE`, `AGENT_HUMAN_TEXT_TOOLS`, `IDENTITY_MODE`와, `oidc`일 때의 `OIDC_ISSUER`, `OIDC_JWKS_URL`만 예외다). 특히 `POLICY_URL`, `LEDGER_WRITER_URL`을 주지 않고, 그 서비스들이 붙은 네트워크에 `runtime`을 붙이지 않는다.
+- 원장 MCP 서버는 `TOOL_TOKEN_JWKS_FILE`이 없거나, `env`에서 `LEDGER_INTAKE_DATABASE_URL`이 없으면 `config.invalid`로 뜨지 않는다. 접수 도구만 못 쓰는 채로 뜨지 않는다.
 - 단계 2에서 `LEDGER_CREDENTIALS_SOURCE`가 `vault`이면 원장의 세 접속 주소를 환경 변수로 주지 않고 금고에서 읽는다. 아래 "단계 2에서 더하는 것"과 `contracts/vault/README.md`에 있다.
 
 ### 프로세스와 네트워크
@@ -245,7 +245,7 @@ M2에서 게이트웨이가 도구 호출을 MCP 서버로 넘기기 전에 검�
 | `already_decided` | 409 | 이미 반대로 끝난 신청이다(거절된 것의 승인, 승인된 것의 거절) |
 | `policy_unavailable` | 503 | 정책의 판정을 받지 못했다. 아무것도 바뀌지 않았다 |
 | `record_failed` | 503 | 승인 창구의 기록을 쓰지 못했다. 아무것도 바뀌지 않았다 |
-| `ledger_unavailable` | 503 | 실행 서비스나 DB에 닿지 못했다. 아무것도 바뀌지 않았다. **승인을 적은 뒤에 실행을 마치지 못한 것은 이 코드가 아니다.** 그때는 200이고 `status`가 `approved`다(아래 "시간 제한"). **실행 서비스가 신청을 다시 읽고도 커밋의 성패를 모르는 것도 이 코드가 아니다.** 그때만 실행 서비스는 500 `internal_error`로 답하고, 승인 창구는 그것을 `execution_unknown`으로 전한다 |
+| `ledger_unavailable` | 503 | 실행 서비스나 DB에 닿지 못했다. 아무것도 바뀌지 않았다. **승인을 적은 뒤에 실행을 마치지 못한 것은 이 코드가 아니다.** 그때는 200이고 `status`가 `approved`다(아래 "시간 제한"). **실행 서비스가 신청을 다시 읽지 못하거나, 다시 읽고도 커밋의 성패를 모르는 것도 이 코드가 아니다.** 그때 실행 서비스는 500 `internal_error`로 답하고, 승인 창구는 그것을 `execution_unknown`으로 전한다 |
 | `execution_unknown` | 503 | 실행 서비스의 답을 받지 못했다. **반영됐을 수 있다.** 신청을 다시 읽으면 안다. 같은 승인을 다시 보내도 한 번만 실행된다 |
 | `invalid_token` | 401 | 단계 2(`IDENTITY_MODE=oidc`). 로그인 토큰이 없거나 검증에 실패했다. 진입 API도 같은 코드를 쓴다(아래 "단계 2에서 더하는 것") |
 

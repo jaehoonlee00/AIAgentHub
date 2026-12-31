@@ -51,7 +51,8 @@ def main() -> int:
     parser.add_argument("client", choices=sorted(CLIENTS), help="chat은 질문, desk는 승인")
     parser.add_argument("user", help="합성 사용자. 예: fin-kim, lead-park")
     parser.add_argument("file", type=Path, help="토큰을 적을 파일")
-    parser.add_argument("--url", default="http://127.0.0.1:18080", help="Keycloak의 주소")
+    port = os.environ.get("KEYCLOAK_PORT") or "18080"
+    parser.add_argument("--url", default=f"http://127.0.0.1:{port}", help="Keycloak의 주소")
     parser.add_argument("--local-dir", type=Path, default=LOCAL, help="비밀의 디렉터리")
     options = parser.parse_args()
     try:
