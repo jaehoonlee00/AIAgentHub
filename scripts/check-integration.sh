@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # integration 표시가 붙은 시험을 돌린다. make check-integration이 부른다.
 # 빈 PostgreSQL 컨테이너를 새로 띄우고 끝나면 지운다. 비밀번호와 포트는 매번 새로 정한다.
+# INTEGRATION_PART=2/3이면 셋으로 나눈 것 가운데 둘째 몫만 돌린다. CI가 이렇게 나눠 함께 돌린다.
+# 파일로 나눈다. 나누는 법은 scripts/ci.py의 part_of에 있다.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -16,6 +18,16 @@ if ! docker info >/dev/null 2>&1; then
 fi
 
 uv sync --locked --all-packages --quiet
+
+files=()
+if [ -n "${INTEGRATION_PART+x}" ]; then
+  # 모으다 실패하면 여기서 끝난다. 시험의 이름은 "파일::시험"이다.
+  collected=$(uv run --no-sync pytest -q -m integration --collect-only)
+  chosen=$(sed -n 's/::.*//p' <<<"$collected" | python3 scripts/ci.py part "$INTEGRATION_PART")
+  mapfile -t files <<<"$chosen"
+  printf '이 몫의 파일: %s\n' "${files[@]}"
+fi
+
 AGENTGATEWAY_BIN=$(./scripts/fetch-agentgateway.sh)
 OPA_BIN=$(./scripts/fetch-opa.sh)
 
@@ -56,4 +68,4 @@ export TEST_DATABASE_ADMIN_URL="postgresql://postgres:$POSTGRES_PASSWORD@$addres
 export AGENTGATEWAY_BIN OPA_BIN
 unset POSTGRES_PASSWORD
 
-uv run --no-sync pytest -q -m integration
+uv run --no-sync pytest -q -m integration --durations=10 ${files[@]+"${files[@]}"}
