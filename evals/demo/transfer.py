@@ -2,7 +2,10 @@
 
     python -m evals.demo.transfer
 
-시연 에이전트는 조회만 하므로 대화 밖에서, 시험 구성에서만 한다(docs/prd/prd-m2.md 4.2절의 8단계).
+대화 밖에서, 시험용 에이전트의 신원으로, 시험 구성에서만 한다(docs/prd/prd-m2.md 4.2절의 8단계).
+M3부터 이 도구는 모의가 아니다. 통과한 신청은 접수되어 승인을 기다리고, 정책의 건당 한도가 계약보다
+먼저 막는다. 그래서 잔액의 경계는 한도 아래의 칸(2026-Q3)에서 본다. M3의 시연은
+docs/prd/m3-demo.md다.
 종단 시험의 구성(프로젝트 aiagenthub-e2e, 시험 설정, 시험 키)을 새로 띄우고 끝나면 볼륨까지 지운다.
 띄워 둔 시연 구성은 건드리지 않는다. make e2e와 함께 돌리지 않는다. 서로를 내린다.
 """
@@ -13,7 +16,7 @@ from typing import Any
 
 from aiagenthub_evals.audit import AuditRecord
 from aiagenthub_evals.decisions import Decision, decisions_of
-from aiagenthub_evals.scenarios import TRANSFER, TRANSFER_TOOL
+from aiagenthub_evals.scenarios import LOW_BALANCE, LOW_CELL, TRANSFER, TRANSFER_TOOL
 from aiagenthub_evals.tokens import KEY_FILE_VARIABLE
 
 from evals.e2e.conftest import Stack
@@ -83,8 +86,14 @@ def main() -> int:
         stack.begin_test()
         seen = [
             show(stack, 1, "가용 잔액(3,900,000원) 안의 신청"),
-            show(stack, 2, "가용 잔액보다 1원 많은 신청", amount=3_900_001),
-            show(stack, 3, "시연 에이전트의 신원으로 보낸 1번", agent="expense-agent"),
+            show(
+                stack,
+                2,
+                f"3분기 칸의 가용 잔액({LOW_BALANCE:,}원)보다 1원 많은 신청",
+                **LOW_CELL,
+                amount=LOW_BALANCE + 1,
+            ),
+            show(stack, 3, "조회만 허용된 에이전트의 신원으로 보낸 1번", agent="expense-baseline"),
             show(stack, 4, "가용 잔액이 -400,000원인 칸에서 보내는 신청", **SALES_3),
         ]
         stack.edit_package(balance_term_means_execution)
