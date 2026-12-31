@@ -19,6 +19,9 @@ owns: [services/mcp-servers/expense-ledger/, contracts/approvals/writer.openapi.
 - 받지 못하면 기본 비밀번호로 물러서지 않는다. 사유는 `credentials_unavailable`이고 계약 위반, 권한 없음과 구별된다. 실행 서비스는 503 `credentials_unavailable`로 답한다(바뀐 것이 없다는 보장). 명세의 바뀔 판 `contracts/pending/approvals/writer.openapi.yaml`을 제자리로 통째로 옮기고 `contracts/pending/approvals/`를 지운다(서비스의 시험이 코드의 목록을 구현과 견줘서 한 PR에서 바꾼다. `contracts/pending/README.md`와 `contracts/README.md`는 고치지 않는다). 원장 MCP 서버의 도구는 DB에 닿지 못한 때와 같은 글의 `isError`이고 `tool.failed`의 `reason`이 `credentials_unavailable`이다.
 - 서비스마다 다른 금고 토큰을 파일에서 읽는다. 읽을 때마다 파일에서 다시 읽는다. 방식은 `LEDGER_CREDENTIALS_SOURCE`(`env`나 `vault`. 없거나 모르는 값이면 뜨지 않는다)로 정하고, `vault`에서 접속 주소의 변수 셋이 있으면 뜨지 않는다. 변수는 `VAULT_ADDR`, `VAULT_TOKEN_FILE`, `LEDGER_DATABASE_TARGET`이다.
 - **원장 MCP 서버가 선택 클레임(`roles`, `owns`)이 든 도구 토큰을 받는다**(ADR-T104-03). 지금의 `identity.py`는 클레임의 이름이 정해진 것과 정확히 같아야 받아서, 그대로면 단계 2의 구성에서 접수와 상태 읽기가 모두 거부된다. 읽지는 않는다. 그 밖의 모르는 클레임은 지금처럼 거부한다. `exp - iat`가 300 이하이고 `iat`가 지금보다 60초 넘게 앞서지 않은지도 본다(`contracts/tools/README.md`의 "신원을 읽는 방법").
+- 이 작업이 고치는 파일에 남아 있던 것 둘(PR 105의 검토).
+  - `writer.resume_failed`가 `logger.exception`이라 예외의 글까지 남는다. 접속 실패의 글이 실리는 자리이므로 `error_type`만 남긴다.
+  - `writer/store.py`의 `_record`는 커밋의 성패를 모를 때 다시 읽은 신청의 `decision_id`만 본다. `status`가 그 단계의 것인지도 함께 본다.
 
 ## 완료 기준
 

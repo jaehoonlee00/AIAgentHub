@@ -5,7 +5,7 @@ role: backend-dev
 status: todo
 phase: 4
 milestone: M3
-depends_on: [T-103, T-104, T-115]
+depends_on: [T-103, T-104, T-115, T-120]
 owns: [services/api/]
 ---
 
@@ -31,6 +31,7 @@ owns: [services/api/]
 
 - 권하는 모델: Opus 5.6, 노력 중간.
 - 채우는 수용 기준: AC-M3-23, 24, 25(역할을 싣는 쪽), 27.
+- T-120이 도구 토큰에 역할과 부서를 싣는 때를 바꿀 수 있다(정책의 자료의 방식을 실행 때 확인하려고 빈 목록도 싣는 길). 위 산출물과 다르면 T-120의 계약이 맞다.
 - T-106, T-107, T-116과 함께 돈다. 경로가 겹치지 않는다. T-115(두 변수를 구성에 먼저 넣기) 뒤에 시작한다. `IDENTITY_MODE`에 기본값이 없어서, 구성에 변수가 없으면 이 PR의 `make e2e`가 뜨지 않는다.
 - 계약은 `contracts/identity/`, `contracts/gateway/README.md`의 "역할과 부서를 싣는 길", `contracts/api/openapi.yaml`이고 이유는 ADR-T104-01이다.
 - 원장 MCP 서버가 선택 클레임이 든 도구 토큰을 받게 되는 것(T-107)을 기다리지 않는다. 단계 1의 구성(`header`)에서는 싣지 않는다.

@@ -5,8 +5,8 @@ role: backend-dev
 status: todo
 phase: 4
 milestone: M3
-depends_on: [T-103, T-104, T-115]
-owns: [services/approvals/, packages/policy/, services/gateway/, contracts/gateway/reference-config.yaml, contracts/pending/gateway/, scripts/check_policy.py, scripts/tests/test_check_policy.py]
+depends_on: [T-103, T-104, T-115, T-120]
+owns: [services/approvals/, packages/policy/, services/gateway/, contracts/gateway/reference-config.yaml, contracts/pending/gateway/, contracts/policy/, contracts/pending/policy/, scripts/check_policy.py, scripts/tests/test_check_policy.py]
 ---
 
 ## 목표
@@ -20,6 +20,12 @@ owns: [services/approvals/, packages/policy/, services/gateway/, contracts/gatew
 - 승인권자의 명령에 `--token-file`(`contracts/approvals/README.md`). 토큰을 인자로 받지 않는다.
 - 검사 서비스와 게이트웨이: 도구 토큰의 선택 클레임을 검사 서비스가 받아 정책의 물음(`subject.roles`, `subject.owns`)에 넣는다(`contracts/gateway/README.md`의 "역할과 부서를 싣는 길"). 게이트웨이는 두 값을 형까지 그대로 넘기므로 검사 서비스가 형식을 보고, 틀리면 `control_denied identity`로 거부한다. 설정 검사(`check_config.py`)에 7번과 8번을 더한다. T-104가 둔 바뀔 판 `contracts/pending/gateway/reference-config.yaml`을 `contracts/gateway/reference-config.yaml`로 통째로 옮기고 두 설정과 한 PR에서 바꾼다(`docs/03-workflow.md`의 "계약 먼저"). 옮긴 뒤 `contracts/pending/gateway/`를 지운다. **`contracts/pending/README.md`와 `contracts/README.md`는 고치지 않는다.** `pending/`의 다른 파일은 T-107이 옮기고 남은 README는 T-108이 정리한다(`contracts/pending/README.md`의 "옮기는 방법").
 - 정책의 자료: 단계 2의 구성이 쓰는 자료(`identity_source: token`, `users`는 비어 있다)를 `packages/policy/data-token/aiagenthub/org/data.json`에 둔다(`contracts/policy/README.md`의 배치와 "자료"). 단계 1의 자료(`data/`)와 시험은 그대로 둔다. `scripts/check_policy.py`는 지금 `data/` 아래의 파일 하나만 본다. 두 자료를 모두 보게 넓힌다(형식, `token`이면 `users`가 빈 것, 두 자료의 한도가 같은 것).
+- 정책의 자료의 방식을 실행 때 확인하기. T-120이 정한 계약대로 정책의 답에 `identity_source`를 싣고, 승인 창구와 검사 서비스가 짝이 어긋나면 닫는다. `contracts/pending/policy/`의 파일을 제자리로 옮기고 그 디렉터리를 지운다.
+- 이 작업이 고치는 파일에 남아 있던 것(PR 102, PR 107의 검토). 한 줄짜리만 여기서 하고 커지면 `docs/backlog/inbox/`로 돌린다.
+  - `cli.py`: `--json` 출력이 저장된 사유의 Cf 글자를 그대로 찍는다(`ensure_ascii=True`). `request_id`를 형식을 보지 않고 경로에 붙인다.
+  - `ledger.py`의 주석 "승인 창구를 부르는 쪽의 20초"를 `contracts/common.md`의 25초로.
+  - `scripts/check_policy.py`의 검사 7이 객체가 아닌 `package.yaml`을 말없이 건너뛴다. 오류로 적는다.
+  - `services/approvals/README.md`에 하지 않은 것을 적는다: 받는 본문을 읽는 시간의 제한, OPA와 실행 서비스의 답의 크기 상한, 이벤트 루프에서 도는 `fsync`, 거절 본문의 중복 키(마지막 값), `%2F`로 적은 경로, 짝 없는 서러게이트가 든 답의 500.
 
 ## 완료 기준
 
@@ -27,7 +33,9 @@ owns: [services/approvals/, packages/policy/, services/gateway/, contracts/gatew
 - 승인 창구의 시험: AC-M3-23의 거부 넷. 토큰의 부서가 바뀌면 코드와 정책의 파일을 고치지 않고 판정이 바뀐다(AC-M3-26).
 - 검사 서비스의 시험: 정책의 자료가 `token`일 때 클레임이 없는 도구 토큰의 전용 신청은 `policy_denied not_requester`다(`policy_data`에서는 지금처럼 자료로 판정한다). 도구의 입력에 역할을 끼워도 읽지 않는다. 형식이 틀린 클레임(목록이 아닌 값, 상한을 넘는 수, 형식에 맞지 않는 이름)은 `control_denied identity`다.
 - 승인 창구의 시험에 더할 것: `alg`가 `none`인 토큰, 공개 키를 비밀 삼아 `HS256`으로 서명한 토큰, `use`가 `enc`인 키의 `kid`, 형식에 맞지 않는 `preferred_username`(끝에 줄바꿈이 붙은 것 포함), `exp - iat`가 300을 넘는 토큰, `Authorization` 헤더가 둘인 요청, `azp`가 다른 토큰, 진입 API의 대상으로 낸 토큰, 키를 못 읽을 때의 503 `identity_unavailable`, `credentials_unavailable`을 전하는 것.
-- `make check`, `make check-integration`, `make e2e`가 통과한다. `architect`(기준 설정을 옮긴다), `security-reviewer`, `code-reviewer` 검토를 받았다.
+- 정책의 자료가 `policy_data`인데 `oidc`로 온 물음(역할이 있는 사람, 역할을 모두 뺀 사람, 운영자의 재개)이 승인 창구와 검사 서비스에서 모두 닫힌다.
+- 승인 창구의 시험: 결정에서 실행 서비스에 연결하지 못하면 503 `ledger_unavailable`이고 `result`는 앞서 읽은 값이다. 거절의 200이 `rejected`가 아닌 답이면 `execution_unknown`이다.
+- `make check`, `make check-integration`, `make e2e`가 통과한다. `architect`(기준 설정과 정책의 계약을 옮긴다), `security-reviewer`, `code-reviewer` 검토를 받았다.
 
 ## 참고
 
@@ -37,6 +45,7 @@ owns: [services/approvals/, packages/policy/, services/gateway/, contracts/gatew
 - 계약은 `contracts/identity/`, `contracts/gateway/README.md`, `contracts/approvals/`, `contracts/policy/README.md`의 "자료"이고 이유는 ADR-T104-01이다.
 - 이름, 역할, 부서의 형식은 `re.fullmatch`로 본다(승인 창구와 검사 서비스 모두). 스키마 검증기는 끝의 줄바꿈을 받는다.
 - 옛 결정(ADR-T083-08)을 가리키는 주석이 `packages/policy/transfer.rego`, `packages/policy/tests/transfer_test.rego`, `services/approvals/src/aiagenthub_approvals/identity.py`에 남아 있다. `packages/policy/README.md`의 한 곳도 그 결정을 가리킨다. ADR-T104-01로 고친다.
+- `packages/policy/README.md`의 "구성(`infra/`)에 넣는 일은 …에 적어 두었다"는 문장을 지운다. T-095가 그 명령으로 구성에 넣었고, 문장이 가리키는 제안 파일은 T-118이 지웠다.
 - T-105, T-107과 함께 돈다. 진입 API가 클레임을 싣는 것(T-105)을 기다리지 않고, 시험이 만든 토큰으로 시험한다.
 - T-087이 알린 것: `identity_source: token`의 규칙과 Rego 시험은 이미 있다(`packages/policy/`, ADR-T087-01). 물음에 실리지 않은 `roles`와 `owns`는 빈 목록으로 읽어 `not_requester`, `not_budget_owner`가 되고, 목록이 아닌 값과 빈 이름은 `not_permitted`다. 자기 승인은 `subject.id`와 `requested_by`를 글자 그대로 견준다. 토큰의 어느 클레임을 `subject.id`로 쓰는지, 신청할 때와 승인할 때 같은 글자(대소문자까지)로 오는지를 확인한다. 다르면 자기 승인이 허용된다.
 - `identity_source`가 `token`일 때 정책은 빈 글만 이름이 아니라고 본다. 공백 한 칸인 이름이나 빈 부서 이름은 걸러 내지 않는다. 승인 창구와 검사 서비스가 `subject.id`의 형식을 본 뒤에 정책에 묻게 한다(조정자가 전한 것).

@@ -17,6 +17,7 @@ owns: [infra/, .env.example, contracts/common.md, scripts/tests/test_env_example
 
 - 지금의 모든 구성(`infra/compose.yaml`, 종단 시험의 구성, 구성 시험이 띄우는 것)에서 `runtime`과 `approvals`에 `IDENTITY_MODE=header`를, `expense-ledger`와 `expense-ledger-writer`에 `LEDGER_CREDENTIALS_SOURCE=env`를 준다. `.env.example`에도 넣는다.
 - `contracts/common.md`: 두 변수를 "단계 2에서 더하는 것"의 표에서 "M3에서 더하는 것"의 표(머리가 `변수`, `쓰는 곳`인 표. 구성과 `.env.example`을 보는 시험이 읽는다)로 옮긴다. 뜻과 값은 바꾸지 않는다. "단계 2에서 더하는 것"에는 옮겼다는 한 줄을 남긴다.
+- `contracts/common.md`의 오류 코드 표의 `ledger_unavailable` 줄에, 실행 서비스가 커밋의 성패를 모르는 것은 이 코드가 아니라 500 `internal_error`라는 것을 더한다(T-093의 설계 검토).
 - 의존성 선언 둘. 둘 다 잠금 파일에 이미 있는 판이라 라이선스를 새로 볼 것이 없다.
   - `services/approvals/`에 `pyjwt[crypto]==2.15.1`(로그인 토큰의 검증. T-106이 쓴다).
   - `services/mcp-servers/expense-ledger/`에 `httpx2==2.18.4`(금고 읽기. T-107이 쓴다).
