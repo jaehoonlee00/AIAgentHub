@@ -21,11 +21,16 @@ ROOT = Path(__file__).resolve().parents[4]
 PACKAGES = ROOT / "packages/context"
 SOURCE = Path(ledger.__file__).parent
 URL = "postgresql://writer:secret-4f1a@127.0.0.1:1/ledger"
-ENV = {"LEDGER_WRITER_DATABASE_URL": URL, "CONTEXT_PACKAGE": "finance-budget"}
+ENV = {
+    "LEDGER_CREDENTIALS_SOURCE": "env",
+    "LEDGER_WRITER_DATABASE_URL": URL,
+    "CONTEXT_PACKAGE": "finance-budget",
+}
 
 
 def test_settings() -> None:
     settings = config.load(ENV)
+    assert settings.database_url is not None and settings.vault is None
     assert settings.database_url.get_secret_value() == URL
     assert "secret-4f1a" not in repr(settings)
     assert (settings.context_packages_dir, settings.context_package) == (
@@ -75,7 +80,7 @@ def test_other_database_urls_are_not_read() -> None:
     # 원장 MCP 서버의 주소를 주어도 쓰지 않는다. 쓰기 역할의 주소가 없으면 뜨지 않는다.
     others = {"LEDGER_DATABASE_URL": URL, "LEDGER_INTAKE_DATABASE_URL": URL}
     with pytest.raises(ConfigError) as raised:
-        config.load({"CONTEXT_PACKAGE": "finance-budget", **others})
+        config.load({**ENV, "LEDGER_WRITER_DATABASE_URL": "", **others})
     assert raised.value.variables == ["LEDGER_WRITER_DATABASE_URL"]
 
 
@@ -219,6 +224,7 @@ def test_error_codes_match_the_contract() -> None:
         "request_not_found": 404,
         "already_decided": 409,
         "ledger_unavailable": 503,
+        "credentials_unavailable": 503,
     }
     assert {code: app.CODES[code][0] for code in expected} == expected
     assert app.CODES["internal_error"][0] == 500

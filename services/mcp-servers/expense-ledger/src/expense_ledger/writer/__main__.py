@@ -22,8 +22,8 @@ SHUTDOWN_SECONDS = 3
 async def serve(settings: config.Settings, package: Package, host: str, port: int) -> None:
     if settings.pause is not None:
         logger.warning("test_pause.enabled", extra={"point": settings.pause})
-    # DB를 기다리지 않는다. 닿지 못하는 동안의 요청은 503이다.
-    async with store.open_pool(settings.database_url.get_secret_value()) as pool:
+    # DB도 금고도 기다리지 않는다. 닿지 못하는 동안의 요청은 503이다.
+    async with store.connections(settings) as pool:
         app = create_app(store.Transfers(pool, settings, package))
         server = uvicorn.Server(
             uvicorn.Config(

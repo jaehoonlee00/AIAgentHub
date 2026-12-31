@@ -246,6 +246,7 @@ class Writer:
                 cwd=directory,
                 env={
                     "PATH": os.environ["PATH"],
+                    "LEDGER_CREDENTIALS_SOURCE": "env",
                     "LEDGER_WRITER_DATABASE_URL": database_url,
                     "CONTEXT_PACKAGES_DIR": str(PACKAGES),
                     "CONTEXT_PACKAGE": PACKAGE.id,

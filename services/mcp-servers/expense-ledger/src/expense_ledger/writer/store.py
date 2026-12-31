@@ -8,7 +8,7 @@ import asyncio
 import hashlib
 import logging
 from collections.abc import AsyncGenerator, Sequence
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import UTC
 from typing import Any, LiteralString
 from uuid import UUID
@@ -20,9 +20,18 @@ from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
 from expense_ledger import baseline, ledger
+from expense_ledger.credentials import (
+    Connections,
+    CredentialsUnavailableError,
+    Role,
+    VaultConnections,
+)
 from expense_ledger.writer.config import Settings
 
 logger = logging.getLogger("expense_ledger.writer.store")
+
+WRITER = Role("database/static-creds/ledger-writer", "ledger_writer")
+MAX_CONNECTIONS = 10
 
 # contracts/common.md의 "M3에서 더하는 것"의 시간 제한. 승인 창구(15초)보다 안쪽이다.
 LOCK_SECONDS = 5
@@ -103,6 +112,8 @@ _FAILED: LiteralString = (
     " failure_reason = 'insufficient_balance', finished_at = now()"
     " WHERE r.request_id = %s AND r.status = 'approved' RETURNING " + _COLUMNS
 )
+# 결정이 적힌 뒤에 있을 수 있는 상태. 승인은 그사이 재실행이 마쳤을 수 있다.
+_AFTER = {"approve": ("approved", "executed", "failed"), "reject": ("rejected",)}
 _DB_ERRORS = (psycopg.Error, OSError, TimeoutError)
 
 type Request = dict[str, Any]
@@ -110,6 +121,13 @@ type Request = dict[str, Any]
 
 class UnavailableError(Exception):
     """DB에서 하지 못했다. 이 호출이 바꾼 것은 없다."""
+
+
+class NoCredentialsError(UnavailableError):
+    """금고에서 자격증명을 받지 못해 DB에 닿지 못했다. UnavailableError와 같은 보장이다.
+
+    승인을 적은 뒤의 실행에서 나면 UnavailableError처럼 다뤄져 부른 쪽에 가지 않는다.
+    """
 
 
 class UnknownError(Exception):
@@ -157,13 +175,21 @@ async def _configure(conn: AsyncConnection) -> None:
     await conn.commit()
 
 
+def connections(settings: Settings) -> AbstractAsyncContextManager[Connections]:
+    """쓰기 역할의 접속을 빌려주는 것. 자격증명이 오는 곳은 설정이 정한다."""
+    if settings.vault is not None:
+        return VaultConnections(settings.vault, WRITER, _configure, MAX_CONNECTIONS)
+    assert settings.database_url is not None
+    return open_pool(settings.database_url.get_secret_value())
+
+
 def open_pool(database_url: str) -> AsyncConnectionPool:
     """쓰기 역할의 접속. 트랜잭션은 READ COMMITTED이고 스스로 커밋한다."""
     return AsyncConnectionPool(
         database_url,
         kwargs={"connect_timeout": 5},
         min_size=1,
-        max_size=10,
+        max_size=MAX_CONNECTIONS,
         timeout=5,
         configure=_configure,
         check=AsyncConnectionPool.check_connection,  # DB를 다시 띄워도 이어서 돈다
@@ -195,7 +221,7 @@ class _Transaction:
 
 
 class Transfers:
-    def __init__(self, pool: AsyncConnectionPool, settings: Settings, package: Package) -> None:
+    def __init__(self, pool: Connections, settings: Settings, package: Package) -> None:
         found = baseline.of(package)
         if found is None:
             raise ValueError("패키지의 계약에 기준 지표의 조항이 없다")
@@ -218,6 +244,9 @@ class Transfers:
                 yield transaction
                 if transaction.state == "open":
                     await conn.rollback()
+        except CredentialsUnavailableError:
+            # 접속을 맺기 전이다. 까닭은 credentials.unavailable에 남았다.
+            raise NoCredentialsError from None
         except _DB_ERRORS as error:
             state = "open" if transaction is None else transaction.state
             if state == "committed":
@@ -321,9 +350,11 @@ class Transfers:
             current = await self._reread(request_id)
             if current is None or current["status"] == "pending":
                 raise
-            # 결정마다 id가 새 값이다. 적힌 결정의 id가 이 호출의 것이면 그 커밋은 됐고
-            # 이 호출이 적은 것이다. 그 뒤로는 "바뀐 것이 없다"고 답하지 않는다.
-            return current, current["decision_id"] == decision_id
+            # 결정마다 id가 새 값이다. 적힌 결정의 id가 이 호출의 것이고 상태도 이 단계에서
+            # 나오는 것이면 그 커밋은 됐고 이 호출이 적은 것이다. 그 뒤로는 "바뀐 것이 없다"고
+            # 답하지 않는다. id만 보면 같은 id로 온 반대 결정을 이 호출의 것으로 친다.
+            recorded = current["decision_id"] == decision_id and current["status"] in _AFTER[step]
+            return current, recorded
         if changed is not None:
             # 결정 전의 신청에는 전용의 줄이 없다. DB가 그렇게 지킨다.
             return changed | {"applied": False}, True
@@ -433,8 +464,7 @@ class Transfers:
                 await self.execute(request)
             except (UnavailableError, UnknownError):
                 continue  # 다음 차례에 다시 본다
-            except Exception:
-                # 신청 하나의 뜻밖의 실패가 뒤의 신청을 막지 않게 한다.
-                logger.exception(
-                    "writer.resume_failed", extra={"request_id": request["request_id"]}
-                )
+            except Exception as error:
+                # 신청 하나의 뜻밖의 실패가 뒤의 신청을 막지 않게 한다. 예외의 글은 남기지 않는다.
+                extra = {"request_id": request["request_id"], "error_type": type(error).__name__}
+                logger.error("writer.resume_failed", extra=extra)
