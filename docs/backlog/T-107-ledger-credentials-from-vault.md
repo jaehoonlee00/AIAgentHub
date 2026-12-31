@@ -63,7 +63,7 @@ owns: [services/mcp-servers/expense-ledger/, contracts/approvals/writer.openapi.
 
 **검증.**
 
-- `make check`: `2906 passed, 2 skipped`, `== 결과: 통과`.
+- `make check`: `3173 passed, 2 skipped`, `== 결과: 통과`(T-105, T-106이 든 main을 합친 뒤).
 - 통합 시험: 598개 통과(원장 124, `infra/`와 `scripts/` 76, 나머지 398. 묶음마다 PostgreSQL을 따로 띄워 돌렸다).
 - 종단 시험: 133개 통과(61 + 30 + 42. 사본 셋을 함께 돌렸다). 구성 시험까지 함께 돌려 부하가 25를 넘은 동안 `test_ac_m3_13_approval_is_cut_by_the_time_limit[before_commit-45]` 하나가 실패했고 혼자 돌리자 통과했다. 실행을 45초 멈춰 둔 사이에 확인을 마쳐야 하는 시험이라 느려진 탓으로 본다.
 - 새 시험은 `test_credentials.py`(DB 없음)와 `test_vault.py`(가짜 금고와 진짜 PostgreSQL)이고, 가짜 금고는 `tests/conftest.py`에 있다. 단계 1의 시험은 변수 하나를 더 주는 것 말고는 그대로다. "모르는 클레임"의 예였던 `roles`만 `groups`로 바꿨다.
