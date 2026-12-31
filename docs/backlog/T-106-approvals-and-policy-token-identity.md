@@ -33,7 +33,7 @@ owns: [services/approvals/, packages/policy/, services/gateway/, contracts/gatew
 - 승인 창구의 시험: AC-M3-23의 거부 넷. 토큰의 부서가 바뀌면 코드와 정책의 파일을 고치지 않고 판정이 바뀐다(AC-M3-26).
 - 검사 서비스의 시험: 정책의 자료가 `token`일 때 클레임이 없는 도구 토큰의 전용 신청은 `policy_denied not_requester`다(`policy_data`에서는 지금처럼 자료로 판정한다). 도구의 입력에 역할을 끼워도 읽지 않는다. 형식이 틀린 클레임(목록이 아닌 값, 상한을 넘는 수, 형식에 맞지 않는 이름)은 `control_denied identity`다.
 - 승인 창구의 시험에 더할 것: `alg`가 `none`인 토큰, 공개 키를 비밀 삼아 `HS256`으로 서명한 토큰, `use`가 `enc`인 키의 `kid`, 형식에 맞지 않는 `preferred_username`(끝에 줄바꿈이 붙은 것 포함), `exp - iat`가 300을 넘는 토큰, `Authorization` 헤더가 둘인 요청, `azp`가 다른 토큰, 진입 API의 대상으로 낸 토큰, 키를 못 읽을 때의 503 `identity_unavailable`, `credentials_unavailable`을 전하는 것.
-- 정책의 자료가 `policy_data`인데 `oidc`로 온 물음(역할이 있는 사람, 역할을 모두 뺀 사람, 운영자의 재개)이 승인 창구와 검사 서비스에서 모두 닫힌다.
+- 정책의 자료가 `policy_data`인데 `oidc`로 온 물음이 닫힌다. 승인 창구에서는 역할이 있는 사람과 역할을 모두 뺀 사람을, 검사 서비스에서는 그 둘과 운영자의 재개, 로그인 토큰의 `exp`가 지난 뒤의 도구 토큰을 본다.
 - 승인 창구의 시험: 결정에서 실행 서비스에 연결하지 못하면 503 `ledger_unavailable`이고 `result`는 앞서 읽은 값이다. 거절의 200이 `rejected`가 아닌 답이면 `execution_unknown`이다.
 - `make check`, `make check-integration`, `make e2e`가 통과한다. `architect`(기준 설정과 정책의 계약을 옮긴다), `security-reviewer`, `code-reviewer` 검토를 받았다.
 

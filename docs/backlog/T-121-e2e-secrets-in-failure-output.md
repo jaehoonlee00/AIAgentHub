@@ -23,7 +23,7 @@ T-109의 종단 시험은 Keycloak의 로그인 토큰과 비밀번호를 다룬
 4. **한 줄짜리 단언.**
    - `evals/e2e/contract/conftest.py`의 `check_did_not_answer()`에 부른 쪽이 받은 글(`call.text`)의 단언을 더한다. M2의 시험에 있던 것이다(PR 115).
    - `test_contract_check_edges.py`의 `test_amount_is_judged_as_the_gateway_passes_it_on`에 접수된 값의 단언(`sent.result["structuredContent"]["amount"] == PER_REQUEST_LIMIT`)을 더한다. 파일의 머리글이 AC-M3-07의 파일도 가리키게 한다.
-5. **AC-M3-08의 두 승인이 반드시 겹치게 한다.** 지금은 앞의 실행이 커밋 앞에서 3초 멈출 뿐이라, 둘째가 3초 넘게 늦으면 차례로 보낸 것이 되고도 통과한다. 첫 승인의 `test_pause.waiting` 로그를 본 뒤 둘째를 보낸다(PR 116).
+5. **AC-M3-08의 두 승인이 반드시 겹치게 한다.** 지금은 앞의 실행이 커밋 앞에서 3초 멈출 뿐이라, 둘째가 3초 넘게 늦으면 차례로 보낸 것이 되고도 통과한다. 첫 승인의 `test_pause.waiting` 로그를 본 뒤 둘째를 보내고, 둘째를 보낸 때가 첫 승인의 답이 오기 전인 것을 단언한다(PR 116).
 6. `evals/e2e/once/test_intake_answer_lost.py`의 502 시험에서 같은 `call_id`의 감사 기록이 둘인 것을 단언한다(PR 116).
 
 ## 완료 기준

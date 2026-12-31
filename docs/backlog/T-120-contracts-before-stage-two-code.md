@@ -6,7 +6,7 @@ status: todo
 phase: 2
 milestone: M3
 depends_on: [T-103, T-104]
-owns: [contracts/policy/, contracts/pending/README.md, contracts/pending/policy/, contracts/identity/README.md, contracts/gateway/README.md, contracts/gateway/audit-record.schema.json, contracts/gateway/token.schema.json, contracts/approvals/README.md, contracts/approvals/openapi.yaml, contracts/harness/README.md, contracts/context/README.md, docs/architecture/m3.md, docs/decisions/]
+owns: [contracts/policy/, contracts/pending/README.md, contracts/pending/policy/, contracts/identity/README.md, contracts/gateway/README.md, contracts/gateway/audit-record.schema.json, contracts/gateway/token.schema.json, contracts/approvals/README.md, contracts/approvals/openapi.yaml, contracts/harness/README.md, contracts/context/README.md, docs/architecture/m3.md, docs/decisions/, docs/backlog/T-105-api-login-identity.md, docs/backlog/T-106-approvals-and-policy-token-identity.md]
 ---
 
 ## 목표
@@ -17,7 +17,7 @@ T-105와 T-106이 코드를 쓰기 전에 정해야 고치는 양이 적은 것 
 
 1. **신원의 방식의 짝을 실행 때도 닫히는 쪽으로 지킨다.** `oidc`인 구성에 `identity_source: policy_data`의 자료가 붙으면 역할을 뺀 사람과 운영자가 재개한 실행의 신청이 정책을 지난다(`contracts/identity/README.md`의 "방식"). 지금 계획으로는 구성 시험과 종단 시험만 이 짝을 지킨다.
    - 정책의 답에 자료의 `identity_source`를 함께 돌려주고, `oidc`인 승인 창구와 검사 서비스가 `token`이 아니면 `policy_unavailable`, `policy_unchecked`로 닫는 길을 계약으로 적는다.
-   - 풀 것: 검사 서비스에는 방식의 설정이 없다. `roles`가 실렸을 때만 확인하면 운영자가 재개한 실행(역할 없이 나간다. ADR-0017)과 역할을 모두 뺀 사람이 확인을 건너뛴다. 닫아야 할 바로 그 경우다. `oidc`에서는 도구 토큰에 두 클레임을 빈 목록이라도 언제나 싣게 하는 길이 있다. 이 길을 고르면 T-105의 산출물과 `contracts/gateway/README.md`의 "진입 API가 싣는 때"가 바뀐다. 운영자가 재개한 실행의 신청이 거부된다는 결과(ADR-0017)는 바뀌지 않아야 한다.
+   - 풀 것: 검사 서비스에는 방식의 설정이 없다. `roles`가 실렸을 때만 확인하면 운영자가 재개한 실행(역할 없이 나간다. ADR-0017)과 역할을 모두 뺀 사람이 확인을 건너뛴다. 닫아야 할 바로 그 경우다. 실행 도중 로그인 토큰의 `exp`가 지난 뒤에 내는 도구 토큰도 역할 없이 나간다(`contracts/gateway/README.md`의 "진입 API가 싣는 때" 4번). `oidc`에서는 도구 토큰에 두 클레임을 빈 목록이라도 언제나 싣게 하는 길이 있다. 이 길을 고르면 T-105의 산출물과 `contracts/gateway/README.md`의 "진입 API가 싣는 때"가 바뀐다. 운영자가 재개한 실행의 신청이 거부된다는 결과(ADR-0017)는 바뀌지 않아야 한다.
    - 승인 창구와 검사 서비스는 정책의 답에 모르는 키가 있으면 받지 않는다. 제자리의 `contracts/policy/result.schema.json`만 먼저 고치면 코드와 어긋난다. 바뀔 판은 `contracts/pending/policy/`에 두고 T-106이 옮긴다. `contracts/pending/README.md`의 표에 줄을 더한다.
    - 정한 것과 이유를 ADR로 남긴다.
 2. **신원이 빠진 전용 신청의 감사 기록을 스키마가 받게 한다.** `sub`나 `act`가 빠진 토큰으로 `request_budget_transfer`를 부르면 `"error":"mcp: mcpGuardrails rejected: control_denied identity"`, `"reason":"MCP"`이고 `audit.user`나 `audit.agent`가 없는 줄이 남는다. `audit-record.schema.json`이 이 줄을 받지 않아 `read_audit`가 `ValueError`를 낸다. `X-Tool-Call-Id`가 둘이라 `audit.call_id`가 목록인 `control_denied identity` 줄도 같다. 두 꼴을 받게 하고 스키마의 설명과 `contracts/gateway/README.md`를 맞춘다. 다른 줄에서 신원이 빠진 것까지 받게 넓히지 않는다.
@@ -33,7 +33,7 @@ T-105와 T-106이 코드를 쓰기 전에 정해야 고치는 양이 적은 것 
 
 ## 완료 기준
 
-- 1번의 계약이 네 경우를 가른다: 역할이 있는 사람, 역할을 모두 뺀 사람, 운영자가 재개한 실행, 단계 1의 `header`. `oidc`에 `policy_data`의 자료가 붙었을 때 앞의 셋이 모두 닫히고, `header`는 지금과 같다.
+- 1번의 계약이 다섯 경우를 가른다: 역할이 있는 사람, 역할을 모두 뺀 사람, 운영자가 재개한 실행, 로그인 토큰의 `exp`가 지난 뒤의 도구 토큰, 단계 1의 `header`. `oidc`에 `policy_data`의 자료가 붙었을 때 앞의 넷이 모두 닫히고, `header`는 지금과 같다.
 - 1번으로 T-105와 T-106의 산출물이나 완료 기준이 달라지면 그 내용을 결과에 적고 조정자에게 알린다. 두 작업 파일은 이 PR에서 함께 고친다(아직 시작하지 않은 작업이다).
 - 2번의 두 꼴의 줄이 스키마를 지나고, `reason`이 `MCP`인 다른 줄에서 신원이 빠지면 여전히 떨어진다. 스키마의 `examples`나 결과에 적은 명령으로 확인한다.
 - `make check`가 통과한다. `architect`(작성자와 다른 서브에이전트), `security-reviewer`, `code-reviewer` 검토를 받았다.
