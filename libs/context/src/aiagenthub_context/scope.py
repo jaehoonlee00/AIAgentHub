@@ -247,15 +247,18 @@ def _side(package: Package, words: TransferWords, text: str, end: int) -> str | 
 def _transfer_line(
     package: Package,
     message: str,
+    found: Iterable[Mention],
     earlier: list[str],
     arguments: TransferArguments | None,
 ) -> str | None:
     """전용 신청의 부서를 적는 줄. 적지 않을 때는 None이다(계약의 "대화의 조회 조건").
 
-    earlier는 이번 메시지 앞까지의 부서 축의 값이다. 적는 때는 다섯이 모두 맞을 때다. 에이전트에
-    두 부서를 받는 도구가 있다(arguments). 패키지에 가리는 말이 있고 이번 메시지에 신청의 말이
-    있다. 이번 메시지가 부서를 하나만 말했다(묶음은 부서가 아니다). 앞에서 말한 부서도 하나이고
-    그것과 다르다. 이름 뒤의 말로 어느 쪽인지 가려진다. 하나라도 아니면 모델에게 맡긴다.
+    found는 이번 메시지의 이름의 자리, earlier는 이번 메시지 앞까지의 부서 축의 값이다.
+
+    적는 때는 다섯이 모두 맞을 때다. 에이전트에 두 부서를 받는 도구가 있다(arguments). 패키지에
+    가리는 말이 있고 이번 메시지에 신청의 말이 있다. 이번 메시지가 부서를 하나만 말했다(묶음은
+    부서가 아니다). 앞에서 말한 부서도 하나이고 그것과 다르다. 이름 뒤의 말로 어느 쪽인지
+    가려진다. 하나라도 아니면 적지 않고 모델에게 맡긴다.
     """
     words = package.transfer_words()
     if arguments is None or words is None:
@@ -265,7 +268,7 @@ def _transfer_line(
         return None
     departments = package.dimension_values("department")
     named: list[Mention] = []
-    for one in mentions(package, message):
+    for one in found:
         if one.dimension == "department":
             named.append(one)
         elif one.ref is not None and one.ref.startswith("group."):
@@ -361,9 +364,9 @@ def conversation_scope(
     ]
     if not lines:
         return ""
-    transfer_line = _transfer_line(package, messages[last], earlier_departments, transfer)
-    carried = transfer_line is not None or any(index != last for index, _ in latest.values())
     current = mentions(package, messages[last])
+    transfer_line = _transfer_line(package, messages[last], current, earlier_departments, transfer)
+    carried = transfer_line is not None or any(index != last for index, _ in latest.values())
     named = [
         one.ref for one in current if one.ref and one.ref.partition(".")[0] in _QUERYABLE_KINDS
     ]
