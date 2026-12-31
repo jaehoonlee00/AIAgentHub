@@ -77,6 +77,7 @@ from aiagenthub_context import asked_metrics, conversation_scope, metric_argumen
 
 asked_metrics(package, user_messages)       # 사용자가 물은 지표의 id. 없으면 비어 있다
 conversation_scope(package, user_messages)  # 용어 정의 뒤에 붙일 글. 붙이지 않을 때는 ""
+conversation_scope(package, user_messages, transfer_arguments()["request_budget_transfer"])
 metric_arguments()                          # {"query_budget_metric": "metric"}. bindings.json의 것
 tool_outputs()                              # 도구마다 그 도구가 주는 지표의 id. bindings.json의 것
 ```
@@ -86,6 +87,7 @@ tool_outputs()                              # 도구마다 그 도구가 주는 
 - 낱말을 코드에 적지 않는다. 이름은 모두 패키지의 것이고, 조회 조건의 글에 드는 것도 패키지의 글과 연도, 분기의 숫자뿐이다.
 - 지표의 말 줄에는 도구가 지표로 푸는 이름만 적는다. 풀리지 않는 말("부족")은 `uses`를 따라가 처음 닿는 풀리는 이름("잔액")으로 바꿔 적는다.
 - "작년" 같은 말은 패키지의 `relative_years`가 정하고(`package.relative_years()`, 자리는 `year_words(package, message)`), 대화에서 숫자로 말한 해에서 셈해 연도의 줄에 적는다. 오늘의 날짜는 쓰지 않는다. 이 말은 정의가 아니라서 `refs()`, 이름 풀기, 고르기에 들지 않는다. 검사는 규칙 9가 한다.
+- 전용 신청의 문장에서 보내는 부서와 받는 부서를 가리는 말은 패키지의 `transfer_words`가 정한다(`package.transfer_words()`). `conversation_scope`에 두 부서를 받는 도구의 입력 이름(`transfer_arguments()`의 값, `bindings.json`의 것)을 주면, 가려지고 문장의 낱말이 모두 패키지가 아는 낱말일 때만 글의 맨 끝에 "전용 신청의 부서" 줄을 붙인다(ADR-T114-01). 주지 않으면 글은 전과 같다. 이 말도 정의가 아니다. 검사는 규칙 10이 한다.
 
 ## 계약의 사본
 

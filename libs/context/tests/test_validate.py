@@ -490,3 +490,91 @@ def test_rule_9_does_not_compare_keys_or_names_within_one_word(doc: Doc) -> None
     # 키로는 메시지에서 찾지 않는다. 다른 정의의 키와 같은 label도, 키가 같은 것도 된다.
     doc["relative_years"]["balance"] = {"label": "shortage", "aliases": ["Shortage"], "offset": 2}
     assert problems(doc) == []
+
+
+# 전용 신청의 부서를 가리는 말과 규칙 10
+
+
+def test_package_without_transfer_words_passes(doc: Doc) -> None:
+    del doc["transfer_words"]
+    assert problems(doc) == []
+
+
+@pytest.mark.parametrize(
+    ("change", "where"),
+    [
+        ({"request": []}, "transfer_words.request"),
+        ({"from": []}, "transfer_words.from"),
+        ({"to": []}, "transfer_words.to"),
+        ({"to": ["으로", "으로"]}, "transfer_words.to"),
+        ({"to": [" 으로"]}, "transfer_words.to[0]"),
+        ({"budget": "예산"}, "transfer_words.budget"),
+        ({"description": "가리는 말"}, "transfer_words"),
+    ],
+)
+def test_transfer_words_must_follow_the_schema(doc: Doc, change: Doc, where: str) -> None:
+    doc["transfer_words"] |= change
+    one(doc, where, "형식에 맞지 않는다")
+
+
+@pytest.mark.parametrize(
+    "missing",
+    [
+        "request",
+        "from",
+        "to",
+        "joins",
+        "budget",
+        "negations",
+        "objects",
+        "number_ends",
+        "other_words",
+        "only_from",
+        "only_to",
+        "period_ends",
+        "between",
+        "lookup_ends",
+        "lookup_words",
+    ],
+)
+def test_transfer_words_need_every_list(doc: Doc, missing: str) -> None:
+    del doc["transfer_words"][missing]
+    one(doc, "transfer_words", "형식에 맞지 않는다")
+
+
+def test_transfer_words_may_leave_joins_and_budget_empty(doc: Doc) -> None:
+    doc["transfer_words"] |= {
+        "joins": [],
+        "budget": [],
+        "negations": [],
+        "objects": [],
+        "number_ends": [],
+        "other_words": [],
+        "only_from": [],
+        "only_to": [],
+        "period_ends": [],
+        "between": [],
+        "lookup_ends": [],
+        "lookup_words": [],
+    }
+    assert problems(doc) == []
+
+
+@pytest.mark.parametrize(
+    ("change", "where", "other"),
+    [
+        ({"to": ["으로", "에서"]}, "transfer_words.to", "transfer_words.from"),
+        ({"joins": ["의", "로"]}, "transfer_words.joins", "transfer_words.to"),
+        ({"joins": ["한테서"]}, "transfer_words.joins", "transfer_words.from"),
+        ({"only_from": ["신청해"]}, "transfer_words.only_from", "transfer_words.other_words"),
+        ({"only_to": ["끌어오게"]}, "transfer_words.only_to", "transfer_words.only_from"),
+        ({"objects": ["로"]}, "transfer_words.objects", "transfer_words.to"),
+        ({"lookup_ends": ["에서"]}, "transfer_words.lookup_ends", "transfer_words.from"),
+        ({"period_ends": ["원"]}, "transfer_words.period_ends", "transfer_words.number_ends"),
+    ],
+)
+def test_attached_words_of_transfer_do_not_overlap(
+    doc: Doc, change: Doc, where: str, other: str
+) -> None:
+    doc["transfer_words"] |= change
+    one(doc, where, f"{other}와(과) 겹친다")

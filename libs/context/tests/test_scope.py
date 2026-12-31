@@ -8,7 +8,14 @@ import time
 from typing import Any
 
 import pytest
-from aiagenthub_context import SCOPE_HEADING, Package, conversation_scope, load_packages
+from aiagenthub_context import (
+    SCOPE_HEADING,
+    Package,
+    TransferArguments,
+    conversation_scope,
+    load_packages,
+    transfer_arguments,
+)
 
 from .conftest import PACKAGES_DIR
 
@@ -536,3 +543,430 @@ def test_year_words_are_not_definitions(package: Package) -> None:
     assert not any("year" in ref for ref in package.refs())
     assert package.resolve_metric("작년") is None and package.resolve_period("작년") is None
     assert '"relative_years"' in package.content  # 판에는 든다
+
+
+# 전용 신청의 부서를 적는 줄 (ADR-T114-01)
+
+TRANSFER = TransferArguments(source="from_department", target="to_department")
+TRANSFER_LINE = "- 전용 신청의 부서: "
+
+
+def lookup(department: str) -> str:
+    return f"{department} 2026년 4분기 국내출장비 얼마나 남았어?"
+
+
+def transfer_line(package: Package, messages: list[str]) -> str | None:
+    """붙은 글의 전용 신청의 부서 줄. 없으면 None이다. 있으면 맨 끝 줄이다."""
+    lines = conversation_scope(package, messages, TRANSFER).split("\n")
+    found = [line for line in lines if line.startswith(TRANSFER_LINE)]
+    assert found in ([], lines[-1:])
+    return found[0] if found else None
+
+
+def from_line(named: str, earlier: str) -> str:
+    """보내는 부서를 말한 문장의 줄. 계약에 적힌 문장 그대로다."""
+    return (
+        "- 전용 신청의 부서: 이번 질문이 전용을 신청해 달라는 것이면, "
+        f'사용자가 "{named}"의 예산에서 가져오라고 했으므로 '
+        f"보내는 부서(from_department)는 {named}이고 "
+        f"받는 부서(to_department)는 앞에서 말한 {earlier}이다. "
+        "신청해 달라는 것이 아니면 이 줄은 쓰지 않는다."
+    )
+
+
+def to_line(named: str, earlier: str) -> str:
+    """받는 부서를 말한 문장의 줄. 계약에 적힌 문장 그대로다."""
+    return (
+        "- 전용 신청의 부서: 이번 질문이 전용을 신청해 달라는 것이면, "
+        f'사용자가 "{named}"으로 보내라고 했으므로 '
+        f"받는 부서(to_department)는 {named}이고 "
+        f"보내는 부서(from_department)는 앞에서 말한 {earlier}이다. "
+        "신청해 달라는 것이 아니면 이 줄은 쓰지 않는다."
+    )
+
+
+def test_transfer_line_of_the_demo_is_the_last_line(package: Package) -> None:
+    """시연의 조회와 신청(prd-m3.md 4.1절). 글의 다른 줄은 그대로이고 맨 끝에 한 줄이 는다."""
+    messages = [lookup("영업3팀"), "영업2팀 같은 비목에서 500,000원을 전용 신청해 줘."]
+    before = conversation_scope(package, messages)
+    after = conversation_scope(package, messages, TRANSFER)
+    assert after == f"{before}\n{from_line('영업2팀', '영업3팀')}"
+    assert axes(after)["부서"] == ("영업2팀", "이번 질문")
+
+
+@pytest.mark.parametrize(
+    ("earlier", "message", "expected"),
+    [
+        # 이름에 붙은 말
+        ("개발2팀", "개발1팀에서 200,000원 전용 신청 부탁해요.", from_line("개발1팀", "개발2팀")),
+        ("영업1팀", "영업2팀한테서 300,000원 전용 신청해 줘", from_line("영업2팀", "영업1팀")),
+        ("영업1팀", "영업2팀으로부터 300,000원 전용 신청해 줘", from_line("영업2팀", "영업1팀")),
+        ("영업2팀", "여기서 영업3팀으로 400,000원 전용 신청해 줘.", to_line("영업3팀", "영업2팀")),
+        ("영업1팀", "영업3팀으로 250,000원 넘기게 전용 신청해.", to_line("영업3팀", "영업1팀")),
+        # 받는 쪽의 말이 붙으면 "~에서"가 뒤에 있어도 받는 부서다
+        ("영업3팀", "영업2팀으로 500,000원 보내 줘. 전용 신청.", to_line("영업2팀", "영업3팀")),
+        (
+            "영업3팀",
+            "영업2팀으로 국내출장비에서 300,000원 전용 신청해 줘",
+            to_line("영업2팀", "영업3팀"),
+        ),
+        # 이름 뒤의 예산을 이르는 말
+        (
+            "영업1팀",
+            "영업2팀 예산에서 300,000원 끌어오게 전용 신청해 줘.",
+            from_line("영업2팀", "영업1팀"),
+        ),
+        ("영업1팀", "영업2팀의 예산에서 300,000원 전용 신청해 줘", from_line("영업2팀", "영업1팀")),
+        (
+            "영업1팀",
+            "영업2팀 국내출장비에서 300,000원 전용 신청해 줘",
+            from_line("영업2팀", "영업1팀"),
+        ),
+        (
+            "영업1팀",
+            "영업2팀 2026년 4분기 국내출장비에서 300,000원 전용 신청해 줘",
+            from_line("영업2팀", "영업1팀"),
+        ),
+        ("영업1팀", "영업2팀 출장비에서 300,000원 전용 신청해 줘", from_line("영업2팀", "영업1팀")),
+    ],
+)
+def test_transfer_line_names_both_sides(
+    package: Package, earlier: str, message: str, expected: str
+) -> None:
+    assert transfer_line(package, [lookup(earlier), message]) == expected
+
+
+@pytest.mark.parametrize(
+    ("earlier", "message"),
+    [
+        ("영업1팀", "영업2팀은?"),  # 신청의 말이 없다
+        ("영업1팀", "영업2팀에서 300,000원 끌어와 줘"),
+        ("영업1팀", "500,000원 전용 신청해 줘"),  # 부서를 말하지 않았다
+        ("영업1팀", "영업2팀에서 영업3팀으로 300,000원 전용 신청해 줘"),  # 둘을 말했다
+        ("영업1팀", "영업본부에서 300,000원 전용 신청해 줘"),  # 묶음은 부서가 아니다
+        ("영업1팀", "영업본부 영업2팀에서 300,000원 전용 신청해 줘"),
+        ("영업본부", "영업2팀에서 300,000원 전용 신청해 줘"),  # 앞에서 말한 것이 묶음이다
+        ("영업1팀", "영업1팀에서 전용 신청한 거 어떻게 됐어?"),  # 앞에서 말한 부서와 같다
+        # 어느 쪽인지 가려지지 않는다
+        ("영업1팀", "영업3팀이 부족하니 여기에서 전용 신청해 줘"),
+        ("영업1팀", "영업3팀 부족분을 여기에서 메우게 전용 신청해 줘"),
+        ("영업1팀", "영업3팀에는 남으니 전용 신청해 줘"),
+        ("영업1팀", "영업3팀 500,000원 전용 신청해 줘"),
+        ("영업1팀", "영업3팀 쪽으로 500,000원 전용 신청해 줘"),
+        ("영업1팀", "영업3팀 것을 여기로 전용 신청해 줘"),
+        ("영업1팀", "영업3팀 같은 비목 한도 여기 예산에서 전용 신청해 줘"),  # 낱말 셋을 넘는다
+        ("영업1팀", "영업2팀에서 전용 신청해 줘. 영업2팀으로."),  # 두 자리가 서로 다르게 가려진다
+        # 부서가 셋이다(앞의 것까지). 이번 메시지에 둘이면 적지 않는다
+        ("영업1팀", "영업2팀에서 영업3팀으로 전용 신청해 줘"),
+        ("영업1팀", "영업2팀이랑 영업3팀에서 전용 신청해 줘"),
+        ("영업1팀", "영업1팀 말고 영업2팀에서 개발1팀으로 전용 신청해 줘"),
+        # 물리거나 고치는 말이 있다
+        ("영업1팀", "아니, 영업3팀에서 전용 신청해 줘"),
+        ("영업1팀", "영업2팀에서 말고 다른 데서 전용 신청해 줘"),
+        ("영업1팀", "영업2팀에서 전용 신청하지 말고 그냥 둬"),
+        ("영업1팀", "영업2팀에서가 아니라 반대로 전용 신청해 줘"),
+        ("영업1팀", "영업2팀으로가 아닌 쪽으로 전용 신청해 줘"),
+        ("영업1팀", "영업2팀에서 대신 내게 전용 신청해 줘"),
+        ("영업1팀", "영업2팀에서 한 전용 신청 취소해 줘"),
+        # 붙은 말이 가리는 말과 글자까지 같지 않다
+        ("영업1팀", "영업2팀에서는 전용 신청해 줘"),
+        ("영업1팀", "영업2팀에서도 전용 신청해 줘"),
+        ("영업1팀", "영업2팀으로는 전용 신청해 줘"),
+        ("영업1팀", "영업2팀에게서만 전용 신청해 줘"),
+        # 금액이 없다. "그 부서 앞으로 신청을 낸다"로도 읽힌다
+        ("영업1팀", "전용 신청해 줘. 영업3팀으로."),
+        ("영업1팀", "영업3팀으로 전용 신청해 줘"),
+        ("영업1팀", "영업2팀에서 전용 신청해 줘"),
+        ("영업1팀", "영업2팀에서 전용"),
+        # 숫자로 시작하지 않는 낱말은 금액이 아니다
+        ("영업1팀", "영업2팀에서 ,원 전용 신청해 줘"),
+        # 같은 부서를 두 번 말했고 한 자리는 가려지지 않는다
+        ("영업3팀", "영업2팀 500,000원 줘. 영업2팀에서 전용 신청해 줘."),
+        ("영업3팀", "영업2팀 예산을 영업2팀으로 500,000원 전용 신청해 줘"),
+        # 이름에 문장 부호가 붙었다
+        ("영업1팀", "영업2팀으로? 500,000원 전용 신청해 줘"),
+        ("영업1팀", "500,000원 전용 신청해 줘. 영업3팀으로."),
+        # 지표와 말의 이름은 아는 낱말이 아니다. 방향을 뒤집는다
+        ("영업3팀", "영업2팀에서 500,000원 부족. 전용 신청해 줘."),
+        ("영업3팀", "영업2팀에서 500,000원 모자라. 전용 신청해 줘."),
+        ("영업3팀", "영업2팀에서 모자라 500,000원 전용 신청해 줘"),
+        ("영업3팀", "영업2팀에서 잔액 부족. 500,000원을 전용 신청해 줘."),
+        ("영업3팀", "영업2팀에서 국내출장비 부족. 500,000원 전용 신청해 줘."),
+        ("영업3팀", "영업2팀에서 500,000원 초과. 전용 신청 부탁해요."),
+        ("영업3팀", "영업2팀에서 초과 집행액 500,000원을 전용 신청해 줘"),
+        ("영업3팀", "영업2팀 부족 500,000원을 국내출장비에서 전용 신청해 줘"),
+        ("영업3팀", "영업2팀의 부족을 예산에서 500,000원 전용 신청해 줘"),
+        ("영업3팀", "영업2팀 초과 예산에서 500,000원 전용 신청해 줘"),
+        ("영업3팀", "영업2팀으로 편성 예산에서 500,000원 전용 신청해 줘"),
+        ("영업3팀", "영업2팀으로 편성 국내출장비에서 500,000원 전용 신청해 줘"),
+        ("영업3팀", "영업2팀 2026년 4분기 국내출장비에서 잔액 500,000원을 전용 신청해 줘."),
+        # 이름과 예산을 이르는 말 사이에 다른 낱말이나 문장 부호가 있다
+        ("영업3팀", "영업2팀 500,000원 줘. 예산에서 전용 신청해 줘."),
+        ("영업3팀", "영업2팀 500,000원 주세요. 국내출장비에서 전용 신청 부탁합니다."),
+        ("영업3팀", "영업2팀 줘 같은 비목에서 500,000원 전용 신청해 줘"),
+        ("영업3팀", "영업2팀 좀 줘. 예산에서 500,000원 전용 신청해 줘"),
+        ("영업3팀", "영업2팀 500,000원. 같은 비목에서 전용 신청해 줘."),
+        ("영업3팀", "영업2팀 전용 신청. 국내출장비에서 500,000원."),
+        ("영업3팀", "영업2팀 . 예산에서 500,000원 전용 신청해 줘"),
+        ("영업3팀", "영업2팀 , 예산에서 500,000원 전용 신청해 줘"),
+        ("영업3팀", "영업2팀 같은. 비목에서 500,000원 전용 신청해 줘"),
+        # 문장 부호뿐인 낱말, 이름 둘이 붙은 낱말
+        ("영업3팀", "영업2팀에서 ,,, 500,000원 전용 신청해 줘"),
+        ("영업3팀", "국내출장비영업2팀에서 500,000원 전용 신청해 줘"),
+        ("영업3팀", "부족영업2팀에서 500,000원 전용 신청해 줘"),
+        # 비목을 둘 말했다. 같은 부서 안의 비목 사이로도 읽힌다
+        ("영업3팀", "영업2팀 국내출장비에서 교육훈련비 500,000원 전용 신청해 줘"),
+        # "에", "에게", "한테"는 받는 쪽의 말이 아니다. 보내는 쪽에도 붙는다
+        ("영업1팀", "영업3팀한테 250,000원 넘기게 전용 신청해."),
+        ("영업1팀", "영업3팀에 250,000원 전용 신청해 줘"),
+        ("영업3팀", "영업2팀에 주고 싶어. 전용 신청해 줘"),
+        ("영업3팀", "영업2팀에 남은 예산에서 500,000원 전용 신청해 줘"),
+        ("영업3팀", "영업2팀에 있는 국내출장비에서 500,000원 전용 신청해 줘"),
+        ("영업3팀", "영업2팀에 요청해서 500,000원 전용 신청해 줘"),
+        ("영업3팀", "영업2팀한테 500,000원 받게 전용 신청해 줘"),
+        ("영업3팀", "영업2팀에게 500,000원 빌리게 전용 신청해 줘"),
+        # 모르는 낱말이 있다. 방향을 뒤집는 말일 수 있다
+        ("영업3팀", "영업2팀으로 배정된 국내출장비에서 300,000원 전용 신청해 줘"),
+        ("영업3팀", "영업2팀으로 잡힌 예산에서 500,000원 전용 신청해 줘"),
+        ("영업3팀", "영업2팀에서 부족하다고 하니 500,000원 전용 신청해 줘"),
+        ("영업3팀", "영업2팀에서 요청이 왔어. 500,000원 전용 신청해 줘"),
+        ("영업3팀", "영업2팀에서 500,000원 달라고 하니 전용 신청해 줘"),
+        ("영업3팀", "영업2팀에서 쓸 수 있게 500,000원 전용 신청해 줘"),
+        ("영업3팀", "영업2팀에서 받겠다고 했어. 500,000원 전용 신청해 줘"),
+        ("영업3팀", "영업2팀으로 여기 예산에서 전용 신청해 줘"),
+        ("영업1팀", "영업2팀 주게 여기 예산에서 300,000원 전용 신청해 줘"),
+        ("영업1팀", "영업2팀 지원하게 우리 예산에서 300,000원 전용 신청해 줘"),
+        ("영업1팀", "영업2팀 부족하니까 여기 국내출장비에서 300,000원 전용 신청해 줘"),
+        ("영업1팀", "영업2팀 몫으로 이 비목에서 300,000원 전용 신청해 줘"),
+        ("영업1팀", "영업2팀의 부족분을 예산에서 300,000원 전용 신청해 줘"),
+        ("영업1팀", "영업2팀 쪽으로 여기 예산에서 500,000원 전용 신청해 줘"),
+        ("영업1팀", "영업2팀 예산으로 여기 예산에서 500,000원 전용 신청해 줘"),
+        ("영업1팀", "영업2팀 국내출장비로 여기 국내출장비에서 500,000원 전용 신청해 줘"),
+        ("영업1팀", "영업2팀의 요청으로 국내출장비에서 해외출장비로 전용 신청해 줘"),
+        # 문장 부호로 끊긴 뒤의 "예산에서"는 그 부서의 예산이 아니다
+        ("영업3팀", "받는 곳은 영업2팀. 우리 예산에서 500,000원 전용 신청해 줘"),
+        ("영업3팀", "영업2팀. 예산에서 500,000원 전용 신청해 줘"),
+        ("영업3팀", "영업2팀, 예산에서 500,000원 전용 신청해 줘"),
+        # 코드가 읽지 못한 부서가 다른 쪽에 있다
+        ("영업1팀", "2팀에서 영업3팀으로 500,000원 전용 신청해 줘"),
+        ("영업1팀", "영업 2팀에서 영업3팀으로 500,000원 전용 신청해 줘"),
+        ("영업1팀", "인사팀에서 영업3팀으로 500,000원 전용 신청해 줘"),
+        ("영업1팀", "우리 팀에서 영업3팀으로 500,000원 전용 신청해 줘"),
+        ("영업1팀", "영업2팀에서 3팀으로 500,000원 전용 신청해 줘"),
+        ("영업1팀", "영업2팀에서 개발 1팀으로 500,000원 전용 신청해 줘"),
+        ("영업1팀", "영업2팀 예산에서 마케팅팀으로 500,000원 전용 신청해 줘"),
+        # 목록에 없는 부정
+        ("영업3팀", "영업2팀에서 가져오지 마. 여기서 500,000원 전용 신청해 줘"),
+        ("영업3팀", "영업2팀에서 가져오면 안 돼. 반대로 500,000원 전용 신청해 줘"),
+        ("영업3팀", "영업2팀에서 빼지 않고 그쪽으로 500,000원 전용 신청해 줘"),
+        ("영업3팀", "영업2팀으로 보내지 않고 반대로 전용 신청해 줘"),
+        ("영업3팀", "영업2팀으로 못 보내니 거꾸로 전용 신청해 줘"),
+        ("영업3팀", "영업2팀 예산에서 빼면 곤란해. 거기로 500,000원 전용 신청해 줘"),
+        # 한쪽에만 맞는 낱말이 다른 쪽과 함께 있다
+        ("영업3팀", "영업2팀으로 500,000원 끌어오게 전용 신청해 줘"),
+        ("영업3팀", "여기서 영업2팀에서 500,000원 전용 신청해 줘"),
+        # 신청이 아닌 말
+        ("영업3팀", "영업2팀 전용 예산에서 얼마 남았어?"),
+        ("영업3팀", "영업2팀에서 전용 받은 적 있어?"),
+        ("영업3팀", "영업2팀에서 전용 신청한 내역 보여 줘"),
+        ("영업3팀", "영업2팀으로 전용 신청한 거 승인됐어?"),
+        ("영업3팀", "영업2팀에서 전용 신청 들어온 거 승인해 줘"),
+        ("영업3팀", "영업2팀에서 전용 신청하면 안 되지?"),
+    ],
+)
+def test_transfer_line_is_left_out_when_the_sides_are_not_clear(
+    package: Package, earlier: str, message: str
+) -> None:
+    messages = [lookup(earlier), message]
+    assert transfer_line(package, messages) is None
+    assert conversation_scope(package, messages, TRANSFER) == conversation_scope(package, messages)
+
+
+def test_transfer_line_needs_an_earlier_department(package: Package) -> None:
+    assert transfer_line(package, ["영업2팀에서 300,000원 전용 신청해 줘"]) is None
+    messages = ["국내출장비 규정은?", "영업2팀에서 300,000원 전용 신청해 줘"]
+    assert transfer_line(package, messages) is None
+
+
+def test_transfer_line_uses_the_department_said_just_before(package: Package) -> None:
+    """앞에서 말한 부서는 이번 메시지 바로 앞까지의 부서다."""
+    messages = [lookup("영업3팀"), "영업1팀은?", "영업2팀에서 300,000원 전용 신청해 줘"]
+    assert transfer_line(package, messages) == from_line("영업2팀", "영업1팀")
+    messages.append("그럼 얼마나 남았어?")
+    assert transfer_line(package, messages) is None  # 이번 메시지의 것만 적는다
+
+
+def test_transfer_line_does_not_take_the_department_of_an_earlier_request(
+    package: Package,
+) -> None:
+    """앞에서 말한 부서가 신청 문장의 부서이면 적지 않는다. 조회하던 부서가 아니다.
+
+    "영업2팀에서 …" 다음의 "영업3팀에서 …"에 줄을 적으면 영업2팀이 받는 부서가 된다.
+    사용자가 뜻한 받는 부서는 처음에 조회하던 영업1팀이다.
+    """
+    messages = [lookup("영업1팀"), "영업2팀에서 300,000원 전용 신청해 줘"]
+    assert transfer_line(package, messages) == from_line("영업2팀", "영업1팀")
+    for following in (
+        "영업3팀에서 300,000원 전용 신청해 줘",
+        "영업3팀으로 전용 신청한 거 승인됐어?",
+        "영업3팀으로도 200,000원 전용 신청해 줘",
+    ):
+        assert transfer_line(package, [*messages, following]) is None
+    # 신청한 뒤에는 부서를 다시 조회해도 적지 않는다. 받는 부서가 어느 것인지 갈린다.
+    again = [*messages, "영업3팀은 얼마나 남았어?", "영업2팀에서 100,000원 전용 신청해 줘"]
+    assert transfer_line(package, again) is None
+
+
+@pytest.mark.parametrize(
+    "earlier",
+    [
+        "영업2팀에서 300,000원 끌어와 줘",  # 신청의 말은 없지만 옮겨 달라는 말이다
+        "영업2팀으로 300,000원 옮겨 줘",
+        "영업2팀 예산에서 300,000원 가져와 줘",
+        "영업2팀에서 300,000원 넘겨 달라고 신청해 줘",
+        "참고로 영업2팀 얘기는 아니야",  # 물리는 말
+        "영업2팀 말고 다른 팀 보여 줘",
+        "영업2팀 300,000원 끌어와 줘",  # 조사가 없어도 옮겨 달라는 말이다
+        "영업2팀 예산 좀 끌어와 줘",
+        "영업2팀 국내출장비 300,000원 가져와 줘",
+        "영업2팀 잔액에서 300,000원 옮겨 줘",
+        "영업2팀 2026년 4분기 남은 예산에서 300,000원 옮겨 줘",
+        "영업2팀한테 500,000원 받을 수 있어?",
+        "영업2팀한테 500,000원 받게 해 줘",
+        "영업2팀이 가진 500,000원 넘겨 달라고 해 줘",
+        "영업2팀은 빼고 생각하자",
+        "영업2팀 건은 없던 걸로 해",
+        "영업2팀은 됐어",
+        "영업2팀은 보지 마",
+        "영업2팀 300,000원 줘",
+        "영업2팀 줘",  # "해", "야", "줘"는 조회의 말이 아니다
+        "영업2팀을 줘",
+        "영업2팀 국내출장비 편성해 줘",
+        "영업2팀 국내출장비 집행해 줘",
+        "영업2팀은 남아야",
+        "영업2팀은 부족해",
+    ],
+)
+def test_transfer_line_needs_an_earlier_message_that_looks_up(
+    package: Package, earlier: str
+) -> None:
+    """앞에서 부서를 말한 메시지가 조회하던 말이 아니면 적지 않는다."""
+    messages = [lookup("영업1팀"), earlier, "영업3팀에서 200,000원 전용 신청해 줘"]
+    assert transfer_line(package, messages) is None
+    messages[2] = "영업3팀으로 200,000원 전용 신청해 줘"
+    assert transfer_line(package, messages) is None
+
+
+@pytest.mark.parametrize("between", ["인사팀은?", "출장비는?", "", "됐어. 이제 우리 팀 얘기야."])
+def test_transfer_line_uses_only_the_message_just_before(package: Package, between: str) -> None:
+    """다른 쪽 부서는 바로 앞의 메시지에서 읽은 것만 쓴다. 더 앞의 부서는 쓰지 않는다.
+
+    사이의 메시지가 코드가 읽지 못한 부서를 말했을 수 있다("인사팀은?").
+    """
+    request = "영업2팀에서 500,000원 전용 신청해 줘"
+    assert transfer_line(package, [lookup("영업3팀"), request]) == from_line("영업2팀", "영업3팀")
+    assert transfer_line(package, [lookup("영업3팀"), between, request]) is None
+    demo = "영업2팀 같은 비목에서 500,000원을 전용 신청해 줘."
+    assert transfer_line(package, [lookup("영업3팀"), between, demo]) is None
+
+
+def test_transfer_line_stays_cheap_on_names_run_together(package: Package) -> None:
+    """이름을 공백 없이 이은 긴 글에서도 일이 길이에 비례한다(붙은 것을 낱말 끝까지 읽지 않는다)."""
+
+    def seconds(count: int) -> float:
+        started = time.perf_counter()
+        long = "영업2팀" * count + " 500,000원 전용"
+        assert transfer_line(package, [lookup("영업3팀"), long]) is None
+        return time.perf_counter() - started
+
+    seconds(100)
+    small, large = seconds(2000), seconds(16000)
+    assert large < small * 40  # 여덟 배의 글이다. 제곱이면 예순네 배다
+
+
+def test_transfer_line_is_not_written_without_the_tool(package: Package) -> None:
+    """두 부서를 받는 도구가 없는 에이전트의 글은 달라지지 않는다."""
+    messages = [lookup("영업3팀"), "영업2팀 같은 비목에서 500,000원을 전용 신청해 줘."]
+    assert TRANSFER_LINE not in conversation_scope(package, messages)
+    assert TRANSFER_LINE not in conversation_scope(package, messages, None)
+
+
+def test_transfer_line_writes_the_argument_names_it_is_given(package: Package) -> None:
+    messages = [lookup("영업3팀"), "영업2팀에서 500,000원을 전용 신청해 줘."]
+    text = conversation_scope(package, messages, TransferArguments(source="giver", target="taker"))
+    assert "보내는 부서(giver)는 영업2팀이고 받는 부서(taker)는 앞에서 말한 영업3팀이다." in text
+
+
+def test_transfer_line_is_the_last_line_when_the_axes_are_said_again(package: Package) -> None:
+    messages = [
+        lookup("영업3팀"),
+        "영업2팀 2026년 4분기 국내출장비에서 500,000원을 전용 신청해 줘.",
+    ]
+    text = conversation_scope(package, messages, TRANSFER)
+    assert text.split("\n")[-1] == from_line("영업2팀", "영업3팀")
+    assert conversation_scope(package, messages).split("\n") == text.split("\n")[:-1]
+
+
+def test_transfer_words_come_from_the_package(doc, write) -> None:
+    messages = [lookup("영업3팀"), "영업2팀 같은 비목에서 500,000원을 전용 신청해 줘."]
+    del doc["transfer_words"]
+    package = reloaded(doc, write)
+    assert package.transfer_words() is None
+    assert conversation_scope(package, messages, TRANSFER) == conversation_scope(package, messages)
+    doc["transfer_words"] = {
+        "request": ["이관"],
+        "from": ["발"],
+        "to": ["행"],
+        "joins": [],
+        "budget": [],
+        "negations": ["취하"],
+        "objects": [],
+        "number_ends": ["원"],
+        "other_words": ["이관", "부탁"],
+        "only_from": ["당겨서"],
+        "only_to": [],
+        "period_ends": ["년", "분기"],
+        "between": [],
+        "lookup_ends": ["어"],
+        "lookup_words": ["얼마나"],
+    }
+    package = reloaded(doc, write)
+    assert transfer_line(package, messages) is None
+    messages[1] = "영업2팀발 500,000원 이관 부탁"
+    assert transfer_line(package, messages) == from_line("영업2팀", "영업3팀")
+    messages[1] = "영업2팀행 500,000원 이관 부탁"
+    assert transfer_line(package, messages) == to_line("영업2팀", "영업3팀")
+    messages[1] = "영업2팀발 500,000원 이관 취하"  # 물리는 말이 있다
+    assert transfer_line(package, messages) is None
+    messages[1] = "영업2팀발 500,000원 이관 꼭 부탁"  # 모르는 낱말이 있다
+    assert transfer_line(package, messages) is None
+    messages[1] = "영업2팀발 500,000원 당겨서 이관 부탁"  # 보내는 부서일 때만 되는 낱말
+    assert transfer_line(package, messages) == from_line("영업2팀", "영업3팀")
+    messages[1] = "영업2팀행 500,000원 당겨서 이관 부탁"
+    assert transfer_line(package, messages) is None
+    messages[1] = "영업2팀 예산발 500,000원 이관 부탁"  # 예산을 이르는 말이 없다
+    assert transfer_line(package, messages) is None
+    messages[1] = "영업2팀 국내출장비발 500,000원 이관 부탁"  # 비목 축의 값은 적지 않아도 든다
+    assert transfer_line(package, messages) == from_line("영업2팀", "영업3팀")
+
+
+def test_transfer_words_are_not_definitions(package: Package) -> None:
+    words = package.transfer_words()
+    assert words is not None
+    assert words.request == ("전용",)
+    assert "에서" in words.source and words.target == ("으로", "로")
+    assert "신청해" in words.other and "끌어오게" in words.only_source
+    assert "여기서" in words.only_target and "원" in words.number_ends
+    assert words.period_ends == ("년", "분기") and words.between == ("같은",)
+    assert "은" in words.lookup_ends and "얼마나" in words.lookup_words
+    assert words.joins == ("의",) and words.budget == ("예산", "비목")
+    assert "말고" in words.negations and "아니" in words.negations
+    assert not any("transfer_words" in ref for ref in package.refs())
+    assert package.resolve_metric("전용") is None
+    assert '"transfer_words"' in package.content  # 판에는 든다
+
+
+def test_transfer_arguments_of_the_bindings() -> None:
+    assert transfer_arguments() == {"request_budget_transfer": TRANSFER}
+    other = {"transfer_arguments": {"t": {"from": "a", "to": "b"}}}
+    assert transfer_arguments(other) == {"t": TransferArguments(source="a", target="b")}

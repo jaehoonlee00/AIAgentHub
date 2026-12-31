@@ -19,7 +19,13 @@ import psycopg
 import psycopg.conninfo
 import pytest
 import yaml
-from aiagenthub_context import Package, conversation_scope, load_packages, select
+from aiagenthub_context import (
+    Package,
+    conversation_scope,
+    load_packages,
+    select,
+    transfer_arguments,
+)
 from aiagenthub_harness import HarnessError, HarnessEvent, RunRequest, open_harness
 from aiagenthub_harness.context import (
     CONTEXT_MISMATCH,
@@ -35,6 +41,7 @@ pytestmark = pytest.mark.integration
 
 ROOT = Path(__file__).resolve().parents[3]
 AGENT = "context-agent"
+TRANSFER = "request_budget_transfer"  # conftest의 가짜 게이트웨이가 주는 도구
 PACKAGE = "finance-budget"
 QUERY = "query_budget_metric"
 ALWAYS = ["allocated", "spent", "committed", "available_balance", "overspent"]
@@ -1295,6 +1302,37 @@ async def test_scope_is_attached_even_when_no_definition_is_chosen(
     assert "- 기간: 4분기 (이번 질문)" in scope and "정의된 지표의 말이 없다" in scope
     instructions = (agent_dir / AGENT / "AGENTS.md").read_text(encoding="utf-8")
     assert model.requests[0]["messages"][0]["content"] == f"{instructions}\n\n{scope}"
+
+
+@pytest.mark.parametrize("has_tool", [True, False])
+async def test_transfer_line_is_attached_only_for_an_agent_with_the_tool(
+    env: dict, model: Any, ask: Ask, agent_dir: Path, context_dir: Path, has_tool: bool
+) -> None:
+    """전용 신청의 부서를 적는 줄은 두 부서를 받는 도구가 있는 에이전트에만 붙는다(ADR-T114-01)."""
+    if has_tool:
+        path = agent_dir / AGENT / "agent.yaml"
+        spec = json.loads(path.read_text(encoding="utf-8"))
+        spec["tools"].append(TRANSFER)
+        path.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
+    package = loaded(context_dir)
+    lookup = "영업3팀 2026년 4분기 국내출장비 얼마나 남았어?"
+    request = "영업2팀 같은 비목에서 500,000원을 전용 신청해 줘."
+    model.reply = lambda body: {"role": "assistant", "content": "답."}
+    async with open_harness() as harness:
+        first = ask(lookup, agent=AGENT)
+        await collect(harness, first)
+        await collect(harness, ask(request, after=first))
+    arguments = transfer_arguments()[TRANSFER] if has_tool else None
+    scope = conversation_scope(package, [lookup, request], arguments)
+    line = (
+        "보내는 부서(from_department)는 영업2팀이고 "
+        "받는 부서(to_department)는 앞에서 말한 영업3팀이다."
+    )
+    assert (line in scope) is has_tool
+    system = model.requests[-1]["messages"][0]["content"]
+    assert system.endswith(f"\n\n{scope}")
+    assert (line in system) is has_tool
+    assert "전용 신청의 부서" not in model.requests[0]["messages"][0]["content"]
 
 
 async def test_resumed_run_gets_the_scope_again(
