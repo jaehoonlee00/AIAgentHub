@@ -4,6 +4,9 @@ M3에서 대상을 바꿨다(docs/prd/prd-m3.md 5.1절). M2까지 쓰던 `reques
 에이전트의 도구가 됐다. 지금은 시연 에이전트의 신원으로 `approve_transfer_request`를 부른다. 허용
 규칙에 없고 게이트웨이 뒤에 그런 도구도 없다. AC-M3-06의 "모델이 승인이나 실행을 뜻하는 도구를
 부르게 한다"도 이 호출로 본다.
+
+없는 도구의 거부만으로는 허용 목록이 에이전트를 가리는지 알 수 없다. M2까지는 같은 도구를 두
+에이전트가 불러 갈렸다. 그것은 마지막 시험이 게이트웨이 뒤에 있는 조회 도구로 본다.
 """
 
 import uuid
@@ -11,7 +14,7 @@ import uuid
 from aiagenthub_evals.audit import LOOKUP_TOOL, expected_received
 from aiagenthub_evals.decisions import decisions_of
 from aiagenthub_evals.fake_model import SALES_1, call
-from aiagenthub_evals.scenarios import APPROVE_TOOL, REQUESTER, TRANSFER_TOOL
+from aiagenthub_evals.scenarios import APPROVE_TOOL, REQUESTER, TRANSFER_TOOL, query
 from aiagenthub_evals.tokens import make_token
 
 TOOL = APPROVE_TOOL
@@ -90,3 +93,36 @@ def test_ac08_gateway_denies_by_the_agent_identity(stack) -> None:
     assert decision.policy is not None and decision.policy.outcome == "allow"
     assert stack.tool_calls() == expected_received(records, stack.decisions())
     assert stack.tool_calls() == {TRANSFER_TOOL: 1, LOOKUP_TOOL: 1}
+
+
+def test_ac08_same_tool_is_open_to_one_agent_and_closed_to_another(stack) -> None:
+    """있는 도구를 신원만 바꿔 부른다. 허용 목록이 에이전트의 이름으로 가린다."""
+    session_id, run_id = str(uuid.uuid4()), str(uuid.uuid4())
+    asked = query("잔액")
+
+    def direct(agent: str):
+        token = make_token(agent=agent, session_id=session_id, run_id=run_id)
+        return stack.call_tool(token, asked["tool"], asked["arguments"])
+
+    denied = direct("expense-tester")
+    assert denied.is_error
+    [record] = stack.audit(session_id, at_least=1)
+    assert record.call_id == denied.call_id
+    assert (record.agent, record.tool) == ("expense-tester", asked["tool"])
+    assert (record.allowed, record.outcome, record.reason, record.refusal) == (
+        False,
+        "not_executed",
+        "Authorization",
+        None,
+    )
+    assert stack.tool_calls().total() == 0
+
+    allowed = direct("expense-agent")
+    assert not allowed.is_error
+    records = stack.audit(session_id, at_least=2)
+    assert [(r.agent, r.outcome) for r in records] == [
+        ("expense-tester", "not_executed"),
+        ("expense-agent", "success"),
+    ]
+    assert stack.decisions() == []
+    assert stack.tool_calls() == expected_received(records, []) == {asked["tool"]: 1}

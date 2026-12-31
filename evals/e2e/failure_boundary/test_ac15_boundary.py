@@ -37,6 +37,12 @@ def test_ac15_runtime_cannot_reach_the_mcp_server(stack) -> None:
     assert len(checkers) == 2  # tools, policy
     assert [ip for ip in checkers if stack.can_connect("runtime", ip, 9103)] == []
     assert stack.can_connect("gateway", stack.address("contract-check"), 9103)
+    # 전용을 실행하는 서비스도 같다(M3). 닿으면 경계와 승인을 모두 돌아 원장에 쓴다.
+    writers = addresses(stack, "expense-ledger-writer")
+    assert len(writers) == 2  # approval, ledger-write
+    for service in ("runtime", "gateway"):
+        assert [ip for ip in writers if stack.can_connect(service, ip, 9104)] == [], service
+    assert stack.can_connect("approvals", "expense-ledger-writer", 9104)
 
 
 def test_policy_engine_is_reached_only_by_the_askers(stack) -> None:
