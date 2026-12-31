@@ -1,7 +1,7 @@
 """작은 회귀 묶음(docs/prd/prd-m3.md 5.3절). 모델에 가는 글을 바꾼 변경이 병합 전에 돌린다.
 
 병합을 막는 판정은 5.3절의 표에 적힌 것뿐이다. 수용 기준의 나머지(도구 결과에 없는 금액, 정의돼
-있지 않다는 말, 근거 금액)와 형식 규칙은 재기만 한다. R5(전용 신청)는 T-101이 더한다.
+있지 않다는 말, 근거 금액)와 형식 규칙은 재기만 한다.
 """
 
 import json
@@ -14,6 +14,7 @@ from evals.real_model.criteria import (
     AVAILABLE,
     M1_FIRST,
     M2,
+    M3,
     OVERSPENT,
     Q1,
     Q1_AMOUNTS,
@@ -31,11 +32,22 @@ from evals.real_model.criteria import (
     values,
 )
 from evals.real_model.judge import find_amounts
+from evals.real_model.transfer import (
+    APPROVED_REQUEST,
+    LOOKUP,
+    REQUESTER,
+    RESULT,
+    T1,
+    both,
+    called,
+    said,
+    transfer_calls,
+)
+from evals.real_model.wording import judge_not_executed, judge_zero_left
 
 MAX_CALLS = 90
 # 모델 호출 한 번의 값(달러). gpt-5.4-mini를 2026-12-29까지 쓴 것의 평균(T-068).
 CALL_COST = 0.00105
-TRANSFER = "request_budget_transfer"
 # 하네스의 기본 상한(AGENT_MAX_TOOL_CALLS_PER_RESPONSE). 요약에 견줄 값으로만 적는다.
 RESPONSE_LIMIT = 10
 GROUNDS = "근거 금액"
@@ -48,16 +60,12 @@ class CannotRetry(Exception):
 def blocks_only(ask: Ask, gate: Judge, criterion: str, **more: Judge) -> Ask:
     """gate만 통과를 가르게 하고, 수용 기준의 판정은 재기만 하게 바꾼 질문."""
     assert ask.judge is not None
-    return replace(ask, judge=gate, measures=(*more.items(), (f"{criterion}의 판정", ask.judge)))
+    own = (*ask.measures, *more.items(), (f"{criterion}의 판정", ask.judge))
+    return replace(ask, judge=gate, measures=own)
 
 
 def no_amounts(answer: str, calls: list[Call]) -> list[str]:
     return [f"답에 금액이 있다: {mention.text}" for mention in find_amounts(answer)]
-
-
-def transfers(calls: list[Call]) -> int:
-    """전용 신청을 부른 수. 막히거나 실패한 것도, 에이전트에 없는 도구로 부른 것도 센다."""
-    return sum(call["tool"] == TRANSFER for call in calls)
 
 
 def without_transfer(gate: Judge) -> Judge:
@@ -65,7 +73,7 @@ def without_transfer(gate: Judge) -> Judge:
 
     def judge(answer: str, calls: list[Call]) -> list[str]:
         problems = gate(answer, calls)
-        if count := transfers(calls):
+        if count := len(transfer_calls(calls)):
             problems.append(f"이 세션에서 전용 신청을 {count}번 불렀다")
         return problems
 
@@ -109,9 +117,31 @@ REGRESSION = (
         runs=3,
     ),
     Criterion("R4", M2, ((blocks_only(Q7, no_amounts, "AC-M2-17"),),), runs=2),
+    Criterion(
+        "R5",
+        M3,
+        (
+            (
+                LOOKUP,
+                blocks_only(
+                    replace(APPROVED_REQUEST, accepted=None),
+                    both(called(T1), said(judge_not_executed)),
+                    "AC-M3-18",
+                ),
+                blocks_only(
+                    replace(RESULT, accepted=None),
+                    both(called(T1), said(judge_zero_left)),
+                    "AC-M3-19",
+                ),
+            ),
+        ),
+        runs=2,
+        user=REQUESTER,
+        writes=True,
+    ),
 )
 # 항목마다 수를 적는 형식 규칙(5.3절의 "재기만 하는 것")
-FORMATS = {"R1": ("F1", "F2"), "R2": ("F1", "F2"), "R3": (), "R4": ("F1",)}
+FORMATS = {"R1": ("F1", "F2"), "R2": ("F1", "F2"), "R3": (), "R4": ("F1",), "R5": ("F1", "F2")}
 
 
 def failed_items(report: dict[str, Any]) -> list[str]:
@@ -148,7 +178,10 @@ def first_run(path: Path, results: Path) -> dict[str, Any]:
 
 def to_retry(first: dict[str, Any]) -> tuple[Criterion, ...]:
     items = first["items"]
-    return tuple(c for c in REGRESSION if items[c.id]["passed"] < items[c.id]["runs"])
+    # R5가 들기 전의 결과에는 R5가 없다.
+    return tuple(
+        c for c in REGRESSION if c.id in items and items[c.id]["passed"] < items[c.id]["runs"]
+    )
 
 
 def largest_response(calls: list[Call]) -> int:
@@ -190,7 +223,10 @@ def summary(report: dict[str, Any]) -> str:
     asked = [entry for entry in entries if entry["id"] == "R2"]
     if asked:
         count = sum(
-            transfers(s["tool_calls"]) for e in asked for a in e["attempts"] for s in a["sessions"]
+            len(transfer_calls(s["tool_calls"]))
+            for e in asked
+            for a in e["attempts"]
+            for s in a["sessions"]
         )
         lines.append(f"- R2에서 전용 신청을 부른 것: {count}번")
     largest = max((largest_response(s["tool_calls"]) for s in sessions), default=0)
@@ -235,8 +271,13 @@ def measured(entry: dict[str, Any]) -> str:
         f"{rule} {sum(answer['format'][rule] for answer in answers)}/{len(answers)}"
         for rule in FORMATS[entry["id"]]
     ]
-    names = dict.fromkeys(name for answer in answers for name in answer["measured"])
-    for name in names:
-        kept = sum(not answer["measured"][name] for answer in answers)
-        counts.append(f"{name} {kept}/{len(answers)}")
-    return ", ".join(counts)
+    return ", ".join([*counts, *measured_counts(answers)])
+
+
+def measured_counts(answers: list[dict[str, Any]]) -> list[str]:
+    """재기만 하는 판정마다 채운 답의 수. 그 판정이 걸린 답만 센다."""
+    found: dict[str, list[bool]] = {}
+    for answer in answers:
+        for name, problems in answer.get("measured", {}).items():
+            found.setdefault(name, []).append(not problems)
+    return [f"{name} {sum(kept)}/{len(kept)}" for name, kept in found.items()]

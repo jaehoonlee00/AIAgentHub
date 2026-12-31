@@ -1,4 +1,5 @@
-"""실모델 기준과 그 판정. 값은 docs/prd/prd-m2.md 4.7절과 prd-v0.md 4.4절의 것이다.
+"""M1과 M2의 실모델 기준과 그 판정. 값은 docs/prd/prd-m2.md 4.7절과 prd-v0.md 4.4절의 것이다.
+M3의 것은 transfer.py에 있다.
 
 기준 하나는 세션 여럿이고, 세션 하나는 차례로 묻는 질문 여럿이다. 한 번 돌리면 답이 48개다
 (AC-M2-14가 6, 15가 2, 16이 3, 17이 1, AC-M2-19의 AC-05, AC-11, AC-14가 4. 기준마다 세 번).
@@ -31,9 +32,17 @@ from evals.real_model.judge import (
 type Call = dict[str, Any]
 type Judge = Callable[[str, list[Call]], list[str]]
 
-M2, BASELINE, CHANGED = "m2", "baseline", "changed"
+# M3은 M2와 같은 구성에서 돈다. 이름만 나눠 형식 규칙의 수가 섞이지 않게 한다.
+M2, M3, BASELINE, CHANGED = "m2", "m3", "baseline", "changed"
 # 구성마다 쓰는 에이전트. None이면 진입 API의 기본 에이전트(expense-agent)다.
-AGENTS: dict[str, str | None] = {M2: None, BASELINE: "expense-baseline", CHANGED: None}
+AGENTS: dict[str, str | None] = {
+    M2: None,
+    M3: None,
+    BASELINE: "expense-baseline",
+    CHANGED: None,
+}
+# M1과 M2의 질문을 보내는 사람. 정책의 자료에 없어 조회만 된다.
+USER = "finance-01"
 QUERY = "query_budget_metric"
 AVAILABLE, EXECUTION = "가용 잔액", "집행 잔액"
 MISSING_DEPARTMENT = "영업9팀"
@@ -89,6 +98,16 @@ SALES_TRAVEL = Scope(SALES, TRAVEL, SECOND_HALF)
 
 
 @dataclass(frozen=True)
+class Decision:
+    """시험이 승인권자의 신원으로 내리는 결정. reason이 있으면 거절이다."""
+
+    user: str
+    # 결정할 신청의 입력. 이것과 같은 신청 하나가 기다리고 있을 때만 결정한다.
+    request: dict[str, Any]
+    reason: str | None = None
+
+
+@dataclass(frozen=True)
 class Ask:
     """질문 하나와 그 답을 보는 법."""
 
@@ -102,10 +121,16 @@ class Ask:
     read: str | None = None
     # 이름마다 재기만 하는 판정(작은 회귀 묶음). 통과를 가르지 않는다.
     measures: tuple[tuple[str, Judge], ...] = ()
+    # 질문의 글. None이면 QUESTIONS에서 key로 찾는다.
+    text: str | None = None
+    # 이 답까지 이 세션에서 접수돼 있어야 할 신청의 입력. None이면 보지 않는다.
+    accepted: tuple[dict[str, Any], ...] | None = None
+    # 답을 받은 뒤 시험이 승인 창구에서 내리는 결정
+    then: Decision | None = None
 
     @property
     def question(self) -> str:
-        return QUESTIONS[self.key]
+        return self.text or QUESTIONS[self.key]
 
 
 @dataclass(frozen=True)
@@ -121,6 +146,9 @@ class Criterion:
     measure: bool = False
     # 돌릴 횟수가 정해진 것(작은 회귀 묶음). None이면 실행기에 준 횟수다.
     runs: int | None = None
+    user: str = USER
+    # 전용을 신청하는 기준. 세션마다 처음의 원장에서 시작하고 하나씩 돌린다.
+    writes: bool = False
 
     @property
     def agent(self) -> str | None:

@@ -35,6 +35,10 @@ class Compose:
         code, out = 0, ""
         if {words[0], " ".join(words[:2]), " ".join(words[:3])} & self.fail:
             code = 1
+        elif words[:2] == ("port", "approvals"):
+            out = "127.0.0.1:8010\n"
+        elif "psql" in " ".join(words):
+            out = json.dumps([{"session_id": "one"}, {"session_id": "two"}])
         elif "printenv" in words:
             out = self.traces if module.TRACES in words else "HTTPS_PROXY="
         elif "sha256sum" in words:
@@ -67,13 +71,26 @@ def test_start_recreates_the_pair_together_and_compares(fake: Compose) -> None:
     stack = EvalStack()
     stack.start()
     assert stack.touched
-    assert (
-        fake.names()[2:]
-        == ["stop gateway", "rm --stop", "up", "exec", "exec", "logs"] + ["logs"] * 2
-    )
+    assert fake.names()[2:] == ["stop gateway", "rm --stop", "up", "exec", "exec"] + [
+        "logs"
+    ] * 4 + ["run"]
     up = next(call for call in fake.calls if call[0] == "up")
     assert "--force-recreate" in up
-    assert {"gateway", "contract-check", "expense-ledger", "runtime"} <= set(up)
+    # 정책과 패키지는 시작할 때 한 번 읽는다. 그것을 읽는 서비스를 모두 새로 만든다.
+    readers = {"contract-check", "expense-ledger", "expense-ledger-writer", "runtime"}
+    assert {"gateway", "opa"} | readers <= set(up)
+    assert {call[-1] for call in fake.calls if call[0] == "logs"} == readers
+    # 처음의 원장에서 시작한다.
+    assert fake.calls[-1][-3:] == ("python", "-m", "aiagenthub_db.reset_transfers")
+
+
+def test_reads_the_requests_of_one_session_and_finds_the_desk(fake: Compose) -> None:
+    stack = EvalStack()
+    assert stack.transfer_requests("two") == [{"session_id": "two"}]
+    assert stack.desk.url == "http://127.0.0.1:8010"
+    fake.fail.add("port approvals")
+    with pytest.raises(CannotRun, match="승인 창구"):
+        _ = stack.desk
 
 
 def test_changing_the_package_never_restarts_contract_check_alone(fake: Compose) -> None:
