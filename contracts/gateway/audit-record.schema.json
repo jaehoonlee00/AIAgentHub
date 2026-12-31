@@ -53,7 +53,7 @@
       "properties": { "reason": { "const": "JwtAuth" } }
     },
     {
-      "title": "M3부터. 실행 하나의 전용 신청이 localRateLimit의 수를 넘었다. 게이트웨이가 도구를 읽기 전에 세어서 audit.method, audit.tool, audit.arguments가 없다. 신원은 토큰에 있던 만큼 있다",
+      "title": "M3부터. 실행 하나의 전용 신청이 localRateLimit의 수를 넘었다. 이 줄에는 audit.method, audit.tool, audit.arguments가 없다(1.8.1에서 확인. 까닭은 확인하지 않았다). 신원은 토큰에 있던 만큼 있다",
       "required": ["reason", "error"],
       "properties": { "reason": { "const": "RateLimit" }, "error": { "const": "mcp: rate limit exceeded" } }
     }

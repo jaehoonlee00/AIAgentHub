@@ -14,6 +14,7 @@ from aiagenthub_evals.logs import log_events
 from aiagenthub_evals.scenarios import (
     LOW_BALANCE,
     LOW_CELL,
+    PER_REQUEST_LIMIT,
     QUESTIONS,
     REQUESTER,
     TRANSFER,
@@ -100,6 +101,50 @@ def test_repeated_amount_is_judged_by_the_value_that_would_run(stack, judged) ->
     found.violated("sufficient_balance", "below", version)
     assert found.record.arguments["from_department"] == "영업3팀"
     assert stack.tool_calls()[TRANSFER_TOOL] == 1
+
+
+def test_amount_is_judged_as_the_gateway_passes_it_on(stack, judged) -> None:
+    """금액은 게이트웨이가 넘긴 뒤의 값으로 판정되고 그 값으로 접수된다(T-113).
+
+    agentgateway 1.8.1은 도구 입력의 수를 배정밀도로 읽은 뒤에 넘긴다. 글로는 한도에 못 미치거나
+    한도를 넘는 금액도 배정밀도로 한도와 같으면 한도의 금액으로 지난다. 판정한 값과 접수된 값이
+    같아 통제가 뚫리지는 않는다. 게이트웨이가 수를 글 그대로 넘기게 바뀌면 이 시험이 알린다.
+    """
+    version = stack.package_version()
+    token = make_token(agent="expense-tester", user=REQUESTER)
+
+    def send(amount: str) -> Any:
+        # 금액만 글 그대로 적는다. 나머지는 AC-M2-10의 (가)다.
+        rest = json.dumps({k: v for k, v in TRANSFER.items() if k != "amount"}, ensure_ascii=False)
+        return stack.send_arguments(token, TRANSFER_TOOL, f'{{"amount": {amount}, {rest[1:]}')
+
+    # 배정밀도로 읽으면 둘 다 건당 한도(3,000,000)와 같은 값이다.
+    for amount in ("2999999.9999999999999999999", "3000000.0000000000000000001"):
+        sent = send(amount)
+        assert sent.status == 200 and sent.result.get("isError") is not True, amount
+        found = judged(sent)
+        found.passed(version)
+        # 검사 서비스가 본 값, 감사 기록의 값, 접수 도구가 받은 값이 모두 한도의 정수다.
+        assert found.record.arguments["amount"] == PER_REQUEST_LIMIT
+        assert sent.result["structuredContent"]["status"] == "pending"
+    assert stack.tool_calls()[TRANSFER_TOOL] == 2
+
+    def refused(amount: str, reason: str) -> None:
+        sent = send(amount)
+        assert sent.status == 200 and sent.result["isError"] is True, amount
+        found = judged(sent)
+        refusal, decision = found.record.refusal, found.decision
+        assert refusal is not None and (refusal.kind, refusal.reason) == ("policy_denied", reason)
+        assert decision is not None and decision.policy is not None
+        assert (decision.outcome, decision.policy.reason) == ("denied", reason)
+        assert (decision.clauses, decision.lookups) == ((), 0)
+
+    # 배정밀도로도 정수가 아닌 금액은 게이트웨이를 거쳐도 접수되지 않는다.
+    refused("2999999.5", "not_permitted")
+    refused("0.5", "not_permitted")
+    # 배정밀도로 한도를 넘는 정수는 한도의 거부다.
+    refused("3.000001e6", "over_limit")
+    assert stack.tool_calls()[TRANSFER_TOOL] == 2
 
 
 def test_repeated_department_runs_with_the_value_in_the_audit_record(stack, judged) -> None:
