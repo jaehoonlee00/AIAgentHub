@@ -1,0 +1,504 @@
+"""단계 2의 구성을 진짜 Keycloak과 OpenBao로 띄워 본다. Docker가 필요하다.
+
+구성의 글만 보는 것은 test_compose.py의 stage2가 본다. 여기서는 로그인한 사람의 토큰으로 신청하고
+승인하고, 금고가 비밀번호를 바꾸는 동안 이어지는지, 남의 것을 읽지 못하는지를 본다. 모델은 가짜다.
+
+개발용으로 띄워 둔 것을 건드리지 않게 프로젝트 이름과 비밀 디렉터리를 따로 쓴다.
+"""
+
+import json
+import os
+import re
+import secrets
+import socket
+import stat
+import subprocess
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from aiagenthub_evals import scenarios_m3
+from aiagenthub_evals.scenarios_m3 import APPROVER, QUESTIONS, RECEIVING_OWNER, T1
+
+pytestmark = pytest.mark.integration
+
+ROOT = Path(__file__).resolve().parents[2]
+TOOLS = ROOT / "infra/tools"
+REQUESTER = "fin-kim"
+# 원장의 두 서비스와 금고에서 읽을 수 있는 것
+VAULT_ROLES = {
+    "expense-ledger": ["ledger-reader", "ledger-intake"],
+    "expense-ledger-writer": ["ledger-writer"],
+}
+DB_ROLES = {
+    "ledger_reader": "LEDGER_READER_DB_PASSWORD",
+    "ledger_intake": "LEDGER_INTAKE_DB_PASSWORD",
+    "ledger_writer": "LEDGER_WRITER_DB_PASSWORD",
+    "ledger_rotator": "LEDGER_ROTATOR_DB_PASSWORD",
+}
+
+
+def http(
+    method: str, url: str, headers: dict[str, str] | None = None, body: bytes | None = None
+) -> tuple[int, Any]:
+    """상태와 JSON 본문. 셸의 프록시 설정을 쓰지 않는다."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    request = urllib.request.Request(url, data=body, headers=headers or {}, method=method)
+    try:
+        with opener.open(request, timeout=60) as response:
+            status, text = response.status, response.read()
+    except urllib.error.HTTPError as error:
+        status, text = error.code, error.read()
+    return status, json.loads(text or b"null")
+
+
+def free_port() -> int:
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        return server.getsockname()[1]
+
+
+class Stack:
+    def __init__(self, local: Path) -> None:
+        self.name = f"aiagenthub-test-{secrets.token_hex(4)}"
+        self.local = local
+        self.make_secrets()
+        self.env = {k: v for k, v in os.environ.items() if k not in self.secrets}
+        # 토큰의 발급자에 포트가 들어가므로 Keycloak의 것은 먼저 정한다.
+        self.keycloak = f"http://127.0.0.1:{free_port()}"
+        self.env |= {
+            # 스크립트마다 -p를 주지 않아도 이 프로젝트를 본다.
+            "COMPOSE_PROJECT_NAME": self.name,
+            "LOCAL_DIR": str(local),
+            "ENV_FILE": "",
+            "MODEL_BASE_URL": "http://fake-model:9201/v1",
+            "MODEL_NAME": "fake",
+            "MODEL_API_KEY": "model-key-for-test",
+            "KEYCLOAK_PORT": self.keycloak.rsplit(":", 1)[1],
+        }
+        self.env |= dict.fromkeys(("POSTGRES_PORT", "API_PORT", "APPROVALS_PORT"), "0")
+
+    @property
+    def secrets(self) -> dict[str, str]:
+        lines = (self.local / "secrets.env").read_text(encoding="utf-8").splitlines()
+        return dict(line.split("=", 1) for line in lines if not line.startswith("#"))
+
+    def make_secrets(self) -> None:
+        command = [sys.executable, TOOLS / "make_secrets.py", "--stage2", self.local]
+        subprocess.run(command, check=True, capture_output=True)
+
+    def call(self, *command: str, text: str | None = None) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            command, cwd=ROOT, env=self.env, input=text or "", capture_output=True, text=True
+        )
+
+    def tool(self, name: str, *args: str) -> str:
+        result = self.call(str(TOOLS / name), *args)
+        assert result.returncode == 0, result.stderr[-3000:]
+        return result.stdout
+
+    def compose(self, *args: str, text: str | None = None) -> subprocess.CompletedProcess[str]:
+        return self.call(str(TOOLS / "stage2.sh"), *args, text=text)
+
+    def run(self, *args: str, text: str | None = None) -> str:
+        result = self.compose(*args, text=text)
+        assert result.returncode == 0, result.stderr[-3000:]
+        return result.stdout
+
+    def up(self) -> None:
+        self.tool("up.sh", "--stage2", "-f", "evals/demo/fake-model.yaml")
+
+    def url(self, service: str, port: int) -> str:
+        return f"http://{self.run('port', service, str(port)).strip()}"
+
+    def vault(self, *command: str) -> Any:
+        """루트 토큰으로 금고를 읽는다. 금고의 컨테이너 안에서 한다."""
+        script = (
+            "BAO_TOKEN=$(cat /run/secrets/vault-root-token) BAO_ADDR=http://127.0.0.1:8200"
+            ' exec bao "$@"'
+        )
+        return json.loads(
+            self.run("exec", "-T", "openbao", "sh", "-c", script, "sh", *command) or "null"
+        )
+
+    def token(self, client: str, user: str) -> str:
+        """infra/tools/login.py로 받은 로그인 토큰의 파일. 5분만 살아 쓸 때마다 새로 받는다."""
+        file = self.local / f"{user}.{client}"
+        command = [sys.executable, str(TOOLS / "login.py"), client, user, str(file)]
+        options = ["--url", self.keycloak, "--local-dir", str(self.local)]
+        result = self.call(*command, *options)
+        assert result.returncode == 0, result.stderr
+        assert stat.S_IMODE(file.stat().st_mode) == 0o600
+        value = file.read_text(encoding="ascii").strip()
+        assert value not in result.stdout + result.stderr
+        return str(file)
+
+    def bearer(self, client: str, user: str) -> dict[str, str]:
+        token = Path(self.token(client, user)).read_text(encoding="ascii").strip()
+        return {"Authorization": f"Bearer {token}"}
+
+    def script(self, *names: str) -> None:
+        """가짜 모델의 대본을 바꾼다. 포트가 없어 컨테이너 안에서 부른다."""
+        code = (
+            "import sys, httpx;"
+            "httpx.put('http://127.0.0.1:9201/_test/script', content=sys.stdin.read())"
+            ".raise_for_status()"
+        )
+        given = json.dumps(scenarios_m3.conversation(*names))
+        options = ["-f", "evals/demo/fake-model.yaml", "exec", "-T", "fake-model"]
+        self.run(*options, "python", "-c", code, text=given)
+
+    def ask(self, user: str, *names: str) -> str:
+        """로그인한 사람이 물은 세션. 실행이 끝날 때까지 이벤트를 읽는다."""
+        self.script(*names)
+        api, headers = self.url("runtime", 8000), self.bearer("chat", user)
+        session = ""
+        for name in names:
+            body = json.dumps({"message": QUESTIONS[name]}).encode()
+            path = f"/v1/sessions/{session}/messages" if session else "/v1/sessions"
+            json_headers = {**headers, "Content-Type": "application/json"}
+            status, answer = http("POST", api + path, json_headers, body)
+            assert status in (201, 202), answer
+            session = session or answer["session_id"]
+            request = urllib.request.Request(f"{api}/v1/sessions/{session}/events", headers=headers)
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            with opener.open(request, timeout=60) as response:
+                response.read()
+        return session
+
+    def request(self) -> str:
+        """fin-kim이 T1을 신청한다. 접수된 신청의 번호를 원장에서 읽는다."""
+        before = {row["request_id"] for row in self.requests()}
+        self.ask(REQUESTER, "신청")
+        new = [row for row in self.requests() if row["request_id"] not in before]
+        assert len(new) == 1, new
+        # 신청한 사람은 토큰의 이름이다.
+        assert (new[0]["requested_by"], new[0]["status"]) == (REQUESTER, "pending")
+        return new[0]["request_id"]
+
+    def sql(self, query: str) -> list[dict[str, Any]]:
+        command = ["psql", "-U", "aiagenthub", "-d", "aiagenthub", "-AtXc"]
+        wrapped = f"SELECT coalesce(json_agg(r), '[]') FROM ({query}) r"
+        return json.loads(self.run("exec", "-T", "postgres", *command, wrapped))
+
+    def requests(self) -> list[dict[str, Any]]:
+        return self.sql(
+            "SELECT request_id::text, requested_by, status FROM ledger.transfer_requests"
+        )
+
+    def decide(self, user: str, *command: str, client: str = "desk") -> tuple[int, str]:
+        """승인권자의 명령줄. 로그인 토큰의 파일을 준다."""
+        cli = [sys.executable, "-m", "aiagenthub_approvals.cli"]
+        options = ["--url", self.url("approvals", 8010), "--token-file", self.token(client, user)]
+        result = self.call(*cli, *options, "--json", *command)
+        return result.returncode, result.stdout + result.stderr
+
+    def execute(self) -> None:
+        """신청부터 실행까지 한 번."""
+        code, output = self.decide(APPROVER, "approve", self.request())
+        assert code == 0, output
+        assert json.loads(output)["status"] == "executed"
+
+    def events(self, service: str, name: str) -> list[dict[str, Any]]:
+        lines = self.run("logs", "--no-log-prefix", "--no-color", service).splitlines()
+        found = [json.loads(line) for line in lines if line.startswith("{")]
+        return [line for line in found if line.get("event") == name]
+
+
+@pytest.fixture(scope="module")
+def stack(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Stack]:
+    stack = Stack(tmp_path_factory.mktemp("stage2") / "local")
+    try:
+        stack.up()
+        yield stack
+    finally:
+        down = ["-f", "evals/demo/fake-model.yaml", "down", "--volumes", "--timeout", "1"]
+        stack.compose(*down)
+
+
+# --- 로그인 서버
+
+
+@pytest.fixture(scope="module")
+def admin(stack: Stack) -> dict[str, Any]:
+    """띄운 Keycloak의 관리 API가 돌려주는 영역, 클라이언트, 프로필. 파일의 글이 아니다."""
+    form = {"grant_type": "password", "client_id": "admin-cli", "username": "admin"}
+    form["password"] = (stack.local / "keycloak/admin-password").read_text(encoding="ascii")
+    url = f"{stack.keycloak}/realms/master/protocol/openid-connect/token"
+    status, answer = http("POST", url, body=urllib.parse.urlencode(form).encode())
+    assert status == 200
+    headers = {"Authorization": f"Bearer {answer['access_token']}"}
+
+    def read(path: str) -> Any:
+        status, content = http("GET", f"{stack.keycloak}/admin/realms/aiagenthub{path}", headers)
+        assert status == 200, path
+        return content
+
+    names = ("clients", "users/profile", "users?briefRepresentation=false")
+    return {"realm": read(""), **{name.split("?")[0]: read(f"/{name}") for name in names}}
+
+
+def test_running_realm_keeps_the_names_and_limits_the_tokens(admin: dict[str, Any]) -> None:
+    realm = admin["realm"]
+    assert realm["registrationAllowed"] is realm["editUsernameAllowed"] is False
+    assert realm["resetPasswordAllowed"] is False
+    assert realm["accessTokenLifespan"] <= 300
+    # 막기는 켜 두되 영영 잠그지 않는다. 이름을 아는 사람이 남을 잠글 수 있다.
+    assert realm["bruteForceProtected"] is True and realm["permanentLockout"] is False
+
+    clients = {client["clientId"]: client for client in admin["clients"]}
+    assert {"aiagenthub-chat", "aiagenthub-desk"} <= clients.keys()
+    for name in ("aiagenthub", "aiagenthub-chat", "aiagenthub-desk"):
+        assert clients[name]["fullScopeAllowed"] is False, name
+        assert clients[name]["standardFlowEnabled"] is False, name
+    # 토큰의 수명을 클라이언트가 늘리지 않는다.
+    for client in clients.values():
+        assert not client.get("serviceAccountsEnabled"), client["clientId"]
+        assert "access.token.lifespan" not in client.get("attributes", {}), client["clientId"]
+
+    # 책임지는 부서는 관리자만 고친다. 사용자가 고칠 수 있으면 스스로 승인권자가 된다.
+    profile = {item["name"]: item for item in admin["users/profile"]["attributes"]}
+    assert profile["owns"]["permissions"]["edit"] == ["admin"]
+    assert profile["username"]["permissions"]["edit"] == ["admin"]
+
+
+def test_realm_has_the_people_of_the_stage1_policy(admin: dict[str, Any]) -> None:
+    """이름, 역할, 부서가 단계 1의 정책 자료와 같다. 운영자만 단계 2에서 더한다."""
+    text = (ROOT / "packages/policy/data/aiagenthub/org/data.json").read_text(encoding="utf-8")
+    org = json.loads(text)
+    owns = {name: user["owns"] for name, user in org["users"].items() if user.get("owns")}
+    found = {user["username"]: user for user in admin["users"]}
+    assert found.keys() == org["users"].keys() | {"ops-han"}
+    assert {
+        name: user["attributes"]["owns"]
+        for name, user in found.items()
+        if user.get("attributes", {}).get("owns")
+    } == owns
+
+
+def test_user_cannot_change_the_department_they_own(stack: Stack) -> None:
+    """계정 API로 자기 부서를 적어도 바뀌지 않는다. 다음 토큰의 부서가 그대로다."""
+    for client in ("chat", "desk"):
+        headers = {**stack.bearer(client, "staff-jung"), "Content-Type": "application/json"}
+        body = json.dumps({"username": "lead-park", "attributes": {"owns": ["영업2팀"]}}).encode()
+        status, _ = http("POST", f"{stack.keycloak}/realms/aiagenthub/account", headers, body)
+        assert status in (400, 401, 403), status
+    code, output = stack.decide("staff-jung", "list")
+    assert code == 0, output
+    assert json.loads(output)["requests"] == []
+
+
+# --- 금고
+
+
+def test_vault_rotates_every_role_within_a_day(stack: Stack) -> None:
+    listed = stack.vault("list", "-format=json", "database/static-roles")
+    assert sorted(listed) == ["ledger-intake", "ledger-reader", "ledger-writer"]
+    for name in listed:
+        role = stack.vault("read", "-format=json", f"database/static-roles/{name}")["data"]
+        assert 0 < role["rotation_period"] <= 24 * 3600
+        assert role["username"] == name.replace("-", "_")
+    connection = stack.vault("read", "-format=json", "database/config/ledger")["data"]
+    details = connection["connection_details"]
+    assert details["password_authentication"] == "scram-sha-256"
+    assert details["username"] == "ledger_rotator"
+    assert sorted(connection["allowed_roles"]) == sorted(listed)
+
+
+# 서비스의 자리에서 자기 토큰으로 금고를 읽는다. 상태만 낸다.
+READ_VAULT = """
+import json, os, sys, urllib.error, urllib.request
+token = open(os.environ["VAULT_TOKEN_FILE"]).read().strip()
+found = {}
+for path in sys.argv[1:]:
+    request = urllib.request.Request(
+        f"{os.environ['VAULT_ADDR']}/v1/{path}", headers={"X-Vault-Token": token})
+    try:
+        found[path] = urllib.request.urlopen(request, timeout=5).status
+    except urllib.error.HTTPError as error:
+        found[path] = error.code
+print(json.dumps(found))
+"""
+
+
+@pytest.mark.parametrize("service", VAULT_ROLES)
+def test_each_token_opens_only_its_own_roles(stack: Stack, service: str) -> None:
+    every = [role for roles in VAULT_ROLES.values() for role in roles]
+    paths = {f"database/static-creds/{role}": role in VAULT_ROLES[service] for role in every}
+    paths |= {"database/config/ledger": False, "sys/policies/acl": False, "sys/mounts": False}
+    command = ["exec", "-T", service, "python", "-c", READ_VAULT, *paths]
+    assert json.loads(stack.run(*command)) == {
+        path: 200 if allowed else 403 for path, allowed in paths.items()
+    }
+
+
+def test_initial_database_passwords_no_longer_work(stack: Stack) -> None:
+    """secrets.env의 원장 비밀번호로는 DB에 붙지 못한다. 금고만 아는 값으로 바뀌었다."""
+    script = (
+        "import json, sys, psycopg\n"
+        "found = {}\n"
+        "for role, password in json.load(sys.stdin).items():\n"
+        "    try:\n"
+        "        psycopg.connect(host='postgres', dbname='aiagenthub', user=role,"
+        " password=password).close()\n"
+        "        found[role] = 'connected'\n"
+        "    except psycopg.OperationalError as error:\n"
+        "        refused = 'password authentication failed' in str(error)\n"
+        "        found[role] = 'refused' if refused else 'other'\n"
+        "print(json.dumps(found))\n"
+    )
+    values = stack.secrets
+    given = {role: values[name] for role, name in DB_ROLES.items()}
+    given["runtime"] = values["RUNTIME_DB_PASSWORD"]
+    command = ["exec", "-T", "expense-ledger", "python", "-c", script]
+    found = json.loads(stack.run(*command, text=json.dumps(given)))
+    # runtime의 비밀번호는 금고에 넣지 않는다. 같은 방법으로 붙으므로 거부가 비밀번호 때문임을 안다.
+    assert found == {**dict.fromkeys(DB_ROLES, "refused"), "runtime": "connected"}
+
+
+def test_only_the_ledger_services_know_the_vault(stack: Stack) -> None:
+    def resolves(service: str, name: str) -> bool:
+        script = f"getent hosts {name} >/dev/null && echo yes || echo no"
+        return stack.run("exec", "-T", service, "sh", "-c", script).strip() == "yes"
+
+    services = ("runtime", "gateway", "contract-check", "approvals")
+    assert {name for name in (*services, *VAULT_ROLES) if resolves(name, "openbao")} == set(
+        VAULT_ROLES
+    )
+    assert {name for name in (*services, *VAULT_ROLES) if resolves(name, "keycloak")} == {
+        "runtime",
+        "approvals",
+    }
+    # 새 길로 하네스가 승인 쪽에, 원장 MCP 서버가 실행 서비스에 닿지 않는다.
+    assert not resolves("runtime", "approvals")
+    assert not resolves("expense-ledger", "expense-ledger-writer")
+    # 금고의 포트는 호스트에 없다.
+    assert stack.compose("port", "openbao", "8200").returncode != 0
+
+
+# --- 사람
+
+
+def test_name_without_a_login_token_is_refused(stack: Stack) -> None:
+    before = stack.requests()
+    body = json.dumps({"message": QUESTIONS["신청"]}).encode()
+    named = {"X-User-Id": REQUESTER, "Content-Type": "application/json"}
+    api, desk = stack.url("runtime", 8000), stack.url("approvals", 8010)
+    assert http("POST", f"{api}/v1/sessions", named, body)[0] == 401
+    assert http("GET", f"{desk}/v1/approvals", {"X-User-Id": APPROVER})[0] == 401
+    # 한쪽에 로그인한 토큰을 다른 쪽이 받지 않는다. 채팅이 쥔 토큰으로 승인하지 못한다.
+    assert http("GET", f"{desk}/v1/approvals", stack.bearer("chat", APPROVER))[0] == 401
+    crossed = {**stack.bearer("desk", REQUESTER), "Content-Type": "application/json"}
+    assert http("POST", f"{api}/v1/sessions", crossed, body)[0] == 401
+    assert stack.requests() == before
+
+
+def test_login_tokens_carry_a_transfer_through_a_rotation(stack: Stack) -> None:
+    """fin-kim의 토큰으로 신청하고 lead-park의 토큰으로 승인하면 실행된다. 교체 뒤에도 된다."""
+    request = stack.request()
+    code, output = stack.decide(RECEIVING_OWNER, "approve", request)
+    assert code == 1 and "not_permitted" in output
+    code, output = stack.decide(APPROVER, "approve", request)
+    assert code == 0, output
+    assert (json.loads(output)["status"], json.loads(output)["applied"]) == ("executed", True)
+
+    reads = len(stack.events("expense-ledger-writer", "credentials.read"))
+    stack.tool("vault.sh", "rotate", "ledger-writer")
+    stack.execute()
+    # 교체 뒤에 새 비밀번호를 금고에서 다시 읽었다. 다시 띄우지 않았다.
+    assert len(stack.events("expense-ledger-writer", "credentials.read")) > reads
+    assert len(stack.events("expense-ledger-writer", "service.started")) == 1
+    executed = [row for row in stack.requests() if row["status"] == "executed"]
+    assert len(executed) == 2 and T1["amount"] == 500_000
+
+
+def test_audit_log_says_who_read_what_without_the_values(stack: Stack) -> None:
+    log = stack.run("exec", "-T", "openbao", "cat", "/openbao/logs/audit.log")
+    entries = [json.loads(line) for line in log.splitlines()]
+    readers = {
+        (entry["auth"]["display_name"], entry["request"]["path"])
+        for entry in entries
+        if entry["type"] == "response"
+        and entry["request"]["path"].startswith("database/static-creds/")
+        and not entry.get("error")
+        and "expense-ledger" in entry["auth"]["display_name"]
+    }
+    assert readers == {
+        (f"token-{service}", f"database/static-creds/{role}")
+        for service, roles in VAULT_ROLES.items()
+        for role in roles
+    }
+    assert not [value for value in tokens(stack) if value in log]
+
+
+def tokens(stack: Stack) -> list[str]:
+    """이 구성이 아는 비밀. 어느 로그에도, 컨테이너의 설정에도 없어야 하는 것."""
+    vault = [path.read_text(encoding="ascii").strip() for path in (stack.local / "vault").iterdir()]
+    passwords = json.loads((stack.local / "keycloak/user-passwords.json").read_bytes())
+    admin = (stack.local / "keycloak/admin-password").read_text(encoding="ascii")
+    logins = [
+        path.read_text(encoding="ascii").strip()
+        for path in stack.local.glob("*.*")
+        if path.suffix in (".chat", ".desk")
+    ]
+    found = [*vault, *passwords.values(), admin, *logins]
+    assert len(vault) == 3 and all(len(value) > 20 for value in found)
+    return found
+
+
+def test_secrets_are_not_in_logs_or_container_settings(stack: Stack) -> None:
+    known = tokens(stack)
+    logs = stack.run("-f", "evals/demo/fake-model.yaml", "logs", "--no-color")
+    ids = stack.run("ps", "--all", "--quiet").split()
+    inspected = stack.call("docker", "inspect", *ids).stdout
+    processes = "".join(stack.call("docker", "top", name, "-eo", "args").stdout for name in ids)
+    assert "openbao" in inspected and "bao server" in processes
+    # 로그인 토큰의 서명은 셋째 조각이다. 앞의 둘만 적어도 내용이 드러난다.
+    parts = [part for value in known for part in value.split(".") if len(part) > 60]
+    for value in (*known, *parts):
+        assert value not in logs and value not in inspected and value not in processes
+    # 원장의 DB 비밀번호는 처음 값도 서비스의 설정에 없다. migrate만 받는다.
+    initial = [stack.secrets[name] for name in DB_ROLES.values()]
+    for service in VAULT_ROLES:
+        environment = stack.run("exec", "-T", service, "env")
+        assert "PASSWORD" not in environment
+        assert not re.search(r"^LEDGER_\w*DATABASE_URL=", environment, re.M)
+        assert not [value for value in initial if value in environment]
+
+
+# --- 끊기, 다시 띄우기. 구성을 크게 바꾸므로 맨 뒤에 둔다
+
+
+def test_cut_service_stops_and_up_brings_it_back(stack: Stack) -> None:
+    request = stack.request()
+    stack.tool("vault.sh", "cut", "expense-ledger-writer")
+    code, output = stack.decide(APPROVER, "approve", request)
+    assert code == 1 and "ledger_unavailable" in output, output
+    assert [row for row in stack.requests() if row["request_id"] == request][0]["status"] == (
+        "pending"
+    )
+    # 다른 서비스는 그대로다.
+    stack.request()
+    stack.make_secrets()
+    stack.up()
+    code, output = stack.decide(APPROVER, "approve", request)
+    assert code == 0, output
+
+
+def test_new_tool_key_replaces_every_copy(stack: Stack) -> None:
+    before = stack.secrets["TOOL_TOKEN_KEY_ID"]
+    up = [str(TOOLS / "up.sh"), "--stage2", "-f", "evals/demo/fake-model.yaml"]
+    stack.tool("new_tool_key.sh", "--stage2", *up)
+    after = stack.secrets["TOOL_TOKEN_KEY_ID"]
+    assert after != before
+    for service, path in (
+        ("gateway", "/etc/agentgateway/jwks.json"),
+        ("expense-ledger", "/etc/expense-ledger/jwks.json"),
+    ):
+        keys = json.loads(stack.run("exec", "-T", service, "cat", path))["keys"]
+        assert [key["kid"] for key in keys] == [after], service
+    stack.execute()

@@ -1,0 +1,151 @@
+{
+  "realm": "aiagenthub",
+  "enabled": true,
+  "registrationAllowed": false,
+  "editUsernameAllowed": false,
+  "resetPasswordAllowed": false,
+  "accessTokenLifespan": 300,
+  "bruteForceProtected": true,
+  "permanentLockout": false,
+  "roles": {
+    "client": {
+      "aiagenthub": [
+        { "name": "finance_officer", "description": "전용을 신청한다" },
+        { "name": "session_operator", "description": "남의 세션을 조회하고 재개한다" }
+      ]
+    }
+  },
+  "clients": [
+    {
+      "clientId": "aiagenthub",
+      "description": "역할만 담는다. 로그인에 쓰지 않는다",
+      "bearerOnly": true,
+      "publicClient": false,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false
+    },
+    {
+      "clientId": "aiagenthub-chat",
+      "description": "진입 API에 질문하는 사람이 로그인한다. 화면이 없어 비밀번호 방식만 연다",
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
+      "protocolMappers": [
+        {
+          "name": "audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "aiagenthub-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        },
+        {
+          "name": "roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-client-role-mapper",
+          "config": {
+            "usermodel.clientRoleMapping.clientId": "aiagenthub",
+            "claim.name": "aiagenthub_roles",
+            "jsonType.label": "String",
+            "multivalued": "true",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false"
+          }
+        },
+        {
+          "name": "owns",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "owns",
+            "claim.name": "aiagenthub_owns",
+            "jsonType.label": "String",
+            "multivalued": "true",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "aiagenthub-desk",
+      "description": "승인 창구를 쓰는 사람이 로그인한다. 화면이 없어 비밀번호 방식만 연다",
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
+      "protocolMappers": [
+        {
+          "name": "audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "aiagenthub-approvals",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        },
+        {
+          "name": "roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-client-role-mapper",
+          "config": {
+            "usermodel.clientRoleMapping.clientId": "aiagenthub",
+            "claim.name": "aiagenthub_roles",
+            "jsonType.label": "String",
+            "multivalued": "true",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false"
+          }
+        },
+        {
+          "name": "owns",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "owns",
+            "claim.name": "aiagenthub_owns",
+            "jsonType.label": "String",
+            "multivalued": "true",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false"
+          }
+        }
+      ]
+    }
+  ],
+  "clientScopeMappings": {
+    "aiagenthub": [
+      { "client": "aiagenthub-chat", "roles": ["finance_officer", "session_operator"] },
+      { "client": "aiagenthub-desk", "roles": ["finance_officer", "session_operator"] }
+    ]
+  },
+  "users": [
+    { "username": "fin-kim", "clientRoles": { "aiagenthub": ["finance_officer"] } },
+    {
+      "username": "lead-choi",
+      "clientRoles": { "aiagenthub": ["finance_officer"] },
+      "attributes": { "owns": ["영업1팀"] }
+    },
+    { "username": "lead-park", "attributes": { "owns": ["영업2팀"] } },
+    { "username": "lead-yoon", "attributes": { "owns": ["영업3팀"] } },
+    { "username": "lead-seo", "attributes": { "owns": ["개발1팀"] } },
+    { "username": "lead-moon", "attributes": { "owns": ["개발2팀"] } },
+    { "username": "staff-jung" },
+    { "username": "ops-han", "clientRoles": { "aiagenthub": ["session_operator"] } }
+  ]
+}

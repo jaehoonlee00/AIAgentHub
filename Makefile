@@ -1,4 +1,4 @@
-.PHONY: check check-integration e2e up up-langfuse down reset-ledger
+.PHONY: check check-integration e2e up up-langfuse up-stage2 down down-stage2 reset-ledger
 
 # 저장소 루트의 .env와 infra/.local/의 비밀을 읽어 docker compose를 부른다.
 COMPOSE = ./infra/tools/compose.sh
@@ -33,7 +33,17 @@ up-langfuse:
 down:
 	$(COMPOSE) $(if $(wildcard infra/langfuse/.local/otlp.env),$(LANGFUSE)) down
 
+# 단계 2의 구성(Keycloak의 로그인과 OpenBao의 금고)을 띄운다. 프로젝트, 볼륨, 비밀이 단계 1과 다르다.
+# 포트는 같으므로 make up으로 띄운 것을 먼저 내린다. 합성 사용자로 로그인하는 법은 infra/README.md에 있다.
+up-stage2:
+	@uv run --locked --quiet python infra/tools/make_secrets.py --stage2 $(LOCAL_DIR)
+	@./infra/tools/up.sh --stage2
+
+# 단계 2의 구성을 내린다. 데이터 볼륨은 남는다.
+down-stage2:
+	./infra/tools/stage2.sh down
+
 # 전용 신청과 전용을 모두 지워 띄워 둔 원장을 처음으로 되돌린다. 시험과 시연에만 쓴다. postgres가 떠 있어야 한다.
-# 감사 기록, 판정 기록, 승인 창구의 기록은 지우지 않는다. 다른 프로젝트 이름이면 COMPOSE='./infra/tools/compose.sh -p 이름'을 준다.
+# 감사 기록, 판정 기록, 승인 창구의 기록은 지우지 않는다. 단계 2의 구성이면 COMPOSE=./infra/tools/stage2.sh를, 다른 프로젝트 이름이면 COMPOSE='./infra/tools/compose.sh -p 이름'을 준다.
 reset-ledger:
 	@$(COMPOSE) run --rm --no-deps -T migrate python -m aiagenthub_db.reset_transfers
