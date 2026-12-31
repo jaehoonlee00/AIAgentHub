@@ -23,6 +23,7 @@ from starlette.routing import Route
 
 REQUEST_ID = "TRQ-7K2M9QXA"
 DECISION_ID = "3f0e7a52-5c0e-4a39-9d5e-6a3f0f6f1b01"
+TRACE_ID = "0af7651916cd43dd8448eb211c80319c"
 # 계약의 예. 통과한 fin-kim의 신청 하나와, 그 신청의 승인 시도들이다.
 [PASSED] = [
     example
@@ -44,7 +45,7 @@ GIVEN = {
 AUDIT = {
     "time": "2026-12-30T09:30:00.200Z",
     "scope": "request",
-    "trace.id": "0af7651916cd43dd8448eb211c80319c",
+    "trace.id": TRACE_ID,
     "audit.user": PASSED["user"],
     "audit.agent": PASSED["agent"],
     "audit.session_id": PASSED["session_id"],
@@ -78,7 +79,7 @@ REQUEST: dict[str, Any] = {
     "applied": True,
 }
 SPAN = {
-    "trace_id": AUDIT["trace.id"],
+    "trace_id": TRACE_ID,
     "name": "execute_tool request_budget_transfer",
     "attributes": {"aiagenthub.call_id": PASSED["call_id"]},
 }
@@ -149,7 +150,7 @@ def test_consistent_records_are_joined_without_problems() -> None:
     shown = joined.describe()
     for text in (REQUEST_ID, "fin-kim", "lead-park", "영업2팀 -> 영업3팀", "500,000원", "executed"):
         assert text in shown
-    assert "3,900,000원" in shown and "not_budget_owner" in shown and SPAN["trace_id"] in shown
+    assert "3,900,000원" in shown and "not_budget_owner" in shown and TRACE_ID in shown
     # 신청 줄을 DB에서 읽었으면 접수 키도 견준다.
     assert trail(changed(REQUEST, step_id=PASSED["step_id"])).problems() == []
 

@@ -527,6 +527,8 @@ class Stack:
         """
         assert service in RESTORED, f"되돌리지 못하는 서비스다: {service}"
         self._changed = True
+        if service == "postgres":
+            self._database_stopped = True
         self._run("kill", "--signal", "SIGKILL", service)
         # kill은 신호만 보낸다. 끝날 때까지 기다리고, 이미 끝났을 때의 실패는 넘긴다.
         self._run("wait", service, check=False)
@@ -572,6 +574,7 @@ class Stack:
         두 서비스는 줄을 쓸 때마다 파일을 연다. 파일을 옆으로 옮기고 그 이름의 디렉터리를 만들면
         여는 데서 실패한다. 컨테이너를 다시 띄우지 않는다. 그동안에도 decision_text()와
         approval_text()는 옮겨 둔 파일을 읽는다. unblock_records로 되돌리고, 시험이 끝나면 풀린다.
+        막아 둔 채로 그 서비스를 멈추거나 죽이지 않는다. 기록 파일을 열지 못하면 다시 뜨지 않는다.
         """
         path = RECORDS[service]
         assert service not in self._blocked, f"{service}의 기록은 이미 막혀 있다"
