@@ -18,7 +18,9 @@ ci = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ci)
 
 WORKFLOW = yaml.safe_load((ROOT / ".github/workflows/check.yml").read_text(encoding="utf-8"))
-ALL = ("check-basic", "check-integration", "e2e (1)", "e2e (2)", "e2e (3)", "check")
+INTEGRATION = ("check-integration (1)", "check-integration (2)", "check-integration (3)")
+E2E = ("e2e (1)", "e2e (2)", "e2e (3)", "e2e (4)")
+ALL = ("check-basic", *INTEGRATION, *E2E, "check")
 SHA = "a" * 40
 
 
@@ -50,7 +52,8 @@ def test_anything_but_success_blocks_the_merge(missing: str, conclusion: str | N
 
 def test_the_latest_run_decides_and_skipped_records_do_not_hide_it() -> None:
     passed = [record(name, number=5) for name in ALL]
-    for skipped in ("e2e", "e2e (2)"):  # 통째로 건너뛰면 몫의 번호가 붙지 않는다
+    # 통째로 건너뛰면 몫의 번호가 붙지 않는다
+    for skipped in ("e2e", "check-integration", "e2e (2)"):
         assert ci.problems([*passed, record(skipped, "skipped", 9)], docs=False) == []
     assert ci.problems([*passed, record("e2e (2)", "failure", 3)], docs=False) == []
     assert ci.problems([*passed, record("e2e (2)", "failure", 9)], docs=False)
@@ -99,6 +102,38 @@ def test_heavy_tests_read_no_document_that_skips_them() -> None:
         read |= set(re.findall(r"ROOT\s*/\s*[\"']([^\"']+)[\"']", text))
     assert "docs/prd/prd-m2.md" in read
     assert [path for path in read if ci.is_doc(path)] == []
+
+
+FILES = [
+    "db/tests/test_a.py",
+    "infra/tests/test_b.py",
+    "infra/tests/test_c.py",
+    "services/api/tests/test_a.py",
+    "services/new/tests/test_d.py",
+    "services/new/tests/test_e.py",
+]
+
+
+@pytest.mark.parametrize("total", [1, 2, 3, 4])
+def test_every_integration_file_is_in_exactly_one_part(total: int) -> None:
+    parts = [ci.part_of(FILES * 2, f"{number}/{total}") for number in range(1, total + 1)]
+    assert sorted(file for part in parts for file in part) == FILES
+    if total > 1:
+        assert parts[0] == FILES[1:3]  # 구성을 띄우는 시험은 한 몫에만 있다
+        sizes = [len(part) for part in parts[1:]]
+        assert max(sizes) - min(sizes) <= 1
+
+
+@pytest.mark.parametrize("part", ["", "0/3", "4/3", "1", "1/0", "a/b", "1/3 ", "-1/3"])
+def test_a_wrong_part_is_an_error(part: str) -> None:
+    with pytest.raises(SystemExit, match="몫"):
+        ci.part_of(FILES, part)
+
+
+def test_an_empty_part_is_an_error_instead_of_running_everything() -> None:
+    command = [sys.executable, SCRIPT, "part", "1/3"]
+    done = subprocess.run(command, input="db/tests/test_a.py\n", capture_output=True, text=True)
+    assert (done.returncode, done.stdout) == (1, "")
 
 
 def git(folder: Path, *args: str) -> None:
@@ -214,28 +249,30 @@ def test_workflow_matches_the_script() -> None:
     """확인하는 이름과 도는 작업이 어긋나면 아무것도 병합하지 못하거나 덜 확인한다."""
     jobs = WORKFLOW["jobs"]
     assert tuple(jobs) == ("check-basic", "check-integration", "e2e", "check")
-    # 나눈 작업에는 name을 두지 않는다. GitHub가 "작업 (몫)"으로 짓는 이름을 확인에 쓴다.
-    e2e = jobs["e2e"]
-    assert "name" not in e2e
-    assert e2e["strategy"].keys() == {"fail-fast", "matrix"}
-    assert e2e["strategy"]["matrix"].keys() == {"part"}
-    parts = e2e["strategy"]["matrix"]["part"]
-    assert parts == list(range(1, len(parts) + 1))  # 빠진 몫의 시험은 아무도 돌리지 않는다
     assert ALL == (ci.BASIC, *ci.HEAVY, ci.GATE)
-    assert ci.HEAVY == ("check-integration", *(f"e2e ({part})" for part in parts))
+    # 전체의 수를 GitHub가 세게 해서 몫의 수와 어긋나지 않게 한다.
+    share = "${{ matrix.part }}/${{ strategy.job-total }}"
+    for name, records, variable in (
+        ("check-integration", INTEGRATION, "INTEGRATION_PART"),
+        ("e2e", E2E, "E2E_PART"),
+    ):
+        job = jobs[name]
+        # 나눈 작업에는 name을 두지 않는다. GitHub가 "작업 (몫)"으로 짓는 이름을 확인에 쓴다.
+        assert "name" not in job
+        assert job["strategy"].keys() == {"fail-fast", "matrix"}
+        assert job["strategy"]["matrix"].keys() == {"part"}
+        parts = job["strategy"]["matrix"]["part"]
+        assert parts == list(range(1, len(parts) + 1))  # 빠진 몫의 시험은 아무도 돌리지 않는다
+        assert records == tuple(f"{name} ({part})" for part in parts)
+        assert "continue-on-error" not in job
+        assert job["needs"] == "check-basic"
+        assert job["if"] == "needs.check-basic.outputs.scope != 'docs'"
+        command = f"make {name}"
+        assert {"run": command, "name": command, "env": {variable: share}} in job["steps"]
     assert WORKFLOW[True] == {
         "pull_request": {"types": ["labeled"]}
     }  # YAML 1.1은 on을 참으로 읽는다
     assert jobs["check-basic"]["if"] == f"github.event.label.name == '{ci.LABEL}'"
-    for name in ("check-integration", "e2e"):
-        assert "continue-on-error" not in jobs[name]
-        assert jobs[name]["needs"] == "check-basic"
-        assert jobs[name]["if"] == "needs.check-basic.outputs.scope != 'docs'"
-    integration = {"run": "make check-integration", "name": "make check-integration"}
-    assert integration in jobs["check-integration"]["steps"]
-    # 전체의 수를 GitHub가 세게 해서 몫의 수와 어긋나지 않게 한다.
-    env = {"E2E_PART": "${{ matrix.part }}/${{ strategy.job-total }}"}
-    assert {"run": "make e2e", "name": "make e2e", "env": env} in e2e["steps"]
     assert {"run": "make check", "name": "make check"} in jobs["check-basic"]["steps"]
 
 

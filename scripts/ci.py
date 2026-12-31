@@ -4,11 +4,13 @@
 python3 scripts/ci.py run PR번호 커밋      라벨 ci를 붙여 CI를 시작한다
 python3 scripts/ci.py verify PR번호 커밋   모두 통과했으면 0, 아니면 1로 끝난다
 python3 scripts/ci.py scope                CI가 부른다. 문서만 바꿨는지 적는다
+python3 scripts/ci.py part 2/3             check-integration.sh가 부른다. 그 몫의 시험 파일을 고른다
 
 커밋은 검토받은 커밋의 전체 해시다. 표준 라이브러리와 gh만 쓴다.
 """
 
 import json
+import re
 import subprocess
 import sys
 from collections.abc import Iterable
@@ -18,8 +20,13 @@ LABEL = "ci"
 # main의 규칙 세트가 요구하는 이름은 GATE 하나다. 앞의 작업들의 결과를 모은 것이다.
 GATE = "check"
 BASIC = "check-basic"
-# e2e는 셋으로 나눠 함께 돈다. GitHub는 나눈 작업의 이름 뒤에 몫의 번호를 붙인다.
-HEAVY = ("check-integration", "e2e (1)", "e2e (2)", "e2e (3)")
+# 둘 다 나눠 함께 돈다. GitHub는 나눈 작업의 이름 뒤에 몫의 번호를 붙인다.
+HEAVY = (
+    *(f"check-integration ({part})" for part in (1, 2, 3)),
+    *(f"e2e ({part})" for part in (1, 2, 3, 4)),
+)
+# 전체 구성을 띄우는 통합 시험. 혼자 절반 가까이 걸리고 파일 하나가 구성을 함께 써서 따로 돌린다.
+COMPOSE_TESTS = "infra/"
 REPO = "repos/{owner}/{repo}"
 
 # 통합 시험과 종단 시험이 읽지 않는 문서만 적는다. docs/prd/는 시험이 읽으므로 넣지 않는다.
@@ -39,6 +46,24 @@ def docs_only(paths: Iterable[str]) -> bool:
     """바뀐 파일을 모르면(빈 목록) 문서만 바꾼 것으로 보지 않는다."""
     paths = list(paths)
     return bool(paths) and all(map(is_doc, paths))
+
+
+def part_of(files: Iterable[str], part: str) -> list[str]:
+    """통합 시험의 한 몫. 첫 몫은 COMPOSE_TESTS이고, 나머지 파일은 남은 몫에 돌아가며 든다.
+
+    새 파일도 따로 등록하지 않고 어느 한 몫에 든다. 파일 안에서는 나누지 않는다.
+    """
+    match = re.fullmatch(r"([1-9]\d*)/([1-9]\d*)", part, re.ASCII)
+    if not match or int(match[1]) > int(match[2]):
+        raise SystemExit(f"몫은 '몫/전체'다(예: 2/3). 받은 값: {part!r}")
+    number, total = int(match[1]), int(match[2])
+    files = sorted(set(files))
+    if total == 1:
+        return files
+    compose = [file for file in files if file.startswith(COMPOSE_TESTS)]
+    if number == 1:
+        return compose
+    return [file for file in files if file not in compose][number - 2 :: total - 1]
 
 
 def problems(runs: list[dict[str, Any]], docs: bool) -> list[str]:
@@ -132,8 +157,18 @@ def scope() -> int:
     return 0
 
 
+def part(value: str) -> int:
+    chosen = part_of(sys.stdin.read().split("\n")[:-1], value)
+    if not chosen:  # 인자 없이 부른 pytest는 전부 돌린다
+        raise SystemExit(f"{value} 몫에 든 시험이 없다")
+    print("\n".join(chosen))
+    return 0
+
+
 def main(args: list[str]) -> int:
     match args:
+        case ["part", value]:
+            return part(value)
         case ["scope"]:
             return scope()
         case ["run", number, commit]:
