@@ -19,7 +19,7 @@ from aiagenthub_evals.secret import Secret, bearer, reveal
 REALM = "aiagenthub"
 ROLES_CLIENT = "aiagenthub"  # 역할만 담는 클라이언트
 Client = Literal["chat", "desk"]  # chat의 토큰은 진입 API만, desk의 토큰은 승인 창구만 받는다
-REUSE_SECONDS = 60  # 토큰은 300초를 산다. 실행이 끝날 때까지 남도록 앞의 60초에만 다시 쓴다
+REUSE_SECONDS = 60  # 토큰은 290초를 산다. 실행이 끝날 때까지 남도록 앞의 60초에만 다시 쓴다
 
 
 @dataclass(frozen=True)
@@ -69,7 +69,10 @@ class Keycloak:
         return token
 
     def foreign_token(self) -> Secret:
-        """같은 Keycloak의 다른 영역(master)이 낸 토큰. 발급자와 서명 키가 우리 것이 아니다."""
+        """같은 Keycloak의 다른 영역(master)이 낸 토큰. 발급자와 서명 키가 우리 것이 아니다.
+
+        관리자의 진짜 토큰이다(수명 1분). 띄워 둔 시험 구성 밖으로 보내지 않는다.
+        """
         form = {"client_id": "admin-cli", "username": "admin", "password": self._admin}
         return self._token("master", form)
 

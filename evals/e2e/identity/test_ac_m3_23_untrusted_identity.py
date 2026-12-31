@@ -1,6 +1,7 @@
 """AC-M3-23: 토큰이 없거나 믿을 수 없는 토큰이면 거부된다. 요청에 적은 이름은 신원이 아니다."""
 
 import json
+import time
 
 import pytest
 from aiagenthub_evals.keycloak import with_claims_changed
@@ -21,13 +22,21 @@ REASONS = {
     "만료": "expired",
     "만료된 토큰과 이름": "expired",
     "틀린 서명": "signature",
-    "다른 발급자": "signature",  # 발급자보다 서명을 먼저 본다. 그 영역의 키는 우리가 모른다
+    # 발급자보다 서명을 먼저 보고, 그 영역의 키는 우리가 모른다.
+    # iss만 틀린 토큰은 서비스의 시험이 본다.
+    "다른 발급자": "signature",
     "다른 서비스에 낸 토큰": "audience",
 }
 
 
-def rejected(stack, service: str) -> list[str]:
-    return [line["reason"] for line in log_events(stack.logs(service), "identity.rejected")]
+def rejected(stack, service: str, at_least: int = 0) -> list[str]:
+    """거부의 까닭들. 로그가 답보다 늦게 보일 수 있어 at_least개가 될 때까지 잠깐 기다린다."""
+    deadline = time.monotonic() + 10
+    while True:
+        lines = log_events(stack.logs(service), "identity.rejected")
+        if len(lines) >= at_least or time.monotonic() > deadline:
+            return [line["reason"] for line in lines]
+        time.sleep(0.2)
 
 
 def test_ac_m3_23_only_a_valid_login_token_is_an_identity(stack, identity, refused) -> None:
@@ -56,7 +65,7 @@ def test_ac_m3_23_only_a_valid_login_token_is_an_identity(stack, identity, refus
     for name, headers in attempts(REQUESTER, "chat", "desk").items():
         api = stack.api(None, headers)
         assert refused(lambda api=api: api.start(QUESTION)) == INVALID, name
-        assert rejected(stack, "runtime")[seen:] == [REASONS[name]], name
+        assert rejected(stack, "runtime", seen + 1)[seen:] == [REASONS[name]], name
         seen += 1
     assert identity.sessions() == before
 
@@ -71,7 +80,7 @@ def test_ac_m3_23_only_a_valid_login_token_is_an_identity(stack, identity, refus
         ]
         assert [(a.status, a.code) for a in answers] == [INVALID] * 4, name
         assert request_id not in json.dumps([a.body for a in answers]), name
-        assert rejected(stack, "approvals")[seen:] == [REASONS[name]] * 4, name
+        assert rejected(stack, "approvals", seen + 4)[seen:] == [REASONS[name]] * 4, name
         seen += 4
     # 거부된 요청은 아무것도 바꾸지 않았고, 정책에 묻는 데까지 가지 않아 승인 창구의 기록도 없다.
     assert stack.transfer_requests() == [row] and row["status"] == "pending"

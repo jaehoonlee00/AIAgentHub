@@ -19,6 +19,7 @@ if ! docker info >/dev/null 2>&1; then
 fi
 
 uv sync --locked --all-packages --quiet
+chosen=$#
 [ $# -gt 0 ] || set -- evals/e2e
 rm -rf infra/.local/e2e-logs
 
@@ -28,6 +29,8 @@ for stage in ${E2E_STAGE:-1 2-own}; do
   code=0
   E2E_STAGE=$stage uv run --no-sync pytest -q -m e2e --durations=5 "$@" || code=$?
   # 5는 고른 시험이 없다는 뜻이다. 한 구성에만 시험이 있는 경로를 줄 수 있다. 둘 다 없으면 실패다.
+  # 경로를 주지 않았으면(CI) 한 구성만 비어도 실패다. 그 구성의 시험이 통째로 빠진 것이다.
+  if [ "$code" -eq 5 ] && [ "$chosen" -eq 0 ]; then exit 5; fi
   if [ "$code" -ne 5 ] && { [ "$result" -eq 5 ] || [ "$result" -eq 0 ]; }; then result=$code; fi
 done
 exit "$result"
