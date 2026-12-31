@@ -10,6 +10,7 @@ from uuid import UUID
 
 from aiagenthub_harness import Harness, HarnessError, RunRequest
 
+from aiagenthub_api.identity import Caller
 from aiagenthub_api.store import Run, Store
 from aiagenthub_api.tokens import TokenSigner
 
@@ -48,9 +49,10 @@ class Runner:
         self._signer = signer
         self._live: dict[UUID, _Live] = {}
 
-    def start(self, run: Run) -> None:
+    def start(self, run: Run, caller: Caller) -> None:
+        """caller는 이 실행을 시작한 요청의 사람이다. 역할은 실행이 도는 동안 메모리에만 있다."""
         live = self._live[run.session_id] = _Live()
-        live.task = asyncio.create_task(self._execute(run, live))
+        live.task = asyncio.create_task(self._execute(run, caller, live))
 
     def changed(self, session_id: UUID) -> asyncio.Event | None:
         """새 이벤트가 저장되거나 실행이 끝나면 켜지는 신호. 도는 실행이 없으면 None이다.
@@ -67,10 +69,10 @@ class Runner:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
 
-    async def _execute(self, run: Run, live: _Live) -> None:
+    async def _execute(self, run: Run, caller: Caller, live: _Live) -> None:
         ids = {"session_id": str(run.session_id), "run_id": str(run.run_id)}
         try:
-            status, error_code = await self._consume(run, live, ids)
+            status, error_code = await self._consume(run, caller, live, ids)
             # 끝을 기록하는 도중에 취소돼도 기록은 마친다.
             finishing = asyncio.create_task(
                 asyncio.wait_for(self._store.finish(run, status, error_code), FINISH_SECONDS)
@@ -88,7 +90,9 @@ class Runner:
                 del self._live[run.session_id]
             live.notify()
 
-    async def _consume(self, run: Run, live: _Live, ids: dict[str, str]) -> tuple[str, str | None]:
+    async def _consume(
+        self, run: Run, caller: Caller, live: _Live, ids: dict[str, str]
+    ) -> tuple[str, str | None]:
         def tool_token() -> str:
             # 인자를 받지 않는다. 하네스가 신원을 바꿔 서명받을 수 없다.
             return self._signer.sign(
@@ -96,6 +100,8 @@ class Runner:
                 agent_id=run.agent_id,
                 session_id=str(run.session_id),
                 run_id=str(run.run_id),
+                # 부를 때마다 정한다. 로그인 토큰의 exp가 지나면 빈 목록이 된다.
+                grants=caller.grants_for(run.subject),
             )
 
         request = RunRequest(

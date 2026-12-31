@@ -3,6 +3,7 @@
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 from psycopg import ProgrammingError
 from psycopg.conninfo import conninfo_to_dict
@@ -22,10 +23,17 @@ class ConfigError(Exception):
 
 
 @dataclass(frozen=True)
+class Oidc:
+    issuer: str
+    jwks_url: str
+
+
+@dataclass(frozen=True)
 class Settings:
     database_url: SecretStr
     default_agent_id: str
     signer: TokenSigner
+    oidc: Oidc | None  # None이면 header 방식(시험용 신원)이다
 
 
 def load(env: Mapping[str, str]) -> Settings:
@@ -52,6 +60,27 @@ def load(env: Mapping[str, str]) -> Settings:
     if signer is None:
         invalid.append("TOOL_TOKEN_PRIVATE_KEY_FILE")
 
+    # 기본값이 없다. 설정이 빠진 탓에 시험용 신원이 켜지는 일을 막는다.
+    mode = env.get("IDENTITY_MODE")
+    oidc = None
+    if mode == "oidc":
+        oidc = Oidc(env.get("OIDC_ISSUER", ""), env.get("OIDC_JWKS_URL", ""))
+        if not _is_http_url(oidc.issuer):
+            invalid.append("OIDC_ISSUER")
+        if not _is_http_url(oidc.jwks_url):
+            invalid.append("OIDC_JWKS_URL")
+    elif mode != "header":
+        invalid.append("IDENTITY_MODE")
+
     if invalid or signer is None:
         raise ConfigError(invalid)
-    return Settings(SecretStr(database_url), default_agent_id, signer)
+    return Settings(SecretStr(database_url), default_agent_id, signer, oidc)
+
+
+def _is_http_url(value: str) -> bool:
+    try:
+        parts = urlsplit(value)
+        parts.port  # noqa: B018 범위 밖의 포트는 읽을 때 ValueError다
+    except ValueError:
+        return False
+    return value.startswith(("http://", "https://")) and bool(parts.hostname)

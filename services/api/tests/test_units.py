@@ -16,7 +16,8 @@ import jwt
 import pytest
 from aiagenthub_api import logs
 from aiagenthub_api.app import submitted_requests
-from aiagenthub_api.config import ConfigError, load
+from aiagenthub_api.config import ConfigError, Oidc, load
+from aiagenthub_api.identity import Caller
 from aiagenthub_api.runner import Runner
 from aiagenthub_api.store import Run, Store
 from aiagenthub_api.tokens import TokenSigner
@@ -52,6 +53,8 @@ def test_token_matches_the_contract() -> None:
     Draft202012Validator(schema, format_checker=checker).validate(claims)
     assert (claims["sub"], claims["act"]["sub"]) == ("finance-01", "expense-agent")
     assert (claims["sid"], claims["run_id"]) == (session_id, run_id)
+    # header 방식의 토큰은 M1과 같은 꼴이다. 역할과 부서의 클레임이 없다.
+    assert list(claims) == ["iss", "aud", "sub", "act", "sid", "run_id", "iat", "exp"]
     assert claims["exp"] - claims["iat"] == 300
     assert abs(claims["iat"] - time.time()) < 5
 
@@ -60,7 +63,42 @@ def test_token_matches_the_contract() -> None:
 def env(tmp_path: Path) -> dict[str, str]:
     path = tmp_path / "key.pem"
     path.write_bytes(pem(ec.generate_private_key(ec.SECP256R1())))
-    return {"DATABASE_URL": "postgresql://u:pw@h/d", "TOOL_TOKEN_PRIVATE_KEY_FILE": str(path)}
+    return {
+        "DATABASE_URL": "postgresql://u:pw@h/d",
+        "TOOL_TOKEN_PRIVATE_KEY_FILE": str(path),
+        "IDENTITY_MODE": "header",
+    }
+
+
+OIDC = {
+    "IDENTITY_MODE": "oidc",
+    "OIDC_ISSUER": "http://127.0.0.1:18080/realms/aiagenthub",
+    "OIDC_JWKS_URL": "http://keycloak:8080/realms/aiagenthub/protocol/openid-connect/certs",
+}
+
+
+@pytest.mark.parametrize("mode", [None, "", "HEADER", "Oidc", " header", "header,oidc", "none"])
+def test_identity_mode_has_no_default(env: dict[str, str], mode: str | None) -> None:
+    changed = {k: v for k, v in env.items() if k != "IDENTITY_MODE"}
+    if mode is not None:
+        changed["IDENTITY_MODE"] = mode
+    with pytest.raises(ConfigError) as error:
+        load(changed)
+    assert error.value.variables == ["IDENTITY_MODE"]
+
+
+def test_oidc_needs_both_addresses(env: dict[str, str]) -> None:
+    settings = load({**env, **OIDC})
+    assert settings.oidc == Oidc(OIDC["OIDC_ISSUER"], OIDC["OIDC_JWKS_URL"])
+    for name in ("OIDC_ISSUER", "OIDC_JWKS_URL"):
+        for value in ("", "keycloak:8080", "ftp://keycloak/", "http://", "http://h:99999/"):
+            with pytest.raises(ConfigError) as error:
+                load({**env, **OIDC, name: value})
+            assert error.value.variables == [name]
+
+
+def test_header_mode_does_not_read_the_oidc_variables(env: dict[str, str]) -> None:
+    assert load({**env, "OIDC_ISSUER": "틀린 값"}).oidc is None
 
 
 def test_defaults_and_hidden_secret(env: dict[str, str]) -> None:
@@ -72,7 +110,11 @@ def test_defaults_and_hidden_secret(env: dict[str, str]) -> None:
 def test_every_missing_variable_is_named() -> None:
     with pytest.raises(ConfigError) as error:
         load({})
-    assert error.value.variables == ["DATABASE_URL", "TOOL_TOKEN_PRIVATE_KEY_FILE"]
+    assert error.value.variables == [
+        "DATABASE_URL",
+        "TOOL_TOKEN_PRIVATE_KEY_FILE",
+        "IDENTITY_MODE",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -104,6 +146,7 @@ def test_command_names_missing_variables_and_fails() -> None:
     assert [(line["event"], line["level"], line["variable"]) for line in lines] == [
         ("config.invalid", "error", "DATABASE_URL"),
         ("config.invalid", "error", "TOOL_TOKEN_PRIVATE_KEY_FILE"),
+        ("config.invalid", "error", "IDENTITY_MODE"),
     ]
     assert result.stderr == ""
 
@@ -188,7 +231,7 @@ async def test_stopping_while_the_end_is_being_recorded_keeps_the_record() -> No
     signer = TokenSigner(pem(ec.generate_private_key(ec.SECP256R1())), "k1")
     runner = Runner(EmptyHarness(), cast(Store, SlowStore()), signer)
     run_id = uuid4()
-    runner.start(Run(uuid4(), run_id, run_id, "질문", "expense-agent", "finance-01"))
+    runner.start(Run(uuid4(), run_id, run_id, "질문", "expense-agent", "finance-01"), Caller("a"))
     await finishing.wait()
     await runner.stop()
     assert recorded == ["completed"]

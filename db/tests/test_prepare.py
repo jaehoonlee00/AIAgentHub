@@ -17,7 +17,7 @@ from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg.errors import CheckViolation
 
-from .conftest import ROLES, Database
+from .conftest import ROLES, ROTATOR, Database
 
 pytestmark = pytest.mark.integration
 
@@ -349,6 +349,11 @@ def test_bad_settings_are_named_without_values(empty: Database) -> None:
     for index, name in enumerate(names):
         for earlier in used[: index + 1]:
             assert problems(**{name: earlier}) == [("config.invalid", name, "reused")]
+    # 금고의 역할은 없어도 되지만, 있으면 앞의 다섯과 달라야 한다.
+    for earlier in used:
+        assert problems(LEDGER_ROTATOR_DB_PASSWORD=earlier) == [
+            ("config.invalid", "LEDGER_ROTATOR_DB_PASSWORD", "reused")
+        ]
     assert empty.rows("SELECT 1 FROM pg_roles WHERE rolname = 'runtime'") == []
 
 
@@ -386,6 +391,7 @@ def test_failure_leaves_nothing_behind(empty: Database) -> None:
 
 def test_server_log_does_not_get_the_passwords(empty: Database) -> None:
     logged: list[str] = []
+    empty.passwords[ROTATOR] = secrets.token_hex(16)
     options = "-c log_statement=all -c client_min_messages=log"
     with psycopg.connect(empty.admin_url, options=options) as conn:
         conn.add_notice_handler(
