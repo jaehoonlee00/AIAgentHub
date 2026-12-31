@@ -3,7 +3,6 @@
 import asyncio
 import json
 import logging
-import re
 from collections.abc import AsyncIterator, Iterable, Mapping
 from typing import Annotated, Any
 from uuid import UUID
@@ -17,6 +16,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, StringConstraints
 from starlette.exceptions import HTTPException
 
 from aiagenthub_api.config import IDENTIFIER
+from aiagenthub_api.identity import Authenticate, Caller
 from aiagenthub_api.logs import utc
 from aiagenthub_api.problems import Problem
 from aiagenthub_api.runner import Runner
@@ -49,15 +49,14 @@ class NewSession(NewMessage):
     agent_id: Annotated[str, StringConstraints(pattern=IDENTIFIER)] = ""
 
 
-def identity(request: Request) -> str:
-    """시험용 신원. 인증이 아니다(docs/architecture/m1.md 4절)."""
-    values = request.headers.getlist("X-User-Id")
-    if len(values) != 1 or not re.fullmatch(IDENTIFIER, values[0]):
-        raise Problem("missing_identity")
-    return values[0]
+async def identify(request: Request) -> Caller:
+    """요청한 사람. 한 요청에서 한 번만 본다. 아래의 오류 처리기도 같은 답을 쓴다."""
+    if not hasattr(request.state, "caller"):
+        request.state.caller = await request.app.state.authenticate(request.headers)
+    return request.state.caller
 
 
-User = Annotated[str, Depends(identity)]
+User = Annotated[Caller, Depends(identify)]
 
 
 def create_app(
@@ -65,16 +64,18 @@ def create_app(
     store: Store,
     runner: Runner,
     default_agent_id: str,
+    authenticate: Authenticate,
 ) -> FastAPI:
     # 자동 문서는 화면을 외부 CDN에서 받고, 명세의 원본은 contracts/이므로 끈다.
     app = FastAPI(openapi_url=None, redirect_slashes=False)
+    app.state.authenticate = authenticate
     app.add_exception_handler(Problem, _on_problem)
     app.add_exception_handler(RequestValidationError, _on_invalid)
     app.add_exception_handler(HTTPException, _on_http_error)
     app.add_exception_handler(Exception, _on_crash)
 
-    def accept(run: Run) -> dict[str, str]:
-        runner.start(run)
+    def accept(run: Run, user: Caller) -> dict[str, str]:
+        runner.start(run, user)
         return {
             "session_id": str(run.session_id),
             "run_id": str(run.run_id),
@@ -86,19 +87,19 @@ def create_app(
         agent_id = body.agent_id or default_agent_id
         if not harness.has_agent(agent_id):
             raise Problem("agent_not_found")
-        return accept(await store.create_session(agent_id, user, body.message))
+        return accept(await store.create_session(agent_id, user.name, body.message), user)
 
     @app.get("/v1/sessions/{session_id}")
     async def get_session(user: User, session_id: UUID) -> dict[str, Any]:
-        return _session_view(*await store.session(session_id))
+        return _session_view(*await store.session(session_id, user))
 
     @app.post("/v1/sessions/{session_id}/messages", status_code=202)
     async def send_message(user: User, session_id: UUID, body: NewMessage) -> dict[str, str]:
-        return accept(await store.add_message(session_id, user, body.message))
+        return accept(await store.add_message(session_id, user, body.message), user)
 
     @app.post("/v1/sessions/{session_id}/resume", status_code=202)
     async def resume_session(user: User, session_id: UUID) -> dict[str, str]:
-        return accept(await store.resume(session_id, user))
+        return accept(await store.resume(session_id, user), user)
 
     @app.get("/v1/sessions/{session_id}/events")
     async def stream_events(
@@ -106,7 +107,7 @@ def create_app(
         session_id: UUID,
         last_event_id: Annotated[int, Header(alias="Last-Event-ID", ge=0)] = 0,
     ) -> StreamingResponse:
-        await store.require_session(session_id)
+        await store.require_session(session_id, user)
         return StreamingResponse(
             _stream(store, runner, session_id, last_event_id),
             media_type="text/event-stream",
@@ -232,8 +233,8 @@ async def _on_problem(request: Request, error: Exception) -> JSONResponse:
 
 async def _on_invalid(request: Request, error: Exception) -> JSONResponse:
     assert isinstance(error, RequestValidationError)
-    if (missing := _missing_identity(request)) is not None:
-        return missing
+    if (refused := await _refused(request)) is not None:
+        return refused
     # 받은 값은 되돌려주지 않는다. 필드 이름도 약속에 있는 것만 적는다.
     names = {str(part) for item in error.errors() for part in item["loc"]} & FIELDS
     detail = f"형식이 틀린 곳: {', '.join(sorted(names))}" if names else "본문의 형식이 틀렸다"
@@ -248,7 +249,7 @@ async def _on_http_error(request: Request, error: Exception) -> JSONResponse:
     if error.status_code == 405:
         return Problem("method_not_allowed").response(error.headers)
     if error.status_code < 500:
-        return _missing_identity(request) or Problem("invalid_request").response()
+        return await _refused(request) or Problem("invalid_request").response()
     return Problem("internal_error").response()
 
 
@@ -257,10 +258,10 @@ async def _on_crash(request: Request, error: Exception) -> JSONResponse:
     return Problem("internal_error").response()
 
 
-def _missing_identity(request: Request) -> JSONResponse | None:
+async def _refused(request: Request) -> JSONResponse | None:
     """본문은 신원보다 먼저 읽히므로, 본문이 틀렸어도 신원 오류를 앞세운다."""
     try:
-        identity(request)
+        await identify(request)
     except Problem as problem:
         return problem.response()
     return None

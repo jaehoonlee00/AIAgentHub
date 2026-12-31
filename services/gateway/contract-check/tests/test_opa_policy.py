@@ -1,6 +1,7 @@
 """받은 OPA 실행 파일에 저장소의 진짜 정책을 띄우고 검사 서비스를 붙여 본다.
 
-사용자, 역할, 한도는 정책의 자료(packages/policy/data)에만 있다. 값은 가짜 원장에 묻는다.
+사용자, 역할, 한도는 정책의 자료(packages/policy/data)에만 있다. 단계 2의 자료(data-token)에는
+한도만 있고 역할은 도구 토큰에서 온다. 값은 가짜 원장에 묻는다.
 make check-integration이 OPA_BIN을 넘겨준다.
 """
 
@@ -91,6 +92,11 @@ def opa_url() -> Iterator[str]:
 async def service(ledger: FakeLedger, tmp_path: Path, opa_url: str) -> AsyncIterator[Service]:
     async with running(ledger, tmp_path, policy_url=opa_url) as started:
         yield started
+
+
+@pytest.fixture(scope="module")
+def token_opa_url() -> Iterator[str]:
+    yield from start_opa(("transfer.rego", "authz.rego", "data-token"))
 
 
 async def ask(service: Service, asker: str, **changes: Any) -> Any:
@@ -203,3 +209,54 @@ async def test_the_whole_policy_directory_gives_no_verdict(
                 "outcome": "unchecked",
                 "reason": "policy_invalid",
             }
+
+
+# contracts/gateway/README.md의 "다섯 경우가 갈리는 곳". 자료에 재무 담당자로 있는 이름으로 묻는다.
+# 자료의 방식을 견주지 않으면 policy_data의 네 줄이 모두 통과한다.
+FIVE_CASES = [
+    pytest.param({"roles": ["finance_officer"], "owns": []}, None, True, id="역할이 있는 사람"),
+    pytest.param(
+        {"roles": [], "owns": ["영업2팀"]}, "not_requester", True, id="역할을 뺀 부서 책임자"
+    ),
+    pytest.param({"roles": [], "owns": []}, "not_requester", True, id="운영자의 재개, exp 뒤"),
+    pytest.param({}, "not_requester", False, id="단계 1의 토큰"),
+]
+
+
+@pytest.mark.parametrize(("carried", "denial", "login"), FIVE_CASES)
+async def test_the_five_cases_part_where_the_contract_says(
+    ledger: FakeLedger,
+    tmp_path: Path,
+    opa_url: str,
+    token_opa_url: str,
+    carried: dict[str, Any],
+    denial: str | None,
+    login: bool,
+) -> None:
+    identity = new_controlled_identity() | {"user": "fin-kim"} | carried
+    async with running(ledger, tmp_path, policy_url=token_opa_url) as service:
+        answer = await service.ask(transfer(amount=500_000), identity=dict(identity))
+        assert answer.reason == (None if denial is None else f"policy_denied {denial}")
+        record_of(service, answer)
+    async with running(ledger, tmp_path, policy_url=opa_url) as service:
+        answer = await service.ask(transfer(amount=500_000), identity=dict(identity))
+        assert answer.reason == ("policy_unchecked policy_invalid" if login else None)
+        record_of(service, answer)
+
+
+async def test_with_token_data_the_name_gives_nothing(
+    ledger: FakeLedger, tmp_path: Path, token_opa_url: str
+) -> None:
+    """자료에 없던 이름도 역할이 실려 오면 신청한다. 한도는 자료의 것이다."""
+    officer = {"user": "new-person", "roles": ["finance_officer"], "owns": []}
+    nobody = {"user": "fin-kim", "roles": [], "owns": []}
+    async with running(ledger, tmp_path, policy_url=token_opa_url) as service:
+        for who, changes, expected in (
+            (officer, {"amount": 3_000_000}, None),
+            (officer, {"amount": 3_000_001}, "policy_denied over_limit"),
+            (nobody, {"roles": ["finance_officer"]}, "policy_denied not_requester"),
+        ):
+            answer = await service.ask(
+                transfer(**changes), identity=new_controlled_identity() | who
+            )
+            assert answer.reason == expected

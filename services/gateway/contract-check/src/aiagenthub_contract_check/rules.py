@@ -7,6 +7,7 @@ import json
 import re
 import unicodedata
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,11 @@ IDENTITY_PATTERNS: Mapping[str, str] = {
 STEP_ID = "step_id"
 _IDENTITY = {key: re.compile(pattern) for key, pattern in IDENTITY_PATTERNS.items()}
 _IDENTITY[STEP_ID] = re.compile(UUID_PATTERN)
+# 도구 토큰의 선택 클레임 둘(contracts/gateway/README.md의 "역할과 부서를 싣는 길").
+# 형식은 contracts/policy/input.schema.json의 subject.roles, subject.owns와 같다.
+ROLES, OWNS = "roles", "owns"
+MAX_ROLES, MAX_OWNS, MAX_DEPARTMENT_CHARS = 8, 32, 50
+_ROLE = re.compile("[a-z][a-z0-9_]{0,39}")
 
 # 허용 규칙은 이 모양만 받는다(contracts/gateway/README.md의 "허용"). 설정 검사
 # (services/gateway/check_config.py)의 ALLOW와 같은 글이고, 시험이 같은지 본다.
@@ -70,6 +76,47 @@ def is_reference_require(expression: object) -> bool:
     """require 규칙의 글이 공백의 수만 빼고 기준 설정의 것과 글자까지 같은가."""
     # 기준 글의 공백은 낱말 사이에만 있다. 정규식 안에 공백을 넣은 글은 접어도 같아지지 않는다.
     return isinstance(expression, str) and " ".join(expression.split()) == REQUIRE_EXPRESSION
+
+
+@dataclass(frozen=True)
+class Claims:
+    """로그인 토큰에서 온 역할과 책임지는 부서. 둘은 언제나 함께 있다. 비었어도 있는 것이다."""
+
+    roles: tuple[str, ...]
+    owns: tuple[str, ...]
+
+
+class ClaimsError(ValueError):
+    """두 클레임 가운데 하나만 왔거나 형식이 틀렸다. 맞는 것만 골라 쓰지 않는다."""
+
+
+def read_claims(fields: Mapping[str, Any]) -> Claims | None:
+    """metadata_context의 roles와 owns를 읽는다. 두 키가 모두 없으면(단계 1의 토큰) None이다.
+
+    값이 아니라 키의 유무로 가른다. 빈 목록은 로그인 신원의 토큰이라는 표시다(ADR-T120-01).
+    None으로 바꾸면 역할을 뺀 사람과 운영자의 재개가 자료의 방식을 견주지 않고 지나간다.
+    """
+    if ROLES not in fields and OWNS not in fields:
+        return None
+    if ROLES not in fields or OWNS not in fields:
+        raise ClaimsError
+    roles = _strings(fields[ROLES], MAX_ROLES)
+    owns = _strings(fields[OWNS], MAX_OWNS)
+    if not all(_ROLE.fullmatch(role) for role in roles):
+        raise ClaimsError
+    if not all(1 <= len(name) <= MAX_DEPARTMENT_CHARS for name in owns):
+        raise ClaimsError
+    return Claims(roles, owns)
+
+
+def _strings(value: Any, limit: int) -> tuple[str, ...]:
+    """protobuf의 Value에서 글자열의 목록을 읽는다."""
+    if not value.HasField("list_value"):
+        raise ClaimsError
+    items = value.list_value.values
+    if len(items) > limit or not all(item.HasField("string_value") for item in items):
+        raise ClaimsError
+    return tuple(item.string_value for item in items)
 
 
 class GatewayConfigError(Exception):

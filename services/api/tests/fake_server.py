@@ -27,6 +27,10 @@ class FakeHarness:
         with open("requests.jsonl", "a", encoding="utf-8") as file:
             file.write(json.dumps({**seen, "token": request.tool_token()}) + "\n")
         yield HarnessEvent("run.started", {"trace_id": uuid4().hex})
+        if request.message.startswith("again:"):  # 적은 초만큼 뒤에 도구 토큰을 한 번 더 받는다
+            await asyncio.sleep(float(request.message.removeprefix("again:")))
+            with open("requests.jsonl", "a", encoding="utf-8") as file:
+                file.write(json.dumps({**seen, "token": request.tool_token()}) + "\n")
 
         action, _, argument = request.message.partition(":")
         if action == "fail":
