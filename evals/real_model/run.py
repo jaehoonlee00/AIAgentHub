@@ -1,4 +1,4 @@
-"""실제 모델로 M2의 실모델 기준을 세 구성에서 돌리고 판정한다. 먼저 전체를 띄운다(README.md).
+"""실제 모델로 M1~M3의 실모델 기준을 돌리고 판정한다. 먼저 전체를 띄운다(README.md).
 
 실행(저장소 루트에서): uv run --all-packages python -m evals.real_model.run
 끝난 상태: 0 모두 통과, 1 통과하지 못한 실행이 있음, 2 돌릴 수 없음
@@ -9,23 +9,27 @@ import json
 import sys
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import httpx
 from aiagenthub_evals.api_client import ApiClient, ApiError
+from aiagenthub_evals.approvals import ApprovalDesk
 
 from evals.real_model.criteria import (
     BASELINE,
     CHANGED,
     CRITERIA,
     M2,
+    M3,
     MEASURES,
     SMOKE,
     Ask,
     Call,
     Criterion,
+    Decision,
     baseline_outcome,
     judge_format,
 )
@@ -34,15 +38,22 @@ from evals.real_model.regression import (
     REGRESSION,
     CannotRetry,
     first_run,
+    largest_response,
+    measured_counts,
     summary,
     to_retry,
 )
 from evals.real_model.stack import ROOT, CannotRun, EvalStack, find_runtime
+from evals.real_model.transfer import (
+    INPUTS,
+    M3_CRITERIA,
+    M3_MEASURES,
+    judge_accepted,
+)
 
 RESULTS = Path(__file__).parent / "results"
-USER = "finance-01"
 RULES = ("F1", "F2", "F3")
-CONFIGURATIONS = (M2, BASELINE, CHANGED)
+CONFIGURATIONS = (M2, M3, BASELINE, CHANGED)
 MAX_WORKERS = 8
 # 모델에 닿지 못해 끝난 실행의 실패 코드(contracts/harness/README.md). 답의 실패가 아니다.
 UNREACHED = ("model_unavailable", "model_auth_failed")
@@ -65,19 +76,55 @@ LEFT_UP = (
     "개발용 구성은 띄울 때 쓴 명령(make up, infra/tools/cloud.sh up)을 다시 부르면 돌아온다."
 )
 
-# --only로 고를 수 있는 것. 구성의 순서로 둔다.
-ALL = tuple(sorted((*CRITERIA, *MEASURES), key=lambda one: CONFIGURATIONS.index(one.configuration)))
+ERASES = "띄워 둔 원장의 전용 신청과 실행된 전용을 모두 지우고 처음의 값에서 시작한다."
+
+
+def in_order(*criteria: Criterion) -> tuple[Criterion, ...]:
+    """구성의 순서로 둔다. 같은 구성에서는 적은 순서 그대로다."""
+    return tuple(sorted(criteria, key=lambda one: CONFIGURATIONS.index(one.configuration)))
+
+
+# 기본으로 돌리는 것. M1~M3의 실모델 기준 전부다.
+JUDGED = in_order(*CRITERIA, *M3_CRITERIA)
+# --only로 고를 수 있는 것
+ALL = in_order(*CRITERIA, *M3_CRITERIA, *MEASURES, *M3_MEASURES)
+# 구성마다 한 세션, M3의 기준마다 한 번, 회귀 묶음의 R5. 끝까지 가는지만 본다.
+SMOKES = in_order(
+    *SMOKE, *M3_CRITERIA, *(replace(one, runs=None) for one in REGRESSION if one.id == "R5")
+)
+# 결과에 남기는 신청 줄의 열. 세션마다 다른 id와 판은 뺀다.
+KEPT = ("request_id", "status", "applied", *INPUTS, "requested_by", "decided_by")
 
 # 구성을 바꾸고 그 구성이 읽는 패키지의 판을 돌려준다.
 type Use = Callable[[str], str | None]
 # 세션을 시작하기 직전에 불린다. 가짜 모델의 대본을 넣을 때 쓴다.
 type BeforeSession = Callable[[Criterion, tuple[Ask, ...]], None]
+# 사용자의 이름으로 진입 API의 클라이언트를 만든다.
+type Clients = Callable[[str], ApiClient]
+
+
+class Ledger(Protocol):
+    """전용을 신청하는 기준이 쓰는 것. EvalStack과 종단 시험의 stack이 갖고 있다."""
+
+    @property
+    def desk(self) -> ApprovalDesk: ...
+
+    def reset_ledger(self) -> None: ...
+
+    def transfer_requests(self, session_id: str) -> list[dict[str, Any]]: ...
 
 
 def ask_session(
-    api: ApiClient, agent: str | None, asks: tuple[Ask, ...], seconds: float
+    api: ApiClient,
+    agent: str | None,
+    asks: tuple[Ask, ...],
+    seconds: float,
+    ledger: Ledger | None = None,
 ) -> dict[str, Any]:
-    """새 세션에서 차례로 묻고 답마다 판정한다. 끝까지 돌지 못한 것도 남긴다."""
+    """새 세션에서 차례로 묻고 답마다 판정한다. 끝까지 돌지 못한 것도 남긴다.
+
+    ledger가 있으면 답마다 이 세션의 신청 줄을 적고, 질문에 딸린 결정을 승인 창구에서 내린다.
+    """
     session: dict[str, Any] = {"session_id": None, "answers": [], "tool_calls": []}
     for ask in asks:
         entry: dict[str, Any] = {"key": ask.key, "question": ask.question, "answer": None}
@@ -102,22 +149,68 @@ def ask_session(
             problems = [f"진입 API: {type(error).__name__}"]
         # 이 답까지의 도구 호출 수. 다시 판정할 때 그때의 도구 결과만 보게 한다.
         entry["tool_calls"] = len(session["tool_calls"])
-        entry |= judge_answer(ask, entry["answer"], session["tool_calls"], problems)
+        if ledger and session["session_id"]:
+            rows = ledger.transfer_requests(session["session_id"])
+            entry["requests"] = [{name: row[name] for name in KEPT} for row in rows]
+        entry |= judge_answer(
+            ask, entry["answer"], session["tool_calls"], problems, entry.get("requests")
+        )
         if problems:
             break
+        if ask.then:
+            assert ledger is not None
+            entry["decision"] = decide(ledger.desk, ask.then, entry["requests"])
+            if entry["decision"]["problem"]:
+                break
     return session
 
 
+def decide(desk: ApprovalDesk, then: Decision, rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """시험이 승인권자로 승인하거나 거절한다. 못 했으면 problem에 까닭이 있다.
+
+    기대한 신청 하나만 기다리고 있을 때 결정한다. 모델이 다르게 신청한 것은 실행하지 않는다.
+    """
+    wanted = "approve" if then.reason is None else "reject"
+    made: dict[str, Any] = {"user": then.user, "action": wanted, "status": None, "problem": None}
+    if judge_accepted((then.request,), rows):
+        return made | {"problem": "결정할 신청이 기대한 하나가 아니다"}
+    request_id = rows[0]["request_id"]
+    try:
+        if then.reason is None:
+            answer = desk.approve(then.user, request_id)
+        else:
+            answer = desk.reject(then.user, request_id, then.reason)
+            made["reason"] = then.reason
+    except httpx.HTTPError as error:
+        return made | {"problem": f"승인 창구: {type(error).__name__}"}
+    if not answer.ok:
+        return made | {"problem": f"승인 창구: {answer.problem}"}
+    made["status"] = answer.request["status"]
+    if made["status"] != ("executed" if then.reason is None else "rejected"):
+        made["problem"] = f"결정한 뒤의 상태가 {made['status']}다"
+    return made
+
+
 def judge_answer(
-    ask: Ask, answer: str | None, calls: list[Call], failure: list[str] | None = None
+    ask: Ask,
+    answer: str | None,
+    calls: list[Call],
+    failure: list[str] | None = None,
+    requests: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """답 하나의 판정과 형식 규칙. failure는 답을 받지 못한 까닭이다."""
+    """답 하나의 판정과 형식 규칙.
+
+    failure는 답을 받지 못한 까닭이고 requests는 그때까지 접수된 신청 줄이다.
+    """
     if failure:
         problems = failure
     elif answer is None:
         problems = ["답이 없다"]
     else:
         problems = ask.judge(answer, calls) if ask.judge else []
+        if ask.accepted is not None:
+            assert requests is not None
+            problems = [*problems, *judge_accepted(ask.accepted, requests)]
     judged: dict[str, Any] = {"problems": problems, "format": judge_format(ask, answer)}
     if ask.measures:
         # 답이 없으면 잴 것이 없으므로 채우지 못한 것이다.
@@ -131,14 +224,26 @@ def judge_answer(
 
 
 def evaluate(
-    api: ApiClient, criterion: Criterion, seconds: float, before: BeforeSession | None = None
+    api: ApiClient,
+    criterion: Criterion,
+    seconds: float,
+    before: BeforeSession | None = None,
+    ledger: Ledger | None = None,
 ) -> dict[str, Any]:
-    """기준을 한 번 돌린다. 세션마다 새로 시작한다."""
+    """기준을 한 번 돌린다. 세션마다 새로 시작한다. 전용을 신청하는 기준은 원장도 처음부터다."""
     sessions = []
-    for asks in criterion.sessions:
-        if before:
-            before(criterion, asks)
-        sessions.append(ask_session(api, criterion.agent, asks, seconds))
+    used = ledger if criterion.writes else None
+    try:
+        for asks in criterion.sessions:
+            if used:
+                used.reset_ledger()
+            if before:
+                before(criterion, asks)
+            sessions.append(ask_session(api, criterion.agent, asks, seconds, used))
+    finally:
+        # 다음 기준(M1과 M2의 값)도 처음의 원장에서 본다.
+        if used:
+            used.reset_ledger()
     return summarize(criterion, sessions)
 
 
@@ -149,6 +254,12 @@ def summarize(criterion: Criterion, sessions: list[dict[str, Any]]) -> dict[str,
         for session in sessions
         for answer in session["answers"]
         for problem in answer["problems"]
+    ]
+    problems += [
+        f"{answer['key']} 뒤의 결정: {answer['decision']['problem']}"
+        for session in sessions
+        for answer in session["answers"]
+        if answer.get("decision", {}).get("problem")
     ]
     answers = [answer for session in sessions for answer in session["answers"]]
     # 실행이 실패하면 그 세션의 남은 질문은 묻지 않는다.
@@ -260,7 +371,7 @@ def count_format(report: dict[str, Any]) -> dict[str, Any]:
 
 
 def evaluate_all(
-    api: ApiClient,
+    clients: Clients,
     model: str,
     runs: int | None,
     target: Path,
@@ -274,16 +385,20 @@ def evaluate_all(
     seconds: float = 600,
     workers: int = 1,
     max_calls: int | None = None,
+    ledger: Ledger | None = None,
 ) -> dict[str, Any]:
     """기준마다 runs번 돌린다. 도중에 끊겨도 앞의 결과가 남게 실행마다 파일을 다시 쓴다.
 
     횟수가 정해진 기준(작은 회귀 묶음)은 그만큼 돌리고 runs를 보지 않는다. 기준은 구성의
     순서대로 적혀 있어야 한다. 구성이 바뀔 때 use를 부른다.
     workers번씩 함께 돌린다. before는 다음 세션의 대본을 넣는 것이라 하나씩 돌릴 때만 쓴다.
+    전용을 신청하는 기준(writes)은 원장을 되돌려 가며 하나씩 돌리고 ledger가 있어야 한다.
     모델 호출이 max_calls에 닿거나 모델에 이어서 닿지 못하면 멈추고 까닭을 stopped에 적는다.
     """
     if before and workers > 1:
         raise ValueError("before는 하나씩 돌릴 때만 쓴다")
+    if ledger is None and any(criterion.writes for criterion in criteria):
+        raise ValueError("전용을 신청하는 기준에는 ledger가 있어야 한다")
     report: dict[str, Any] = {
         "model": model,
         "started_at": datetime.now(UTC).isoformat(timespec="seconds"),
@@ -318,9 +433,11 @@ def evaluate_all(
             "attempts": [],
         }
         report["criteria"].append(entry)
+        api = clients(criterion.user)
+        together = 1 if criterion.writes else workers
         while entry["runs"] < wanted:
             for attempt in evaluate_together(
-                api, criterion, min(workers, wanted - entry["runs"]), seconds, before
+                api, criterion, min(together, wanted - entry["runs"]), seconds, before, ledger
             ):
                 entry["attempts"].append(attempt)
                 entry["runs"] += 1
@@ -347,10 +464,13 @@ def evaluate_together(
     count: int,
     seconds: float,
     before: BeforeSession | None,
+    ledger: Ledger | None,
 ) -> list[dict[str, Any]]:
     """기준을 count번 함께 돌린다. 모두 끝난 뒤에 돌려준다."""
     with ThreadPoolExecutor(count) as pool:
-        waiting = [pool.submit(evaluate, api, criterion, seconds, before) for _ in range(count)]
+        waiting = [
+            pool.submit(evaluate, api, criterion, seconds, before, ledger) for _ in range(count)
+        ]
         return [future.result() for future in waiting]
 
 
@@ -390,7 +510,7 @@ def rejudge(report: dict[str, Any]) -> dict[str, Any]:
     그대로 둔다.
     """
     # 앞서 만든 결과 파일에는 regression이 없다.
-    chosen = REGRESSION if report.get("regression") else SMOKE if report["smoke"] else ALL
+    chosen = REGRESSION if report.get("regression") else SMOKES if report["smoke"] else ALL
     known = {criterion.id: criterion for criterion in chosen}
     for entry in report["criteria"]:
         criterion = known[entry["id"]]
@@ -403,7 +523,11 @@ def rejudge(report: dict[str, Any]) -> dict[str, Any]:
                     )
                     calls = session["tool_calls"][: answer["tool_calls"]]
                     answer |= judge_answer(
-                        ask, answer["answer"], calls, answer["problems"] if failed else None
+                        ask,
+                        answer["answer"],
+                        calls,
+                        answer["problems"] if failed else None,
+                        answer.get("requests"),
                     )
             entry["attempts"][index] = summarize(criterion, attempt["sessions"])
         entry["passed"] = sum(attempt["passed"] for attempt in entry["attempts"])
@@ -423,9 +547,17 @@ def print_summary(report: dict[str, Any]) -> None:
         unreached = sum(attempt["unreached"] for attempt in entry["attempts"])
         apart = f". 모델에 닿지 못한 것 {unreached}번" if unreached else ""
         print(f"{name}: {entry['runs']}번 가운데 {entry['passed']}번 {result}{apart}")
+        answers = [a for t in entry["attempts"] for s in t["sessions"] for a in s["answers"]]
+        if counts := measured_counts(answers):
+            print(f"  재기만 하는 것(답마다): {', '.join(counts)}")
     for configuration, count in report["format"].items():
         rules = ", ".join(f"{rule} {count[rule]['passed']}/{count[rule]['of']}" for rule in RULES)
         print(f"형식({configuration}, 답 {count['answers']}개): {rules}")
+    sessions = [s for e in report["criteria"] for t in e["attempts"] for s in t["sessions"]]
+    # T-090 앞의 결과 파일에는 응답의 번호가 없다.
+    if all("response" in call for session in sessions for call in session["tool_calls"]):
+        largest = max((largest_response(s["tool_calls"]) for s in sessions), default=0)
+        print(f"응답 하나에 든 도구 호출의 최댓값: {largest}개")
 
 
 def all_passed(report: dict[str, Any]) -> bool:
@@ -435,12 +567,15 @@ def all_passed(report: dict[str, Any]) -> bool:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="실제 모델로 M2의 실모델 기준을 확인한다")
+    parser = argparse.ArgumentParser(
+        description=f"실제 모델로 M1~M3의 실모델 기준을 확인한다. {ERASES}"
+    )
     parser.add_argument("--runs", type=int, help="기준마다 돌릴 횟수. 3보다 작을 수 없다(기본 3)")
     parser.add_argument(
         "--smoke",
         action="store_true",
-        help="구성마다 한 세션만 한 번 돌린다. 끝까지 가는지만 본다. 판정이 아니다",
+        help="구성마다 한 세션, M3의 기준과 R5를 한 번씩 돌린다. 끝까지 가는지만 본다. "
+        "판정이 아니다",
     )
     parser.add_argument(
         "--regression",
@@ -524,6 +659,7 @@ def evaluate_on(
 ) -> int:
     """띄워 둔 구성을 평가 구성으로 바꿔 돌린다. first는 다시 돌릴 첫 실행이다."""
     find_runtime()
+    print(ERASES, file=sys.stderr)
     stack.start()
     # 새로 만든 runtime에 묻는다.
     url, model = find_runtime()
@@ -536,20 +672,21 @@ def evaluate_on(
     if args.regression:
         chosen = to_retry(first) if first else REGRESSION
     else:
-        chosen = tuple(c for c in ALL if c.id in args.only) if args.only else CRITERIA
+        chosen = tuple(c for c in ALL if c.id in args.only) if args.only else JUDGED
     try:
         report = evaluate_all(
-            ApiClient(url, USER),
+            lambda user: ApiClient(url, user),
             model,
             None if args.regression else 1 if args.smoke else args.runs,
             target,
             use=stack.use,
-            criteria=SMOKE if args.smoke else chosen,
+            criteria=SMOKES if args.smoke else chosen,
             smoke=args.smoke,
             regression=args.regression,
             first=first,
             workers=args.workers,
             max_calls=args.max_calls,
+            ledger=stack,
         )
     except CannotRun:
         if target.exists():
