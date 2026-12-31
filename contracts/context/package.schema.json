@@ -156,7 +156,7 @@
     "transfer_words": {
       "type": "object",
       "description": "전용 신청의 문장에서 보내는 부서와 받는 부서를 가리는 말. 정의가 아니다. id와 해시가 없고, 고르지 않고, 도구가 받지 않는다. 대화의 조회 조건의 '전용 신청의 부서' 줄에만 쓴다. 규칙은 README.md의 '전용 신청의 부서를 가리는 말'에 있다.",
-      "required": ["request", "from", "to", "joins", "budget", "negations"],
+      "required": ["request", "from", "to", "joins", "budget", "negations", "objects", "number_ends", "other_words", "only_from", "only_to"],
       "additionalProperties": false,
       "properties": {
         "request": { "$ref": "#/$defs/some_words", "description": "이 말이 든 메시지만 본다. 예: 전용" },
@@ -164,7 +164,12 @@
         "to": { "$ref": "#/$defs/some_words", "description": "부서의 이름 뒤에 붙으면 그 부서가 받는 부서다. 예: 으로" },
         "joins": { "$ref": "#/$defs/words", "description": "부서의 이름 뒤에 붙어 뒤의 말로 이어 주는 말. 예: 의" },
         "budget": { "$ref": "#/$defs/words", "description": "부서의 이름 뒤에서 그 부서의 예산을 이르는 말. 비목 축의 값과 비목의 묶음은 적지 않아도 든다. 예: 예산" },
-        "negations": { "$ref": "#/$defs/words", "description": "앞의 말을 물리거나 고치는 말. 이 말이 든 메시지는 가리지 않는다. 예: 말고" }
+        "negations": { "$ref": "#/$defs/words", "description": "앞의 말을 물리거나 고치는 말. 이 말이 든 메시지는 가리지 않는다. 예: 말고" },
+        "objects": { "$ref": "#/$defs/words", "description": "부서가 아닌 이름이나 예산을 이르는 말 뒤에 붙어도 되는 말. 예: 을" },
+        "number_ends": { "$ref": "#/$defs/words", "description": "숫자로 시작하는 낱말에서 숫자와 쉼표 뒤에 올 수 있는 말. 예: 원" },
+        "other_words": { "$ref": "#/$defs/words", "description": "그 밖에 문장에 있어도 되는 낱말. 어느 쪽인지와 상관없는 것만 적는다. 예: 신청해" },
+        "only_from": { "$ref": "#/$defs/words", "description": "말한 부서가 보내는 부서로 가려졌을 때만 있어도 되는 낱말. 예: 끌어오게" },
+        "only_to": { "$ref": "#/$defs/words", "description": "말한 부서가 받는 부서로 가려졌을 때만 있어도 되는 낱말. 예: 여기서" }
       }
     },
     "contracts": {

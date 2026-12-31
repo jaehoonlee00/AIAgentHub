@@ -344,17 +344,21 @@ def _check_relative_years(doc: Mapping[str, Any], out: list[Problem]) -> None:
 
 
 def _check_transfer_words(doc: Mapping[str, Any], out: list[Problem]) -> None:
-    """규칙 10. 붙는 말(from, to, joins)이 맞추는 꼴로 서로 겹치지 않는다."""
+    """규칙 10. 붙는 말(from, to, joins)끼리, 그 밖의 낱말 셋끼리 서로 겹치지 않는다.
+
+    맞추는 꼴로 같은 말만 겹침이다. 한 말이 다른 말의 앞부분인 것은 겹침이 아니다.
+    """
     written = doc.get("transfer_words")
     if not written:
         return
-    seen: dict[str, str] = {}
-    for key in ("from", "to", "joins"):
-        owner = f"transfer_words.{key}"
-        for name in dict.fromkeys(normalize(raw) for raw in written[key]):
-            if name in seen:
-                out.append(Problem(owner, f"말 '{name}'이(가) {seen[name]}와(과) 겹친다"))
-            seen.setdefault(name, owner)
+    for keys in (("from", "to", "joins"), ("other_words", "only_from", "only_to")):
+        seen: dict[str, str] = {}
+        for key in keys:
+            owner = f"transfer_words.{key}"
+            for name in dict.fromkeys(normalize(raw) for raw in written[key]):
+                if name in seen:
+                    out.append(Problem(owner, f"말 '{name}'이(가) {seen[name]}와(과) 겹친다"))
+                seen.setdefault(name, owner)
 
 
 def transfer_arguments(bindings: Mapping[str, Any] | None = None) -> dict[str, TransferArguments]:

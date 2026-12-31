@@ -517,14 +517,38 @@ def test_transfer_words_must_follow_the_schema(doc: Doc, change: Doc, where: str
     one(doc, where, "형식에 맞지 않는다")
 
 
-@pytest.mark.parametrize("missing", ["request", "from", "to", "joins", "budget", "negations"])
+@pytest.mark.parametrize(
+    "missing",
+    [
+        "request",
+        "from",
+        "to",
+        "joins",
+        "budget",
+        "negations",
+        "objects",
+        "number_ends",
+        "other_words",
+        "only_from",
+        "only_to",
+    ],
+)
 def test_transfer_words_need_every_list(doc: Doc, missing: str) -> None:
     del doc["transfer_words"][missing]
     one(doc, "transfer_words", "형식에 맞지 않는다")
 
 
 def test_transfer_words_may_leave_joins_and_budget_empty(doc: Doc) -> None:
-    doc["transfer_words"] |= {"joins": [], "budget": [], "negations": []}
+    doc["transfer_words"] |= {
+        "joins": [],
+        "budget": [],
+        "negations": [],
+        "objects": [],
+        "number_ends": [],
+        "other_words": [],
+        "only_from": [],
+        "only_to": [],
+    }
     assert problems(doc) == []
 
 

@@ -221,17 +221,17 @@ def _side(package: Package, words: TransferWords, text: str, end: int) -> str | 
     """부서의 이름이 끝난 자리(end) 뒤의 말로 그 부서가 어느 쪽인지 가린다. 모르면 None이다.
 
     이름에 바로 붙은 말이 받는 쪽의 말이면 받는 부서, 보내는 쪽의 말이면 보내는 부서다. 다른
-    말이 붙었으면 가리지 않는다. 붙은 말이 없거나 이어 주는 말이면, 뒤의 몇 낱말 안에 예산을
-    이르는 말에 보내는 쪽의 말이 붙은 낱말("예산에서", "비목에서", "국내출장비에서")이 있을 때
-    보내는 부서다. 떨어진 낱말로는 받는 부서를 가리지 않는다("여기로"가 누구인지 모른다).
+    말이 붙었으면 가리지 않는다. 붙은 것이 없거나 이어 주는 말뿐이면(문장 부호도 없어야 한다),
+    뒤의 몇 낱말 안에 예산을 이르는 말에 보내는 쪽의 말이 붙은 낱말("예산에서", "비목에서",
+    "국내출장비에서")이 있을 때 보내는 부서다. 떨어진 낱말로는 받는 부서를 가리지 않는다.
     """
-    glued, _, rest = text[end:].partition(" ")
-    glued = glued.rstrip(_WORD_END)
+    raw, _, rest = text[end:].partition(" ")
+    glued = raw.rstrip(_WORD_END)
     if glued in words.target:
         return _TRANSFER_TO
     if glued in words.source:
         return _TRANSFER_FROM
-    if glued and glued not in words.joins:
+    if raw and raw not in words.joins:
         return None
     for word in rest.split(" ")[:_BUDGET_REACH]:
         word = word.rstrip(_WORD_END)
@@ -244,25 +244,81 @@ def _side(package: Package, words: TransferWords, text: str, end: int) -> str | 
     return None
 
 
+def _all_words_known(words: TransferWords, text: str, found: Iterable[Mention], side: str) -> bool:
+    """메시지의 낱말이 모두 아는 낱말인지. 하나라도 모르면 그 문장은 가리지 않는다.
+
+    아는 낱말은 넷이다. 패키지의 이름(부서에는 가리는 말과 이어 주는 말만, 다른 이름에는 보내는
+    쪽의 말, 이어 주는 말, objects만 붙을 수 있다). 숫자와 쉼표 뒤에 number_ends의 말이 온
+    낱말. 예산을 이르는 말(붙는 말은 다른 이름과 같다). other_words의 낱말과, 가려진 쪽(side)에
+    맞는 only_from이나 only_to의 낱말. 모르는 낱말에는 코드가 읽지 못한 부서("인사팀에서"),
+    방향을 뒤집는 말("받게", "부족하다고"), 부정("가져오지 마")이 있을 수 있다.
+    """
+    mentioned = list(found)
+    covered = {at for one in mentioned for at in range(one.start, one.end)}
+    department_ends = {one.end for one in mentioned if one.dimension == "department"}
+    after_name = ("", *words.joins, *words.source, *words.objects)
+    after_department = ("", *words.joins, *words.source, *words.target)
+    sided = words.only_source if side == _TRANSFER_FROM else words.only_target
+    for match in re.finditer(r"\S+", text):
+        word = match.group().rstrip(_WORD_END)
+        if not word:
+            continue
+        length = 0
+        while length < len(word) and match.start() + length in covered:
+            length += 1
+        if length:
+            allowed = after_department if match.start() + length in department_ends else after_name
+            if word[length:] not in allowed:
+                return False
+        elif word[0].isdigit():
+            if word.lstrip("0123456789,") not in words.number_ends:
+                return False
+        elif word in words.other or word in sided:
+            continue
+        elif not any(
+            word.startswith(noun) and word[len(noun) :] in after_name for noun in words.budget
+        ):
+            return False
+    return True
+
+
+def _looked_up(package: Package, words: TransferWords, message: str) -> bool:
+    """앞에서 부서를 말한 메시지가 조회하던 말로 보이는지. 그 부서가 받거나 보내는 쪽의 말 없이
+    나왔고 신청의 말도, 물리거나 고치는 말도 없다."""
+    text = normalize(message)
+    if any(word in text for word in (*words.request, *words.negations)):
+        return False
+    for one in mentions(package, message):
+        if one.dimension != "department":
+            continue
+        glued = text[one.end :].partition(" ")[0].rstrip(_WORD_END)
+        if glued in words.source or glued in words.target:
+            return False
+        if _side(package, words, text, one.end) is not None:
+            return False
+    return True
+
+
 def _transfer_line(
     package: Package,
     message: str,
     found: Iterable[Mention],
     earlier: list[str],
+    earlier_messages: list[str],
     earlier_message: str,
     arguments: TransferArguments | None,
 ) -> str | None:
     """전용 신청의 부서를 적는 줄. 적지 않을 때는 None이다(계약의 "대화의 조회 조건").
 
     found는 이번 메시지의 이름의 자리, earlier는 이번 메시지 앞까지의 부서 축의 값,
-    earlier_message는 그 값을 말한 메시지다.
+    earlier_messages는 이번 메시지 앞의 메시지 모두, earlier_message는 그 값을 말한 메시지다.
 
-    적는 때는 다섯이 모두 맞을 때다. 에이전트에 두 부서를 받는 도구가 있다(arguments). 패키지에
+    적는 때는 여섯이 모두 맞을 때다. 에이전트에 두 부서를 받는 도구가 있다(arguments). 패키지에
     가리는 말이 있고 이번 메시지에 신청의 말이 있으며 물리거나 고치는 말은 없다. 이번 메시지가
-    부서를 하나만 말했다(묶음은 부서가 아니다). 앞에서 말한 부서도 하나이고 그것과 다르며, 그
-    부서를 말한 메시지는 신청의 말이 없는 메시지다(신청 문장의 부서는 조회하던 부서가 아니다).
-    이름 뒤의 말로 어느 쪽인지 가려진다. 하나라도 아니면 적지 않고 모델에게 맡긴다. 틀린 줄은
-    모델이 그대로 따르므로, 틀리게 가리기보다 적지 않는 쪽을 고른다.
+    부서를 하나만 말했다(묶음은 부서가 아니다). 앞의 메시지 어디에도 신청의 말이 없고, 앞에서
+    말한 부서가 하나이며 그것과 다르고, 그 부서를 말한 메시지가 조회하던 말이다. 이름 뒤의 말로
+    어느 쪽인지 가려진다. 이번 메시지의 낱말이 모두 아는 낱말이다. 하나라도 아니면 적지 않고
+    모델에게 맡긴다. 틀린 줄은 모델이 그대로 따르므로, 틀리게 가리기보다 적지 않는 쪽을 고른다.
     """
     words = package.transfer_words()
     if arguments is None or words is None:
@@ -272,11 +328,12 @@ def _transfer_line(
         return None
     if any(word in text for word in words.negations):
         return None
-    if any(word in normalize(earlier_message) for word in words.request):
+    if any(word in normalize(one) for one in earlier_messages for word in words.request):
         return None
     departments = package.dimension_values("department")
+    mentioned = list(found)
     named: list[Mention] = []
-    for one in found:
+    for one in mentioned:
         if one.dimension == "department":
             named.append(one)
         elif one.ref is not None and one.ref.startswith("group."):
@@ -286,11 +343,16 @@ def _transfer_line(
         return None
     if earlier[0] == named[0].value or earlier[0] not in departments:
         return None
+    if not _looked_up(package, words, earlier_message):
+        return None
     # 같은 부서를 두 번 말했으면 가려진 쪽이 하나일 때만 적는다.
     sides = {side for one in named if (side := _side(package, words, text, one.end)) is not None}
     if len(sides) != 1:
         return None
-    return sides.pop().format(
+    side = sides.pop()
+    if not _all_words_known(words, text, mentioned, side):
+        return None
+    return side.format(
         named=named[0].value,
         earlier=earlier[0],
         source=arguments.source,
@@ -376,7 +438,13 @@ def conversation_scope(
         return ""
     current = mentions(package, messages[last])
     transfer_line = _transfer_line(
-        package, messages[last], current, earlier_departments, earlier_message, transfer
+        package,
+        messages[last],
+        current,
+        earlier_departments,
+        messages[:last],
+        earlier_message,
+        transfer,
     )
     carried = transfer_line is not None or any(index != last for index, _ in latest.values())
     named = [

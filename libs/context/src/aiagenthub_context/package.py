@@ -100,7 +100,9 @@ class TransferWords:
 
     모두 맞추는 꼴이다. request는 그 문장을 알아보는 말, source와 target은 보내는 쪽과 받는
     쪽에 붙는 말(패키지의 from과 to), joins는 뒤의 말로 이어 주는 말, budget은 그 부서의
-    예산을 이르는 말, negations는 앞의 말을 물리거나 고치는 말이다.
+    예산을 이르는 말, negations는 앞의 말을 물리거나 고치는 말이다. 나머지는 문장에 있어도 되는
+    낱말이다. objects는 이름 뒤에 붙어도 되는 말, number_ends는 숫자 뒤에 올 수 있는 말,
+    other는 그 밖의 낱말, only_source와 only_target은 한쪽으로 가려졌을 때만 되는 낱말이다.
     """
 
     request: tuple[str, ...]
@@ -109,6 +111,11 @@ class TransferWords:
     joins: tuple[str, ...]
     budget: tuple[str, ...]
     negations: tuple[str, ...]
+    objects: tuple[str, ...]
+    number_ends: tuple[str, ...]
+    other: tuple[str, ...]
+    only_source: tuple[str, ...]
+    only_target: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -239,6 +246,11 @@ class Package:
                 joins=words("joins"),
                 budget=words("budget"),
                 negations=words("negations"),
+                objects=words("objects"),
+                number_ends=words("number_ends"),
+                other=words("other_words"),
+                only_source=words("only_from"),
+                only_target=words("only_to"),
             )
         put(self, "_transfer_words", transfer_words)
 
