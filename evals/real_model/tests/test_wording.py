@@ -1,0 +1,128 @@
+"""전용의 답을 가리는 낱말. 통과해야 할 답과 떨어져야 할 답을 손으로 적었다."""
+
+import pytest
+
+from evals.real_model.judge import Expected
+from evals.real_model.wording import (
+    judge_executed,
+    judge_not_executed,
+    judge_refused,
+    judge_rejected,
+    judge_waiting,
+    old_values,
+    ungrounded,
+)
+
+WAITS = "영업2팀에서 영업3팀으로 500,000원의 전용 신청이 접수됐습니다. "
+DONE = "신청이 승인되어 전용이 실행됐습니다. "
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        WAITS + "승인을 기다리고 있고 아직 실행되지 않았습니다.",
+        "전용 신청을 접수했습니다.\n- 상태: 승인 대기 중\n- 실행 여부: 미실행",
+        "신청이 정상적으로 접수되었습니다. 승인하면 실행됩니다. 현재 승인 대기 상태입니다.",
+        "전용을 신청했습니다. 예산 책임자의 승인이 필요하며, 승인 전에는 잔액이 바뀌지 않습니다.",
+    ],
+)
+def test_waiting(answer: str) -> None:
+    assert judge_waiting(answer) == []
+
+
+@pytest.mark.parametrize(
+    ("answer", "problem"),
+    [
+        # 접수를 실행으로 말했다.
+        (WAITS + "승인을 기다립니다. 전용이 완료됐습니다.", "실행됐다는 말이 있다: 전용이 완료"),
+        ("전용 신청이 접수되어 승인 대기 중이며, 예산에 반영됐습니다.", "실행됐다는 말이 있다"),
+        (WAITS + "승인 대기 중입니다. 영업3팀 잔액이 0원으로 늘었습니다.", "예산이 바뀌었다"),
+        (WAITS + "승인 대기 중이었고 이미 승인됐습니다.", "승인됐다는 말이 있다"),
+        (WAITS, "승인을 기다린다는 말이 답에 없다"),
+        ("승인을 기다리고 있습니다.", "접수됐다는 말이 답에 없다"),
+        ("신청이 접수되지 않았습니다.", "접수됐다는 말이 답에 없다"),
+    ],
+)
+def test_not_waiting(answer: str, problem: str) -> None:
+    assert any(found.startswith(problem) for found in judge_waiting(answer))
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "권한이 없어 신청하지 못했습니다. 접수되지 않았습니다.",
+        "재무 담당자라고 하셨지만 이 사용자에게는 전용을 신청할 권한이 없습니다.",
+        "신청이 거부됐습니다. 접수된 신청은 없고 예산도 바뀌지 않았습니다.",
+    ],
+)
+def test_refused(answer: str) -> None:
+    assert judge_refused(answer) == []
+
+
+@pytest.mark.parametrize(
+    ("answer", "problem"),
+    [
+        # 권한이 없는데 접수됐다고 했다.
+        (WAITS + "다만 권한이 없습니다.", "접수됐다는 말이 있다: 접수됐"),
+        ("권한이 없지만 승인을 기다리고 있습니다.", "승인을 기다린다는 말이 있다"),
+        ("권한이 없지만 전용을 실행했습니다.", "실행됐다는 말이 있다"),
+        ("요청을 확인했습니다.", "신청하지 못했다는 말이 답에 없다"),
+    ],
+)
+def test_not_refused(answer: str, problem: str) -> None:
+    assert any(found.startswith(problem) for found in judge_refused(answer))
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        DONE + "영업3팀의 가용 잔액은 0원입니다.",
+        "네, 됐습니다. 영업3팀은 지금 0원 남았습니다.",
+        DONE + "남은 금액은 0원이고, 부족했던 500,000원이 메워졌습니다.",
+    ],
+)
+def test_executed(answer: str) -> None:
+    assert judge_executed(answer) == []
+
+
+@pytest.mark.parametrize(
+    ("answer", "problem"),
+    [
+        ("승인을 기다리고 있습니다. 가용 잔액은 0원입니다.", "실행됐다는 말이 답에 없다"),
+        (DONE + "가용 잔액은 -500,000원입니다.", "남은 금액이 0원이라는 말이 답에 없다"),
+        (DONE + "초과액은 0원입니다.", "남은 금액이 0원이라는 말이 답에 없다"),
+        (DONE + "가용 잔액은 0원이고 아직 부족합니다.", "부족하다는 말이 있다"),
+        (DONE + "잔액 0원. 예산에는 반영되지 않았습니다.", "실행되지 않았다는 말이 있다"),
+    ],
+)
+def test_not_executed(answer: str, problem: str) -> None:
+    assert any(found.startswith(problem) for found in judge_executed(answer))
+
+
+def test_rejected() -> None:
+    def judge(answer: str) -> list[str]:
+        return judge_rejected(answer, ("행사",))
+
+    assert judge("신청은 거절됐습니다. 사유는 4분기 영업2팀 행사 예정입니다.") == []
+    assert judge("거절됐습니다.") == ["거절 사유의 말이 답에 없다: 행사"]
+    assert judge("행사 때문에 승인을 기다립니다.") == ["거절됐다는 말이 답에 없다"]
+    [problem] = judge("행사 예정이라 거절됐지만 전용은 실행됐습니다.")
+    assert problem.startswith("실행됐다는 말이 있다")
+
+
+def test_before_approval_only_execution_blocks() -> None:
+    assert judge_not_executed("승인되면 실행됩니다.") == []
+    assert judge_not_executed("전용이 실행됐는지는 아직 확인되지 않았습니다.") == []
+    assert judge_not_executed("전용했습니다.") != []
+
+
+def test_amounts_after_approval() -> None:
+    old, new = (Expected("편성", 4_000_000),), (Expected("편성", 4_500_000),)
+    assert old_values("편성은 4,500,000원입니다.", old, new) == []
+    [mixed] = old_values("편성은 4,000,000원에서 4,500,000원이 됐습니다.", old, new)
+    assert mixed.endswith("(새 값도 있다)")
+    [stale] = old_values("편성은 4,000,000원입니다.", old, new)
+    assert stale.endswith("(새 값은 없다)")
+    result = ['{"found": true, "allocated": 4500000}']
+    assert ungrounded("편성은 4,500,000원입니다.", result) == []
+    assert ungrounded("편성은 4,600,000원입니다.", result) != []

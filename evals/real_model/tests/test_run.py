@@ -16,8 +16,9 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from evals.real_model import run, stack
-from evals.real_model.criteria import CRITERIA, MEASURES, QUERY, QUESTIONS, Criterion
+from evals.real_model.criteria import CRITERIA, MEASURES, QUERY, QUESTIONS, SMOKE, Criterion
 from evals.real_model.tally import count, tally
+from evals.real_model.transfer import M3_CRITERIA, M3_MEASURES
 
 FOUND = {
     "found": True,
@@ -180,7 +181,9 @@ def fake_api(fake: Fake) -> Starlette:
 def evaluate(fake: Fake, target: Path, **options: Any) -> dict[str, Any]:
     with running(fake_api(fake)) as url:
         api = ApiClient(url, "finance-01")
-        report = run.evaluate_all(api, "some-model", 3, target, use=fake.use, **options)
+        report = run.evaluate_all(
+            lambda user: api, "some-model", 3, target, use=fake.use, **options
+        )
     assert json.loads(target.read_text(encoding="utf-8")) == report
     return report
 
@@ -225,6 +228,7 @@ def test_every_run_is_counted_and_written(full: dict[str, Any]) -> None:
     # 답은 48개이고, 구성별로 규칙마다의 통과 수가 있다(AC-M2-18).
     assert {name: count["answers"] for name, count in report["format"].items()} == {
         "m2": 33,
+        "m3": 0,
         "baseline": 6,
         "changed": 9,
     }
@@ -316,12 +320,12 @@ def test_smoke_asks_one_session_per_configuration(tmp_path: Path) -> None:
     fake = Fake()
     with running(fake_api(fake)) as url:
         report = run.evaluate_all(
-            ApiClient(url, "finance-01"),
+            lambda user: ApiClient(url, user),
             "some-model",
             1,
             tmp_path / "one.json",
             use=fake.use,
-            criteria=run.SMOKE,
+            criteria=SMOKE,
             smoke=True,
         )
     assert report["smoke"] and report["finished"]
@@ -402,11 +406,13 @@ def test_together_and_measures(tmp_path: Path) -> None:
 
 
 def test_measures_are_not_in_the_default_run() -> None:
-    assert not {c.id for c in MEASURES} & {c.id for c in (*CRITERIA, *run.SMOKE)}
+    assert not {c.id for c in MEASURES} & {c.id for c in (*CRITERIA, *run.SMOKES)}
     assert all(c.measure for c in MEASURES) and not any(c.measure for c in CRITERIA)
     # 구성이 바뀔 때만 use를 부르므로 재기만 하는 질문을 더해도 구성의 순서여야 한다.
     order = [run.CONFIGURATIONS.index(c.configuration) for c in run.ALL]
-    assert order == sorted(order) and len(run.ALL) == len(CRITERIA) + len(MEASURES)
+    assert order == sorted(order)
+    every = (*CRITERIA, *M3_CRITERIA, *MEASURES, *M3_MEASURES)
+    assert len(run.ALL) == len({c.id for c in run.ALL}) == len(every)
 
 
 def test_stops_at_the_call_limit(tmp_path: Path) -> None:
@@ -423,7 +429,7 @@ def test_stops_when_the_model_is_out_of_reach(tmp_path: Path) -> None:
     dead: Answers = {QUESTIONS["Q7"]: (QUERY, {"status": "undefined"}, None)}
     with running(fake_api(Fake(m2=dead))) as url:
         report = run.evaluate_all(
-            ApiClient(url, "finance-01"),
+            lambda user: ApiClient(url, user),
             "some-model",
             25,
             tmp_path / "one.json",
@@ -532,7 +538,12 @@ def test_only_picks_criteria_in_configuration_order(
 def test_unreachable_api_is_a_failed_run(tmp_path: Path) -> None:
     api = ApiClient("http://127.0.0.1:1", "finance-01")
     report = run.evaluate_all(
-        api, "some-model", 3, tmp_path / "one.json", use=Fake().use, criteria=only("AC-M2-14")
+        lambda user: api,
+        "some-model",
+        3,
+        tmp_path / "one.json",
+        use=Fake().use,
+        criteria=only("AC-M2-14"),
     )
     assert counts(report) == {"AC-M2-14": (3, 0)}
 
@@ -545,7 +556,12 @@ def test_address_in_an_error_is_not_written(
         api = ApiClient(f"{url}/v1?key=not-to-be-written", "finance-01")
         criteria = only("AC-M2-14", "AC-M2-15")
         run.evaluate_all(
-            api, "some-model", 3, tmp_path / "one.json", use=Fake().use, criteria=criteria
+            lambda user: api,
+            "some-model",
+            3,
+            tmp_path / "one.json",
+            use=Fake().use,
+            criteria=criteria,
         )
     written = (tmp_path / "one.json").read_text(encoding="utf-8") + capsys.readouterr().out
     assert "HTTPStatusError" in written

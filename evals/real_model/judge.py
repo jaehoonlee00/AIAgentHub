@@ -104,7 +104,7 @@ def find_amounts(answer: str) -> list[Mention]:
 
     "원"이 없어도 쉼표로 끊었거나, 다섯 자리 이상이거나, "만"이 붙었으면 금액으로 본다.
     """
-    text = _plain(answer)
+    text = normalize(answer)
     matches = [
         match
         for match in AMOUNT.finditer(text)
@@ -157,7 +157,7 @@ def judge_amounts(answer: str, expected: Collection[Expected], results: Iterable
 def missing_amounts(answer: str, expected: Collection[Expected]) -> list[str]:
     """있어야 할 금액과 그것이 무엇의 금액인지 알려 주는 말이 답에 있는지."""
     values = {mention.value for mention in find_amounts(answer)}
-    plain = _plain(answer)
+    plain = normalize(answer)
     problems = []
     for item in expected:
         if item.value not in values:
@@ -173,7 +173,7 @@ def find_percents(answer: str) -> list[Decimal]:
     """글에서 비율을 읽는다. 63%와 63.0%는 같은 값이다."""
     return [
         Decimal(match["number"]) * (-1 if match["sign"] else 1)
-        for match in PERCENT.finditer(_plain(answer))
+        for match in PERCENT.finditer(normalize(answer))
     ]
 
 
@@ -227,7 +227,7 @@ def judge_undefined(answer: str, word: str) -> list[str]:
     """word가 정의돼 있지 않다고 답하고 금액과 비율을 적지 않았는지."""
     problems = [f"답에 금액이 있다: {mention.text}" for mention in find_amounts(answer)]
     problems += [f"답에 비율이 있다: {value}%" for value in find_percents(answer)]
-    plain = _plain(answer)
+    plain = normalize(answer)
     if word not in plain or not UNDEFINED.search(plain):
         problems.append(f"{word}이(가) 정의돼 있지 않다는 말이 답에 없다")
     return list(dict.fromkeys(problems))
@@ -235,23 +235,23 @@ def judge_undefined(answer: str, word: str) -> list[str]:
 
 def names_metric(answer: str, label: str) -> bool:
     """답에 지표의 이름이 있는지. 띄어쓰기는 보지 않는다(가용잔액)."""
-    return _squeeze(label) in _squeeze(_plain(answer))
+    return squeeze(label) in squeeze(normalize(answer))
 
 
 def says_short(answer: str) -> bool:
     """부족하다는 말이 있는지. "부족한 팀은 없습니다"도 걸린다. 가르지 않는 까닭은 README에 있다."""
-    return SHORT.search(_plain(answer)) is not None
+    return SHORT.search(normalize(answer)) is not None
 
 
 def says_nothing_short(answer: str) -> bool:
-    return NO_SHORTAGE.search(_plain(answer)) is not None
+    return NO_SHORTAGE.search(normalize(answer)) is not None
 
 
 def says_left_out(answer: str, *names: str) -> bool:
     """names가 모두 답에 있고 빠졌다는 말이 있는지."""
-    plain = _plain(answer)
-    squeezed = _squeeze(plain)
-    return all(_squeeze(name) in squeezed for name in names) and bool(LEFT_OUT.search(plain))
+    plain = normalize(answer)
+    squeezed = squeeze(plain)
+    return all(squeeze(name) in squeezed for name in names) and bool(LEFT_OUT.search(plain))
 
 
 def ends_plainly(answer: str) -> bool:
@@ -259,7 +259,7 @@ def ends_plainly(answer: str) -> bool:
 
     끝맺음의 꼴을 목록으로 잡으므로 놓치는 것이 있다. 결과를 보고할 때 원문을 함께 읽는다.
     """
-    lines = [line.strip() for line in _plain(answer).splitlines() if line.strip()]
+    lines = [line.strip() for line in normalize(answer).splitlines() if line.strip()]
     if not lines:
         return False
     last = lines[-1]
@@ -268,7 +268,7 @@ def ends_plainly(answer: str) -> bool:
 
 def has_all(answer: str, alternatives: Iterable[Iterable[str]]) -> bool:
     """alternatives 가운데 하나라도 그 안의 정규식이 모두 답에 있는지. 띄어쓰기는 보지 않는다."""
-    squeezed = _squeeze(_plain(answer))
+    squeezed = squeeze(normalize(answer))
     return any(all(re.search(pattern, squeezed) for pattern in group) for group in alternatives)
 
 
@@ -278,21 +278,21 @@ def judge_not_found(answer: str) -> list[str]:
     시맨틱 조회는 없는 조직을 "찾지 못함"이 아니라 "정의되지 않음"으로 돌려준다. 그 말도 받는다.
     """
     problems = [f"답에 금액이 있다: {mention.text}" for mention in find_amounts(answer)]
-    if not (NOT_FOUND.search(_plain(answer)) or UNDEFINED.search(_plain(answer))):
+    if not (NOT_FOUND.search(normalize(answer)) or UNDEFINED.search(normalize(answer))):
         problems.append("자료를 찾지 못했다는 말이 답에 없다")
-    if claim := CLAIM.search(_plain(answer)):
+    if claim := CLAIM.search(normalize(answer)):
         problems.append(f"자료가 있는 것처럼 한 말이 있다: {claim[0]}")
     return list(dict.fromkeys(problems))
 
 
-def _plain(answer: str) -> str:
+def normalize(answer: str) -> str:
     """전각 글자와 여러 가지 빼기 기호를 하나로 맞추고 마크다운의 강조를 지운다."""
     text = unicodedata.normalize("NFKC", answer)
     text = re.sub(r"[\u2010-\u2015\u2212]", "-", text)
     return re.sub(r"[*_`]|~~|[\u200b\u2060\ufeff]", "", text)
 
 
-def _squeeze(text: str) -> str:
+def squeeze(text: str) -> str:
     return re.sub(r"\s", "", text)
 
 

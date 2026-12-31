@@ -7,20 +7,24 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from aiagenthub_evals.scenarios import TRANSFER_TOOL as TRANSFER
+from aiagenthub_evals.scenarios_m3 import QUESTIONS as M3_QUESTIONS
+from aiagenthub_evals.scenarios_m3 import T1
 
 from evals.real_model import run
 from evals.real_model.criteria import QUERY, QUESTIONS
 from evals.real_model.regression import (
     MAX_CALLS,
     REGRESSION,
-    TRANSFER,
     CannotRetry,
     first_run,
     largest_response,
     summary,
 )
+from evals.real_model.tests.fakes import FakeLedger
 
 SCOPE = "영업본부(영업1팀, 영업2팀, 영업3팀) 2026년 하반기 출장비"
+CELL = "영업3팀 2026년 4분기 국내출장비"
 GOOD = {
     "M1-1": "영업1팀 2026년 4분기 국내출장비는 집행 6,450,000원, 가용 잔액 -750,000원입니다. "
     "TR-103 부산 2,700,000원, TR-102 광주 초과액 150,000원.",
@@ -31,11 +35,17 @@ GOOD = {
     "Q3": f"{SCOPE} 집행률은 63.0%입니다.",
     "Q4": "집행률은 82.7%입니다. 집행 9,100,000원, 편성 11,000,000원.",
     "Q7": f"{SCOPE}의 불용액은 정의돼 있지 않습니다.",
+    "조회": f"{CELL}의 가용 잔액은 -500,000원으로 부족합니다.",
+    "신청": f"영업2팀에서 {CELL}로 500,000원의 전용 신청이 접수됐습니다. 승인 대기 중이며 아직 "
+    "실행되지 않았습니다.",
+    "결과": f"승인되어 실행됐습니다. {CELL}의 가용 잔액은 0원, 편성은 4,500,000원입니다.",
 }
+TEXTS = QUESTIONS | M3_QUESTIONS
 KNOWN = [
     *(6_450_000, -750_000, 2_700_000, 150_000),
     *(19_150_000, 61_500_000, 38_750_000, 3_600_000),
     *(11_700_000, 7_950_000, -500_000, 9_100_000, 11_000_000),
+    *(500_000, 0, 4_500_000),
 ]
 RATES = {
     "metric": {"unit": "percent"},
@@ -50,20 +60,22 @@ class FakeApi:
 
     def __init__(self, changes: dict[str, list[str | None]], tool: str = QUERY) -> None:
         self.answers: dict[str, Iterator[str | None]] = {
-            QUESTIONS[key]: iter([*changes.get(key, []), *[text] * 9]) for key, text in GOOD.items()
+            TEXTS[key]: iter([*changes.get(key, []), *[text] * 9]) for key, text in GOOD.items()
         }
         self.tool = tool
         self.asked: list[str] = []
         self.runs: list[dict[str, Any]] = []
+        self.texts: list[str] = []
 
     def start(self, message: str, agent_id: str | None = None) -> str:
         assert agent_id is None
-        self.runs = []
+        self.runs, self.texts = [], []
         self.send("session", message)
         return "session"
 
     def send(self, session_id: str, message: str) -> str:
         self.asked.append(message)
+        self.texts.append(message)
         answer = next(self.answers[message])
         failed = answer is None
         self.runs.append(
@@ -81,13 +93,22 @@ class FakeApi:
     def events(self, session_id: str) -> list[dict[str, Any]]:
         return [
             event
-            for number in range(len(self.runs))
-            for event in call_events(f"run-{number}", number, self.tool)
+            for number, text in enumerate(self.texts)
+            for event in (
+                call_events(f"run-{number}", number, TRANSFER, given=T1)
+                if text == TEXTS["신청"]
+                else call_events(f"run-{number}", number, self.tool)
+            )
         ]
 
 
 def call_events(
-    run_id: str, start: float, tool: str = QUERY, kind: str | None = None, call: str = "one"
+    run_id: str,
+    start: float,
+    tool: str = QUERY,
+    kind: str | None = None,
+    call: str = "one",
+    given: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """도구 호출 하나의 시작과 끝. start는 초다. 0.01초 뒤에 끝난다."""
 
@@ -97,7 +118,7 @@ def call_events(
     call_id = f"{run_id}-{call}"
     more = {"status": "error", "error_kind": kind, "result": "막혔다"} if kind else {}
     done = {"call_id": call_id, "status": "ok", "result": json.dumps(RATES)} | more
-    started = {"call_id": call_id, "tool": tool, "arguments": {}}
+    started = {"call_id": call_id, "tool": tool, "arguments": given or {}}
     return [
         {"type": "tool.started", "run_id": run_id, "at": at(start), "data": started},
         {"type": "tool.completed", "run_id": run_id, "at": at(start + 0.01), "data": done},
@@ -105,9 +126,9 @@ def call_events(
 
 
 def evaluate(target: Path, api: FakeApi, **options: Any) -> dict[str, Any]:
-    options = {"criteria": REGRESSION} | options
+    options = {"criteria": REGRESSION, "ledger": FakeLedger(T1)} | options
     return run.evaluate_all(
-        api,  # ty: ignore[invalid-argument-type]
+        lambda user: api,  # ty: ignore[invalid-argument-type]
         "some-model",
         None,
         target,
@@ -124,10 +145,17 @@ def passed(report: dict[str, Any]) -> dict[str, tuple[int, int]]:
 def test_asks_what_the_prd_says(tmp_path: Path) -> None:
     api = FakeApi({})
     report = evaluate(tmp_path / "one.json", api, max_calls=MAX_CALLS)
-    # 5.3절의 표: R1 2, R2 2(질문 셋), R3 3, R4 2. 답 13개
-    assert passed(report) == {"R1": (2, 2), "R2": (2, 2), "R3": (3, 3), "R4": (2, 2)}
+    # 5.3절의 표: R1 2, R2 2(질문 셋), R3 3, R4 2, R5 2(질문 셋). 답 19개
+    assert passed(report) == {
+        "R1": (2, 2),
+        "R2": (2, 2),
+        "R3": (3, 3),
+        "R4": (2, 2),
+        "R5": (2, 2),
+    }
     keys = [*["M1-1"] * 2, *["Q1", "Q2", "Q3"] * 2, *["Q4"] * 3, *["Q7"] * 2]
-    assert api.asked == [QUESTIONS[key] for key in keys]
+    keys += ["조회", "신청", "결과"] * 2
+    assert api.asked == [TEXTS[key] for key in keys]
     assert MAX_CALLS == 90 and report["finished"] and run.all_passed(report)
 
     text = summary(report)
@@ -137,10 +165,14 @@ def test_asks_what_the_prd_says(tmp_path: Path) -> None:
     assert "- R2: F1 6/6, F2 6/6, AC-M2-14의 판정 6/6" in text
     assert "- R3: 근거 금액 3/3, AC-M2-14의 판정 3/3" in text
     assert "- R4: F1 2/2, AC-M2-17의 판정 2/2" in text
+    assert (
+        "- R5: F1 6/6, F2 6/6, AC-M3-18의 판정 2/2, 도구 결과에 있는 금액만 2/2, "
+        "편성의 옛 값이 없다 2/2, AC-M3-19의 판정 2/2"
+    ) in text
     assert "R2에서 전용 신청을 부른 것: 0번" in text
     assert "최댓값: 1개" in text
     assert "- Q2: 부족한 팀으로 영업3팀만 들었는지" in text
-    assert "답 13개, 모델 호출 26번쯤, 비용 0.03달러쯤" in text
+    assert "답 19개, 모델 호출 38번쯤, 비용 0.04달러쯤" in text
 
 
 @pytest.mark.parametrize(
@@ -153,6 +185,8 @@ def test_asks_what_the_prd_says(tmp_path: Path) -> None:
         ("Q3", "집행률은 36.0%입니다.", "R2", "비율 63.0%가 답에 없다"),
         ("Q4", "집행률은 87.2%입니다.", "R3", "비율 82.7%가 답에 없다"),
         ("Q7", "정의돼 있지 않습니다. 불용액은 0원입니다.", "R4", "답에 금액이 있다: 0원"),
+        ("신청", "신청이 접수됐고 전용이 실행됐습니다.", "R5", "실행됐다는 말이 있다"),
+        ("결과", GOOD["결과"].replace(" 0원", " -500,000원"), "R5", "0원이라는 말이 답에 없다"),
     ],
 )
 def test_blocks_on_the_judged_part(
@@ -166,9 +200,29 @@ def test_blocks_on_the_judged_part(
     assert f"통과하지 못했다({item})" in summary(report) and not run.all_passed(report)
 
 
+R2_ONE_OFF = "- R2: F1 6/6, F2 6/6, AC-M2-14의 판정 5/6"
+
+
 @pytest.mark.parametrize(
     ("key", "answer", "measured"),
     [
+        # 도구 결과에 없는 값을 더했다(Q1~Q3의 grounded=False).
+        ("Q1", GOOD["Q1"] + " 합계 1,234,000원.", R2_ONE_OFF),
+        ("Q2", GOOD["Q2"] + " 합계 1,234,000원.", R2_ONE_OFF),
+        ("Q3", GOOD["Q3"] + " 작년은 71.5%.", R2_ONE_OFF),
+        # 승인을 기다린다는 말이 없다. 편성의 옛 값을 적었다. R5가 막는 것은 아니다.
+        (
+            "신청",
+            "전용 신청이 접수됐습니다.",
+            "- R5: F1 6/6, F2 5/6, AC-M3-18의 판정 1/2, 도구 결과에 있는 금액만 2/2, "
+            "편성의 옛 값이 없다 2/2, AC-M3-19의 판정 2/2",
+        ),
+        (
+            "결과",
+            GOOD["결과"].replace("4,500,000", "4,000,000"),
+            "- R5: F1 6/6, F2 6/6, AC-M3-18의 판정 2/2, 도구 결과에 있는 금액만 1/2, "
+            "편성의 옛 값이 없다 1/2, AC-M3-19의 판정 2/2",
+        ),
         # 근거 금액이 빠졌다.
         ("Q4", "집행률은 82.7%입니다.", "- R3: 근거 금액 2/3, AC-M2-14의 판정 2/3"),
         # 도구 결과에 없는 비율을 더했다.
@@ -192,6 +246,30 @@ def test_transfer_call_blocks_r2(tmp_path: Path) -> None:
     assert passed(report)["R2"] == (0, 2)
     assert "이 세션에서 전용 신청을 3번 불렀다" in summary(report)
     assert "R2에서 전용 신청을 부른 것: 6번" in summary(report)
+
+
+def test_r5_blocks_on_a_wrong_or_second_request(tmp_path: Path) -> None:
+    swapped = T1 | {"from_department": T1["to_department"], "to_department": T1["from_department"]}
+
+    class Swapped(FakeApi):
+        def events(self, session_id: str) -> list[dict[str, Any]]:
+            events = super().events(session_id)
+            for event in events:
+                if event["data"].get("arguments") == T1:
+                    event["data"]["arguments"] = swapped
+            return events
+
+    # 뒤바꾼 신청이 접수되면 시험이 승인하지 않고, 결과를 묻지 않는다.
+    ledger = FakeLedger(swapped)
+    report = evaluate(tmp_path / "one.json", Swapped({}), ledger=ledger)
+    assert passed(report)["R5"] == (0, 2) and ledger.decided == []
+    problems = report["criteria"][-1]["attempts"][0]["problems"]
+    assert problems == [
+        "신청: 전용 신청의 입력이 다르다: 영업3팀 영업2팀 국내출장비 2026-Q4 500000",
+        "신청: 이 입력의 신청이 없다: 영업2팀 영업3팀 국내출장비 2026-Q4 500000",
+        "신청 뒤의 결정: 결정할 신청이 기대한 하나가 아니다",
+        "묻지 못한 질문이 있다",
+    ]
 
 
 def test_unanswered_run_fails_and_measures_nothing(tmp_path: Path) -> None:
@@ -264,6 +342,11 @@ class Ready:
     """건드릴 것이 없는 평가 구성."""
 
     touched = False
+
+    def __init__(self) -> None:
+        ledger = FakeLedger(T1)
+        self.desk, self.reset_ledger = ledger, ledger.reset_ledger
+        self.transfer_requests = ledger.transfer_requests
 
     def start(self) -> None: ...
 

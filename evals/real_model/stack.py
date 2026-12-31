@@ -2,8 +2,11 @@
 돌릴 수 있게 바꾼다. 덧붙이는 것은 compose.eval.yaml에 있다.
 
 - M2 구성과 기준선 구성은 한 스택에서 에이전트만 다르다(expense-agent, expense-baseline).
-- 바꾼 판의 구성은 컨텍스트 패키지의 사본에서 "잔액"이 가리키는 지표를 바꾸고, 패키지를 읽는 세
+- 바꾼 판의 구성은 컨텍스트 패키지의 사본에서 "잔액"이 가리키는 지표를 바꾸고, 패키지를 읽는 네
   서비스와 gateway를 함께 새로 만든 것이다. 저장소의 packages/context/는 고치지 않는다.
+- 승인 창구, 실행 서비스, 정책 엔진은 개발용 구성의 것을 쓴다. 정책은 시작할 때 한 번 읽으므로 새로
+  만들고, 실행 서비스는 패키지를 읽으므로 함께 새로 만든다.
+- 시작할 때와 전용을 신청하는 세션마다 원장을 처음으로 되돌린다. 신청과 전용의 줄이 모두 지워진다.
 - gateway와 contract-check는 늘 함께 새로 만들고 둘이 보는 설정을 견준다(ADR-T045-01). 중간에
   실패해도 견주고, 다르거나 읽지 못하면 gateway를 멈춘다.
 
@@ -20,6 +23,8 @@ from typing import Any
 
 import yaml
 from aiagenthub_context import load_packages
+from aiagenthub_evals import ledger
+from aiagenthub_evals.approvals import ApprovalDesk
 from aiagenthub_evals.logs import log_events
 
 from evals.real_model.criteria import CHANGED
@@ -36,7 +41,7 @@ CLOUD_OVERLAY = "infra/compose.cloud.yaml"
 GATEWAY_CONFIG = ROOT / "services/gateway/config.test.yaml"
 CONFIG_IN_CONTAINER = "/etc/agentgateway/config.yaml"
 # 컨텍스트 패키지를 시작할 때 한 번 읽는 서비스
-READERS = ("expense-ledger", "contract-check", "runtime")
+READERS = ("expense-ledger", "expense-ledger-writer", "contract-check", "runtime")
 TRACES = "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"
 RELAY = re.compile(r"http://model-relay\.host:(\d{1,5})")
 
@@ -128,6 +133,7 @@ class EvalStack:
         self._files = [*(["-f", CLOUD_OVERLAY] if self._cloud else []), "-f", OVERLAY]
         self.touched = True
         self._recreate()
+        self.reset_ledger()
 
     def use(self, configuration: str) -> str:
         """구성에 맞는 패키지를 서비스가 읽게 하고 그 판을 돌려준다."""
@@ -157,7 +163,7 @@ class EvalStack:
             self._run("stop", "gateway")
             self._run("rm", "--stop", "--force", "gateway", "contract-check")
             # 앞선 평가가 바꾼 판에서 끊겼을 수 있다. 패키지를 읽는 서비스는 늘 새로 만든다.
-            self._up("--force-recreate", "contract-check", "gateway", "expense-ledger", "runtime")
+            self._up("--force-recreate", "opa", "gateway", *READERS)
         except BaseException as error:
             problem = error
             raise
@@ -191,6 +197,26 @@ class EvalStack:
         if self._changed:
             self.use("")
 
+    @property
+    def desk(self) -> ApprovalDesk:
+        """승인 창구. 승인권자의 이름은 부를 때마다 준다."""
+        port = compose("port", "approvals", "8010")
+        if port.returncode != 0 or not port.stdout.strip():
+            raise CannotRun("승인 창구가 떠 있지 않다. 띄울 때 쓴 명령을 다시 부른다")
+        return ApprovalDesk(f"http://{port.stdout.strip()}")
+
+    def reset_ledger(self) -> None:
+        """신청과 전용을 모두 지운다(make reset-ledger와 같은 명령)."""
+        reset = ("python", "-m", "aiagenthub_db.reset_transfers")
+        self._run("run", "--rm", "--no-deps", "-T", "migrate", *reset)
+
+    def transfer_requests(self, session_id: str) -> list[dict[str, Any]]:
+        """그 세션에서 접수된 신청 줄. 접수한 순서다."""
+        psql = 'psql -v ON_ERROR_STOP=1 -At -U "$POSTGRES_USER" -c "$1" "$POSTGRES_DB"'
+        query = ("exec", "-T", "postgres", "sh", "-c", psql, "sh", ledger.REQUESTS_QUERY)
+        rows = ledger.read_rows(self._run(*query).stdout)
+        return [row for row in rows if row["session_id"] == session_id]
+
     def package_version(self) -> str:
         return load_packages(CONTEXT_PACKAGES)[PACKAGE].version
 
@@ -203,7 +229,7 @@ class EvalStack:
             self._env |= {"CLOUD_RELAY_PORT": relay[1], "CLOUD_CA_FILE": f"{state}/ca-bundle.crt"}
 
     def _check(self) -> None:
-        """세 서비스가 사본의 판을 읽었는지 본다. 클라우드 세션이면 모델 길도 다시 잇는다."""
+        """네 서비스가 사본의 판을 읽었는지 본다. 클라우드 세션이면 모델 길도 다시 잇는다."""
         version = self.package_version()
         for service in READERS:
             logs = self._run("logs", "--no-log-prefix", "--no-color", service).stdout
