@@ -49,13 +49,14 @@ def tool_results(api, session_id: str) -> list[dict]:
     return [e["data"] for e in api.events(session_id) if e["type"] == "tool.completed"]
 
 
-def test_edited_package_reaches_all_three_services(stack) -> None:
+def test_edited_package_reaches_every_reader(stack) -> None:
     first = stack.package_version()
     assert set(stack.context_versions().values()) == {first}
     second = stack.edit_package(balance_means_execution)
     assert second != first
+    # M3부터 실행 서비스도 패키지를 읽는다. 실행할 때 잔액을 다시 보는 식이 거기에 있다.
     assert stack.context_versions() == dict.fromkeys(
-        ("runtime", "expense-ledger", "contract-check"), second
+        ("runtime", "expense-ledger", "expense-ledger-writer", "contract-check"), second
     )
 
     # 하네스가 붙인 정의, 진짜 게이트웨이를 거친 원장의 결과, 스팬의 판이 모두 새 판이다.
@@ -108,6 +109,7 @@ def test_package_is_back_to_the_original(stack) -> None:
     assert stack.context_versions() == {
         "runtime": original,
         "contract-check": original,
+        "expense-ledger-writer": original,
         "expense-ledger": changed,
     }
     # 검사 서비스가 판이 다른 조회 결과를 믿지 않는다.

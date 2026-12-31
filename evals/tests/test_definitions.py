@@ -155,3 +155,30 @@ def test_a_finished_task_without_its_file_is_found(tmp_path: Path) -> None:
     file.parent.mkdir(parents=True)
     file.touch()
     assert unfilled(tmp_path, rows) == []
+
+
+M3_ROW = re.compile(
+    r"^\| (AC-M3-\d\d) \| (자동|실모델|시연|자동, 실모델) \| `(\S+)` \| (T-\d{3}) \|", re.MULTILINE
+)
+
+
+def test_every_m3_stage_one_criterion_has_a_place() -> None:
+    """단계 1의 기준(AC-M3-01~22)마다 자리가 있다. 끝난 작업의 자리에는 파일이 있다."""
+    prd = (ROOT / "docs/prd/prd-m3.md").read_text(encoding="utf-8")
+    kinds = dict(re.findall(r"^\| (AC-M3-\d\d) \|.*\| ([^|]+) \|$", prd, re.MULTILINE))
+    stage_one = {name: kind for name, kind in kinds.items() if int(name[-2:]) <= 22}
+    assert len(stage_one) == 22 and len(kinds) == 31
+    found = M3_ROW.findall((ROOT / "evals/README.md").read_text(encoding="utf-8"))
+    rows = {criterion: (kind, place, task) for criterion, kind, place, task in found}
+    assert len(rows) == len(found), "같은 기준의 줄이 둘이다"
+    assert {criterion: kind for criterion, (kind, _, _) in rows.items()} == stage_one
+    assert unfilled(ROOT, rows) == []
+
+    # 자동 기준의 자리는 만드는 작업이 맡은 디렉터리 안이다(T-098은 control/, T-099는 once/).
+    owned = {"T-098": "evals/e2e/control/", "T-099": "evals/e2e/once/"}
+    for criterion, (_, place, task) in rows.items():
+        if task in owned:
+            assert place == f"{owned[task]}test_ac_m3_{criterion[-2:]}_*.py", criterion
+    # 기준의 이름을 단 시험은 그 기준의 자리에 있다. 표가 모르는 파일이 생기지 않는다.
+    places = {path for _, place, _ in rows.values() for path in ROOT.glob(place)}
+    assert set((ROOT / "evals").rglob("test_ac_m3_*.py")) <= places

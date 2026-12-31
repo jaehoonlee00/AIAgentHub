@@ -35,7 +35,9 @@ JWT_DENIED = {
 
 STEP_ID = "bd7d16f4-3c1e-5a39-8d5e-6a3f0f6f1a07"
 # 수를 넘겨 막힌 호출의 기록에는 도구와 입력이 없다. 실제 기록에서 옮긴 꼴이다
-# (services/gateway/tests). 까닭은 확인하지 않았다. 도구를 읽기 전에 세는 것으로 짐작한다.
+# (services/gateway/tests). 까닭은 agentgateway 1.8.1의 소스를 읽어 확인했다(T-097. 돌려 보지는
+# 않았다). 수의 제한은 HTTP 요청의 정책 단계에서 걸려 MCP의 오류로 바뀌고(mcp/mod.rs), 도구의
+# 이름과 입력은 그 뒤에 MCP 세션이 tools/call을 다루면서 기록에 싣는다(mcp/session.rs).
 RATE_LIMITED = {
     key: value
     for key, value in CALL.items()
