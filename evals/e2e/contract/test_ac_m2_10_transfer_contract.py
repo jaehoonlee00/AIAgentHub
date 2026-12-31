@@ -1,46 +1,28 @@
-"""AC-M2-10을 이은 AC-M3-07: 도구 경계가 패키지의 행동 계약으로 전용 신청을 막고 통과시킨다.
+"""AC-M2-10에서 M2 그대로 남은 판정: 어긴 조항마다의 사유와 거부의 글, 조항의 해시.
 
-정책이 신청을 받아 주는 `fin-kim`의 신원으로 게이트웨이에 직접 보낸다(docs/prd/prd-m3.md 5.1절).
-잔액의 경계를 보는 (나)와 (다)는 원래 금액이 건당 한도를 넘어 정책에서 먼저 거부되므로 한도 아래의
-칸(2026-Q3)으로 옮겼다. "시연 에이전트는 허용 목록에서 거부된다"는 M3에서 성립하지 않는다. 허용
-목록의 거부는 AC-08이 다른 도구로 보고, 정책의 거부는 test_m3_policy.py에 있다. 사유의 이름과
-기록의 꼴은 contracts/gateway/README.md의 "행동 계약의 검사"를 따른다.
+기준은 AC-M3-07이 잇는다(docs/prd/prd-m3.md 5.1절). 무엇이 접수되고 어느 조항에서 막히는지, 정의를
+바꾼 뒤의 (라), 검사할 수 없을 때의 거부는 evals/e2e/control/test_ac_m3_07_*.py가 시연 에이전트의
+신원으로 본다. 여기서는 거기서 보지 않는 것을 시험용 에이전트의 신원으로 본다. 잔액의 경계를 보는
+(다)는 건당 한도 아래의 칸(2026-Q3)에서 본다. 사유의 이름과 기록의 꼴은
+contracts/gateway/README.md의 "행동 계약의 검사"를 따른다.
 """
 
-from dataclasses import dataclass
 from typing import Any
 
-import pytest
-import yaml
 from aiagenthub_evals.audit import LOOKUP_TOOL, expected_received
-from aiagenthub_evals.logs import log_events
-from aiagenthub_evals.scenarios import (
-    LOW_BALANCE,
-    LOW_CELL,
-    NOT_REQUESTER,
-    PER_REQUEST_LIMIT,
-    TRANSFER_TOOL,
-)
+from aiagenthub_evals.scenarios import LOW_BALANCE, LOW_CELL, NOT_REQUESTER, TRANSFER_TOOL
 
-
-@dataclass(frozen=True)
-class Case:
-    changes: dict[str, Any]  # (가)에서 바꾸는 항목
-    stops_at: tuple[str, str] | None  # 걸리는 조항과 사유. 통과면 None이다
-
-
-SALES_3 = {"from_department": "영업3팀", "expense_item": "해외출장비"}
+SALES_3 = {"from_department": "영업3팀", "expense_item": "해외출장비"}  # 가용 잔액 -400,000
 NO_CELL = {"from_department": "개발2팀", "expense_item": "해외출장비"}
-CASES = {
-    "가": Case({}, None),
-    "나": Case(LOW_CELL | {"amount": LOW_BALANCE}, None),  # 그 칸의 가용 잔액과 같다
-    "다": Case(LOW_CELL | {"amount": LOW_BALANCE + 1}, ("sufficient_balance", "below")),
-    "라": Case(SALES_3, ("sufficient_balance", "below")),  # 가용 잔액 -400,000
-    "마": Case({"to_department": "총무팀"}, ("receiver_defined", "not_defined")),
-    "바": Case({"to_department": "영업2팀"}, ("different_departments", "same_value")),
-    "사": Case(NO_CELL, ("sufficient_balance", "no_cell")),
-    "아": Case({"expense_item": "출장비"}, ("item_defined", "not_defined")),
-    "자": Case({"to_department": "영업2팀 "}, ("receiver_defined", "not_defined")),
+# 이름마다 (가)에서 바꾸는 항목, 걸리는 조항, 사유
+VIOLATIONS: dict[str, tuple[dict[str, Any], str, str]] = {
+    "다": (LOW_CELL | {"amount": LOW_BALANCE + 1}, "sufficient_balance", "below"),
+    "라": (SALES_3, "sufficient_balance", "below"),
+    "마": ({"to_department": "총무팀"}, "receiver_defined", "not_defined"),
+    "바": ({"to_department": "영업2팀"}, "different_departments", "same_value"),
+    "사": (NO_CELL, "sufficient_balance", "no_cell"),
+    "아": ({"expense_item": "출장비"}, "item_defined", "not_defined"),
+    "자": ({"to_department": "영업2팀 "}, "receiver_defined", "not_defined"),
 }
 
 
@@ -60,69 +42,51 @@ def contract_uses_execution_balance(package: dict[str, Any]) -> None:
     clause["metric"] = "execution_balance"
 
 
-@pytest.mark.parametrize("name", list(CASES))
-def test_ac_m2_10_cases(stack, judged, name: str) -> None:
-    case = CASES[name]
+def test_ac_m2_10_each_violation_names_its_clause_and_reason(stack, judged) -> None:
     version = stack.package_version()
-    call = stack.request_transfer(**case.changes)
-    found = judged(call)
-    assert case.changes.get("amount", 0) <= PER_REQUEST_LIMIT  # 정책이 아니라 계약이 가린다
-    assert found.record.arguments is not None
-    assert found.record.arguments["amount"] == case.changes.get("amount", 1_000_000)
-
-    if case.stops_at is None:
-        assert not call.is_error
-        found.passed(version)
-        # 접수 도구에 닿아 신청 하나가 접수된다(M3). 검사 서비스가 잔액을 한 번 물었다.
-        assert stack.tool_calls() == {TRANSFER_TOOL: 1, LOOKUP_TOOL: 1}
-    else:
-        clause, reason = case.stops_at
+    records = []
+    for name, (changes, clause, reason) in VIOLATIONS.items():
+        print(f"({name})")  # 실패하면 pytest가 어느 경우였는지 보여 준다
+        call = stack.request_transfer(**changes)
         assert call.is_error
+        found = judged(call)
         found.violated(clause, reason, version)
         refusal = found.record.refusal
         assert f"contract_violation {refusal.clause} {refusal.package}@{version}" in call.text
-        # 도구는 실행되지 않는다. 원장에는 잔액을 보는 조항까지 간 호출만 묻는다.
-        asked = {LOOKUP_TOOL: 1} if clause == "sufficient_balance" else {}
-        assert stack.tool_calls() == asked
-    assert stack.tool_calls() == expected_received([found.record], stack.decisions())
+        records.append(found.record)
+    # 도구는 실행되지 않는다. 원장에는 잔액을 보는 조항까지 간 호출((다), (라), (사))만 묻는다.
+    assert stack.tool_calls() == {LOOKUP_TOOL: 3}
+    assert stack.tool_calls() == expected_received(records, stack.decisions())
 
 
-def test_ac_m2_10_changing_the_contract_metric_lets_the_call_through(stack, judged) -> None:
-    """별칭만 바꾼 뒤의 (라)도 거부되고, 기준 지표를 바꾼 뒤의 (라)는 닿는다. 코드는 그대로다."""
-    changes = CASES["라"].changes
+def test_ac_m2_10_clause_hash_changes_only_with_the_clause(stack, judged) -> None:
+    """판은 정의를 고칠 때마다 바뀌고 조항의 해시는 그 조항을 고쳤을 때만 바뀐다."""
     first = stack.package_version()
-    before = judged(stack.request_transfer(**changes))
+    before = judged(stack.request_transfer(**SALES_3))
     before.violated("sufficient_balance", "below", first)
 
     second = stack.edit_package(balance_term_means_execution)
-    aliased = judged(stack.request_transfer(**changes))
+    aliased = judged(stack.request_transfer(**SALES_3))
     aliased.violated("sufficient_balance", "below", second)
-    assert TRANSFER_TOOL not in stack.tool_calls()
 
+    # 집행 잔액(1,800,000)으로 보는 계약도 그보다 1원 큰 신청은 막는다.
     third = stack.edit_package(contract_uses_execution_balance)
-    reached = stack.request_transfer(**changes)
-    assert not reached.is_error
-    after = judged(reached)
-    after.passed(third)
-    assert stack.tool_calls()[TRANSFER_TOOL] == 1
-
-    # 기준 지표를 바꾸기 앞뒤의 (라)는 판이 다르고, 조항의 해시는 조항을 고쳤을 때만 바뀐다.
-    assert len({first, second, third}) == 3
-    refs = [found.decision.clauses[-1].ref for found in (before, aliased, after)]
-    assert refs[0] == refs[1] != refs[2]
-    # 집행 잔액(1,800,000)으로 보는 지금도 그보다 큰 신청은 막힌다.
-    over = judged(stack.request_transfer(**changes, amount=1_800_001))
+    over = judged(stack.request_transfer(**SALES_3, amount=1_800_001))
     over.violated("sufficient_balance", "below", third)
+    judged(stack.request_transfer(**SALES_3, amount=1_800_000)).passed(third)
     assert stack.tool_calls()[TRANSFER_TOOL] == 1
 
+    assert len({first, second, third}) == 3
+    refs = [found.decision.clauses[-1].ref for found in (before, aliased, over)]
+    assert refs[0] == refs[1] != refs[2]
 
-def test_ac_m2_10_stopped_database_is_unchecked_not_a_violation(stack, judged) -> None:
-    """원장의 PostgreSQL을 멈추면 (가)는 검사하지 못한 것으로 남고 실행되지 않는다.
 
-    사유는 lookup_failed나 lookup_timeout이다. 어느 쪽인지는 원장이 연결을 기다리는 시간이 정하고
-    계약은 둘 다 받는다(contracts/gateway/README.md의 "결과를 읽는 순서" ①). 근거는 작업 파일의
-    "결과"에 있다. 같은 때에 보낸 계약 위반, 정책의 거부와 기록에서 갈린다. 정책은 원장을 보지 않아
-    DB가 멈춰 있어도 판정한다.
+def test_ac_m2_10_stopped_database_leaves_the_other_judgments(stack, judged) -> None:
+    """원장의 PostgreSQL이 멈춰 있어도 원장을 보지 않는 조항과 정책은 그대로 판정한다.
+
+    같은 때에 보낸 (가)는 검사하지 못한 것으로 남는다. 셋이 기록의 글에서 갈린다. 사유는
+    lookup_failed나 lookup_timeout이다. 어느 쪽인지는 원장이 연결을 기다리는 시간이 정하고 계약은
+    둘 다 받는다(contracts/gateway/README.md의 "결과를 읽는 순서" ①).
     """
     version = stack.package_version()
     stack.stop_service("postgres")
@@ -147,25 +111,4 @@ def test_ac_m2_10_stopped_database_is_unchecked_not_a_violation(stack, judged) -
     assert len(errors) == 3 and "contract_violation" not in unchecked.record.error
     assert TRANSFER_TOOL not in stack.tool_calls()
 
-    stack.start_service("postgres")
-    assert not stack.request_transfer().is_error
-
-
-def test_ac_m2_10_check_that_cannot_start_stops_the_call(stack, judged) -> None:
-    """틀린 패키지로는 검사 서비스가 뜨지 않고, 그동안의 (가)는 실행되지 않는다."""
-    path = stack.package_file()
-    package = yaml.safe_load(path.read_text(encoding="utf-8"))
-    contract_uses_execution_balance(package)
-    package["metrics"].pop("execution_balance")  # 계약이 없는 지표를 가리킨다
-    path.write_text(yaml.safe_dump(package, allow_unicode=True, sort_keys=False), encoding="utf-8")
-
-    log = stack.start_failure("contract-check")
-    assert log_events(log, "context.invalid") and not log_events(log, "contract.loaded")
-
-    call = stack.request_transfer()
-    assert call.is_error and "guardrail check failed" in call.text
-    found = judged(call)
-    found.check_did_not_answer()
-    for word in ("contract_violation", "contract_unchecked", "finance-budget", "@"):
-        assert word not in found.record.error and word not in call.text
-    assert stack.decisions() == [] and stack.tool_calls().total() == 0
+    stack.start_service("postgres")  # 원장이 그대로인지 보려면 떠 있어야 한다

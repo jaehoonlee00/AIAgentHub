@@ -2,9 +2,12 @@
 
 M2에서 넓혔다(AC-M2-19). 실행에 Q1 한 번과 AC-M2-10의 호출을 더하고, 찾는 곳에 판정 기록 파일,
 `app.context_packages`의 내용과 판으로 되찾은 것, `contract-check`의 로그와 환경을 더했다
-(docs/architecture/m2.md 7절). M3에서 전용 신청은 정책이 받아 주는 사람의 이름으로 가고, 정책이
-거부한 호출과 정책 엔진(`opa`)의 로그와 환경, 거절한 신청 하나와 승인 창구의 기록과 환경,
-실행 서비스의 로그가 더 들어간다.
+(docs/architecture/m2.md 7절).
+
+M3에서 다시 넓혔다(AC-M3-22). 실행에 T1의 대화(조회, 신청, 승인, 결과)와 거절 하나, 정책, 통제,
+허용 목록이 하나씩 막은 호출, DB가 멈춘 동안의 승인을 더했다. 찾는 곳에는 신청과 전용의 줄,
+승인 창구의 기록, 정책의 판정이 든 판정 기록, 새 컨테이너 셋(`opa`, `approvals`,
+`expense-ledger-writer`)의 로그를 더했다. 찾는 비밀에는 새 DB 역할 둘의 비밀번호가 든다.
 """
 
 import json
@@ -12,11 +15,22 @@ import re
 from typing import Any
 
 import yaml
+from aiagenthub_evals import scenarios_m3
 from aiagenthub_evals.audit import AuditRecord
 from aiagenthub_evals.decisions import decisions_of
 from aiagenthub_evals.fake_model import SALES_1, call
+from aiagenthub_evals.ledger import TRANSFERS_QUERY
 from aiagenthub_evals.logs import find_secrets, log_events
-from aiagenthub_evals.scenarios import LOW_BALANCE, LOW_CELL, NOT_REQUESTER, QUESTIONS, conversation
+from aiagenthub_evals.scenarios import (
+    APPROVE_TOOL,
+    LOW_BALANCE,
+    LOW_CELL,
+    NOT_REQUESTER,
+    QUESTIONS,
+    REQUESTER,
+    conversation,
+)
+from aiagenthub_evals.scenarios_m3 import APPROVER
 from aiagenthub_evals.tokens import make_token, token_header
 
 # 비밀이 아닌 글을 질문과 도구 입력에 심는다. 기록에 실제로 남는 글을 찾아내는지 본다.
@@ -25,7 +39,6 @@ PLANTED = "planted-marker-7f3a9c51"
 DEFINED = "defined-marker-4be81d07"
 # 거절의 사유. 사람이 쓴 글이라 로그와 승인 창구의 기록에 남기지 않는다(contracts/approvals).
 REJECTED = "rejected-marker-91c2f6d8"
-APPROVAL_LOG = "/var/log/approvals/approvals.jsonl"
 # 로그를 남기지 않는 시험용 컨테이너. 다른 서비스의 로그가 비어 있으면 find_secrets가 오류를 낸다.
 SILENT = {"fake-model", "fake-model-2", "fake-otlp", "boundary-client"}
 
@@ -34,6 +47,8 @@ REQUIRED_SECRETS = {
     "POSTGRES_PASSWORD",
     "RUNTIME_DB_PASSWORD",
     "LEDGER_READER_DB_PASSWORD",
+    "LEDGER_INTAKE_DB_PASSWORD",
+    "LEDGER_WRITER_DB_PASSWORD",
     "SESSION_KEY",
 }
 # secrets.env의 비밀이 아닌 값. 여기에 없는 이름은 모두 비밀로 보고 찾는다.
@@ -74,6 +89,23 @@ def contract_uses_execution_balance(package: dict[str, Any]) -> None:
     clause["metric"] = "execution_balance"
 
 
+def approve_t1(stack) -> tuple[str, dict[str, Any]]:
+    """시연의 대화. T1을 신청하고 승인권자가 승인한 뒤 결과를 묻는다. 세션과 신청 줄을 준다."""
+    stack.model.write_script(scenarios_m3.conversation("조회", "신청", "결과"))
+    api = stack.api(REQUESTER)
+    session_id = api.start(scenarios_m3.QUESTIONS["조회"])
+    assert api.wait(session_id)["status"] == "completed"
+    api.send(session_id, scenarios_m3.QUESTIONS["신청"])
+    assert api.wait(session_id)["status"] == "completed"
+    [submitted] = stack.transfer_requests(session_id)
+    approved = stack.desk.approve(APPROVER, submitted["request_id"]).request
+    assert (approved["status"], approved["applied"]) == ("executed", True)
+    api.send(session_id, scenarios_m3.QUESTIONS["결과"])
+    assert api.wait(session_id)["status"] == "completed"
+    assert stack.executions() == 1
+    return session_id, stack.transfer_request(submitted["request_id"])
+
+
 def names(environment: str) -> set[str]:
     """환경 변수의 이름. 값은 버린다. 값을 assert에 쓰면 실패할 때 CI 로그에 찍힌다."""
     return {line.partition("=")[0] for line in environment.split("\n") if "=" in line}
@@ -103,16 +135,20 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
     [asked] = stack.audit(defined, at_least=1)
     assert (asked.tool, asked.outcome) == ("query_budget_metric", "success")
 
+    # 시연의 전용 T1. 접수, 승인, 실행을 모두 지난다.
+    requests += stack.model.requests()
+    moved, executed = approve_t1(stack)
+
     # AC-M2-10의 호출. (가)~(자)와 정책이 받아 주지 않는 사람의 이름으로 보낸 (가).
     sent = {name: stack.request_transfer(**changes) for name, changes in TRANSFERS.items()}
     assert [name for name, direct in sent.items() if not direct.is_error] == ["가", "나"]
     denied = stack.request_transfer(user=NOT_REQUESTER)
-    # 승인 창구와 실행 서비스를 지나는 결정 하나. 거절이라 원장의 값은 바뀌지 않는다.
-    content = sent["가"].content
-    assert content is not None
-    command = ["python", "-m", "aiagenthub_approvals.cli", "--user", "lead-park", "reject"]
-    command += [content["request_id"], "--reason", REJECTED]
-    stack._run("exec", "-T", "approvals", *command)
+    # 통제(검사 서비스)와 허용 목록(게이트웨이)이 막는 호출도 하나씩 보낸다.
+    unlisted = stack.request_transfer(agent="expense-baseline")
+    outside = stack.call_tool(make_token(), APPROVE_TOOL, {"request_id": executed["request_id"]})
+    # 거절 하나. 사람이 쓴 사유가 승인 창구와 실행 서비스를 지난다.
+    rejected, waiting = (sent[name].content["request_id"] for name in ("가", "나"))
+    assert stack.desk.reject(APPROVER, rejected, REJECTED).request["status"] == "rejected"
     # 기준 지표를 바꾼 뒤의 (라). 판이 하나 더 생긴다.
     third = stack.edit_package(contract_uses_execution_balance)
     reached = stack.request_transfer(**TRANSFERS["라"])
@@ -120,6 +156,9 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
     # 원장의 PostgreSQL을 멈춘 (가). 접속 정보가 오류 글에 섞이기 쉬운 길이다.
     stack.stop_service("postgres")
     unchecked = stack.request_transfer()
+    # 그동안의 승인. 실행 서비스가 쓰기 역할로 접속하지 못한다.
+    undecided = stack.desk.approve(APPROVER, waiting)
+    assert (undecided.status, undecided.code) == (503, "ledger_unavailable")
     stack.start_service("postgres")
     # 틀린 패키지로 검사 서비스가 뜨지 않은 때의 (가)
     path = stack.package_file()
@@ -131,13 +170,14 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
     unanswered = stack.request_transfer()
     path.write_text(kept, encoding="utf-8")
     stack.start_service("contract-check")
-    assert (denied.is_error, unchecked.is_error, unanswered.is_error) == (True, True, True)
+    refusals = (denied, unlisted, outside, unchecked, unanswered)
+    assert [direct.is_error for direct in refusals] == [True] * len(refusals)
 
     # 보낸 호출이 뜻한 길로 갔다. 엉뚱한 데서 막혔으면 뒤지는 기록에 그 길이 없다.
-    made = [*sent.values(), denied, reached, unchecked, unanswered]
+    made = [*sent.values(), reached, *refusals]
     records: dict[str | None, AuditRecord] = {}
-    # 기록은 응답 뒤에 쓰인다. 앞의 세 세션이 남긴 다섯(1, 3, 1)과 직접 보낸 것을 기다린다.
-    for record in stack.audit(at_least=5 + len(made)):
+    # 기록은 응답 뒤에 쓰인다. 앞의 네 세션이 남긴 아홉(1, 3, 1, 4)과 직접 보낸 것을 기다린다.
+    for record in stack.audit(at_least=9 + len(made)):
         records[record.call_id] = record
     kinds = {name: records[direct.call_id].refusal for name, direct in sent.items()}
     assert [name for name, refusal in kinds.items() if refusal is None] == ["가", "나"]
@@ -145,12 +185,25 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
     refusal = records[denied.call_id].refusal
     assert refusal is not None
     assert (refusal.kind, refusal.reason) == ("policy_denied", "not_requester")
+    refusal = records[unlisted.call_id].refusal
+    assert refusal is not None
+    assert (refusal.kind, refusal.reason) == ("control_denied", "not_allowed")
+    assert (records[outside.call_id].reason, records[outside.call_id].refusal) == (
+        "Authorization",
+        None,
+    )
     assert records[reached.call_id].outcome == "success"
     stopped, down = records[unchecked.call_id].refusal, records[unanswered.call_id].refusal
     assert stopped is not None and down is not None
     assert stopped.kind == "contract_unchecked"
     assert stopped.reason in ("lookup_failed", "lookup_timeout")
     assert down.kind == "guardrail check failed"
+    # 신청마다 뜻한 데서 끝났다. DB가 멈춘 동안의 승인은 아무것도 바꾸지 않았다.
+    assert {
+        request_id: stack.transfer_request(request_id)["status"]
+        for request_id in (executed["request_id"], rejected, waiting)
+    } == {executed["request_id"]: "executed", rejected: "rejected", waiting: "pending"}
+    assert stack.trail(executed["request_id"]).problems() == []
 
     # 모델이 받은 키를 오류 글에 되돌려주는 인증 실패
     requests += stack.model.requests()
@@ -191,7 +244,9 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
         **recalled,
         "contract-check 환경": stack.environment("contract-check"),
         "opa 환경": stack.environment("opa"),
-        "승인 창구의 기록": stack._file("approvals", APPROVAL_LOG),
+        "신청 줄": json.dumps(stack.transfer_requests(), ensure_ascii=False),
+        "전용 줄": stack._psql(TRANSFERS_QUERY),
+        "승인 창구의 기록": stack.approval_text(),
         "approvals 환경": stack.environment("approvals"),
     }
     assert SILENT <= set(stack.services())
@@ -199,9 +254,10 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
         log = stack.logs(service)
         if service not in SILENT or log.strip():
             sources[f"{service} 로그"] = log
-    assert "contract-check 로그" in sources
+    added = {"contract-check", "opa", "approvals", "expense-ledger-writer"}
+    assert {f"{service} 로그" for service in added} <= sources.keys()
     # 이 시험의 실행이 들어 있는 기록을 뒤지고 있다.
-    for session_id in (planted, answered, defined, refused):
+    for session_id in (planted, answered, defined, moved, refused):
         for name in ("트레이스", "DB", "runtime 로그"):
             assert find_secrets({"세션": session_id}, {name: sources[name]}), name
     # 정책이나 조항을 본 호출은 판정 기록에 있다. 검사 서비스가 뜨지 않은 때의 것만 없다.
@@ -209,13 +265,17 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
     for judged in (*sent.values(), denied, reached, unchecked):
         assert len(decisions_of(judged.call_id, decisions)) == 1
         assert find_secrets({"호출": judged.call_id}, {"판정 기록": sources["판정 기록"]})
-    assert decisions_of(unanswered.call_id, decisions) == []
-    # 거절한 결정이 지나간 기록과 두 서비스의 로그를 뒤지고 있다. 사유의 글은 신청 줄에만 있다.
-    for name in ("승인 창구의 기록", "approvals 로그", "expense-ledger-writer 로그"):
-        assert find_secrets({"신청 번호": content["request_id"]}, {name: sources[name]}), name
-    assert find_secrets({"사유": REJECTED}, sources) == ["사유: DB"]
-    # 정책 엔진이 판정마다 로그를 남긴다. 그 로그도 뒤지고 있다.
-    assert "opa 로그" in sources
+    # 통제가 막은 것은 검사 서비스의 로그에만, 허용 목록이 막은 것은 감사 기록에만 있다.
+    for unjudged in (unlisted, outside, unanswered):
+        assert decisions_of(unjudged.call_id, decisions) == []
+    assert find_secrets({"호출": unlisted.call_id}, {"로그": sources["contract-check 로그"]})
+    # 승인과 거절이 지나간 기록과 두 서비스의 로그를 뒤지고 있다. 실행된 전용은 전용 줄에도 있다.
+    for request_id in (executed["request_id"], rejected):
+        for name in ("신청 줄", "승인 창구의 기록", "approvals 로그", "expense-ledger-writer 로그"):
+            assert find_secrets({"신청 번호": request_id}, {name: sources[name]}), name
+    assert find_secrets({"신청 번호": executed["request_id"]}, {"전용": sources["전용 줄"]})
+    # 사유의 글은 신청 줄에만 있다.
+    assert find_secrets({"사유": REJECTED}, sources) == ["사유: DB", "사유: 신청 줄"]
     assert find_secrets({"판": third}, {"로그": sources["contract-check 로그"]})
     assert {"CONTRACT_LOOKUP_URL", "CONTRACT_DECISION_LOG_PATH"} <= names(
         str(sources["contract-check 환경"])
