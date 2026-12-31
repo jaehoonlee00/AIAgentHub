@@ -34,7 +34,8 @@ JWT_DENIED = {
 }
 
 STEP_ID = "bd7d16f4-3c1e-5a39-8d5e-6a3f0f6f1a07"
-# 게이트웨이가 도구를 읽기 전에 센다. 실제 기록에서 옮긴 꼴이다(services/gateway/tests).
+# 수를 넘겨 막힌 호출의 기록에는 도구와 입력이 없다. 실제 기록에서 옮긴 꼴이다
+# (services/gateway/tests). 까닭은 확인하지 않았다. 도구를 읽기 전에 세는 것으로 짐작한다.
 RATE_LIMITED = {
     key: value
     for key, value in CALL.items()

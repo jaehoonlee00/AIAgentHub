@@ -37,6 +37,8 @@ M3의 종단 시험 셋(T-098, T-099, T-100)이 함께 쓰는 도구를 만든�
 - T-092가 알린 것: 승인 창구의 명령은 `python -m aiagenthub_approvals.cli [--url 주소] --user <이름> [--json] list|show|approve|reject`다(`contracts/approvals/README.md`의 "승인권자의 명령"). `--json`이면 승인 창구의 답 그대로이고, 거부되면 1로 끝나며 표준 오류에 `code`와 `reason`이 있다. 승인 창구의 기록은 줄마다 ASCII의 JSON이고 `\n`으로만 나뉜다.
 - T-095가 알린 것: 종단 시험의 구성에 승인 창구(`approvals`), 실행 서비스(`expense-ledger-writer`), 정책 엔진이 들어 있다. 승인 창구는 루프백의 18010이고 `E2E_APPROVALS_PORT`로 바꾼다. 실행 서비스의 멈춤은 `TEST_WRITER_PAUSE`, `TEST_WRITER_PAUSE_SECONDS`를 주고 다시 만들면 걸린다. 원장은 `migrate` 자리에서 `python -m aiagenthub_db.reset_transfers`로 되돌린다(`run --rm --no-deps -T migrate …`. `make reset-ledger`는 개발용 구성에 듣는다). `evals/e2e/conftest.py`는 T-095가 고치지 않았다. `RESTORED`, `READERS`, `context_versions()`, `_start_database()`에 두 서비스가 없어서, 시험이 이들을 멈추거나 패키지를 고치면 되돌아가지 않는다. 실행 서비스도 패키지를 시작할 때 한 번 읽는다.
 - T-095가 알린 것: `infra/tests/test_compose.py`에 하네스의 자리에서 게이트웨이로 T1을 접수하고, 이 컴퓨터에서 승인권자의 명령으로 승인하고, 원장을 되돌리는 시험이 있다(`test_transfer_is_requested_approved_executed_and_reset`). 대화를 거치지 않는다. 대화와 신청 번호로 기록을 잇는 것은 이 작업의 것이다.
+- 조정자가 알린 것(T-096의 PR이 옮겨 적었고 확인하지는 않았다): `evals/tests/test_helpers.py`의 `RATE_LIMITED` 주석에 있던 "게이트웨이가 도구를 읽기 전에 센다"는 짐작이다. T-096이 주석을 짐작이라고 고쳤다. 까닭을 확인하면 주석을 맞춘다.
+- 조정자가 알린 것(같다): `RawCall`에 `text`가 없어 `Judged.denied_by_policy`가 실패한다.
 
 ## 결과
 
