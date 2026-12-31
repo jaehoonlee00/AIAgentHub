@@ -6,7 +6,7 @@ status: todo
 phase: 5
 milestone: M3
 depends_on: [T-103, T-120]
-owns: [evals/src/, evals/tests/, evals/e2e/conftest.py, evals/e2e/failure_boundary/, evals/e2e/contract/]
+owns: [evals/src/, evals/tests/, evals/e2e/conftest.py, evals/e2e/failure_boundary/, evals/e2e/contract/, evals/e2e/once/]
 ---
 
 ## 목표
@@ -23,11 +23,13 @@ T-109의 종단 시험은 Keycloak의 로그인 토큰과 비밀번호를 다룬
 4. **한 줄짜리 단언.**
    - `evals/e2e/contract/conftest.py`의 `check_did_not_answer()`에 부른 쪽이 받은 글(`call.text`)의 단언을 더한다. M2의 시험에 있던 것이다(PR 115).
    - `test_contract_check_edges.py`의 `test_amount_is_judged_as_the_gateway_passes_it_on`에 접수된 값의 단언(`sent.result["structuredContent"]["amount"] == PER_REQUEST_LIMIT`)을 더한다. 파일의 머리글이 AC-M3-07의 파일도 가리키게 한다.
+5. **AC-M3-08의 두 승인이 반드시 겹치게 한다.** 지금은 앞의 실행이 커밋 앞에서 3초 멈출 뿐이라, 둘째가 3초 넘게 늦으면 차례로 보낸 것이 되고도 통과한다. 첫 승인의 `test_pause.waiting` 로그를 본 뒤 둘째를 보낸다(PR 116).
+6. `evals/e2e/once/test_intake_answer_lost.py`의 502 시험에서 같은 `call_id`의 감사 기록이 둘인 것을 단언한다(PR 116).
 
 ## 완료 기준
 
 - 일부러 실패시킨 pytest의 출력에 토큰, 비밀번호, 모델 키의 값이 없는지 보는 시험이 `make check`에서 돈다. 마지막 프레임이 `_run`인 경우, `call_tool`인 경우, `send_arguments`인 경우, 비밀을 찾는 단언이 실패한 경우를 본다. 고치기 전의 코드에서는 실패하는 것을 확인했다.
-- 2~4의 단언이 종단 구성에서 통과한다. 구현의 틀린 곳을 찾았을 때는 T-098의 완료 기준과 같게 한다.
+- 2~6의 단언이 종단 구성에서 통과한다. 구현의 틀린 곳을 찾았을 때는 T-098의 완료 기준과 같게 한다.
 - `make check`, `make e2e`가 통과한다. `security-reviewer`, `code-reviewer` 검토를 받았다.
 
 ## 참고
