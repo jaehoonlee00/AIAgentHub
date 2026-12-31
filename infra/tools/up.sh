@@ -32,7 +32,8 @@ config=/etc/agentgateway/config.yaml
 
 # 단계 2에서는 원장의 두 서비스를 맨 뒤에 띄운다. migrate가 돌 때마다 원장의 DB 비밀번호를 처음 값으로 되돌리므로,
 # 그 뒤에 금고가 바꾸고 토큰을 써 둔 다음이라야 두 서비스가 붙는다. --no-deps가 없으면 migrate가 또 돈다.
-# 이미 떠 있던 두 서비스는 그동안 DB에 닿지 못하고, 준비가 끝나면 다시 띄우지 않아도 이어진다.
+# 두 서비스는 떠 있었어도 새로 만든다. 준비하는 동안 DB에 닿지 못한 실행 서비스는 unhealthy가 되어 있고,
+# up --wait는 다음 상태 확인을 기다리지 않고 그것을 실패로 본다. 옛 비밀번호로 맺은 접속도 이때 끊긴다.
 # if 안에서 부르면 set -e가 듣지 않는다. 그래서 &&로 잇는다.
 start() {
   if [ -z "$stage2" ]; then
@@ -44,7 +45,7 @@ start() {
     # shellcheck disable=SC2086
     "$compose" "$@" up --detach --wait $others &&
     "$tools/vault.sh" prepare "$@" &&
-    "$compose" "$@" up --detach --wait --no-deps expense-ledger expense-ledger-writer
+    "$compose" "$@" up --detach --wait --no-deps --force-recreate expense-ledger expense-ledger-writer
 }
 
 started=1

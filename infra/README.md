@@ -161,7 +161,7 @@ uv run python -m aiagenthub_approvals.cli --token-file /tmp/lead-park.token list
 
 ### 금고
 
-금고는 메모리에만 두는 개발 모드다. 새로 뜰 때마다 비어 있고, 띄우는 명령이 `infra/tools/vault.sh prepare`로 채운다. 순서는 이렇다. `migrate`가 원장의 역할을 처음 비밀번호로 되돌린다. 금고가 `ledger_rotator`로 DB에 붙어 자기 비밀번호를 바꾸고(`rotate-root`) 세 역할의 비밀번호를 바꾼다. 서비스마다 토큰을 하나 만들어 파일에 적는다. 그 뒤에 원장의 두 서비스를 띄운다. 끝나면 `secrets.env`의 원장 비밀번호 넷은 DB가 받지 않는 처음 값이다.
+금고는 메모리에만 두는 개발 모드다. 새로 뜰 때마다 비어 있고, 띄우는 명령이 `infra/tools/vault.sh prepare`로 채운다. 순서는 이렇다. `migrate`가 원장의 역할을 처음 비밀번호로 되돌린다. 금고가 `ledger_rotator`로 DB에 붙어 자기 비밀번호를 바꾸고(`rotate-root`) 세 역할의 비밀번호를 바꾼다. 서비스마다 토큰을 하나 만들어 파일에 적는다. 그 뒤에 원장의 두 서비스를 새로 만들어 띄운다. 끝나면 `secrets.env`의 원장 비밀번호 넷은 DB가 받지 않는 처음 값이다.
 
 ```
 infra/tools/vault.sh rotate ledger-writer        # 비밀번호를 지금 바꾼다. 서비스는 다시 띄우지 않는다

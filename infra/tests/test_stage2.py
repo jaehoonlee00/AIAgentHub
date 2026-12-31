@@ -14,6 +14,7 @@ import socket
 import stat
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -98,7 +99,9 @@ class Stack:
 
     def tool(self, name: str, *args: str) -> str:
         result = self.call(str(TOOLS / name), *args)
-        assert result.returncode == 0, result.stderr[-3000:]
+        # up.sh는 까닭을 적은 뒤에 서비스의 로그를 이어 낸다. 까닭이 잘리지 않게 앞을 함께 보인다.
+        reason = result.stderr.split("띄우지 못했다")[0]
+        assert result.returncode == 0, f"{reason[-1500:]}\n…\n{result.stderr[-3000:]}"
         return result.stdout
 
     def compose(self, *args: str, text: str | None = None) -> subprocess.CompletedProcess[str]:
@@ -487,6 +490,13 @@ def test_cut_service_stops_and_up_brings_it_back(stack: Stack) -> None:
     )
     # 다른 서비스는 그대로다.
     stack.request()
+    # 상태 확인이 실패로 굳은 뒤에 불러도 다시 뜬다.
+    container = stack.run("ps", "--quiet", "expense-ledger-writer").strip()
+    health = ["docker", "inspect", "--format", "{{.State.Health.Status}}", container]
+    deadline = time.monotonic() + 420
+    while stack.call(*health).stdout.strip() != "unhealthy":
+        assert time.monotonic() < deadline
+        time.sleep(2)
     stack.make_secrets()
     stack.up()
     code, output = stack.decide(APPROVER, "approve", request)

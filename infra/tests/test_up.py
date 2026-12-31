@@ -99,7 +99,8 @@ def test_stage2_prepares_the_vault_before_the_ledger_services(stage2: Path) -> N
         "-p name config --services",
         "-p name up --detach --wait keycloak openbao postgres runtime",
         "vault prepare -p name",
-        "-p name up --detach --wait --no-deps expense-ledger expense-ledger-writer",
+        "-p name up --detach --wait --no-deps --force-recreate"
+        " expense-ledger expense-ledger-writer",
     ]
 
 

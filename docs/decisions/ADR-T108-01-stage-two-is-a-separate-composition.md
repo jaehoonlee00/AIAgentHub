@@ -16,7 +16,7 @@ T-108은 Keycloak과 OpenBao를 구성에 넣으면서 단계 1의 구성(이름
 1. `make up`은 단계 1 그대로다. 단계 2는 `compose.yaml`에 덧붙이는 `infra/compose.stage2.yaml`이고 `make up-stage2`로 띄운다. 두 방식(`oidc`, `vault`)과 정책의 자료(`data-token`)를 이 파일 하나가 함께 바꾼다. 하나씩 고르는 변수는 두지 않는다.
 2. 단계 2는 프로젝트 이름(`aiagenthub-stage2`), 볼륨, 비밀의 디렉터리(`infra/.local/stage2/`)가 다르다. 단계 1의 DB에 남은 이름은 확인된 사람의 것이 아니다.
 3. 띄우는 명령이 부를 때마다 `keycloak`과 `openbao`를 새로 만든다. 영역은 저장소의 파일에서, 금고는 빈 채로 시작한다. 두 서비스의 자료를 볼륨에 두지 않는다. 금고의 감사 기록만 볼륨에 남긴다.
-4. 원장의 두 서비스는 맨 뒤에, `migrate`를 다시 돌리지 않는 방법(`--no-deps`)으로 띄운다.
+4. 원장의 두 서비스는 맨 뒤에, `migrate`를 다시 돌리지 않는 방법(`--no-deps`)으로, 떠 있었어도 새로 만들어 띄운다. 준비하는 동안 DB에 닿지 못한 실행 서비스는 unhealthy가 되고, 그대로 두면 띄우는 명령이 그것을 실패로 본다(재현했다).
 5. Keycloak의 이미지는 Docker Hub의 공식 이미지(`keycloak/keycloak:26.8.4`)다. ADR-0016이 허용한 공식 이미지이고 판이 같다. `quay.io`는 클라우드 세션에서 막혀 있다. `KEYCLOAK_IMAGE`로 바꿀 수 있다.
 
 ## 버린 대안
