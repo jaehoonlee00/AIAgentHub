@@ -42,7 +42,9 @@ owns: [infra/, .env.example, contracts/common.md, Makefile, scripts/tests/test_e
 - 계약은 `contracts/identity/`, `contracts/vault/`, `contracts/common.md`의 "단계 2에서 더하는 것"이고 이유는 ADR-T104-01, ADR-T104-02다. T-104가 손으로 띄워 본 것은 `docs/spikes/stage-two-check.md`에 있다.
 - T-104가 확인하지 못한 것: `quay.io/keycloak/keycloak:26.8.4`가 클라우드 세션과 GitHub CI에서 받아지는지(Docker Hub의 `keycloak/keycloak:26.8.4`는 받아졌다), 영역을 파일로 읽어 들이는 것(관리 API로 만들었다), 게이트웨이가 도는 동안 `jwks.json`을 다시 읽는지.
 - 금고의 루트 토큰은 파일로 준다. 인자나 환경 변수로 주면 `docker inspect`에 보인다. 서비스를 끊는 절차(토큰 거두기와 역할 교체)를 `infra/README.md`에 적는다.
-- 금고의 준비가 끝나기 전에는 원장의 두 서비스의 상태 확인이 실패한다(`contracts/vault/README.md`의 "상태 확인"). 띄우는 순서를 그에 맞춘다.
+- 금고의 준비가 끝나기 전에는 실행 서비스의 상태 확인이 실패한다. 원장 MCP 서버의 확인은 포트만 보아 금고가 없어도 healthy다(`contracts/vault/README.md`의 "상태 확인"). 띄우는 순서를 그에 맞춘다.
+- 추측 방어는 시간이 지나면 풀리는 잠금으로 둔다. 영구 잠금이면 틀린 비밀번호를 거듭 넣는 것만으로 승인권자의 계정을 막을 수 있다(ADR-T104-01의 "받아들인 위험").
+- 단계 1과 단계 2의 구성이 DB 볼륨을 함께 쓰지 않는 것은 구성 시험으로 볼 수 있다(볼륨이나 프로젝트의 이름이 다르다).
 - (T-104의 설계 검토의 추측) Keycloak의 `--hostname`과 `OIDC_ISSUER`에는 호스트 포트가 들어가는데 구성 시험은 포트를 빈 것으로 고른다. 포트를 먼저 정해야 할 수 있다.
 - 손으로 만든 서비스 토큰의 수명은 768시간이었고 서비스는 스스로 늘리지 못한다. 끝나는 때의 절차를 `infra/README.md`에 적는다.
 - 운영 구성(고가용성, 봉인 해제, 백업)은 범위 밖이다(`docs/prd/prd-m3.md` 6절). 개발용 구성이다.

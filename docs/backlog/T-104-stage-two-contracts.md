@@ -61,7 +61,7 @@ ADR-T083-08(임시)의 방향을 돌려 본 뒤 계약으로 굳힌다. 단계 2
 - `inbox/T-091-token-lifetime-and-session-owner.md`: 여기서 정했다(ADR-T104-03). 있던 가정을 글과 확인으로 옮기는 것이고 원칙을 바꾸지 않아 사람에게 올리지 않았다. 파일은 지웠다.
 - PR 108의 검토가 남긴 옛 글 여섯을 고쳤다. `m3.md` 10절의 Docker 구성 줄, `common.md`의 "세 서비스 모두"와 DB 준비의 `expense-ledger-writer`, ADR-T087-01의 네트워크, `.env.example`과 `common.md`의 `AGENT_HUMAN_TEXT_TOOLS` 설명, `infra/README.md`의 `approvals-port` 줄.
 
-**경로 밖을 고친 것.** `.env.example`의 주석 한 곳, `infra/README.md`의 한 문장, `docs/backlog/inbox/`의 파일 둘(T-091의 제안을 지우고 `docs/03-workflow.md`에 대한 제안을 더함), `docs/backlog/`의 작업 파일(T-105~T-111을 고치고 T-115, T-116을 만듦). 조정자가 이 작업에 함께 맡긴 것이다.
+**경로 밖을 고친 것.** `.env.example`의 주석 한 곳, `infra/README.md`의 한 문장, `docs/backlog/inbox/`의 파일 셋(T-091의 제안을 지우고, `docs/03-workflow.md`에 대한 제안과 신원의 방식의 짝을 실행 때 확인하자는 제안을 더함), `docs/backlog/`의 작업 파일(T-105~T-111을 고치고 T-115, T-116을 만듦). 조정자가 이 작업에 함께 맡긴 것이다.
 
 **T-105~T-111과 맞춰 본 것.** 조정자의 요청으로 제안으로 두지 않고 이 PR에서 백로그에 바로 반영했다.
 
