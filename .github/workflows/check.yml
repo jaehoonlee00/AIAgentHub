@@ -29,12 +29,12 @@ jobs:
           fetch-depth: 2
       - name: 검사 범위
         id: scope
-        run: echo scope=docs >> "$GITHUB_OUTPUT"
+        run: python3 scripts/ci.py scope >> "$GITHUB_OUTPUT"
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.11.32"
       - name: make check
-        run: 'true'
+        run: make check
 
   # 아래 둘은 check-basic이 통과한 뒤에 돈다. 문서만 바꾼 PR에서만 건너뛴다.
   check-integration:
@@ -50,7 +50,7 @@ jobs:
         with:
           version: "0.11.32"
       - name: make check-integration
-        run: 'true'
+        run: make check-integration
 
   e2e:
     needs: check-basic
@@ -71,7 +71,7 @@ jobs:
         with:
           version: "0.11.32"
       - name: make e2e
-        run: echo "$E2E_PART"; [ "$E2E_PART" != 2/3 ]
+        run: make e2e
         env:
           E2E_PART: ${{ matrix.part }}/${{ strategy.job-total }}
       # 시험용 키와 합성 데이터만 쓴다.
