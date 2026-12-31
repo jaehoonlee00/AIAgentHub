@@ -267,7 +267,16 @@ def test_writer_is_paused_killed_and_finishes_after_restart(stack) -> None:
     assert (row["status"], row["applied"]) == ("approved", False)
     assert stack.executions() == 0 and cells(stack) == INITIAL
 
-    # 다시 띄우면 사람 없이 한 번 실행된다.
+    # 같은 컨테이너를 다시 띄우면 죽기 전의 줄이 로그에 남아 있다. after로 그 뒤의 줄만 본다.
+    stack.start_service(WRITER)
+    again = stack.wait_for_event(
+        WRITER, "test_pause.waiting", 60, after=waiting, point="before_commit"
+    )
+    assert again != waiting
+    stack.kill_service(WRITER)
+    assert stack.executions() == 0
+
+    # 멈춤 없이 다시 띄우면 사람 없이 한 번 실행된다.
     stack.resume_writer()
     stack.wait_for_event(WRITER, "writer.executed", request_id=request_id)
     row = stack.transfer_request(request_id)
@@ -342,5 +351,7 @@ def test_ledger_is_reset_and_refused_responses_reach_nothing(stack) -> None:
         [data] = tool_results(api, session_id, run_id)
         assert data["error_kind"] == "not_available"
 
+    # 감사 기록은 응답 뒤에 쓰여 일찍 읽으면 비어 보인다. 0건은 앞줄의 호출 수가 받친다
+    # (evals/README.md의 "호출 0건은 대조군과 함께 본다").
     assert stack.tool_calls() == before
     assert stack.audit(session_id) == [] and stack.transfer_requests() == []

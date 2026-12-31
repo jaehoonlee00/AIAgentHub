@@ -16,7 +16,9 @@
 """
 
 import argparse
+import re
 import sys
+import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -37,6 +39,9 @@ GIVEN = ("from_department", "to_department", "expense_item", "quarter", "amount"
 # 결정이 받아들여진 뒤의 상태. 승인은 실행을 기다리거나, 실행됐거나, 실행에 실패했다.
 AFTER = {"approve": {"approved", "executed", "failed"}, "reject": {"rejected"}}
 CALL_ID_ATTRIBUTE = "aiagenthub.call_id"
+REQUEST_ID = re.compile(r"TRQ-[0-9A-HJKMNP-TV-Z]{8}")
+# 화면에 찍기 전에 풀어 적는 글자. 제어 문자, 방향을 바꾸는 글자, 줄을 나누는 글자다.
+_INVISIBLE = {"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"}
 
 
 @dataclass(frozen=True)
@@ -67,6 +72,8 @@ class Trail:
         """이어지지 않거나 서로 어긋난 곳. 빈 목록이면 넷이 빠진 데 없이 이어진 것이다.
 
         스팬은 보지 않는다. 하네스를 거치지 않은 신청에는 없기 때문이다. 부르는 쪽이 spans로 본다.
+        기록끼리 맞는지만 본다. 거부돼야 할 시도가 거부됐는지(권한), 원장의 값과 실행 횟수는
+        보지 않는다. 그것은 시험이 approvals와 원장에서 직접 단언한다.
         """
         return [
             *self._state_problems(),
@@ -76,10 +83,16 @@ class Trail:
         ]
 
     def _state_problems(self) -> list[str]:
-        request = self.request
+        request, found = self.request, []
         if (request["status"] == "executed") != bool(request["applied"]):
-            return [f"상태({request['status']})와 원장의 반영({request['applied']})이 어긋난다"]
-        return []
+            status, applied = request["status"], request["applied"]
+            found.append(f"상태({status})와 원장의 반영({applied})이 어긋난다")
+        decided = (request["decided_by"], request["decision_id"])
+        if request["status"] == "pending" and decided != (None, None):
+            found.append("승인 대기인 신청 줄에 결정이 적혀 있다")
+        if request["decided_by"] == request["requested_by"]:
+            found.append("신청한 사람이 결정했다")
+        return found
 
     def _audit_problems(self) -> list[str]:
         request = self.request
@@ -128,6 +141,8 @@ class Trail:
         for record in self.approvals:
             if record.kind == "result" and record.decision_id not in attempts:
                 found.append(f"시도의 줄이 없는 결과가 있다({record.decision_id})")
+            elif record.kind == "result":
+                found += self._result_problems(attempts[record.decision_id], record)
         if request["status"] == "pending":
             return found
         attempt = attempts.get(request["decision_id"])
@@ -143,6 +158,36 @@ class Trail:
         if len(results) != 1:
             # 결과의 줄은 쓰지 못해도 결정이 무르지 않는다. 그래도 빠진 것은 알린다.
             found.append(f"받아들인 결정의 결과가 승인 창구의 기록에 {len(results)}줄이다")
+        return found
+
+    def _result_problems(self, attempt: ApprovalRecord, result: ApprovalRecord) -> list[str]:
+        """결과의 줄 하나가 그 시도, 신청 줄과 맞는지. 받아들이지 않은 결정의 결과도 본다.
+
+        결과는 결정한 때의 값이다. 신청 줄은 그 뒤에 나아갔을 수 있다(approved에서 executed).
+        unknown(답을 받지 못했다)과 pending(바뀐 것이 없다)은 신청 줄이 무엇이든 맞는다.
+        """
+        request, found = self.request, []
+        where = f"결과({result.decision_id})"
+        if (result.user, result.action) != (attempt.user, attempt.action):
+            found.append(f"{where}의 사람이나 결정이 시도의 줄과 다르다")
+        if attempt.policy is None or attempt.policy.outcome != "allow":
+            found.append(f"{where}가 정책이 허용하지 않은 시도에 달려 있다")
+        accepted = result.decision_id == request["decision_id"]
+        if accepted and (result.conflict or result.status == "pending"):
+            found.append(f"받아들인 결정의 {where}가 받아들여지지 않았다고 한다({result.status})")
+        if result.status in ("unknown", "pending"):
+            return found
+        if result.applied and not request["applied"]:
+            found.append(f"{where}는 원장에 반영됐다는데 신청 줄은 아니다")
+        if result.status == "approved":  # 실행 서비스가 뒤에 마쳤을 수 있다
+            agrees = request["status"] in AFTER["approve"]
+        else:  # rejected, executed, failed는 끝난 상태다
+            agrees = request["status"] == result.status
+        if not agrees:
+            status = request["status"]
+            found.append(f"{where}의 상태({result.status})가 신청 줄({status})과 어긋난다")
+        if not result.conflict and result.status not in AFTER[result.action]:
+            found.append(f"{where}의 상태({result.status})가 그 결정({result.action})과 어긋난다")
         return found
 
     def describe(self) -> str:
@@ -187,7 +232,14 @@ class Trail:
             lines.append(f"  실패 사유 {request['failure_reason']}")
         for span in self.spans:
             lines.append(f"  트레이스  {span['trace_id']}  {span['name']}")
-        return "\n".join(lines)
+        return "\n".join(visible(line) for line in lines)
+
+
+def visible(text: str) -> str:
+    """보이지 않는 글자를 \\uXXXX로 풀어 적는다. 기록의 글이 화면을 바꾸지 못하게 한다."""
+    return "".join(
+        f"\\u{ord(char):04x}" if unicodedata.category(char) in _INVISIBLE else char for char in text
+    )
 
 
 def _identity_problems(where: str, request: dict[str, Any], record: Any) -> list[str]:
@@ -235,9 +287,15 @@ def main(arguments: list[str] | None = None) -> int:
     parser.add_argument("--approval-log", required=True, type=Path, help="승인 창구의 기록")
     args = parser.parse_args(arguments)
 
+    if REQUEST_ID.fullmatch(args.request_id) is None:
+        print("신청 번호의 꼴이 아니다(TRQ-와 여덟 글자)", file=sys.stderr)
+        return 1
     shown = ApprovalDesk(args.url).show(args.user, args.request_id)
     if not shown.ok:
-        print(f"신청을 읽지 못했다: {shown.problem}", file=sys.stderr)
+        print(visible(f"신청을 읽지 못했다: {shown.problem}"), file=sys.stderr)
+        return 1
+    if shown.request["request_id"] != args.request_id:
+        print("승인 창구가 다른 신청을 주었다", file=sys.stderr)
         return 1
     trail = trail_of(
         shown.request,
@@ -248,7 +306,7 @@ def main(arguments: list[str] | None = None) -> int:
     print(trail.describe())
     problems = trail.problems()
     for problem in problems:
-        print(f"이어지지 않는다: {problem}", file=sys.stderr)
+        print(visible(f"이어지지 않는다: {problem}"), file=sys.stderr)
     return 1 if problems else 0
 
 

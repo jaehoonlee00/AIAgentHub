@@ -85,6 +85,29 @@ SPAN = {
 }
 
 
+PENDING = {
+    **REQUEST,
+    "status": "pending",
+    "decided_by": None,
+    "decided_at": None,
+    "decision_id": None,
+    "applied": False,
+}
+DENIED_ID = APPROVALS[2]["decision_id"]
+OTHER_ID = "3f0e7a52-5c0e-4a39-9d5e-6a3f0f6f1b0f"
+# 실행된 신청에 다른 결정의 거절이 충돌 없이 받아들여졌다고 적힌 기록
+OTHER_REJECTION = [
+    {**APPROVALS[0], "decision_id": OTHER_ID, "action": "reject"},
+    {
+        **APPROVALS[1],
+        "decision_id": OTHER_ID,
+        "action": "reject",
+        "status": "rejected",
+        "applied": False,
+    },
+]
+
+
 def lines(*records: dict[str, Any]) -> str:
     return "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records)
 
@@ -171,6 +194,19 @@ def test_pending_and_rejected_requests_are_joined() -> None:
     rejected = changed(REQUEST, status="rejected", rejection_reason="다음 분기에", applied=False)
     assert trail(rejected, approvals=reject).problems() == []
     assert "'다음 분기에'" in trail(rejected, approvals=reject).describe()
+    # 결과는 결정한 때의 값이다. 답을 받지 못했거나 승인만 적힌 뒤에 실행이 끝났어도 맞는다.
+    for status, applied in (("unknown", None), ("approved", False)):
+        late = [APPROVALS[0], changed(APPROVALS[1], status=status, applied=applied)]
+        assert trail(approvals=late).problems() == []
+    # 실행된 신청을 다시 승인하면 지금의 신청이 그대로 오고, 거절하면 충돌이다.
+    again = [
+        *APPROVALS[:2],
+        changed(APPROVALS[0], decision_id=OTHER_ID),
+        changed(APPROVALS[1], decision_id=OTHER_ID),
+        changed(OTHER_REJECTION[0], decision_id=DECISION_ID[:-1] + "9"),
+        changed(APPROVALS[1], decision_id=DECISION_ID[:-1] + "9", action="reject", conflict=True),
+    ]
+    assert trail(approvals=again).problems() == []
     # 응답을 받기 전에 부른 쪽이 끊긴 접수는 감사 기록에 unknown으로 남는다. 어긋난 것이 아니다.
     unknown = {key: value for key, value in AUDIT.items() if key != "audit.is_error"}
     assert trail(audit=[changed(unknown, reason="DownstreamDisconnect")]).problems() == []
@@ -215,6 +251,44 @@ def test_pending_and_rejected_requests_are_joined() -> None:
         (
             {"request": changed(REQUEST, decision_id=APPROVALS[2]["decision_id"])},
             "정책의 허용이 없다",
+        ),
+        # 결과의 줄이 신청 줄, 시도의 줄과 다른 말을 한다
+        (
+            {"approvals": [APPROVALS[0], changed(APPROVALS[1], status="failed", applied=False)]},
+            "상태(failed)가 신청 줄(executed)과 어긋난다",
+        ),
+        (
+            {"approvals": [APPROVALS[0], changed(APPROVALS[1], user="lead-choi")]},
+            "사람이나 결정이 시도의 줄과 다르다",
+        ),
+        (
+            {"approvals": [APPROVALS[0], changed(APPROVALS[1], conflict=True)]},
+            "받아들여지지 않았다고 한다",
+        ),
+        (
+            {"approvals": [APPROVALS[0], changed(APPROVALS[1], status="rejected", applied=False)]},
+            "그 결정(approve)과 어긋난다",
+        ),
+        (
+            {"request": PENDING, "approvals": APPROVALS[:2]},
+            "원장에 반영됐다는데 신청 줄은 아니다",
+        ),
+        (
+            {"request": PENDING, "approvals": APPROVALS[:2]},
+            "상태(executed)가 신청 줄(pending)과 어긋난다",
+        ),
+        (
+            {"request": changed(PENDING, decided_by="lead-park")},
+            "승인 대기인 신청 줄에 결정이 적혀 있다",
+        ),
+        ({"request": changed(REQUEST, decided_by="fin-kim")}, "신청한 사람이 결정했다"),
+        (
+            {"approvals": [*APPROVALS, changed(APPROVALS[1], decision_id=DENIED_ID)]},
+            "정책이 허용하지 않은 시도에 달려 있다",
+        ),
+        (
+            {"approvals": [*APPROVALS[:2], *OTHER_REJECTION]},
+            "상태(rejected)가 신청 줄(executed)과 어긋난다",
         ),
     ],
 )
@@ -341,6 +415,15 @@ def test_command_joins_by_request_number(
     # 볼 수 없는 사람에게는 신청을 읽어 주지 않는다. 기록만으로 잇지 않는다.
     assert transfer_trail.main([REQUEST_ID, "--user", "lead-yoon", *arguments[3:]]) == 1
     assert "신청을 읽지 못했다: 403 not_permitted" in capsys.readouterr().err
+    # 신청 번호의 꼴이 아니면 승인 창구를 부르지 않는다.
+    assert transfer_trail.main(["TRQ-1?status=x", *arguments[1:]]) == 1
+    assert "신청 번호의 꼴이 아니다" in capsys.readouterr().err
+
+
+def test_printed_text_cannot_change_the_screen() -> None:
+    # 도구 이름은 부른 쪽이 정한 글이다. 방향을 바꾸는 글자와 ESC를 풀어 적는다.
+    shown = trail(audit=[changed(AUDIT, **{"audit.tool": "a\u202e\x1b[2Jb"})]).describe()
+    assert "a\\u202e\\u001b[2Jb" in shown and "\x1b" not in shown and "\n" in shown
 
 
 def test_module_runs_as_a_command() -> None:

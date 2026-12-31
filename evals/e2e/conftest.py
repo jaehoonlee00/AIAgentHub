@@ -547,16 +547,28 @@ class Stack:
         self._run("wait", service, check=False)
 
     def wait_for_event(
-        self, service: str, event: str, seconds: float = 30, **fields: Any
+        self,
+        service: str,
+        event: str,
+        seconds: float = 30,
+        *,
+        after: dict[str, Any] | None = None,
+        **fields: Any,
     ) -> dict[str, Any]:
         """서비스의 지금 컨테이너가 이 이벤트의 로그를 남길 때까지 기다려 그 줄을 준다.
 
         fields를 주면 그 값이 같은 줄만 본다. 예: wait_for_event(WRITER, "test_pause.waiting",
-        point="before_commit"). 컨테이너를 다시 만든 뒤의 로그만 보므로 앞선 줄에 속지 않는다.
+        point="before_commit"). 컨테이너를 다시 만들면(pause_writer, 설정을 바꾼 것) 로그가
+        비지만, kill_service 뒤의 start_service는 같은 컨테이너라 죽기 전의 줄이 남아 있다.
+        같은 이벤트를 다시 기다릴 때는 앞서 받은 줄을 after로 준다. 그 줄 뒤의 것만 본다.
         """
         deadline = time.monotonic() + seconds
         while True:
-            for line in log_events(self._container_logs(service), event):
+            lines = log_events(self._container_logs(service), event)
+            if after is not None:
+                assert after in lines, f"{service}의 로그에 after의 줄이 없다"
+                lines = lines[lines.index(after) + 1 :]
+            for line in lines:
                 if all(line.get(name) == value for name, value in fields.items()):
                     return line
             assert time.monotonic() < deadline, f"{service}가 {event}를 남기지 않았다"
@@ -588,6 +600,8 @@ class Stack:
         여는 데서 실패한다. 컨테이너를 다시 띄우지 않는다. 그동안에도 decision_text()와
         approval_text()는 옮겨 둔 파일을 읽는다. unblock_records로 되돌리고, 시험이 끝나면 풀린다.
         막아 둔 채로 그 서비스를 멈추거나 죽이지 않는다. 기록 파일을 열지 못하면 다시 뜨지 않는다.
+        그 서비스가 요청을 처리하는 동안에는 막거나 풀지 않는다. 옮기는 사이에 쓰인 줄은 새 파일로
+        가서 기록이 갈린다. 풀 때 그런 파일이 있으면 덮지 않고 실패한다.
         """
         path = RECORDS[service]
         assert service not in self._blocked, f"{service}의 기록은 이미 막혀 있다"
@@ -599,7 +613,8 @@ class Stack:
         """막아 둔 기록을 다시 쓸 수 있게 한다. 앞서 쓴 줄은 그대로 있다."""
         path = RECORDS[service]
         assert service in self._blocked, f"{service}의 기록은 막혀 있지 않다"
-        self._run("exec", "-T", service, "sh", "-c", f"rmdir {path} && mv {path}.kept {path}")
+        restore = f"rmdir {path} && ln {path}.kept {path} && rm {path}.kept"
+        self._run("exec", "-T", service, "sh", "-c", restore)
         self._blocked.discard(service)
 
     def start_runtime(self) -> None:
