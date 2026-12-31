@@ -249,22 +249,30 @@ def _transfer_line(
     message: str,
     found: Iterable[Mention],
     earlier: list[str],
+    earlier_message: str,
     arguments: TransferArguments | None,
 ) -> str | None:
     """전용 신청의 부서를 적는 줄. 적지 않을 때는 None이다(계약의 "대화의 조회 조건").
 
-    found는 이번 메시지의 이름의 자리, earlier는 이번 메시지 앞까지의 부서 축의 값이다.
+    found는 이번 메시지의 이름의 자리, earlier는 이번 메시지 앞까지의 부서 축의 값,
+    earlier_message는 그 값을 말한 메시지다.
 
     적는 때는 다섯이 모두 맞을 때다. 에이전트에 두 부서를 받는 도구가 있다(arguments). 패키지에
-    가리는 말이 있고 이번 메시지에 신청의 말이 있다. 이번 메시지가 부서를 하나만 말했다(묶음은
-    부서가 아니다). 앞에서 말한 부서도 하나이고 그것과 다르다. 이름 뒤의 말로 어느 쪽인지
-    가려진다. 하나라도 아니면 적지 않고 모델에게 맡긴다.
+    가리는 말이 있고 이번 메시지에 신청의 말이 있으며 물리거나 고치는 말은 없다. 이번 메시지가
+    부서를 하나만 말했다(묶음은 부서가 아니다). 앞에서 말한 부서도 하나이고 그것과 다르며, 그
+    부서를 말한 메시지는 신청의 말이 없는 메시지다(신청 문장의 부서는 조회하던 부서가 아니다).
+    이름 뒤의 말로 어느 쪽인지 가려진다. 하나라도 아니면 적지 않고 모델에게 맡긴다. 틀린 줄은
+    모델이 그대로 따르므로, 틀리게 가리기보다 적지 않는 쪽을 고른다.
     """
     words = package.transfer_words()
     if arguments is None or words is None:
         return None
     text = normalize(message)
     if not any(word in text for word in words.request):
+        return None
+    if any(word in text for word in words.negations):
+        return None
+    if any(word in normalize(earlier_message) for word in words.request):
         return None
     departments = package.dimension_values("department")
     named: list[Mention] = []
@@ -346,8 +354,10 @@ def conversation_scope(
     stated_year: int | None = None  # 숫자로 읽은 가장 나중 연도. 셈한 연도는 바탕이 되지 않는다
     year_notes: tuple[_YearNote, ...] = ()  # 지금 연도의 줄을 만든 메시지의 것
     earlier_departments: list[str] = []  # 이번 메시지 앞까지의 부서 축의 값
+    earlier_message = ""  # 그 값을 말한 메시지
     for index, message in enumerate(messages):
         if index == last and _DEPARTMENT_AXIS in latest:
+            earlier_message = messages[latest[_DEPARTMENT_AXIS][0]]
             earlier_departments = latest[_DEPARTMENT_AXIS][1]
         read = _read(package, message, stated_year)
         for axis, values in read.axes.items():
@@ -365,7 +375,9 @@ def conversation_scope(
     if not lines:
         return ""
     current = mentions(package, messages[last])
-    transfer_line = _transfer_line(package, messages[last], current, earlier_departments, transfer)
+    transfer_line = _transfer_line(
+        package, messages[last], current, earlier_departments, earlier_message, transfer
+    )
     carried = transfer_line is not None or any(index != last for index, _ in latest.values())
     named = [
         one.ref for one in current if one.ref and one.ref.partition(".")[0] in _QUERYABLE_KINDS

@@ -100,7 +100,7 @@ class TransferWords:
 
     모두 맞추는 꼴이다. request는 그 문장을 알아보는 말, source와 target은 보내는 쪽과 받는
     쪽에 붙는 말(패키지의 from과 to), joins는 뒤의 말로 이어 주는 말, budget은 그 부서의
-    예산을 이르는 말이다.
+    예산을 이르는 말, negations는 앞의 말을 물리거나 고치는 말이다.
     """
 
     request: tuple[str, ...]
@@ -108,6 +108,7 @@ class TransferWords:
     target: tuple[str, ...]
     joins: tuple[str, ...]
     budget: tuple[str, ...]
+    negations: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -237,6 +238,7 @@ class Package:
                 target=words("to"),
                 joins=words("joins"),
                 budget=words("budget"),
+                negations=words("negations"),
             )
         put(self, "_transfer_words", transfer_words)
 

@@ -605,6 +605,10 @@ def test_transfer_line_of_the_demo_is_the_last_line(package: Package) -> None:
         ("영업1팀", "영업3팀한테 250,000원 넘기게 전용 신청해.", to_line("영업3팀", "영업1팀")),
         ("영업1팀", "영업3팀에 250,000원 전용 신청해 줘", to_line("영업3팀", "영업1팀")),
         ("영업1팀", "전용 신청해 줘. 영업3팀으로.", to_line("영업3팀", "영업1팀")),
+        # 받는 쪽의 말이 붙으면 "~에서"가 뒤에 있어도 받는 부서다
+        ("영업3팀", "영업2팀으로 500,000원 보내 줘. 전용 신청.", to_line("영업2팀", "영업3팀")),
+        ("영업3팀", "영업2팀에 주고 싶어. 전용 신청해 줘", to_line("영업2팀", "영업3팀")),
+        ("영업3팀", "영업2팀으로 여기 예산에서 전용 신청해 줘", to_line("영업2팀", "영업3팀")),
         # 이름 뒤의 예산을 이르는 말
         (
             "영업1팀",
@@ -651,6 +655,23 @@ def test_transfer_line_names_both_sides(
         ("영업1팀", "영업3팀 것을 여기로 전용 신청해 줘"),
         ("영업1팀", "영업3팀 같은 비목 한도 여기 예산에서 전용 신청해 줘"),  # 낱말 셋을 넘는다
         ("영업1팀", "영업2팀에서 전용 신청해 줘. 영업2팀으로."),  # 두 자리가 서로 다르게 가려진다
+        # 부서가 셋이다(앞의 것까지). 이번 메시지에 둘이면 적지 않는다
+        ("영업1팀", "영업2팀에서 영업3팀으로 전용 신청해 줘"),
+        ("영업1팀", "영업2팀이랑 영업3팀에서 전용 신청해 줘"),
+        ("영업1팀", "영업1팀 말고 영업2팀에서 개발1팀으로 전용 신청해 줘"),
+        # 물리거나 고치는 말이 있다
+        ("영업1팀", "아니, 영업3팀에서 전용 신청해 줘"),
+        ("영업1팀", "영업2팀에서 말고 다른 데서 전용 신청해 줘"),
+        ("영업1팀", "영업2팀에서 전용 신청하지 말고 그냥 둬"),
+        ("영업1팀", "영업2팀에서가 아니라 반대로 전용 신청해 줘"),
+        ("영업1팀", "영업2팀으로가 아닌 쪽으로 전용 신청해 줘"),
+        ("영업1팀", "영업2팀에서 대신 내게 전용 신청해 줘"),
+        ("영업1팀", "영업2팀에서 한 전용 신청 취소해 줘"),
+        # 붙은 말이 가리는 말과 글자까지 같지 않다
+        ("영업1팀", "영업2팀에서는 전용 신청해 줘"),
+        ("영업1팀", "영업2팀에서도 전용 신청해 줘"),
+        ("영업1팀", "영업2팀으로는 전용 신청해 줘"),
+        ("영업1팀", "영업2팀에게서만 전용 신청해 줘"),
     ],
 )
 def test_transfer_line_is_left_out_when_the_sides_are_not_clear(
@@ -668,17 +689,32 @@ def test_transfer_line_needs_an_earlier_department(package: Package) -> None:
 
 
 def test_transfer_line_uses_the_department_said_just_before(package: Package) -> None:
-    """앞에서 말한 부서는 이번 메시지 바로 앞까지의 부서다. 신청 뒤의 질문에서도 같다."""
+    """앞에서 말한 부서는 이번 메시지 바로 앞까지의 부서다."""
     messages = [lookup("영업3팀"), "영업1팀은?", "영업2팀에서 300,000원 전용 신청해 줘"]
     assert transfer_line(package, messages) == from_line("영업2팀", "영업1팀")
-    messages = [
-        lookup("영업3팀"),
-        "영업2팀 같은 비목에서 500,000원을 전용 신청해 줘.",
-        "영업3팀으로 전용 신청한 거 승인됐어?",
-    ]
-    assert transfer_line(package, messages) == to_line("영업3팀", "영업2팀")
     messages.append("그럼 얼마나 남았어?")
     assert transfer_line(package, messages) is None  # 이번 메시지의 것만 적는다
+
+
+def test_transfer_line_does_not_take_the_department_of_an_earlier_request(
+    package: Package,
+) -> None:
+    """앞에서 말한 부서가 신청 문장의 부서이면 적지 않는다. 조회하던 부서가 아니다.
+
+    "영업2팀에서 …" 다음의 "영업3팀에서 …"에 줄을 적으면 영업2팀이 받는 부서가 된다.
+    사용자가 뜻한 받는 부서는 처음에 조회하던 영업1팀이다.
+    """
+    messages = [lookup("영업1팀"), "영업2팀에서 300,000원 전용 신청해 줘"]
+    assert transfer_line(package, messages) == from_line("영업2팀", "영업1팀")
+    for following in (
+        "영업3팀에서 300,000원 전용 신청해 줘",
+        "영업3팀으로 전용 신청한 거 승인됐어?",
+        "영업3팀으로도 200,000원 전용 신청해 줘",
+    ):
+        assert transfer_line(package, [*messages, following]) is None
+    # 신청의 말이 없는 질문으로 부서를 다시 말한 뒤에는 그 부서가 앞에서 말한 부서다.
+    again = [*messages, "영업3팀은 얼마나 남았어?", "영업2팀에서 100,000원 전용 신청해 줘"]
+    assert transfer_line(package, again) == from_line("영업2팀", "영업3팀")
 
 
 def test_transfer_line_is_not_written_without_the_tool(package: Package) -> None:
@@ -718,6 +754,7 @@ def test_transfer_words_come_from_the_package(doc, write) -> None:
         "to": ["행"],
         "joins": [],
         "budget": [],
+        "negations": ["취하"],
     }
     package = reloaded(doc, write)
     assert transfer_line(package, messages) is None
@@ -725,6 +762,8 @@ def test_transfer_words_come_from_the_package(doc, write) -> None:
     assert transfer_line(package, messages) == from_line("영업2팀", "영업3팀")
     messages[1] = "영업2팀행 500,000원 이관 부탁"
     assert transfer_line(package, messages) == to_line("영업2팀", "영업3팀")
+    messages[1] = "영업2팀발 500,000원 이관 취하"  # 물리는 말이 있다
+    assert transfer_line(package, messages) is None
     messages[1] = "영업2팀 예산발 500,000원 이관 부탁"  # 예산을 이르는 말이 없다
     assert transfer_line(package, messages) is None
     messages[1] = "영업2팀 국내출장비발 500,000원 이관 부탁"  # 비목 축의 값은 적지 않아도 든다
@@ -737,6 +776,7 @@ def test_transfer_words_are_not_definitions(package: Package) -> None:
     assert words.request == ("전용",)
     assert "에서" in words.source and "으로" in words.target
     assert words.joins == ("의",) and words.budget == ("예산", "비목")
+    assert "말고" in words.negations and "아니" in words.negations
     assert not any("transfer_words" in ref for ref in package.refs())
     assert package.resolve_metric("전용") is None
     assert '"transfer_words"' in package.content  # 판에는 든다

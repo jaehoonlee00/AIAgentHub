@@ -156,14 +156,15 @@
     "transfer_words": {
       "type": "object",
       "description": "전용 신청의 문장에서 보내는 부서와 받는 부서를 가리는 말. 정의가 아니다. id와 해시가 없고, 고르지 않고, 도구가 받지 않는다. 대화의 조회 조건의 '전용 신청의 부서' 줄에만 쓴다. 규칙은 README.md의 '전용 신청의 부서를 가리는 말'에 있다.",
-      "required": ["request", "from", "to", "joins", "budget"],
+      "required": ["request", "from", "to", "joins", "budget", "negations"],
       "additionalProperties": false,
       "properties": {
         "request": { "$ref": "#/$defs/some_words", "description": "이 말이 든 메시지만 본다. 예: 전용" },
         "from": { "$ref": "#/$defs/some_words", "description": "부서의 이름이나 예산을 이르는 말 뒤에 붙으면 그 부서가 보내는 부서다. 예: 에서" },
         "to": { "$ref": "#/$defs/some_words", "description": "부서의 이름 뒤에 붙으면 그 부서가 받는 부서다. 예: 으로" },
         "joins": { "$ref": "#/$defs/words", "description": "부서의 이름 뒤에 붙어 뒤의 말로 이어 주는 말. 예: 의" },
-        "budget": { "$ref": "#/$defs/words", "description": "부서의 이름 뒤에서 그 부서의 예산을 이르는 말. 비목 축의 값과 비목의 묶음은 적지 않아도 든다. 예: 예산" }
+        "budget": { "$ref": "#/$defs/words", "description": "부서의 이름 뒤에서 그 부서의 예산을 이르는 말. 비목 축의 값과 비목의 묶음은 적지 않아도 든다. 예: 예산" },
+        "negations": { "$ref": "#/$defs/words", "description": "앞의 말을 물리거나 고치는 말. 이 말이 든 메시지는 가리지 않는다. 예: 말고" }
       }
     },
     "contracts": {

@@ -118,6 +118,7 @@ transfer_words:
   to: [으로, 로, 에게, 한테, 에]
   joins: [의]
   budget: [예산, 비목]
+  negations: [말고, 아니, 아닌, 대신, 취소]
 
 concepts:
   policy_excess:
