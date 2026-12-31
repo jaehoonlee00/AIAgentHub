@@ -37,6 +37,8 @@ ADR-T083-08(임시)의 방향을 돌려 본 뒤 계약으로 굳힌다. 단계 2
 - 클라우드 세션에서 Docker로 두 이미지를 띄우는 법은 `docs/spikes/control-check.md`에 있다.
 - 저장소는 공개다. 합성 사용자의 비밀번호, 클라이언트 비밀, 금고의 토큰을 문서와 예에 적지 않는다.
 - T-092가 알린 것: 승인 창구가 요청한 사람을 얻는 자리는 `services/approvals/src/aiagenthub_approvals/identity.py` 하나이고, 명령 쪽은 `cli.py`의 `identity_headers`다. 단계 1은 `Authorization` 헤더가 있는 요청을 모두 401 `missing_identity`로 거부한다(`contracts/approvals/openapi.yaml`). 단계 2의 계약은 이 줄과 `invalid_token`의 쓰임을 함께 정한다.
+- T-092의 보안 검토가 남긴 것(PR 102): 승인 창구는 `Host` 헤더를 보지 않는다(DNS 리바인딩). 단계 1에서는 루프백에만 열고 신원이 요청에 적힌 이름이라 받아들인 위험 안에 있다. 단계 2에서는 토큰이 막는다. 단계 2의 계약이 승인 창구가 받는 `Host`를 정할지, 토큰에 맡길지를 적는다.
+- T-093의 설계 검토가 남긴 것(PR 105): 실행 서비스의 503 `ledger_unavailable`은 "이 요청으로 바뀐 것이 없다"는 보장이다(`contracts/approvals/writer.openapi.yaml`). 단계 2에서 금고의 자격증명을 받지 못했을 때의 답(`credentials_unavailable`)을 정할 때, 그것이 같은 보장을 갖는지와 승인 창구가 알아보는 코드(`ledger.py`의 `_REFUSALS`)에 넣을지를 함께 정한다. 지금대로면 승인 창구는 모르는 코드를 `execution_unknown`으로 읽는다.
 
 ## 결과
 

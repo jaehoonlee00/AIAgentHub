@@ -5,6 +5,7 @@
 """
 
 import logging
+from typing import Protocol
 
 from aiagenthub_context import (
     ContextDirectoryError,
@@ -15,7 +16,7 @@ from aiagenthub_context import (
     tool_output_metrics,
 )
 
-from expense_ledger.config import ConfigError, Settings
+from expense_ledger.config import ConfigError
 
 logger = logging.getLogger("expense_ledger.context")
 
@@ -27,11 +28,20 @@ SOURCES = frozenset(name for name, body in BINDINGS["sources"].items() if body["
 TOOL_OUTPUTS: dict[str, dict[str, str]] = BINDINGS["tool_outputs"]
 
 
+class PackageSettings(Protocol):
+    """패키지를 고르는 두 값. 원장 MCP 서버와 실행 서비스의 설정이 함께 갖는다."""
+
+    @property
+    def context_packages_dir(self) -> str: ...
+    @property
+    def context_package(self) -> str: ...
+
+
 class ContextError(Exception):
     """패키지가 틀려 뜨지 않는다. 로그(context.invalid)는 이미 남겼다."""
 
 
-def load(settings: Settings) -> Package:
+def load(settings: PackageSettings) -> Package:
     """계산에 쓸 패키지. 읽지 못하면 로그를 남기고 ConfigError나 ContextError를 낸다."""
     try:
         packages = load_packages(settings.context_packages_dir, bindings=BINDINGS)
