@@ -53,6 +53,38 @@
 
 - AC-M2-19의 자동 쪽은 M1의 자동 기준 13개의 시험 전부다. 표에는 찾는 곳이 넓어지는 AC-16의 파일을 적었다. 실모델 쪽은 `evals/real_model/`이고 T-051이 만든 도구를 T-054가 돌린다.
 
+### M3
+
+`docs/prd/prd-m3.md` 5절의 단계 1의 기준이다. M2와 같게 자동 기준의 파일은 기준 하나에 하나이고 이름이 `test_ac_m3_<번호>_<내용>.py`다. 표의 자리에 파일을 두고 작업 파일의 `status`를 `done`으로 바꾸면 된다. 이 표는 고치지 않는다. 끝난 작업의 자리가 비어 있으면 `evals/tests/test_definitions.py`가 실패한다. 단계 2의 기준(AC-M3-23~31)은 단계 2의 작업이 표를 더한다.
+
+| 기준 | 확인 | 파일 | 작업 | 주로 쓰는 도구 |
+|---|---|---|---|---|
+| AC-M3-01 | 자동 | `evals/e2e/control/test_ac_m3_01_*.py` | T-098 | `scenarios_m3.conversation`, `transfer_requests`, `cell`, `executions` |
+| AC-M3-02 | 자동 | `evals/e2e/control/test_ac_m3_02_*.py` | T-098 | `desk.approve`, `cell`, `executions`, `metric` |
+| AC-M3-03 | 자동 | `evals/e2e/control/test_ac_m3_03_*.py` | T-098 | `desk.reject`, `transfer_request` |
+| AC-M3-04 | 자동 | `evals/e2e/control/test_ac_m3_04_*.py` | T-098 | `request_transfer(user=...)`, `audit`, `decisions` |
+| AC-M3-05 | 자동 | `evals/e2e/control/test_ac_m3_05_*.py` | T-098 | `edit_policy_data` |
+| AC-M3-06 | 자동 | `evals/e2e/control/test_ac_m3_06_*.py` | T-098 | `desk.call`, `deciding`, `approval_records` |
+| AC-M3-07 | 자동 | `evals/e2e/control/test_ac_m3_07_*.py` | T-098 | `request_transfer`, `stop_service`, `start_failure`, `edit_package` |
+| AC-M3-08 | 자동 | `evals/e2e/once/test_ac_m3_08_*.py` | T-099 | `desk.approve` 둘, `executions`, `reset_ledger` |
+| AC-M3-09 | 자동 | `evals/e2e/once/test_ac_m3_09_*.py` | T-099 | `pause_writer`, `wait_for_event`, `kill_service`, `resume_writer` |
+| AC-M3-10 | 자동 | `evals/e2e/once/test_ac_m3_10_*.py` | T-099 | `delay_tool`, `kill_runtime`, `ApiClient.resume`, `transfer_requests` |
+| AC-M3-11 | 자동 | `evals/e2e/once/test_ac_m3_11_*.py` | T-099 | `requesting`, `many_calls`, `tool_calls` |
+| AC-M3-12 | 자동 | `evals/e2e/once/test_ac_m3_12_*.py` | T-099 | `T3`, `T4`, `cell` |
+| AC-M3-13 | 자동 | `evals/e2e/once/test_ac_m3_13_*.py` | T-099 | `pause_writer`, `metric`, `transfer_request` |
+| AC-M3-14 | 자동 | `evals/e2e/control/test_ac_m3_14_*.py` | T-098 | `trail`, `transfer_trail` |
+| AC-M3-15 | 자동 | `evals/e2e/control/test_ac_m3_15_*.py` | T-098 | `block_records`, `unblock_records`, `trail` |
+| AC-M3-16 | 자동 | `evals/e2e/control/test_ac_m3_16_*.py` | T-098 | `desk.command(..., "list", as_json=False)` |
+| AC-M3-17 | 시연 | `docs/prd/m3-demo.md` | T-102 | Langfuse |
+| AC-M3-18 | 실모델 | `evals/real_model/` | T-101 | `ApiClient` |
+| AC-M3-19 | 실모델 | `evals/real_model/` | T-101 | `ApiClient`, `ApprovalDesk` |
+| AC-M3-20 | 실모델 | `evals/real_model/` | T-101 | `ApiClient` |
+| AC-M3-21 | 실모델 | `evals/real_model/` | T-101 | `ApiClient` |
+| AC-M3-22 | 자동, 실모델 | `evals/e2e/failure_boundary/test_ac16_*.py` | T-100 | `find_secrets`, `approval_text`, `database_dump` |
+
+- AC-M3-22의 자동 쪽은 M1과 M2의 자동 기준의 시험 전부다. 표에는 찾는 곳이 넓어지는 AC-16의 파일을 적었다. 이미 있는 파일이라 `evals/tests/test_definitions.py`는 T-100이 이 기준을 빠뜨려도 알리지 못한다(M2의 AC-M2-19와 같다).
+- 도구가 듣는지는 `evals/e2e/base/test_m3_tools.py`가 본다. 첫 시험이 시연의 흐름(조회, T1의 신청, 승인, 결과 질문, 신청 번호로 기록 잇기)이다.
+
 시연에만 쓰는 것(가짜 모델을 띄우는 구성, 도구 지연, 이벤트와 감사 기록 보기)은 `evals/demo/`에 있다. 쓰는 법은 `docs/prd/m1-demo.md`와 `docs/prd/m2-demo.md`에 있다.
 
 기준 하나에 묶이지 않는 시험도 있다. `evals/e2e/context/test_answer_values.py`는 PRD 4.7절의 값을 두 판에서 모두 견준다. `evals/e2e/context/test_not_provided_metric.py`는 물은 지표를 주지 않는 도구의 호출이 게이트웨이에 닿지 않는지 본다(ADR-T079-01).
@@ -72,6 +104,10 @@
 | `decisions` | `read_decisions`는 행동 계약의 판정 기록을 읽고, `decisions_of`는 감사 기록의 `call_id`로 잇는다 |
 | `prompts` | `injected`는 모델이 받은 요청에 붙은 정의와 판을, `system_text`와 `tool_names`는 지침과 보인 도구를 준다 |
 | `scenarios` | M2의 질문(`QUESTIONS`)과 가짜 모델의 대본(`TURNS`, `CHANGED_TURNS`, `conversation`, `query`), 엉뚱한 근거를 적는 대본(`misled`), 통과하는 전용 신청(`TRANSFER`) |
+| `scenarios_m3` | M3의 신청(`T1`~`T4`), 사람(`APPROVER` 등), 정답 값(`INITIAL`, `AFTER_T1`, `TWICE_T1`), 질문과 대본(`QUESTIONS`, `conversation`), 하네스가 막는 응답의 대본(`requesting`, `many_calls`, `deciding`) |
+| `approvals` | `ApprovalDesk`는 승인 창구를 승인권자의 이름으로 부른다(목록, 하나, 승인, 거절, 승인권자의 명령). `read_approval_records`는 승인 창구의 기록을 읽고 `records_of`는 신청 번호로 잇는다 |
+| `transfer_trail` | `trail_of`는 신청 줄 하나에 감사 기록, 판정 기록, 승인 창구의 기록, 스팬을 잇고 `Trail.problems()`는 이어지지 않은 곳을 알린다. `python -m aiagenthub_evals.transfer_trail <신청 번호>`로도 부른다 |
+| `ledger` | 원장의 칸(`Cell`)과 신청 줄, 전용의 줄을 저장소에서 바로 읽는 문장 |
 | `logs` | `log_events`는 이벤트 하나의 줄을 모으고, `count_tool_received`는 MCP 서버가 받은 호출을 세고, `find_secrets`는 비밀 문자열을 찾는다 |
 
 시험용 에이전트 `expense-tester`의 정의는 `evals/agent-defs/`에 있다. 운영 구성에는 싣지 않는다. M2 기준선 구성의 `expense-baseline`도 여기에 있다. 실모델 평가의 실행기를 가짜 모델로 돌리는 종단 시험은 `evals/e2e/real_model/`에 있다(T-051).
@@ -93,6 +129,31 @@
 | 걸린 시간 | `call_tool`과 `request_transfer`의 `seconds`. 부른 쪽에서 잰 값이다 |
 | 비밀을 찾을 곳 | `environment(서비스)`, `decision_text()`, `recall_package(판)` |
 
+아래는 M3에서 더한 것이다. 도구가 듣는지는 `evals/e2e/base/test_m3_tools.py`가 본다.
+
+| 하는 일 | 부르는 것 |
+|---|---|
+| 승인권자로 승인 창구 부르기 | `desk.list(사람)`, `desk.show(사람, 번호)`, `desk.approve(사람, 번호)`, `desk.reject(사람, 번호, 사유)`. 답은 `DeskAnswer`다. 받아들여졌으면 `.request`(목록은 `.requests`), 아니면 `.status`, `.code`, `.reason`을 본다. 신원 없이 보내거나 도구 토큰을 실을 때는 `desk.call(메서드, 경로, headers=...)` |
+| 승인권자의 명령 부르기 | `desk.command(사람, "list", as_json=False)`가 AC-M3-16의 "명령 하나"다. `"show"`, `"approve"`, `"reject", 번호, "--reason", 사유`도 된다. `.returncode`, `.stdout`, `.stderr`, JSON으로 받은 답은 `.answer` |
+| 원장의 칸 읽기 | `cell(부서)`가 국내출장비 2026-Q4의 칸이다. `.allocated`(편성), `.spent`, `.committed`, `.available`(가용 잔액). `scenarios_m3.INITIAL`, `AFTER_T1`과 통째로 견준다. 저장소에서 바로 읽어 도구 호출과 감사 기록을 남기지 않는다 |
+| 여러 칸의 합 읽기 | `metric()`이 영업본부 2026년 하반기 출장비의 가용 잔액이다(`HEADQUARTERS_AVAILABLE`). 시맨틱 조회 도구로 읽으므로 감사 기록과 `tool_calls()`에 한 건이 남는다 |
+| 신청과 실행 횟수 읽기 | `transfer_requests(세션)`, `transfer_request(번호)`(신청 줄에 `applied`를 더했다), `executions()`와 `executions(번호)`(전용의 줄의 수) |
+| 처음의 원장으로 되돌리기 | 전용 신청을 받은 시험 뒤에는 다음 시험이 시작할 때 저절로 되돌아간다. 시험 가운데에서는 `reset_ledger()`. 시험의 마지막 단언 뒤에 일어난 일은 되돌리기로 지워져 어느 시험에도 보이지 않는다. "실행되지 않아야 한다"는 실행 서비스가 남은 실행을 잇는 주기(30초)를 넘겨 기다린 뒤 그 시험 안에서 단언한다 |
+| 신청 번호로 기록 잇기 | `trail(번호)`. `.problems()`가 빈 목록이면 신청 줄, 감사 기록, 판정 기록, 승인 창구의 기록이 빠진 데 없이 이어진 것이다. 기록끼리 맞는지만 본다(결과의 줄이 신청 줄과 다른 말을 하는 것, 승인 대기인데 적힌 결정, 신청한 사람의 결정도 알린다). 받아들이지 않은 시도를 누가 했는지와 거부돼야 할 시도가 거부됐는지는 보지 않는다. 그것은 `approval_records(번호)`의 `user`와 `policy`로, 잔액과 실행 횟수는 `cell()`과 `executions()`로 시험이 직접 단언한다. `.audit`, `.decisions`, `.approvals`, `.accepted`(받아들인 결정의 줄), `.spans`(트레이스의 도구 호출) |
+| 승인 창구의 기록 읽기 | `approval_records(번호)`, 파일 전부는 `approval_text()` |
+| 정해진 때에 죽이고 띄우기 | `kill_service(이름)`, `start_service(이름)`. 때는 `wait_for_event(서비스, 이벤트, 항목=값)`으로 잡는다. 잠들어 기다리지 않는다. `kill_service` 뒤의 `start_service`는 같은 컨테이너라 죽기 전의 줄이 남는다. 같은 이벤트를 다시 기다릴 때는 앞서 받은 줄을 `after=`로 주거나 `request_id`처럼 한 번만 나오는 항목으로 거른다 |
+| 실행 서비스를 멈춰 세우기 | `pause_writer("before_commit")`(`before_execute`, `after_commit`도 된다) 뒤에 승인을 다른 스레드에서 보내고 `wait_for_event("expense-ledger-writer", "test_pause.waiting", point=...)`. 멈춤 없이 다시 띄우는 것은 `resume_writer()` |
+| 정책 엔진과 원장의 DB 멈추기 | `stop_service("opa")`, `stop_service("postgres")`. `start_service("postgres")`는 DB를 쓰는 셋(원장 MCP 서버, 실행 서비스, `runtime`)도 다시 띄운다 |
+| 한도를 바꾼 정책 자료로 다시 띄우기 | `edit_policy_data(change)` (T-094) |
+| 기록을 못 쓰게 하기 | `block_records("approvals")`(승인 창구의 기록), `block_records("contract-check")`(판정 기록). 되돌리는 것은 `unblock_records(이름)`. 그 서비스가 요청을 처리하는 동안에는 막거나 풀지 않는다(옮기는 사이에 쓰인 줄이 갈린다) |
+| 하네스가 막는 응답 만들기 | `model.write_script(script(requesting(T1, T2), many_calls(150), deciding(번호)))`. 차례로 전용 신청 둘이 든 응답, 도구 호출 150개가 든 응답, 승인을 뜻하는 도구를 부르는 응답이다 |
+
+- 신청은 `stack.api("fin-kim")`의 대화로 내거나(`conversation("조회", "신청", "결과")`와 `scenarios_m3.QUESTIONS`) `request_transfer(**T1)`로 게이트웨이에 직접 보낸다. 직접 보낸 신청에는 스팬이 없다.
+- 직접 보내는 호출은 호출마다 새 접수 키(`X-Tool-Step-Id`)를 단다. 같은 단계의 재호출은 `request_transfer(session_id=세션, step_id=키, **T1)`을 같은 값으로 두 번 불러 만든다(`call_tool`에도 `step_id`가 있다). 하네스의 재개가 같은 키를 다시 보내는지는 대화를 재개해서 본다.
+- 실행 서비스가 멈춰 있는 동안 승인 창구는 15초 뒤 503 `execution_unknown`으로 답한다. 승인을 보낸 스레드는 그 답을 받고 끝난다.
+- 승인과 실행을 넣는 시험은 `evals/e2e/contract/`의 `ledger_is_untouched`와 함께 쓰지 못한다. 그 확인은 전용의 줄이 그대로이고 새 신청이 모두 승인 대기인지를 본다.
+- 실행 서비스도 컨텍스트 패키지를 읽는다. `edit_package`와 `reload_context`는 넷(하네스, 원장 MCP 서버, 검사 서비스, 실행 서비스)을 다시 띄우고 `context_versions()`에도 넷이 나온다.
+- 글 그대로 보낸 호출(`send_arguments`)의 `RawCall`에도 `text`가 있다. 경계가 거부한 글을 `DirectCall`과 같은 자리에서 읽는다.
 - `environment()`의 글은 `find_secrets`에 넣는다. 그대로 `assert`에 쓰면 실패할 때 값이 CI 로그에 찍힌다.
 - 게이트웨이의 설정을 바꾸는 도구는 없다. 바꾸는 시험을 만들면 `gateway`와 `contract-check`를 함께 다시 띄운다. 한쪽만 띄우면 모든 도구 호출이 막히거나 두 서비스가 다른 규칙을 든다(`contracts/gateway/README.md`).
 - 같은 키가 두 번 든 입력에서 MCP 서버가 실행한 값은 전용 신청의 결과로 볼 수 없다. 받은 값이 결과에 드러나는 조회 도구(`get_budget_status`)에 두 값이 다른 겹친 키를 보내 본다. `expense-tester`에게 허용돼 있다.
