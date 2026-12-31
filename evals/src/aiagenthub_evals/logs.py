@@ -5,6 +5,8 @@ from collections import Counter
 from collections.abc import Mapping
 from typing import Any
 
+from aiagenthub_evals.secret import Secret, reveal
+
 RECEIVED = "tool.received"
 MIN_SECRET_LENGTH = 12
 
@@ -33,23 +35,28 @@ def count_tool_received(log: str) -> Counter[str]:
     return Counter(line["tool"] for line in log_events(log, RECEIVED))
 
 
-def find_secrets(secrets: Mapping[str, str], sources: Mapping[str, str | bytes]) -> list[str]:
+def find_secrets(
+    secrets: Mapping[str, str | Secret], sources: Mapping[str, str | bytes | Secret]
+) -> list[str]:
     """비밀이 나온 자리를 "비밀 이름: 출처 이름"으로 알려 준다. 비밀의 값은 넣지 않는다.
 
     pg_dump는 bytea를 16진수로 적는다. 체크포인트가 bytea이므로 16진수로 적힌 것도 찾는다.
     base64로 다시 바뀐 것은 찾지 못한다.
     찾을 비밀이나 뒤질 출처가 없거나 비어 있으면 ValueError다. 모으지 못한 로그를 "없음"으로
     보지 않게 한다.
+    assert 안에서 바로 부르지 않고 결과를 변수로 받아 견준다. 비교 없이 쓰면 실패할 때 pytest가 넘긴
+    비밀과 출처를 찍는다. 여기서 난 예외에도 찍히지 않게 이 프레임은 pytest의 출력에서 숨긴다.
     PEM처럼 여러 줄인 비밀은 줄마다 찾는다. JSON 안에서는 줄바꿈이 다른 글자로 바뀐다.
     """
+    __tracebackhide__ = True
     if not secrets or not sources:
         raise ValueError("찾을 비밀이나 뒤질 출처가 없다")
-    if empty := [name for name, content in sources.items() if not content.strip()]:
+    contents = {name: _as_bytes(content) for name, content in sources.items()}
+    if empty := [name for name, data in contents.items() if not data.strip()]:
         raise ValueError(f"비어 있는 출처가 있다: {', '.join(empty)}")
     needles = {name: _needles(name, secret) for name, secret in secrets.items()}
     found = []
-    for source, content in sources.items():
-        data = content.encode("utf-8", "surrogatepass") if isinstance(content, str) else content
+    for source, data in contents.items():
         lowered = data.lower()
         for name, values in needles.items():
             if any(value in data or value.hex().encode() in lowered for value in values):
@@ -57,8 +64,15 @@ def find_secrets(secrets: Mapping[str, str], sources: Mapping[str, str | bytes])
     return found
 
 
-def _needles(name: str, secret: str) -> list[bytes]:
-    lines = [line.strip() for line in secret.splitlines()]
+def _as_bytes(content: str | bytes | Secret) -> bytes:
+    if isinstance(content, bytes):
+        return content
+    return reveal(content).encode("utf-8", "surrogatepass")
+
+
+def _needles(name: str, secret: str | Secret) -> list[bytes]:
+    __tracebackhide__ = True
+    lines = [line.strip() for line in reveal(secret).splitlines()]
     values = [
         line.encode()
         for line in lines

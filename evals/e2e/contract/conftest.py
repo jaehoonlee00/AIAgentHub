@@ -199,6 +199,8 @@ class Judged:
         assert record.refusal is not None
         refusal = record.refusal
         assert (refusal.kind, refusal.reason) == ("guardrail check failed", None)
+        # 부른 쪽도 같은 글을 받는다.
+        assert "guardrail check failed" in self.call.text
         assert (refusal.clause, refusal.package, refusal.version) == (None, None, None)
 
     def _refused(self, kind: str, clause: str, version: str) -> Decision:

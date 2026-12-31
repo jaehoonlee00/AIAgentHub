@@ -16,6 +16,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from aiagenthub_evals.secret import Secret
 from aiagenthub_evals.serving import main
 
 PORT = 9201
@@ -241,8 +242,17 @@ class FakeModel:
         self._http = httpx.Client(base_url=url, trust_env=False, timeout=10)
 
     def requests(self) -> list[dict[str, Any]]:
-        """받은 요청. method, path, query, headers, authorization, body, status(돌려준 상태)."""
-        return self._http.get("/_test/requests").raise_for_status().json()
+        """받은 요청. method, path, query, headers, authorization, body, status(돌려준 상태).
+
+        authorization에는 모델 키가 들어 있어 Secret으로 준다. headers에서는 뺐다. 견줄 때는
+        bearer(키)와 견준다.
+        """
+        received = self._http.get("/_test/requests").raise_for_status().json()
+        for request in received:
+            request["headers"].pop("authorization", None)
+            if request["authorization"] is not None:
+                request["authorization"] = Secret(request["authorization"])
+        return received
 
     def script(
         self,

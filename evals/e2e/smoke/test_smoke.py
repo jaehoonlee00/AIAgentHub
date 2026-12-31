@@ -7,6 +7,7 @@ import json
 
 from aiagenthub_evals.audit import expected_received
 from aiagenthub_evals.fake_otlp import span_problems
+from aiagenthub_evals.secret import bearer
 
 QUESTION = "영업1팀 2026년 4분기 국내출장비가 왜 초과됐는지 알려 줘."
 TOOLS = ["get_budget_status", "list_expenses", "check_expense_policy"]
@@ -38,7 +39,7 @@ def test_one_question_goes_through_every_module(stack) -> None:
     assert stack.decisions() == []
     assert stack.tool_calls() == expected_received(records, [])
 
-    assert [r["authorization"] for r in stack.model.requests()] == [f"Bearer {stack.model_key}"] * 4
+    assert [r["authorization"] for r in stack.model.requests()] == [bearer(stack.model_key)] * 4
     spans = stack.otlp.spans(session_id)
     assert len(spans) == 8  # 실행 1, 모델 4, 도구 3
     assert [span_problems(span) for span in spans] == [[]] * 8

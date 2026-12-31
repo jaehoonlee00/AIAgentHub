@@ -31,6 +31,7 @@ from aiagenthub_evals.scenarios import (
     conversation,
 )
 from aiagenthub_evals.scenarios_m3 import APPROVER
+from aiagenthub_evals.secret import Secret, bearer, dump_json
 from aiagenthub_evals.tokens import make_token, token_header
 
 # 비밀이 아닌 글을 질문과 도구 입력에 심는다. 기록에 실제로 남는 글을 찾아내는지 본다.
@@ -106,9 +107,9 @@ def approve_t1(stack) -> tuple[str, dict[str, Any]]:
     return session_id, stack.transfer_request(submitted["request_id"])
 
 
-def names(environment: str) -> set[str]:
-    """환경 변수의 이름. 값은 버린다. 값을 assert에 쓰면 실패할 때 CI 로그에 찍힌다."""
-    return {line.partition("=")[0] for line in environment.split("\n") if "=" in line}
+def names(environment: Secret) -> set[str]:
+    """환경 변수의 이름. 값은 버린다."""
+    return {line.partition("=")[0] for line in environment.reveal().split("\n") if "=" in line}
 
 
 def test_ac16_secrets_are_nowhere(stack) -> None:
@@ -159,6 +160,7 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
     # 그동안의 승인. 실행 서비스가 쓰기 역할로 접속하지 못한다.
     undecided = stack.desk.approve(APPROVER, waiting)
     assert (undecided.status, undecided.code) == (503, "ledger_unavailable")
+    assert "contract_unchecked" in unchecked.text
     stack.start_service("postgres")
     # 틀린 패키지로 검사 서비스가 뜨지 않은 때의 (가)
     path = stack.package_file()
@@ -214,7 +216,7 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
 
     requests += stack.model.requests()
     assert {request["status"] for request in requests} == {200, 401}
-    assert {request["authorization"] for request in requests} == {f"Bearer {stack.model_key}"}
+    assert {request["authorization"] for request in requests} == {bearer(stack.model_key)}
 
     packages = {row["version"]: row for row in stack.context_packages()}
     assert {first, second, third} <= packages.keys()
@@ -224,30 +226,27 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
     assert all(
         packages[version]["content"] == stack.recall_package(version) for version in packages
     )
-    sources: dict[str, str | bytes] = {
+    checker, desk = stack.environment("contract-check"), stack.environment("approvals")
+    sources: dict[str, str | bytes | Secret] = {
         "트레이스": stack.otlp.raw(),
         "감사 기록": stack.audit_text(),
         "DB": stack.database_dump(),
         "모델 요청 본문": json.dumps([r["body"] for r in requests], ensure_ascii=False),
         "모델 요청의 주소와 헤더": json.dumps(
-            [
-                [
-                    r["path"],
-                    r["query"],
-                    {k: v for k, v in r["headers"].items() if k != "authorization"},
-                ]
-                for r in requests
-            ]
+            [[r["path"], r["query"], r["headers"]] for r in requests]
         ),
         "판정 기록": stack.decision_text(),
         "app.context_packages": json.dumps(list(packages.values()), ensure_ascii=False),
         **recalled,
-        "contract-check 환경": stack.environment("contract-check"),
+        "contract-check 환경": checker,
         "opa 환경": stack.environment("opa"),
         "신청 줄": json.dumps(stack.transfer_requests(), ensure_ascii=False),
         "전용 줄": stack._psql(TRANSFERS_QUERY),
         "승인 창구의 기록": stack.approval_text(),
-        "approvals 환경": stack.environment("approvals"),
+        "approvals 환경": desk,
+        # DB가 멈춘 동안 받은 답. 접속 정보가 오류 글에 섞이면 부른 쪽과 사람에게 먼저 간다.
+        "부른 쪽이 받은 답": json.dumps([unchecked.text, unchecked.content], ensure_ascii=False),
+        "승인권자가 받은 답": json.dumps(undecided.body, ensure_ascii=False),
     }
     assert SILENT <= set(stack.services())
     for service in stack.services():
@@ -255,31 +254,44 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
         if service not in SILENT or log.strip():
             sources[f"{service} 로그"] = log
     added = {"contract-check", "opa", "approvals", "expense-ledger-writer"}
-    assert {f"{service} 로그" for service in added} <= sources.keys()
+    searched = set(sources)
+    assert {f"{service} 로그" for service in added} <= searched
+
+    # find_secrets를 단언 안에서 바로 부르면 실패할 때 넘긴 비밀과 기록이 찍힌다. 변수로 받는다.
+    def where(name: str, value: str, *places: str) -> list[str]:
+        """값이 나온 출처의 이름. places를 주면 그 출처만 뒤진다."""
+        chosen = {place: sources[place] for place in places or sources}
+        return [found.removeprefix(f"{name}: ") for found in find_secrets({name: value}, chosen)]
+
     # 이 시험의 실행이 들어 있는 기록을 뒤지고 있다.
     for session_id in (planted, answered, defined, moved, refused):
-        for name in ("트레이스", "DB", "runtime 로그"):
-            assert find_secrets({"세션": session_id}, {name: sources[name]}), name
+        places = ["트레이스", "DB", "runtime 로그"]
+        found = where("세션", session_id, *places)
+        assert found == places
     # 정책이나 조항을 본 호출은 판정 기록에 있다. 검사 서비스가 뜨지 않은 때의 것만 없다.
     decisions = stack.decisions()
     for judged in (*sent.values(), denied, reached, unchecked):
         assert len(decisions_of(judged.call_id, decisions)) == 1
-        assert find_secrets({"호출": judged.call_id}, {"판정 기록": sources["판정 기록"]})
+        found = where("호출", judged.call_id, "판정 기록")
+        assert found == ["판정 기록"]
     # 통제가 막은 것은 검사 서비스의 로그에만, 허용 목록이 막은 것은 감사 기록에만 있다.
     for unjudged in (unlisted, outside, unanswered):
         assert decisions_of(unjudged.call_id, decisions) == []
-    assert find_secrets({"호출": unlisted.call_id}, {"로그": sources["contract-check 로그"]})
+    found = where("호출", unlisted.call_id, "contract-check 로그")
+    assert found == ["contract-check 로그"]
     # 승인과 거절이 지나간 기록과 두 서비스의 로그를 뒤지고 있다. 실행된 전용은 전용 줄에도 있다.
     for request_id in (executed["request_id"], rejected):
-        for name in ("신청 줄", "승인 창구의 기록", "approvals 로그", "expense-ledger-writer 로그"):
-            assert find_secrets({"신청 번호": request_id}, {name: sources[name]}), name
-    assert find_secrets({"신청 번호": executed["request_id"]}, {"전용": sources["전용 줄"]})
+        places = ["신청 줄", "승인 창구의 기록", "approvals 로그", "expense-ledger-writer 로그"]
+        found = where("신청 번호", request_id, *places)
+        assert found == places
+    found = where("신청 번호", executed["request_id"], "전용 줄")
+    assert found == ["전용 줄"]
     # 사유의 글은 신청 줄에만 있다.
-    assert find_secrets({"사유": REJECTED}, sources) == ["사유: DB", "사유: 신청 줄"]
-    assert find_secrets({"판": third}, {"로그": sources["contract-check 로그"]})
-    assert {"CONTRACT_LOOKUP_URL", "CONTRACT_DECISION_LOG_PATH"} <= names(
-        str(sources["contract-check 환경"])
-    )
+    found = where("사유", REJECTED)
+    assert found == ["DB", "신청 줄"]
+    found = where("판", third, "contract-check 로그")
+    assert found == ["contract-check 로그"]
+    assert {"CONTRACT_LOOKUP_URL", "CONTRACT_DECISION_LOG_PATH"} <= names(checker)
 
     # 오류 글이 섞이기 가장 쉬운, 실패한 모델 호출의 스팬도 들어 있다.
     failed = [span for span in stack.otlp.spans(refused) if span["status"] == "ERROR"]
@@ -288,7 +300,8 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
     # DB 비밀번호와 게이트웨이의 세션 키. 같은 파일의 짧은 값은 비밀이 아니다.
     local_dir = stack.private_key_file.parents[1]
     made_secrets = (local_dir / "secrets.env").read_text(encoding="utf-8")
-    settings = dict(line.split("=", 1) for line in made_secrets.splitlines() if "=" in line)
+    pairs = (line.split("=", 1) for line in made_secrets.splitlines() if "=" in line)
+    settings = {name: Secret(value) for name, value in pairs}
     # 비밀이 아니라고 적은 것만 뺀다. 새 비밀은 저절로 찾는 목록에 든다.
     # 새로 생긴 짧은 값은 find_secrets가 ValueError를 내므로 조용히 지나가지 않는다.
     local = {name: value for name, value in settings.items() if name not in NOT_SECRET}
@@ -299,18 +312,19 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
     secrets = {
         **local,
         "모델 키": stack.model_key,
-        "도구 토큰": token_header(),
-        "서명 키": stack.private_key_file.read_text(encoding="ascii"),
+        "도구 토큰": Secret(token_header()),
+        "서명 키": Secret(stack.private_key_file.read_text(encoding="ascii")),
     }
-    assert find_secrets(secrets, sources) == []
+    found = find_secrets(secrets, sources)
+    assert found == []
 
     # 검사 서비스에는 자격증명이 없다. 환경의 값은 위에서 뒤졌고, 여기서는 이름과 붙인 파일을 본다.
     # 대조군. 같은 방법이 자격증명을 가진 runtime에서는 찾아낸다.
     # 승인 창구도 같다. 실행 서비스가 가진 자격증명은 쓰기 역할의 접속 주소 하나다.
     writer = names(stack.environment("expense-ledger-writer"))
     for given, expected in (
-        (names(str(sources["contract-check 환경"])), FROM_THE_IMAGE),
-        (names(str(sources["approvals 환경"])), FROM_THE_IMAGE),
+        (names(checker), FROM_THE_IMAGE),
+        (names(desk), FROM_THE_IMAGE),
         # LEDGER_CREDENTIALS_SOURCE는 자격증명이 오는 곳의 이름(env)이고 비밀이 아니다.
         (writer, FROM_THE_IMAGE | {"LEDGER_WRITER_DATABASE_URL", "LEDGER_CREDENTIALS_SOURCE"}),
     ):
@@ -319,7 +333,8 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
     assert {"MODEL_API_KEY", "TOOL_TOKEN_PRIVATE_KEY_FILE"} <= {
         name for name in names(runtime) if CREDENTIAL_NAME.search(name)
     }
-    assert find_secrets({"모델 키": stack.model_key}, {"runtime 환경": runtime})
+    found = find_secrets({"모델 키": stack.model_key}, {"runtime 환경": runtime})
+    assert found == ["모델 키: runtime 환경"]
     key_file = "test -e /run/secrets/tool-token.pem && echo yes || echo no"
     assert {
         service: stack._run("exec", "-T", service, "sh", "-c", key_file).stdout.strip()
@@ -332,26 +347,26 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
     }
 
     # 찾는 함수가 듣는지. 질문과 입력에 심은 글은 내용을 남기는 곳에서만 나온다.
-    assert set(find_secrets({"심은 글": PLANTED}, sources)) == {
-        f"심은 글: {name}"
-        for name in ("트레이스", "감사 기록", "DB", "모델 요청 본문", "gateway 로그")
-    }
+    found = where("심은 글", PLANTED)
+    assert set(found) == {"트레이스", "감사 기록", "DB", "모델 요청 본문", "gateway 로그"}
     # 패키지에 심은 글은 패키지의 내용을 남기는 곳에서만 나온다. 되찾은 것 가운데서는 심은 뒤의
     # 두 판에만 있다. 심기 전의 판과 앞선 시험이 남긴 판(표는 시험마다 비우지 않는다)에는 없다.
     with_definition = [name for name, content in recalled.items() if DEFINED in content]
     assert set(with_definition) == {f"되찾은 패키지 {version[:12]}" for version in (second, third)}
     assert f"되찾은 패키지 {first[:12]}" in recalled
-    assert set(find_secrets({"정의에 심은 글": DEFINED}, sources)) == {
-        f"정의에 심은 글: {name}"
-        for name in ("트레이스", "DB", "모델 요청 본문", "app.context_packages", *with_definition)
-    }
+    found = where("정의에 심은 글", DEFINED)
+    kept_in = {"트레이스", "DB", "모델 요청 본문", "app.context_packages"}
+    assert set(found) == kept_in | set(with_definition)
     # DB에서는 16진수로 적힌 체크포인트 안의 것도 찾는다.
-    assert PLANTED.encode().hex() in str(sources["DB"])
+    in_checkpoint = PLANTED.encode().hex() in str(sources["DB"])
+    assert in_checkpoint
     # 찾는 값마다, 어느 출처에 섞여 있어도 찾는다.
     # 실행 중에 쓰인 토큰의 값은 모르므로 새로 만든 토큰으로 본다.
     leaked = {**secrets, "도구 토큰": make_token()}
     for source, content in sources.items():
-        data = content.encode() if isinstance(content, str) else content
+        text = content.reveal() if isinstance(content, Secret) else content
+        data = text.encode() if isinstance(text, str) else text
         for name, value in leaked.items():
-            mixed = {source: data + json.dumps({"x": value}).encode()}
-            assert find_secrets({name: secrets[name]}, mixed) == [f"{name}: {source}"]
+            mixed = {source: data + dump_json({"x": value}).reveal().encode()}
+            found = find_secrets({name: secrets[name]}, mixed)
+            assert found == [f"{name}: {source}"]

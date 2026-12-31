@@ -18,7 +18,7 @@ import tarfile
 import time
 import uuid
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
@@ -39,6 +39,7 @@ from aiagenthub_evals.parts import part_of
 from aiagenthub_evals.scenarios import REQUESTER, TRANSFER, TRANSFER_TOOL
 from aiagenthub_evals.scenarios import query as metric_query
 from aiagenthub_evals.scenarios_m3 import ITEM, QUARTER
+from aiagenthub_evals.secret import Secret, bearer, dump_json, reveal
 from aiagenthub_evals.tokens import KEY_FILE_VARIABLE, make_token
 from aiagenthub_evals.transfer_trail import Trail, trail_of
 
@@ -84,6 +85,9 @@ MODEL_URL = "http://fake-model:9201/v1"
 MODEL_2_URL = "http://fake-model-2:9201/v1"
 GATEWAY_URL = "http://gateway:9102/mcp"
 LEDGER_URL = "http://expense-ledger:9101/mcp"
+
+# compose 명령 하나를 기다리는 시간. 이미지를 처음 만드는 때를 덮는다.
+COMPOSE_TIMEOUT_SECONDS = 900
 
 # 셸에서 받아들이는 변수. 내려받는 곳만이다. 나머지는 개발용 값이 섞이지 않게 지운다.
 DOWNLOADS = {
@@ -214,7 +218,7 @@ class Stack:
         command = [sys.executable, str(ROOT / "infra/tools/make_secrets.py"), str(LOCAL)]
         subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
         self.private_key_file = LOCAL / "keys/tool-token.pem"
-        self.model_key = f"e2e-model-key-{secrets.token_hex(12)}"
+        self.model_key = Secret(f"e2e-model-key-{secrets.token_hex(12)}")
 
         # 구성이 읽는 이름은 .env.example에 없어도 지운다. 새 변수를 거기에 빠뜨려도 새지 않는다.
         read = "".join(
@@ -230,7 +234,7 @@ class Stack:
             for name, value in os.environ.items()
             if name in DOWNLOADS or not (name in ours or name.startswith("COMPOSE_"))
         }
-        self._defaults = {
+        self._defaults: dict[str, str | Secret] = {
             "ENV_FILE": "",
             "LOCAL_DIR": str(LOCAL),
             "API_PORT": str(API_PORT),
@@ -421,9 +425,9 @@ class Stack:
         # 내용의 SHA-256이 판이므로 줄 바꿈이 바뀌지 않게 바이트로 받는다.
         return self._run("exec", "-T", "runtime", *command, text=False).stdout.decode("utf-8")
 
-    def environment(self, service: str) -> str:
+    def environment(self, service: str) -> Secret:
         """서비스의 컨테이너에 준 환경 변수. 비밀을 찾을 때 쓴다. 값이 그대로 들어 있다."""
-        return self._run("exec", "-T", service, "env").stdout
+        return Secret(self._run("exec", "-T", service, "env").stdout)
 
     def logs(self, service: str) -> str:
         """서비스의 로그 전부. 설정을 바꾸느라 없앤 컨테이너의 것도 들어 있다.
@@ -443,24 +447,27 @@ class Stack:
 
     def call_tool(
         self,
-        token: str | None,
+        token: Secret | None,
         tool: str,
         arguments: dict[str, Any],
         *,
         url: str = GATEWAY_URL,
         service: str = "boundary-client",
         step_id: str | None = None,
+        repeated: Mapping[str, str] | None = None,
     ) -> DirectCall:
         """service의 컨테이너 안에서 url로 도구를 직접 부른다. token은 make_token()으로 만든다.
 
         step_id는 접수 키(X-Tool-Step-Id)다. 주지 않으면 호출마다 새 값이다. 같은 단계의 재호출을
         만들려면 같은 세션의 토큰과 같은 step_id로 두 번 부른다.
+        repeated의 헤더는 이미 있는 것을 덮지 않고 뒤에 한 번 더 싣는다.
         """
         call_id, trace_id, headers = self._call_headers(token, step_id)
+        lines = [*headers.items(), *(repeated or {}).items()]
         # 토큰이 프로세스 목록에 남지 않게 표준 입력으로 준다.
-        sent = {"url": url, "headers": headers, "tool": tool, "arguments": arguments}
+        sent = {"url": url, "headers": lines, "tool": tool, "arguments": arguments}
         command = ["exec", "-T", service, "python", "-c", CALL_TOOL]
-        answer = json.loads(self._run(*command, stdin=json.dumps(sent)).stdout)
+        answer = json.loads(self._run(*command, stdin=dump_json(sent)).stdout)
         return DirectCall(call_id, trace_id, **answer)
 
     def request_transfer(
@@ -483,7 +490,7 @@ class Stack:
         token = make_token(agent=agent, user=user, session_id=session_id)
         return self.call_tool(token, TRANSFER_TOOL, {**TRANSFER, **changes}, step_id=step_id)
 
-    def send_arguments(self, token: str, tool: str, arguments: str) -> RawCall:
+    def send_arguments(self, token: Secret, tool: str, arguments: str) -> RawCall:
         """도구 입력을 JSON의 글 그대로 게이트웨이에 보낸다. 같은 키가 두 번 든 입력에 쓴다.
 
         MCP 서버가 어느 값으로 실행했는지는 전용 신청으로는 볼 수 없다. 받은 값이 결과에 드러나는
@@ -494,7 +501,7 @@ class Stack:
         body = f'{head}{{"name": {json.dumps(tool)}, "arguments": {arguments}}}}}'
         sent = {"url": GATEWAY_URL, "headers": headers, "body": body}
         command = ["exec", "-T", "boundary-client", "python", "-c", SEND_BODY]
-        answer = json.loads(self._run(*command, stdin=json.dumps(sent)).stdout)
+        answer = json.loads(self._run(*command, stdin=dump_json(sent)).stdout)
         return RawCall(call_id, trace_id, **answer)
 
     def can_connect(self, service: str, host: str, port: int) -> bool:
@@ -675,7 +682,7 @@ class Stack:
             return "".join(new[len(old) :] for old, new in zip(before, after, strict=True))
         raise AssertionError(f"{service}이(가) 떴다")
 
-    def set_model(self, base_url: str, name: str, key: str | None = None) -> None:
+    def set_model(self, base_url: str, name: str, key: Secret | None = None) -> None:
         """모델 설정만 바꿔 runtime을 다시 만든다. 주소는 model_url이나 model_2_url이다.
 
         model.base_url은 이 컴퓨터에서 본 주소라 runtime에서는 닿지 않는다.
@@ -826,12 +833,12 @@ class Stack:
             (FAILURE_LOGS / f"{service}.log").write_text(self.logs(service), encoding="utf-8")
         print(f"\n서비스 로그: {FAILURE_LOGS.relative_to(ROOT)}/", file=sys.stderr)
 
-    def _defaults_of(self, service: str) -> dict[str, str]:
+    def _defaults_of(self, service: str) -> dict[str, str | Secret]:
         prefix = CONFIGURED[service]
         names = [name for name in self._settings if name.startswith(prefix)]
         return {name: self._defaults.get(name, "") for name in names}
 
-    def _configure(self, service: str, **settings: str) -> None:
+    def _configure(self, service: str, **settings: str | Secret) -> None:
         if all(self._settings.get(name, "") == value for name, value in settings.items()):
             return
         self._changed = True
@@ -868,21 +875,21 @@ class Stack:
         return result.stdout, result.stderr
 
     def _call_headers(
-        self, token: str | None, step_id: str | None = None
-    ) -> tuple[str, str, dict[str, str]]:
+        self, token: Secret | None, step_id: str | None = None
+    ) -> tuple[str, str, dict[str, str | Secret]]:
         """직접 보내는 호출의 call_id, trace_id, 헤더
 
         접수 키(X-Tool-Step-Id)는 주지 않으면 호출마다 새로 만든다. 하네스라면 도구 단계마다 새
         값이다. 그래서 직접 보낸 전용 신청은 입력이 같아도 하나하나가 새 신청이다.
         """
         call_id, trace_id = str(uuid.uuid4()), secrets.token_hex(16)
-        headers = {
+        headers: dict[str, str | Secret] = {
             "X-Tool-Call-Id": call_id,
             "X-Tool-Step-Id": step_id or str(uuid.uuid4()),
             "traceparent": f"00-{trace_id}-{secrets.token_hex(8)}-01",
         }
         if token is not None:
-            headers["Authorization"] = f"Bearer {token}"
+            headers["Authorization"] = bearer(token)
         return call_id, trace_id, headers
 
     def _record_path(self, service: str) -> str:
@@ -919,18 +926,32 @@ class Stack:
         _refill(CONTEXT_PACKAGES, ROOT / "packages/context")
 
     def _run(
-        self, *args: str, stdin: str | None = None, text: bool = True, check: bool = True
+        self,
+        *args: str,
+        stdin: str | Secret | None = None,
+        text: bool = True,
+        check: bool = True,
     ) -> subprocess.CompletedProcess[Any]:
+        """docker compose를 부른다. 비밀이 든 표준 입력은 Secret으로 준다(dump_json).
+
+        args는 프로세스 목록과 실패한 시험의 출력에 남으므로 비밀을 넣지 않는다.
+        """
         files = ["-p", PROJECT, "-f", "infra/compose.e2e.yaml"]
-        result = subprocess.run(
-            [str(ROOT / "infra/tools/compose.sh"), *files, *args],
-            env=self._shell | self._settings,
-            input=stdin,
-            stdin=subprocess.DEVNULL if stdin is None else None,
-            capture_output=True,
-            text=text,
-            timeout=900,
-        )
+        try:
+            result = subprocess.run(
+                [str(ROOT / "infra/tools/compose.sh"), *files, *args],
+                env=self._shell | {name: reveal(v) for name, v in self._settings.items()},
+                input=None if stdin is None else reveal(stdin),
+                stdin=subprocess.DEVNULL if stdin is None else None,
+                capture_output=True,
+                text=text,
+                timeout=COMPOSE_TIMEOUT_SECONDS,
+            )
+        except Exception as error:
+            # subprocess의 프레임은 꺼낸 환경 변수와 표준 입력, 받은 출력을 인자로 갖고 있다.
+            # 잇지 않고 여기서 새로 낸다. 잇거나 그대로 두면 pytest가 그 인자를 찍는다.
+            problem = f"{type(error).__name__} {getattr(error, 'strerror', None) or ''}".strip()
+            raise RuntimeError(f"docker compose {args[0]}을(를) 마치지 못했다: {problem}") from None
         if check and result.returncode != 0:
             problem = result.stderr if text else result.stderr.decode("utf-8", "replace")
             raise RuntimeError(f"docker compose {args[0]}이(가) 실패했다\n{problem[-3000:]}")

@@ -32,6 +32,7 @@ from aiagenthub_evals.scenarios_m3 import (
     requesting,
     script,
 )
+from aiagenthub_evals.secret import bearer
 from aiagenthub_evals.tokens import make_token
 
 WRITER = "expense-ledger-writer"
@@ -162,9 +163,9 @@ def test_desk_helpers_list_refuse_reject_and_record(stack, tmp_path: Path) -> No
     assert (own.status, own.code) == (403, "not_permitted")
     nobody = stack.desk.call("POST", f"/v1/transfer-requests/{request_id}/approve")
     assert nobody.status == 401
-    bearer = {"Authorization": f"Bearer {make_token(user=APPROVER)}"}
+    headers = {"Authorization": bearer(make_token(user=APPROVER))}
     tokened = stack.desk.call(
-        "POST", f"/v1/transfer-requests/{request_id}/approve", APPROVER, headers=bearer
+        "POST", f"/v1/transfer-requests/{request_id}/approve", APPROVER, headers=headers
     )
     assert (tokened.status, tokened.code) == (401, "missing_identity")
     assert stack.transfer_request(request_id)["status"] == "pending"

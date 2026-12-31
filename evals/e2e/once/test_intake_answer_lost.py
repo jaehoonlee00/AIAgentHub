@@ -36,6 +36,10 @@ def test_http_502_after_intake_leaves_one_request(stack, once, talk, intake_prox
     assert session["submitted_requests"] == []
     [lost] = talk.results(TRANSFER_TOOL)
     assert lost["error_kind"] == "call_failed"
+    # 두 번 보낸 것이 모두 경계를 지났고, 감사 기록 둘이 하네스가 아는 호출 하나로 이어진다.
+    records = [r for r in stack.audit(talk.session_id, at_least=2) if r.tool == TRANSFER_TOOL]
+    assert [(r.call_id, r.outcome) for r in records] == [(lost["call_id"], "success")] * 2
+    assert {r.step_id for r in records} == {row["step_id"]}
     [told] = talk.told_model()
     assert "반영됐는지 알 수 없다" in told and "접수되지 않았다" not in told
 
