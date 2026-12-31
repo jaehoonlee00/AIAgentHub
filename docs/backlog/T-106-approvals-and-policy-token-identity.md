@@ -71,11 +71,13 @@ owns: [services/approvals/, packages/policy/, services/gateway/, contracts/gatew
 
 **검증.**
 
-- `make check`: `2992 passed, 2 skipped`, `== 결과: 통과`.
-- `make check-integration`: 591개 통과(74 + 340 + 177. 세 몫으로 나눴다)
-- `make e2e`: `133 passed`
+- `make check`: `3094 passed, 2 skipped`(T-105, T-116을 받아 맞춘 뒤), `== 결과: 통과`.
+- `make check-integration`(맞추기 전): 591개 통과(74 + 340 + 177. 세 몫으로 나눴다)
+- `make e2e`(맞추기 전): `133 passed`. 맞춘 뒤의 것은 CI가 돌린다
 
 **가정한 것과 확인하지 못한 것.** 토큰과 공개 키는 시험이 만든 것이다. 진짜 Keycloak이 낸 토큰으로는 돌려 보지 않았다(구성은 T-108, 종단 시험은 T-109). 진입 API가 클레임을 싣는 것(T-105)과도 아직 붙여 보지 않았다. 지금의 구성은 모두 `header`와 `data/`라 동작이 바뀌지 않는다.
+
+**계약이 막지 않는 것.** `iat`가 미래인 로그인 토큰은 승인 창구도 받는다(진입 API와 같다. PR 125의 검토). 만들려면 Keycloak의 서명 키가 있어야 한다. 뒤에 한 작업으로 함께 맞춘다.
 
 **다음 작업이 알 것.** 단계 2의 구성(T-108)은 OPA에 `data` 자리에 `packages/policy/data-token`을 붙인다. 둘을 함께 붙이지 않는다.
 
