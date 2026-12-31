@@ -566,6 +566,11 @@ def test_transfer_words_may_leave_joins_and_budget_empty(doc: Doc) -> None:
         ({"to": ["으로", "에서"]}, "transfer_words.to", "transfer_words.from"),
         ({"joins": ["의", "로"]}, "transfer_words.joins", "transfer_words.to"),
         ({"joins": ["한테서"]}, "transfer_words.joins", "transfer_words.from"),
+        ({"only_from": ["신청해"]}, "transfer_words.only_from", "transfer_words.other_words"),
+        ({"only_to": ["끌어오게"]}, "transfer_words.only_to", "transfer_words.only_from"),
+        ({"objects": ["로"]}, "transfer_words.objects", "transfer_words.to"),
+        ({"lookup_ends": ["에서"]}, "transfer_words.lookup_ends", "transfer_words.from"),
+        ({"period_ends": ["원"]}, "transfer_words.period_ends", "transfer_words.number_ends"),
     ],
 )
 def test_attached_words_of_transfer_do_not_overlap(

@@ -678,6 +678,11 @@ def test_transfer_line_names_both_sides(
         ("영업1팀", "영업3팀으로 전용 신청해 줘"),
         ("영업1팀", "영업2팀에서 전용 신청해 줘"),
         ("영업1팀", "영업2팀에서 전용"),
+        # 숫자로 시작하지 않는 낱말은 금액이 아니다
+        ("영업1팀", "영업2팀에서 ,원 전용 신청해 줘"),
+        # 같은 부서를 두 번 말했고 한 자리는 가려지지 않는다
+        ("영업3팀", "영업2팀 500,000원 줘. 영업2팀에서 전용 신청해 줘."),
+        ("영업3팀", "영업2팀 예산을 영업2팀으로 500,000원 전용 신청해 줘"),
         # 이름에 문장 부호가 붙었다
         ("영업1팀", "영업2팀으로? 500,000원 전용 신청해 줘"),
         ("영업1팀", "500,000원 전용 신청해 줘. 영업3팀으로."),
@@ -834,6 +839,12 @@ def test_transfer_line_does_not_take_the_department_of_an_earlier_request(
         "영업2팀은 됐어",
         "영업2팀은 보지 마",
         "영업2팀 300,000원 줘",
+        "영업2팀 줘",  # "해", "야", "줘"는 조회의 말이 아니다
+        "영업2팀을 줘",
+        "영업2팀 국내출장비 편성해 줘",
+        "영업2팀 국내출장비 집행해 줘",
+        "영업2팀은 남아야",
+        "영업2팀은 부족해",
     ],
 )
 def test_transfer_line_needs_an_earlier_message_that_looks_up(
@@ -844,6 +855,33 @@ def test_transfer_line_needs_an_earlier_message_that_looks_up(
     assert transfer_line(package, messages) is None
     messages[2] = "영업3팀으로 200,000원 전용 신청해 줘"
     assert transfer_line(package, messages) is None
+
+
+@pytest.mark.parametrize("between", ["인사팀은?", "출장비는?", "", "됐어. 이제 우리 팀 얘기야."])
+def test_transfer_line_uses_only_the_message_just_before(package: Package, between: str) -> None:
+    """다른 쪽 부서는 바로 앞의 메시지에서 읽은 것만 쓴다. 더 앞의 부서는 쓰지 않는다.
+
+    사이의 메시지가 코드가 읽지 못한 부서를 말했을 수 있다("인사팀은?").
+    """
+    request = "영업2팀에서 500,000원 전용 신청해 줘"
+    assert transfer_line(package, [lookup("영업3팀"), request]) == from_line("영업2팀", "영업3팀")
+    assert transfer_line(package, [lookup("영업3팀"), between, request]) is None
+    demo = "영업2팀 같은 비목에서 500,000원을 전용 신청해 줘."
+    assert transfer_line(package, [lookup("영업3팀"), between, demo]) is None
+
+
+def test_transfer_line_stays_cheap_on_names_run_together(package: Package) -> None:
+    """이름을 공백 없이 이은 긴 글에서도 일이 길이에 비례한다(붙은 것을 낱말 끝까지 읽지 않는다)."""
+
+    def seconds(count: int) -> float:
+        started = time.perf_counter()
+        long = "영업2팀" * count + " 500,000원 전용"
+        assert transfer_line(package, [lookup("영업3팀"), long]) is None
+        return time.perf_counter() - started
+
+    seconds(100)
+    small, large = seconds(2000), seconds(16000)
+    assert large < small * 40  # 여덟 배의 글이다. 제곱이면 예순네 배다
 
 
 def test_transfer_line_is_not_written_without_the_tool(package: Package) -> None:

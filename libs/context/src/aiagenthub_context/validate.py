@@ -347,6 +347,7 @@ def _check_transfer_words(doc: Mapping[str, Any], out: list[Problem]) -> None:
     """규칙 10. 붙는 말(from, to, joins)끼리, 그 밖의 낱말 셋끼리 서로 겹치지 않는다.
 
     다른 이름 뒤에 붙는 말(objects)과 조회의 말(lookup_ends)은 from, to와 겹치지 않는다.
+    금액의 말(number_ends)과 연도, 분기의 말(period_ends)도 서로 겹치지 않는다.
 
     맞추는 꼴로 같은 말만 겹침이다. 한 말이 다른 말의 앞부분인 것은 겹침이 아니다.
     """
@@ -358,6 +359,7 @@ def _check_transfer_words(doc: Mapping[str, Any], out: list[Problem]) -> None:
         ("other_words", "only_from", "only_to"),
         ("from", "to", "objects"),
         ("from", "to", "lookup_ends"),
+        ("number_ends", "period_ends"),
     )
     reported: set[tuple[str, str]] = set()
     for keys in groups:

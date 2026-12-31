@@ -217,7 +217,7 @@ def _read(package: Package, message: str, earlier_year: int | None) -> _Read:
     return _Read(axes, stated_year, kept)
 
 
-_AFTER_NAME = re.compile(rf"(\S*)((?: \S+){{0,{_BUDGET_REACH}}})")
+_WORDS_AFTER = re.compile(rf"(?: \S+){{0,{_BUDGET_REACH}}}")
 
 
 def _starts(found: Iterable[Mention], kinds: tuple[str, ...] | None) -> dict[int, Mention]:
@@ -237,8 +237,9 @@ def _starts(found: Iterable[Mention], kinds: tuple[str, ...] | None) -> dict[int
 
 def _number_end(word: str) -> str | None:
     """숫자로 시작하는 낱말에서 ASCII 숫자와 쉼표를 뗀 나머지. 숫자로 시작하지 않으면 None이다."""
-    rest = word.lstrip("0123456789,")
-    return None if rest == word else rest
+    if not word[:1].isascii() or not word[:1].isdigit():
+        return None
+    return word.lstrip("0123456789,")
 
 
 def _side(
@@ -253,18 +254,22 @@ def _side(
     낱말(between), 비목과 기간의 이름, 연도와 분기만 올 수 있고 문장 부호가 붙으면 안 된다.
     떨어진 낱말로는 받는 부서를 가리지 않는다. names는 낱말의 자리마다의 비목과 기간의 이름이다.
     """
-    match = _AFTER_NAME.match(text, end)
-    if match is None:
+    # 붙은 것은 가장 긴 가리는 말보다 한 글자 더까지만 읽는다. 그보다 길면 가리는 말이 아니다.
+    # 낱말 끝까지 읽으면 이름을 공백 없이 길게 이은 글에서 일이 길이의 제곱으로 는다.
+    reach = max(len(one) for one in (*words.source, *words.target, *words.joins)) + 1
+    glued = text[end : end + reach].partition(" ")[0]
+    if len(glued) == reach:
         return None
-    glued = match.group(1)
+    match = _WORDS_AFTER.match(text, end + len(glued))
+    assert match is not None  # 빈 글에도 맞는 식이다
     if glued in words.target:
         return _TRANSFER_TO
     if glued in words.source:
         return _TRANSFER_FROM
     if glued and glued not in words.joins:
         return None
-    at = match.end(1)
-    for raw in match.group(2).split(" ")[1:]:
+    at = match.start()
+    for raw in match.group().split(" ")[1:]:
         at += 1  # 낱말 앞의 공백
         start, at = at, at + len(raw)
         word = raw.rstrip(_WORD_END)
@@ -310,7 +315,7 @@ def _all_words_known(words: TransferWords, text: str, names: dict[int, Mention],
                 amounts += 1
             elif end not in words.period_ends:
                 return False
-        elif word in words.other or word in sided:
+        elif word in words.other or word in words.between or word in sided:
             continue
         elif not any(
             word.startswith(noun) and word[len(noun) :] in after_name for noun in words.budget
@@ -396,13 +401,11 @@ def _transfer_line(
     if not _looked_up(package, words, earlier_messages[-1]):
         return None
     between = _starts(mentioned, (DIMENSIONS[1], "group", "period"))
-    # 같은 부서를 두 번 말했으면 가려진 쪽이 하나일 때만 적는다.
-    sides = {
-        side for one in named if (side := _side(package, words, text, between, one.end)) is not None
-    }
-    if len(sides) != 1:
-        return None
+    # 같은 부서를 두 번 말했으면 모든 자리가 같은 쪽으로 가려질 때만 적는다.
+    sides = {_side(package, words, text, between, one.end) for one in named}
     side = sides.pop()
+    if sides or side is None:
+        return None
     if not _all_words_known(
         words, text, _starts(mentioned, (*DIMENSIONS, "group", "period")), side
     ):
