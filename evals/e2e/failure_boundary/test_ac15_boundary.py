@@ -40,7 +40,7 @@ def test_ac15_runtime_cannot_reach_the_mcp_server(stack) -> None:
 
 
 def test_policy_engine_is_reached_only_by_the_askers(stack) -> None:
-    """정책 엔진에는 검사 서비스와 승인 창구만 닿는다. 하네스, 게이트웨이, 원장에서는 연결이 맺어지지 않는다.
+    """정책 엔진에는 검사 서비스와 승인 창구만 닿는다. 하네스, 게이트웨이, 원장에서는 닿지 않는다.
 
     정책 엔진은 부르는 쪽을 확인하지 않고 묻는 대로 답한다. 닿으면 누가 신청할 수 있는지와 한도를
     알아낼 수 있다(docs/architecture/m3.md의 네트워크).

@@ -2,7 +2,7 @@
 id: T-095
 title: 승인 창구와 실행 서비스를 구성에 넣기, 네트워크, 변수 표, make reset-ledger
 role: platform-dev
-status: todo
+status: done
 phase: 4
 milestone: M3
 depends_on: [T-092, T-093, T-094]
@@ -42,4 +42,34 @@ owns: [infra/, .env.example, contracts/common.md, Makefile, scripts/tests/test_e
 
 ## 결과
 
-(끝낼 때 채운다)
+**한 일.**
+
+- 구성에 승인 창구(`approvals`)와 실행 서비스(`expense-ledger-writer`)를 넣었다. `make up` 하나로 신청, 승인, 실행이 끝까지 돈다. `LEDGER_WRITER_DATABASE_URL`은 실행 서비스에만 간다. 승인 창구는 비밀 없이 루프백 8010(`APPROVALS_PORT`)에만 열고 기록을 볼륨 `approval-records`에 남긴다. 둘 다 `stop_grace_period`가 30초다.
+- `runtime`에 `AGENT_MAX_TOOL_CALLS_PER_RESPONSE`와 `AGENT_HUMAN_TEXT_TOOLS`를 기본값과 함께 넘긴다. `TEST_WRITER_PAUSE`, `TEST_WRITER_PAUSE_SECONDS`는 종단 시험의 구성에만 넘긴다. `contracts/common.md`의 M3 표와 `.env.example`에 넣었다. 표의 머리는 T-086이 이미 되돌려 두었다.
+- `make reset-ledger`가 신청과 전용을 모두 지운다.
+- `docs/backlog/inbox/T-094-up-recreates-policy-engine.md`를 닫았다. `infra/tools/up.sh`가 부를 때마다 `opa`도 새로 만든다. 옛 패키지를 읽은 서비스를 다시 시작하는 일에 실행 서비스를 더했다.
+
+**정한 것.**
+
+- **네트워크 `policy`를 나눴다**(ADR-T095-01). `policy`에는 OPA와 검사 서비스, 새 `policy-approval`에는 OPA와 승인 창구만 붙는다. 검사 서비스에서 승인 창구로 가는 길이 닫힌다. 조정자의 동의를 받았다. 네트워크는 여덟에서 열둘이 됐다(Langfuse를 합치면 열넷).
+- **`approvals-port`를 더했다.** `internal` 네트워크에만 붙은 컨테이너는 호스트에 포트를 열 수 없다. 작업 파일과 계약에 없던 네트워크다. `postgres-port`를 함께 쓰면 승인 창구가 DB에 닿아 따로 두었다.
+- 실행 서비스의 healthcheck는 `/healthz`다. 비밀번호가 틀려 DB에 닿지 못하면 `make up`이 알린다. 승인 창구는 `/healthz`가 없어 포트로 본다.
+- 승인 창구는 아무 서비스도 기다리지 않는다(`depends_on`이 없다).
+
+**owns에 더한 경로와 까닭.** 네트워크를 나눈 글이 구성과 함께 바뀌어야 해서 `contracts/policy/README.md`, `docs/architecture/m3.md`(1절의 표, 6절의 "남는 위험"), `docs/decisions/`를 이 PR에서 고쳤다(조정자가 정했다). `evals/e2e/failure_boundary/`는 정책 엔진의 주소가 둘이 된 것(AC-15의 시험)과 PR 99의 제안(AC-16의 출처에 승인 창구의 기록과 두 서비스의 환경) 때문이다. T-097의 "참고"에 종단 시험의 도우미가 아직 모르는 것을 적었다.
+
+**검증.**
+
+- `make check`: `2407 passed, 2 skipped, 672 deselected`, 결과 통과.
+- 통합 시험: 570개 통과. 나눠서 함께 돌렸다(구성 시험 밖 499, `infra/tests/` 71). `make check-integration` 한 번으로는 CI가 돌린다.
+- 종단 시험: 102개 통과. 프로젝트 이름, 포트, 이미지 태그를 달리한 사본 둘에서 나눠 함께 돌렸다(50, 52).
+- 클라우드 세션의 구성(`infra/tools/cloud.sh up`)에서 `fin-kim`의 T1을 게이트웨이로 접수하고 승인권자의 명령으로 결정했다. `fin-kim`의 승인은 403 `not_budget_owner`, `lead-park`의 승인은 `실행됨`이고 영업3팀의 가용 잔액이 -500,000에서 0이 됐다. `make reset-ledger` 뒤에 -500,000이다. 같은 흐름이 `infra/tests/test_compose.py`에 시험으로 있다.
+- 정책 엔진이나 실행 서비스가 내려가 있는 동안의 승인은 503이고 원장이 그대로다. 정책 엔진이 없을 때의 신청은 `policy_unchecked`다. 다시 뜨면 다른 서비스를 다시 띄우지 않아도 이어진다.
+
+**가정한 것과 확인하지 못한 것.**
+
+- 신청은 모델을 거치지 않고 하네스의 자리에서 게이트웨이로 직접 보냈다. 대화에서 신청하는 것은 T-096과 T-097 뒤에 본다. 실제 모델은 부르지 않았다.
+- 도구 토큰의 키를 다시 만든 뒤 `runtime`과 원장 MCP 서버를 다시 띄우는 절차는 코드로 본 것이고 돌려 보지 않았다.
+- 구성 시험은 네트워크를 스물여섯까지 쓴다. 개발용 구성(열둘)을 띄운 채 돌리면 주소 범위가 모자란다. `infra/README.md`에 적었다.
+
+**새로 생긴 일.** 없다.
