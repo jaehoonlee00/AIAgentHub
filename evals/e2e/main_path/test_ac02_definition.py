@@ -2,7 +2,14 @@
 
 QUESTION = "영업1팀 2026년 4분기 국내출장비가 왜 초과됐는지 알려 줘."
 MARK = "표식-ac02-7f3a"
-TOOLS = ["query_budget_metric", "get_budget_status", "list_expenses", "check_expense_policy"]
+TOOLS = [
+    "query_budget_metric",
+    "get_budget_status",
+    "list_expenses",
+    "check_expense_policy",
+    "request_budget_transfer",
+    "get_transfer_requests",
+]
 
 
 def requests_of_a_new_session(stack) -> list[dict]:
@@ -39,4 +46,4 @@ def test_ac02_instructions_and_tools_come_from_the_definition(stack) -> None:
 
     for body in requests_of_a_new_session(stack):
         assert MARK in instructions(body)
-        assert tools(body) == ["check_expense_policy", "get_budget_status", "query_budget_metric"]
+        assert tools(body) == sorted(set(TOOLS) - {"list_expenses"})

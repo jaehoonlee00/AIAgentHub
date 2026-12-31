@@ -4,6 +4,9 @@ tools:
   - get_budget_status
   - list_expenses
   - check_expense_policy
+  # 전용 신청과 그 상태. 실제 모델이 쓰기 도구를 보는 것은 여기부터다(T-096).
+  - request_budget_transfer
+  - get_transfer_requests
   # 맨 뒤에 둔다. 앞에 두면 실제 모델이 이어지는 질문에서 비목을 넓혀 조회하는 일이 늘었다(T-046).
   - query_budget_metric
 context:
