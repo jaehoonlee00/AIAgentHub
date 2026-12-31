@@ -48,7 +48,7 @@ T-109의 종단 시험은 Keycloak의 로그인 토큰과 비밀번호를 다룬
 - `subprocess.run`이 시간 제한이나 실행 실패로 예외를 내면 그 안의 프레임이 환경 변수(모델 키)와 표준 입력을 인자로 갖고 있다. `_run`이 종류만 남긴 새 예외로 바꾸고 잇지 않는다.
 - `bearer()`는 헤더에 실을 수 없는 토큰(끝에 줄바꿈이 남은 것)을 미리 막는다. HTTP 클라이언트는 그 값을 오류 글에 적는다.
 - `evals/tests/test_secret.py`가 일부러 실패하는 시험 19개를 다른 pytest로 돌려 출력을 뒤진다. 마지막 프레임이 `_run`(네 가지), `call_tool`, `send_arguments`인 경우와 비밀을 찾는 단언이 실패한 경우가 들어 있다. 값의 12글자 조각까지 찾는다. `evals/e2e/`의 단언이 `find_secrets`나 `reveal`을 바로 부르지 않는지도 본다.
-- 감싸는 것을 잊은 글을 `Secret`과 견주거나 `bearer()`, `dump_json()`에 넘기면 예외가 나고, 그 글은 찍히지 않는다. 첫 보안 검토가 이 자리에서 글이 찍히는 것을 찾아 고쳤다.
+- 감싸는 것을 잊은 글을 `Secret`과 견주거나 `bearer()`, `dump_json()`에 넘기면 예외가 나고, 그 글은 찍히지 않는다. 다만 `call_tool`처럼 도우미에 바로 넘긴 글은 도우미의 인자로 찍힌다. 지금은 그렇게 부르는 곳이 없다. 첫 보안 검토가 이 자리에서 글이 찍히는 것을 찾아 고쳤다.
 - 고치기 전의 코드(ad0b85e)에 이름만 맞춘 얇은 `secret` 모듈을 붙여 첫 판의 시험을 돌리자 27개 가운데 23개가 실패했다. `_run`, `call_tool`, `send_arguments`에서 토큰이, 시작하지 못한 `subprocess`에서 모델 키와 비밀번호가 찍혔다.
 
 **단언**
@@ -62,7 +62,7 @@ T-109의 종단 시험은 Keycloak의 로그인 토큰과 비밀번호를 다룬
 
 **검증** `make check` 통과. 종단 시험 134개를 세 구성으로 나눠 함께 돌려 모두 통과했다(45, 45, 44개. 묶음마다 22~26분). 실제 모델은 부르지 않았다.
 
-**경로 밖에서 고친 것** 토큰의 형이 바뀌어 `evals/e2e/`의 `main_path/test_ac04_model_swap.py`, `smoke/test_smoke.py`, `control/test_ac_m3_06_who_may_approve.py`, `base/test_m2_tools.py`, `base/test_m3_tools.py`를 몇 줄씩 맞췄다. `evals/README.md`에 쓰는 법을 적었고, `scripts/e2e.sh`의 주석(셋으로 나눈다)을 넷으로 고쳤다. T-109의 작업 파일에 넘길 것을 적었다.
+**경로 밖에서 고친 것** 토큰의 형이 바뀌어 `evals/e2e/`의 `main_path/test_ac04_model_swap.py`, `smoke/test_smoke.py`, `control/test_ac_m3_06_who_may_approve.py`, `base/test_m2_tools.py`, `base/test_m3_tools.py`를 몇 줄씩 맞췄다. `evals/README.md`에 쓰는 법을 적었고, `scripts/e2e.sh`의 주석(셋으로 나눈다)을 넷으로 고쳤다. T-109의 작업 파일에 넘길 것을 적었다. `libs/context/tests/test_scope.py`의 속도 시험 하나는 짧은 글과 긴 글의 시간을 한 번씩만 재다가 이 PR의 CI에서 두 번 떨어졌다(7.5ms와 350ms). 앞서 도는 시험이 늘면서 파이썬의 전체 쓰레기 수집이 긴 글을 재는 사이로 옮겨 온 것으로 본다. 다섯 번 재서 가장 빠른 것으로 견주게 고쳤다.
 
 **알릴 것 (T-109)** 로그인 토큰과 비밀번호는 받은 자리에서 `Secret`으로 감싸고 `bearer()`와 `dump_json()`으로 보낸다. 새 도우미가 실패하는 경우를 `test_secret.py`의 `CASES`에 더한다. `ApiClient`는 아직 이름만 받는다.
 
