@@ -6,13 +6,20 @@ info:
     예산 책임자가 기다리는 전용 신청을 보고, 승인하거나 거절한다. 사람만 쓴다.
 
     - 에이전트는 이 API에 닿지 못한다. 게이트웨이 뒤에 등록하지 않고, `runtime`이 붙은 네트워크에 두지 않는다. 도구 토큰(발급자 `aiagenthub-api`)은 받지 않는다.
-    - 단계 1의 신원은 `X-User-Id`다. 진입 API와 같은 시험용 신원이고 인증이 아니다. 그래서 호스트의 루프백에만 연다. 단계 2에서는 Keycloak이 낸 토큰(`Authorization: Bearer`)만 받고 `X-User-Id`를 읽지 않는다(ADR-T083-08).
+    - 사람의 신원을 얻는 방식은 둘이고 설정 `IDENTITY_MODE`가 고른다(`contracts/identity/README.md`). 한 프로세스는 하나만 받는다.
+      - `header`(단계 1): `X-User-Id`다. 진입 API와 같은 시험용 신원이고 인증이 아니다. 그래서 호스트의 루프백에만 연다. `Authorization`이 실린 요청은 401 `missing_identity`다.
+      - `oidc`(단계 2. T-106이 구현한다): Keycloak이 낸 로그인 토큰(`Authorization: Bearer`)만 받고 `X-User-Id`를 읽지 않는다. 토큰이 없거나 확인에 실패하면 401 `invalid_token`이고, 공개 키를 읽지 못해 확인하지 못하면 503 `identity_unavailable`이다. `missing_identity`는 내지 않는다. 토큰의 대상(`aud`)에 `aiagenthub-approvals`가 들어 있고 `azp`가 `aiagenthub-desk`여야 한다. **진입 API에 낸 토큰은 받지 않는다.**
+    - `Host` 헤더를 보지 않는다. `oidc`에서는 요청마다 토큰이 있어야 하고, 다른 사이트의 페이지가 브라우저를 시켜 보내는 요청에는 토큰이 실리지 않는다. 쿠키로 신원을 받지 않는 한 이것으로 막힌다. `header`에서는 루프백에 닿는 누구나 아무 이름으로 부를 수 있다는 단계 1의 한계 안에 있다.
     - 누가 보고 결정해도 되는지는 이 서비스의 코드가 아니라 정책(`contracts/policy/README.md`)이 정한다. 판정을 받지 못하면 거부한다.
     - 보여 주는 값은 모두 저장된 신청에서 읽는다. 요청의 본문에서 받는 것은 거절 사유뿐이다.
     - 승인은 같은 요청 안에서 실행까지 간다. 답의 `status`가 결과다.
     - 약속의 설명은 README.md에 있다. 오류 형식은 `contracts/common.md`와 같다.
 servers:
   - url: http://127.0.0.1:8010
+# header에서는 토큰 없이(X-User-Id), oidc에서는 로그인 토큰으로 부른다.
+security:
+  - {}
+  - LoginToken: []
 paths:
   /v1/transfer-requests:
     get:
@@ -120,12 +127,21 @@ paths:
         '409': { $ref: '#/components/responses/Problem' }
         '503': { $ref: '#/components/responses/Problem' }
 components:
+  securitySchemes:
+    LoginToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        `IDENTITY_MODE`가 `oidc`일 때의 신원. Keycloak이 낸 접근 토큰이다. 확인하는 방법과 클레임은 `contracts/identity/`에 있다.
+        정책의 물음의 `subject`에 넣는 사람, 역할, 책임지는 부서가 모두 이 토큰에서 온다.
+        도구 토큰(발급자 `aiagenthub-api`)과 진입 API에 낸 로그인 토큰은 받지 않는다.
   parameters:
     UserId:
       name: X-User-Id
       in: header
-      required: true
-      description: 단계 1의 시험용 신원. 없거나, 둘 이상이거나, 형식이 맞지 않으면 401 `missing_identity`다. 단계 1에서는 `Authorization` 헤더가 있는 요청도 이 값이 있든 없든 401 `missing_identity`다. 받는 토큰이 없기 때문이다. 단계 2의 구성에서는 읽지 않는다.
+      required: false
+      description: 시험용 신원. `IDENTITY_MODE`가 `header`일 때는 반드시 있어야 한다. 없거나, 둘 이상이거나, 형식이 맞지 않으면 401 `missing_identity`다. `header`에서는 `Authorization` 헤더가 있는 요청도 이 값이 있든 없든 401 `missing_identity`다. 받는 토큰이 없기 때문이다. `oidc`에서는 읽지 않는다.
       schema: { $ref: '#/components/schemas/Identifier' }
     RequestId:
       name: request_id
@@ -252,6 +268,8 @@ components:
             - invalid_request
             - missing_identity
             - invalid_token
+            - identity_unavailable
+            - credentials_unavailable
             - not_permitted
             - not_found
             - method_not_allowed
