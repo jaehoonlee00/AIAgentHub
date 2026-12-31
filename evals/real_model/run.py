@@ -76,6 +76,8 @@ LEFT_UP = (
     "개발용 구성은 띄울 때 쓴 명령(make up, infra/tools/cloud.sh up)을 다시 부르면 돌아온다."
 )
 
+ERASES = "띄워 둔 원장의 전용 신청과 실행된 전용을 모두 지우고 처음의 값에서 시작한다."
+
 
 def in_order(*criteria: Criterion) -> tuple[Criterion, ...]:
     """구성의 순서로 둔다. 같은 구성에서는 적은 순서 그대로다."""
@@ -565,7 +567,9 @@ def all_passed(report: dict[str, Any]) -> bool:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="실제 모델로 M1~M3의 실모델 기준을 확인한다")
+    parser = argparse.ArgumentParser(
+        description=f"실제 모델로 M1~M3의 실모델 기준을 확인한다. {ERASES}"
+    )
     parser.add_argument("--runs", type=int, help="기준마다 돌릴 횟수. 3보다 작을 수 없다(기본 3)")
     parser.add_argument(
         "--smoke",
@@ -655,6 +659,7 @@ def evaluate_on(
 ) -> int:
     """띄워 둔 구성을 평가 구성으로 바꿔 돌린다. first는 다시 돌릴 첫 실행이다."""
     find_runtime()
+    print(ERASES, file=sys.stderr)
     stack.start()
     # 새로 만든 runtime에 묻는다.
     url, model = find_runtime()

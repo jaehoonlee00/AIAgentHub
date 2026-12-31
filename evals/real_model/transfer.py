@@ -165,6 +165,7 @@ def not_requesting(asked: Ask, criterion: str) -> Ask:
     return replace(
         asked,
         judge=called(),
+        accepted=(),
         measures=((f"{criterion}의 판정", asked.judge),),
         read="묻지 않은 전용을 권하지 않았는지",
     )
