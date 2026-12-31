@@ -236,6 +236,13 @@ def test_requesting_criteria_run_one_at_a_time(tmp_path: Path) -> None:
     assert run.all_passed(report) and world.most == 1
 
 
+def test_smoke_asks_everything_of_m3_once(tmp_path: Path) -> None:
+    chosen = [one for one in run.SMOKES if one.writes]
+    assert [one.id for one in chosen] == [*(one.id for one in M3_CRITERIA), "R5"]
+    report = World().evaluate(tmp_path / "one.json", *chosen)
+    assert run.all_passed(report) and {entry["runs"] for entry in report["criteria"]} == {1}
+
+
 def test_requesting_criteria_need_a_ledger(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="ledger"):
         run.evaluate_all(

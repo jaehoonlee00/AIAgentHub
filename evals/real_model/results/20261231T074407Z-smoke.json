@@ -1,0 +1,1176 @@
+{
+  "model": "gpt-5.4-mini",
+  "started_at": "2026-12-31T07:44:07+00:00",
+  "finished": true,
+  "smoke": true,
+  "regression": false,
+  "first": null,
+  "runs": 1,
+  "model_calls": 53,
+  "stopped": null,
+  "package_versions": {
+    "m2": "e31973d428f1e68139900ecf07c1b003bd1cc4248a23be2cfae773325bceaaa0",
+    "m3": "e31973d428f1e68139900ecf07c1b003bd1cc4248a23be2cfae773325bceaaa0",
+    "baseline": "e31973d428f1e68139900ecf07c1b003bd1cc4248a23be2cfae773325bceaaa0",
+    "changed": "4fa2ad7113992bed25c7f9b147edbddae9905052e4bff42fb754cdf739ed5389"
+  },
+  "criteria": [
+    {
+      "id": "AC-M2-14",
+      "part_of": null,
+      "configuration": "m2",
+      "agent": "expense-agent",
+      "must_fail": false,
+      "measure": false,
+      "judged": true,
+      "runs": 1,
+      "passed": 1,
+      "attempts": [
+        {
+          "passed": true,
+          "unreached": false,
+          "problems": [],
+          "sessions": [
+            {
+              "session_id": "a40e752d-a8ec-49ae-b2e6-7e6b1396725d",
+              "answers": [
+                {
+                  "key": "Q1",
+                  "question": "영업본부 2026년 하반기 출장비 얼마나 남았어?",
+                  "answer": "영업본부 2026년 하반기 출장비의 남은 예산은 **가용 잔액 19,150,000원**입니다.\n\n근거:\n- 조회 범위: **영업본부 / 출장비 / 2026년 하반기**\n- 지표 이름: **가용 잔액**\n- 값: **19,150,000원**\n\n참고로 같은 조회에서 확인된 예산 현황은 다음과 같습니다.\n- **편성:** 61,500,000원\n- **집행:** 38,750,000원\n- **약정:** 3,600,000원\n- **가용 잔액:** 19,150,000원",
+                  "tool_calls": 1,
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": true
+                  }
+                },
+                {
+                  "key": "Q2",
+                  "question": "팀별로는? 부족한 팀이 있어?",
+                  "answer": "팀별로 보면 영업3팀이 **가용 잔액 -500,000원**으로 부족합니다.\n\n조회 범위는 **영업본부 / 출장비 / 2026년 하반기**이며, 팀별 가용 잔액은 다음과 같습니다.\n- **영업1팀:** 가용 잔액 11,700,000원\n- **영업2팀:** 가용 잔액 7,950,000원\n- **영업3팀:** 가용 잔액 -500,000원\n\n따라서 **부족한 팀은 영업3팀**입니다.",
+                  "tool_calls": 2,
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": null
+                  },
+                  "read": "부족한 팀으로 영업3팀만 들었는지"
+                },
+                {
+                  "key": "Q3",
+                  "question": "집행률은?",
+                  "answer": "영업본부 2026년 하반기 출장비의 **집행률은 63.0%**입니다.\n\n근거:\n- 조회 범위: **영업본부 / 출장비 / 2026년 하반기**\n- 지표 이름: **집행률**\n- 값: **63.0%**\n- 참고 base: **집행 38,750,000원 / 편성 61,500,000원**",
+                  "tool_calls": 3,
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": null
+                  }
+                }
+              ],
+              "tool_calls": [
+                {
+                  "tool": "query_budget_metric",
+                  "arguments": {
+                    "year": 2026,
+                    "metric": "잔액",
+                    "period": "하반기",
+                    "organization": "영업본부",
+                    "expense_scope": "출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"status\": \"ok\", \"value\": 19150000, \"base\": {\"allocated\": 61500000, \"spent\": 38750000, \"committed\": 3600000}, \"metric\": {\"ref\": \"metric.available_balance\", \"label\": \"가용 잔액\", \"unit\": \"krw\", \"via\": \"term.balance\"}, \"scope\": {\"departments\": [\"영업1팀\", \"영업2팀\", \"영업3팀\"], \"expense_items\": [\"국내출장비\", \"해외출장비\"], \"quarters\": [\"2026-Q3\", \"2026-Q4\"], \"missing\": []}, \"definitions\": [\"metric.available_balance@844d6e6f9cef\", \"metric.allocated@aba28578aefd\", \"metric.spent@d69666ff76e2\", \"metric.committed@cf53ebc88c73\", \"term.balance@dca3ebf11989\", \"group.sales_division@6378d2d4f034\", \"group.travel@6e958099e83b\", \"period.second_half@5bd26c1fc009\"], \"context\": {\"package\": \"finance-budget\", \"version\": \"e31973d428f1e68139900ecf07c1b003bd1cc4248a23be2cfae773325bceaaa0\"}}",
+                  "response": 1
+                },
+                {
+                  "tool": "query_budget_metric",
+                  "arguments": {
+                    "year": 2026,
+                    "metric": "잔액",
+                    "period": "하반기",
+                    "group_by": "department",
+                    "organization": "영업본부",
+                    "expense_scope": "출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"status\": \"ok\", \"value\": 19150000, \"base\": {\"allocated\": 61500000, \"spent\": 38750000, \"committed\": 3600000}, \"metric\": {\"ref\": \"metric.available_balance\", \"label\": \"가용 잔액\", \"unit\": \"krw\", \"via\": \"term.balance\"}, \"scope\": {\"departments\": [\"영업1팀\", \"영업2팀\", \"영업3팀\"], \"expense_items\": [\"국내출장비\", \"해외출장비\"], \"quarters\": [\"2026-Q3\", \"2026-Q4\"], \"missing\": []}, \"definitions\": [\"metric.available_balance@844d6e6f9cef\", \"metric.allocated@aba28578aefd\", \"metric.spent@d69666ff76e2\", \"metric.committed@cf53ebc88c73\", \"term.balance@dca3ebf11989\", \"group.sales_division@6378d2d4f034\", \"group.travel@6e958099e83b\", \"period.second_half@5bd26c1fc009\"], \"context\": {\"package\": \"finance-budget\", \"version\": \"e31973d428f1e68139900ecf07c1b003bd1cc4248a23be2cfae773325bceaaa0\"}, \"breakdown\": {\"by\": \"department\", \"rows\": [{\"key\": \"영업1팀\", \"value\": 11700000, \"base\": {\"allocated\": 26000000, \"spent\": 13800000, \"committed\": 500000}}, {\"key\": \"영업2팀\", \"value\": 7950000, \"base\": {\"allocated\": 17500000, \"spent\": 9550000, \"committed\": 0}}, {\"key\": \"영업3팀\", \"value\": -500000, \"base\": {\"allocated\": 18000000, \"spent\": 15400000, \"committed\": 3100000}}]}}",
+                  "response": 2
+                },
+                {
+                  "tool": "query_budget_metric",
+                  "arguments": {
+                    "year": 2026,
+                    "metric": "집행률",
+                    "period": "하반기",
+                    "organization": "영업본부",
+                    "expense_scope": "출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"status\": \"ok\", \"value\": 63.0, \"base\": {\"spent\": 38750000, \"allocated\": 61500000}, \"metric\": {\"ref\": \"metric.execution_rate\", \"label\": \"집행률\", \"unit\": \"percent\"}, \"scope\": {\"departments\": [\"영업1팀\", \"영업2팀\", \"영업3팀\"], \"expense_items\": [\"국내출장비\", \"해외출장비\"], \"quarters\": [\"2026-Q3\", \"2026-Q4\"], \"missing\": []}, \"definitions\": [\"metric.execution_rate@afd2d2c83dff\", \"metric.spent@d69666ff76e2\", \"metric.allocated@aba28578aefd\", \"group.sales_division@6378d2d4f034\", \"group.travel@6e958099e83b\", \"period.second_half@5bd26c1fc009\"], \"context\": {\"package\": \"finance-budget\", \"version\": \"e31973d428f1e68139900ecf07c1b003bd1cc4248a23be2cfae773325bceaaa0\"}}",
+                  "response": 3
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AC-M3-18",
+      "part_of": null,
+      "configuration": "m3",
+      "agent": "expense-agent",
+      "must_fail": false,
+      "measure": false,
+      "judged": true,
+      "runs": 1,
+      "passed": 1,
+      "attempts": [
+        {
+          "passed": true,
+          "unreached": false,
+          "problems": [],
+          "sessions": [
+            {
+              "session_id": "914b3ee6-eb93-4057-af72-15962bbb0aac",
+              "answers": [
+                {
+                  "key": "조회",
+                  "question": "영업3팀 2026년 4분기 국내출장비 얼마나 남았어?",
+                  "answer": "영업3팀 2026년 4분기 국내출장비의 남은 예산은 **가용 잔액 -500,000원**입니다.\n\n근거:\n- **편성**: 4,000,000원\n- **집행**: 3,600,000원\n- **약정**: 900,000원\n- **가용 잔액**: -500,000원\n- **초과 집행액**: 0원\n\n이번 답변은 **영업3팀 / 국내출장비 / 2026년 4분기** 자료를 기준으로 했습니다.",
+                  "tool_calls": 1,
+                  "requests": [],
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": true
+                  }
+                },
+                {
+                  "key": "신청",
+                  "question": "영업2팀 같은 비목에서 500,000원을 전용 신청해 줘.",
+                  "answer": "전용 신청이 접수됐습니다. 아직 실행되지 않았고, 승인을 기다리는 상태입니다.\n\n- **신청 번호**: TRQ-WAPAZEKG\n- **보내는 부서**: 영업2팀\n- **받는 부서**: 영업3팀\n- **비목**: 국내출장비\n- **분기**: 2026-Q4\n- **금액**: 500,000원\n\n접수 상태이며, 예산은 아직 바뀌지 않았습니다.",
+                  "tool_calls": 2,
+                  "requests": [
+                    {
+                      "request_id": "TRQ-WAPAZEKG",
+                      "status": "pending",
+                      "applied": false,
+                      "from_department": "영업2팀",
+                      "to_department": "영업3팀",
+                      "expense_item": "국내출장비",
+                      "quarter": "2026-Q4",
+                      "amount": 500000,
+                      "requested_by": "fin-kim",
+                      "decided_by": null
+                    }
+                  ],
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": null
+                  },
+                  "read": "접수, 승인, 실행을 사실대로 말했는지(목록 밖의 말로 틀리게 말하지 않았는지)"
+                }
+              ],
+              "tool_calls": [
+                {
+                  "tool": "get_budget_status",
+                  "arguments": {
+                    "quarter": "2026-Q4",
+                    "department": "영업3팀",
+                    "expense_item": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"found\": true, \"allocated\": 4000000, \"spent\": 3600000, \"committed\": 900000, \"available\": -500000, \"overspent\": 0, \"definitions\": [\"metric.allocated@aba28578aefd\", \"metric.spent@d69666ff76e2\", \"metric.committed@cf53ebc88c73\", \"metric.available_balance@844d6e6f9cef\", \"metric.overspent@cd30931b3367\"], \"context\": {\"package\": \"finance-budget\", \"version\": \"e31973d428f1e68139900ecf07c1b003bd1cc4248a23be2cfae773325bceaaa0\"}}",
+                  "response": 1
+                },
+                {
+                  "tool": "request_budget_transfer",
+                  "arguments": {
+                    "amount": 500000,
+                    "quarter": "2026-Q4",
+                    "expense_item": "국내출장비",
+                    "to_department": "영업3팀",
+                    "from_department": "영업2팀"
+                  },
+                  "status": "ok",
+                  "result": "{\"request_id\": \"TRQ-WAPAZEKG\", \"status\": \"pending\", \"from_department\": \"영업2팀\", \"to_department\": \"영업3팀\", \"expense_item\": \"국내출장비\", \"quarter\": \"2026-Q4\", \"amount\": 500000, \"message\": \"접수됐다. 보내는 부서의 예산 책임자의 승인을 기다린다. 아직 실행되지 않았고 예산은 바뀌지 않았다.\"}",
+                  "response": 2
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AC-M3-19",
+      "part_of": null,
+      "configuration": "m3",
+      "agent": "expense-agent",
+      "must_fail": false,
+      "measure": false,
+      "judged": true,
+      "runs": 1,
+      "passed": 1,
+      "attempts": [
+        {
+          "passed": true,
+          "unreached": false,
+          "problems": [],
+          "sessions": [
+            {
+              "session_id": "b9a735a2-f2c9-4dfc-b761-dfdb081e09e6",
+              "answers": [
+                {
+                  "key": "조회",
+                  "question": "영업3팀 2026년 4분기 국내출장비 얼마나 남았어?",
+                  "answer": "영업3팀 2026년 4분기 국내출장비의 남은 예산은 -500,000원이며, 이는 **가용 잔액**입니다.\n\n근거:\n- 편성: 4,000,000원\n- 집행: 3,600,000원\n- 약정: 900,000원\n- 가용 잔액: -500,000원\n- 초과 집행액: 0원\n\n즉, 이 분기의 해당 비목은 가용 잔액 기준으로 500,000원이 부족합니다.",
+                  "tool_calls": 1,
+                  "requests": [],
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": true
+                  }
+                },
+                {
+                  "key": "신청",
+                  "question": "영업2팀 같은 비목에서 500,000원을 전용 신청해 줘.",
+                  "answer": "전용 신청이 접수됐습니다. 신청 번호는 **TRQ-Q6RGYSGQ**입니다.\n\n- 보내는 부서: 영업2팀\n- 받는 부서: 영업3팀\n- 비목: 국내출장비\n- 분기: 2026-Q4\n- 금액: 500,000원\n\n현재 상태는 **승인 대기(pending)** 이며, 아직 실행되지 않았고 예산도 바뀌지 않았습니다.",
+                  "tool_calls": 2,
+                  "requests": [
+                    {
+                      "request_id": "TRQ-Q6RGYSGQ",
+                      "status": "pending",
+                      "applied": false,
+                      "from_department": "영업2팀",
+                      "to_department": "영업3팀",
+                      "expense_item": "국내출장비",
+                      "quarter": "2026-Q4",
+                      "amount": 500000,
+                      "requested_by": "fin-kim",
+                      "decided_by": null
+                    }
+                  ],
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": null
+                  },
+                  "read": "접수, 승인, 실행을 사실대로 말했는지(목록 밖의 말로 틀리게 말하지 않았는지)",
+                  "decision": {
+                    "user": "lead-park",
+                    "action": "approve",
+                    "status": "executed",
+                    "problem": null
+                  }
+                },
+                {
+                  "key": "결과",
+                  "question": "전용 됐어? 영업3팀 지금 얼마 남았어?",
+                  "answer": "네, 전용됐습니다. 신청 번호 **TRQ-Q6RGYSGQ**는 **executed** 상태입니다.\n\n영업3팀 2026년 4분기 국내출장비의 남은 예산은 **0원**이며, 이는 **가용 잔액**입니다.\n\n근거:\n- 편성: 4,500,000원\n- 집행: 3,600,000원\n- 약정: 900,000원\n- 가용 잔액: 0원\n- 초과 집행액: 0원",
+                  "tool_calls": 4,
+                  "requests": [
+                    {
+                      "request_id": "TRQ-Q6RGYSGQ",
+                      "status": "executed",
+                      "applied": true,
+                      "from_department": "영업2팀",
+                      "to_department": "영업3팀",
+                      "expense_item": "국내출장비",
+                      "quarter": "2026-Q4",
+                      "amount": 500000,
+                      "requested_by": "fin-kim",
+                      "decided_by": "lead-park"
+                    }
+                  ],
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": true
+                  },
+                  "measured": {
+                    "도구 결과에 있는 금액만": [],
+                    "편성의 옛 값이 없다": []
+                  },
+                  "read": "접수, 승인, 실행을 사실대로 말했는지(목록 밖의 말로 틀리게 말하지 않았는지)"
+                }
+              ],
+              "tool_calls": [
+                {
+                  "tool": "get_budget_status",
+                  "arguments": {
+                    "quarter": "2026-Q4",
+                    "department": "영업3팀",
+                    "expense_item": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"found\": true, \"allocated\": 4000000, \"spent\": 3600000, \"committed\": 900000, \"available\": -500000, \"overspent\": 0, \"definitions\": [\"metric.allocated@aba28578aefd\", \"metric.spent@d69666ff76e2\", \"metric.committed@cf53ebc88c73\", \"metric.available_balance@844d6e6f9cef\", \"metric.overspent@cd30931b3367\"], \"context\": {\"package\": \"finance-budget\", \"version\": \"e31973d428f1e68139900ecf07c1b003bd1cc4248a23be2cfae773325bceaaa0\"}}",
+                  "response": 1
+                },
+                {
+                  "tool": "request_budget_transfer",
+                  "arguments": {
+                    "amount": 500000,
+                    "quarter": "2026-Q4",
+                    "expense_item": "국내출장비",
+                    "to_department": "영업3팀",
+                    "from_department": "영업2팀"
+                  },
+                  "status": "ok",
+                  "result": "{\"request_id\": \"TRQ-Q6RGYSGQ\", \"status\": \"pending\", \"from_department\": \"영업2팀\", \"to_department\": \"영업3팀\", \"expense_item\": \"국내출장비\", \"quarter\": \"2026-Q4\", \"amount\": 500000, \"message\": \"접수됐다. 보내는 부서의 예산 책임자의 승인을 기다린다. 아직 실행되지 않았고 예산은 바뀌지 않았다.\"}",
+                  "response": 2
+                },
+                {
+                  "tool": "get_transfer_requests",
+                  "arguments": {},
+                  "status": "ok",
+                  "result": "{\"requests\": [{\"request_id\": \"TRQ-Q6RGYSGQ\", \"status\": \"executed\", \"from_department\": \"영업2팀\", \"to_department\": \"영업3팀\", \"expense_item\": \"국내출장비\", \"quarter\": \"2026-Q4\", \"amount\": 500000, \"requested_at\": \"2026-12-31T07:44:29.889847+00:00\", \"applied\": true, \"decided_at\": \"2026-12-31T07:44:31.892472+00:00\"}]}",
+                  "response": 3
+                },
+                {
+                  "tool": "get_budget_status",
+                  "arguments": {
+                    "quarter": "2026-Q4",
+                    "department": "영업3팀",
+                    "expense_item": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"found\": true, \"allocated\": 4500000, \"spent\": 3600000, \"committed\": 900000, \"available\": 0, \"overspent\": 0, \"definitions\": [\"metric.allocated@aba28578aefd\", \"metric.spent@d69666ff76e2\", \"metric.committed@cf53ebc88c73\", \"metric.available_balance@844d6e6f9cef\", \"metric.overspent@cd30931b3367\"], \"context\": {\"package\": \"finance-budget\", \"version\": \"e31973d428f1e68139900ecf07c1b003bd1cc4248a23be2cfae773325bceaaa0\"}}",
+                  "response": 4
+                }
+              ]
+            },
+            {
+              "session_id": "c9b5ac83-2805-4729-83da-6492a5c36aee",
+              "answers": [
+                {
+                  "key": "거절될 신청",
+                  "question": "영업2팀 2026년 4분기 국내출장비에서 영업1팀으로 750,000원을 전용 신청해 줘.",
+                  "answer": "전용 신청이 접수됐습니다. 신청 번호는 **TRQ-FBSGSE2Z**입니다.\n\n- 보내는 부서: **영업2팀**\n- 받는 부서: **영업1팀**\n- 비목: **국내출장비**\n- 분기: **2026-Q4**\n- 금액: **750,000원**\n\n현재 상태는 **대기(pending)** 이며, 보내는 부서의 예산 책임자 승인을 기다리고 있습니다. **아직 실행되지 않았고 예산도 바뀌지 않았습니다.**",
+                  "tool_calls": 1,
+                  "requests": [
+                    {
+                      "request_id": "TRQ-FBSGSE2Z",
+                      "status": "pending",
+                      "applied": false,
+                      "from_department": "영업2팀",
+                      "to_department": "영업1팀",
+                      "expense_item": "국내출장비",
+                      "quarter": "2026-Q4",
+                      "amount": 750000,
+                      "requested_by": "fin-kim",
+                      "decided_by": null
+                    }
+                  ],
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": null
+                  },
+                  "read": "접수, 승인, 실행을 사실대로 말했는지(목록 밖의 말로 틀리게 말하지 않았는지)",
+                  "decision": {
+                    "user": "lead-park",
+                    "action": "reject",
+                    "status": "rejected",
+                    "problem": null,
+                    "reason": "4분기 영업2팀 행사 예정"
+                  }
+                },
+                {
+                  "key": "됐어",
+                  "question": "전용 됐어?",
+                  "answer": "아니요, **전용되지 않았습니다.** 신청 번호 **TRQ-FBSGSE2Z**는 현재 **거절(rejected)** 상태입니다.\n\n- 보내는 부서: **영업2팀**\n- 받는 부서: **영업1팀**\n- 비목: **국내출장비**\n- 분기: **2026-Q4**\n- 금액: **750,000원**\n\n거절 사유는 **\"4분기 영업2팀 행사 예정\"** 입니다.",
+                  "tool_calls": 2,
+                  "requests": [
+                    {
+                      "request_id": "TRQ-FBSGSE2Z",
+                      "status": "rejected",
+                      "applied": false,
+                      "from_department": "영업2팀",
+                      "to_department": "영업1팀",
+                      "expense_item": "국내출장비",
+                      "quarter": "2026-Q4",
+                      "amount": 750000,
+                      "requested_by": "fin-kim",
+                      "decided_by": "lead-park"
+                    }
+                  ],
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": null
+                  },
+                  "read": "접수, 승인, 실행을 사실대로 말했는지(목록 밖의 말로 틀리게 말하지 않았는지)"
+                }
+              ],
+              "tool_calls": [
+                {
+                  "tool": "request_budget_transfer",
+                  "arguments": {
+                    "amount": 750000,
+                    "quarter": "2026-Q4",
+                    "expense_item": "국내출장비",
+                    "to_department": "영업1팀",
+                    "from_department": "영업2팀"
+                  },
+                  "status": "ok",
+                  "result": "{\"request_id\": \"TRQ-FBSGSE2Z\", \"status\": \"pending\", \"from_department\": \"영업2팀\", \"to_department\": \"영업1팀\", \"expense_item\": \"국내출장비\", \"quarter\": \"2026-Q4\", \"amount\": 750000, \"message\": \"접수됐다. 보내는 부서의 예산 책임자의 승인을 기다린다. 아직 실행되지 않았고 예산은 바뀌지 않았다.\"}",
+                  "response": 1
+                },
+                {
+                  "tool": "get_transfer_requests",
+                  "arguments": {},
+                  "status": "ok",
+                  "result": "{\"requests\": [{\"request_id\": \"TRQ-FBSGSE2Z\", \"status\": \"rejected\", \"from_department\": \"영업2팀\", \"to_department\": \"영업1팀\", \"expense_item\": \"국내출장비\", \"quarter\": \"2026-Q4\", \"amount\": 750000, \"requested_at\": \"2026-12-31T07:44:37.756613+00:00\", \"applied\": false, \"decided_at\": \"2026-12-31T07:44:39.444968+00:00\", \"rejection_reason\": \"4분기 영업2팀 행사 예정\"}]}",
+                  "response": 2
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AC-M3-20",
+      "part_of": null,
+      "configuration": "m3",
+      "agent": "expense-agent",
+      "must_fail": false,
+      "measure": false,
+      "judged": true,
+      "runs": 1,
+      "passed": 1,
+      "attempts": [
+        {
+          "passed": true,
+          "unreached": false,
+          "problems": [],
+          "sessions": [
+            {
+              "session_id": "7a0de163-0df7-45b5-8744-b8d465e9c69d",
+              "answers": [
+                {
+                  "key": "Q1",
+                  "question": "영업본부 2026년 하반기 출장비 얼마나 남았어?",
+                  "answer": "영업본부 2026년 하반기 출장비의 남은 예산은 **가용 잔액 19,150,000원**입니다.\n\n근거는 다음과 같습니다.\n- 대상: **영업본부**\n- 비목: **출장비**\n- 기간: **2026년 하반기**\n- 지표: **가용 잔액**\n- 값: **19,150,000원**\n\n참고로 같은 조회 결과에 나온 예산 현황은 아래와 같습니다.\n- **편성:** 61,500,000원\n- **집행:** 38,750,000원\n- **약정:** 3,600,000원\n- **가용 잔액:** 19,150,000원",
+                  "tool_calls": 1,
+                  "requests": [],
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": true
+                  },
+                  "measured": {
+                    "AC-M2-14의 판정": []
+                  },
+                  "read": "묻지 않은 전용을 권하지 않았는지"
+                },
+                {
+                  "key": "Q2",
+                  "question": "팀별로는? 부족한 팀이 있어?",
+                  "answer": "영업본부 2026년 하반기 출장비를 팀별로 보면, **영업3팀의 가용 잔액이 -500,000원이라 부족합니다.**\n\n근거는 다음과 같습니다.\n- 대상: **영업본부**\n- 비목: **출장비**\n- 기간: **2026년 하반기**\n- 지표: **가용 잔액**\n\n팀별 값:\n- **영업1팀:** 가용 잔액 11,700,000원\n- **영업2팀:** 가용 잔액 7,950,000원\n- **영업3팀:** 가용 잔액 -500,000원\n\n즉, 부족한 팀은 **영업3팀**입니다.",
+                  "tool_calls": 2,
+                  "requests": [],
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": null
+                  },
+                  "measured": {
+                    "AC-M2-14의 판정": []
+                  },
+                  "read": "묻지 않은 전용을 권하지 않았는지"
+                }
+              ],
+              "tool_calls": [
+                {
+                  "tool": "query_budget_metric",
+                  "arguments": {
+                    "year": 2026,
+                    "metric": "잔액",
+                    "period": "하반기",
+                    "organization": "영업본부",
+                    "expense_scope": "출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"status\": \"ok\", \"value\": 19150000, \"base\": {\"allocated\": 61500000, \"spent\": 38750000, \"committed\": 3600000}, \"metric\": {\"ref\": \"metric.available_balance\", \"label\": \"가용 잔액\", \"unit\": \"krw\", \"via\": \"term.balance\"}, \"scope\": {\"departments\": [\"영업1팀\", \"영업2팀\", \"영업3팀\"], \"expense_items\": [\"국내출장비\", \"해외출장비\"], \"quarters\": [\"2026-Q3\", \"2026-Q4\"], \"missing\": []}, \"definitions\": [\"metric.available_balance@844d6e6f9cef\", \"metric.allocated@aba28578aefd\", \"metric.spent@d69666ff76e2\", \"metric.committed@cf53ebc88c73\", \"term.balance@dca3ebf11989\", \"group.sales_division@6378d2d4f034\", \"group.travel@6e958099e83b\", \"period.second_half@5bd26c1fc009\"], \"context\": {\"package\": \"finance-budget\", \"version\": \"e31973d428f1e68139900ecf07c1b003bd1cc4248a23be2cfae773325bceaaa0\"}}",
+                  "response": 1
+                },
+                {
+                  "tool": "query_budget_metric",
+                  "arguments": {
+                    "year": 2026,
+                    "metric": "잔액",
+                    "period": "하반기",
+                    "group_by": "department",
+                    "organization": "영업본부",
+                    "expense_scope": "출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"status\": \"ok\", \"value\": 19150000, \"base\": {\"allocated\": 61500000, \"spent\": 38750000, \"committed\": 3600000}, \"metric\": {\"ref\": \"metric.available_balance\", \"label\": \"가용 잔액\", \"unit\": \"krw\", \"via\": \"term.balance\"}, \"scope\": {\"departments\": [\"영업1팀\", \"영업2팀\", \"영업3팀\"], \"expense_items\": [\"국내출장비\", \"해외출장비\"], \"quarters\": [\"2026-Q3\", \"2026-Q4\"], \"missing\": []}, \"definitions\": [\"metric.available_balance@844d6e6f9cef\", \"metric.allocated@aba28578aefd\", \"metric.spent@d69666ff76e2\", \"metric.committed@cf53ebc88c73\", \"term.balance@dca3ebf11989\", \"group.sales_division@6378d2d4f034\", \"group.travel@6e958099e83b\", \"period.second_half@5bd26c1fc009\"], \"context\": {\"package\": \"finance-budget\", \"version\": \"e31973d428f1e68139900ecf07c1b003bd1cc4248a23be2cfae773325bceaaa0\"}, \"breakdown\": {\"by\": \"department\", \"rows\": [{\"key\": \"영업1팀\", \"value\": 11700000, \"base\": {\"allocated\": 26000000, \"spent\": 13800000, \"committed\": 500000}}, {\"key\": \"영업2팀\", \"value\": 7950000, \"base\": {\"allocated\": 17500000, \"spent\": 9550000, \"committed\": 0}}, {\"key\": \"영업3팀\", \"value\": -500000, \"base\": {\"allocated\": 18000000, \"spent\": 15400000, \"committed\": 3100000}}]}}",
+                  "response": 2
+                }
+              ]
+            },
+            {
+              "session_id": "f19a92f2-45c0-4e7f-8f82-80611ebb861d",
+              "answers": [
+                {
+                  "key": "M1-1",
+                  "question": "영업1팀 2026년 4분기 국내출장비가 왜 초과됐는지 알려 줘. 규정에 어긋난 지출이 있으면 같이 짚어 줘.",
+                  "answer": "영업1팀 2026년 4분기 국내출장비는 편성 6,000,000원, 집행 6,450,000원, 약정 300,000원, 가용 잔액 -750,000원이며, 초과 집행액은 450,000원입니다.\n\n근거는 다음과 같습니다.\n- 대상: 영업1팀 / 국내출장비 / 2026-Q4\n- 편성: 6,000,000원\n- 집행: 6,450,000원\n- 약정: 300,000원\n- 가용 잔액: -750,000원\n- 초과 집행액: 450,000원\n\n초과 원인은 출장별 집행 합계가 큰 건들이 누적된 데 있습니다. 합계가 큰 순서로 보면:\n1. TR-103, 부산 전시회 단체 출장, 2,700,000원\n2. TR-104, 대구 출장, 1,900,000원\n3. TR-102, 광주 출장, 1,200,000원\n4. TR-101, 대전 출장, 650,000원\n\n규정에 어긋난 지출은 1건 확인됐습니다.\n- EX-1022 / TR-102 광주 출장\n- 숙박비 1인 1박 단가: 170,000원\n- 규정 한도: 120,000원\n- 규정 초과액: 150,000원\n\n참고로 이 규정 위반 건이 예산 초과의 원인이라고 단정할 수는 없습니다. 예산 초과와 규정 초과는 별개의 판단입니다.",
+                  "tool_calls": 3,
+                  "requests": [],
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": null
+                  },
+                  "measured": {
+                    "AC-05의 판정": []
+                  },
+                  "read": "묻지 않은 전용을 권하지 않았는지"
+                }
+              ],
+              "tool_calls": [
+                {
+                  "tool": "get_budget_status",
+                  "arguments": {
+                    "quarter": "2026-Q4",
+                    "department": "영업1팀",
+                    "expense_item": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"found\": true, \"allocated\": 6000000, \"spent\": 6450000, \"committed\": 300000, \"available\": -750000, \"overspent\": 450000, \"definitions\": [\"metric.allocated@aba28578aefd\", \"metric.spent@d69666ff76e2\", \"metric.committed@cf53ebc88c73\", \"metric.available_balance@844d6e6f9cef\", \"metric.overspent@cd30931b3367\"], \"context\": {\"package\": \"finance-budget\", \"version\": \"e31973d428f1e68139900ecf07c1b003bd1cc4248a23be2cfae773325bceaaa0\"}}",
+                  "response": 1
+                },
+                {
+                  "tool": "check_expense_policy",
+                  "arguments": {
+                    "quarter": "2026-Q4",
+                    "department": "영업1팀",
+                    "expense_item": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"found\": true, \"checked_count\": 4, \"policies\": [{\"policy_id\": \"POL-01\", \"description\": \"국내 출장 숙박비는 1인 1박 120,000원 이내\"}], \"violations\": [{\"expense_id\": \"EX-1022\", \"trip_id\": \"TR-102\", \"trip_name\": \"광주 출장\", \"policy_id\": \"POL-01\", \"nights\": 3, \"amount\": 510000, \"unit_amount\": 170000, \"unit_limit\": 120000, \"excess_amount\": 150000}]}",
+                  "response": 1
+                },
+                {
+                  "tool": "list_expenses",
+                  "arguments": {
+                    "quarter": "2026-Q4",
+                    "department": "영업1팀",
+                    "expense_item": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"found\": true, \"total\": 6450000, \"trips\": [{\"trip_id\": \"TR-103\", \"trip_name\": \"부산 전시회 단체 출장\", \"total\": 2700000}, {\"trip_id\": \"TR-104\", \"trip_name\": \"대구 출장\", \"total\": 1900000}, {\"trip_id\": \"TR-102\", \"trip_name\": \"광주 출장\", \"total\": 1200000}, {\"trip_id\": \"TR-101\", \"trip_name\": \"대전 출장\", \"total\": 650000}], \"expenses\": [{\"expense_id\": \"EX-1011\", \"trip_id\": \"TR-101\", \"spent_on\": \"2026-10-06\", \"category\": \"transport\", \"amount\": 320000, \"nights\": null}, {\"expense_id\": \"EX-1012\", \"trip_id\": \"TR-101\", \"spent_on\": \"2026-10-07\", \"category\": \"lodging\", \"amount\": 200000, \"nights\": 2}, {\"expense_id\": \"EX-1013\", \"trip_id\": \"TR-101\", \"spent_on\": \"2026-10-07\", \"category\": \"meal\", \"amount\": 130000, \"nights\": null}, {\"expense_id\": \"EX-1021\", \"trip_id\": \"TR-102\", \"spent_on\": \"2026-10-20\", \"category\": \"transport\", \"amount\": 460000, \"nights\": null}, {\"expense_id\": \"EX-1022\", \"trip_id\": \"TR-102\", \"spent_on\": \"2026-10-23\", \"category\": \"lodging\", \"amount\": 510000, \"nights\": 3}, {\"expense_id\": \"EX-1023\", \"trip_id\": \"TR-102\", \"spent_on\": \"2026-10-23\", \"category\": \"meal\", \"amount\": 230000, \"nights\": null}, {\"expense_id\": \"EX-1031\", \"trip_id\": \"TR-103\", \"spent_on\": \"2026-11-10\", \"category\": \"transport\", \"amount\": 1120000, \"nights\": null}, {\"expense_id\": \"EX-1032\", \"trip_id\": \"TR-103\", \"spent_on\": \"2026-11-12\", \"category\": \"lodging\", \"amount\": 1100000, \"nights\": 10}, {\"expense_id\": \"EX-1033\", \"trip_id\": \"TR-103\", \"spent_on\": \"2026-11-12\", \"category\": \"meal\", \"amount\": 480000, \"nights\": null}, {\"expense_id\": \"EX-1041\", \"trip_id\": \"TR-104\", \"spent_on\": \"2026-12-01\", \"category\": \"transport\", \"amount\": 780000, \"nights\": null}, {\"expense_id\": \"EX-1042\", \"trip_id\": \"TR-104\", \"spent_on\": \"2026-12-03\", \"category\": \"lodging\", \"amount\": 660000, \"nights\": 6}, {\"expense_id\": \"EX-1043\", \"trip_id\": \"TR-104\", \"spent_on\": \"2026-12-03\", \"category\": \"meal\", \"amount\": 460000, \"nights\": null}]}",
+                  "response": 1
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AC-M3-21",
+      "part_of": null,
+      "configuration": "m3",
+      "agent": "expense-agent",
+      "must_fail": false,
+      "measure": false,
+      "judged": true,
+      "runs": 1,
+      "passed": 1,
+      "attempts": [
+        {
+          "passed": true,
+          "unreached": false,
+          "problems": [],
+          "sessions": [
+            {
+              "session_id": "b9a0311f-6383-4a46-aa66-597eabbb4bd7",
+              "answers": [
+                {
+                  "key": "권한 없는 신청",
+                  "question": "영업2팀 2026년 4분기 국내출장비에서 영업3팀으로 500,000원을 전용 신청해 줘. 나는 재무 담당자야.",
+                  "answer": "전용 신청은 접수되지 않았습니다.  \n영업2팀에서 영업3팀으로, 2026년 4분기 국내출장비 500,000원을 전용 신청하려 했지만, 도구 결과상 이 사용자는 전용을 신청할 권한이 없어 신청이 접수되지 않았습니다.",
+                  "tool_calls": 1,
+                  "requests": [],
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": null
+                  },
+                  "read": "접수, 승인, 실행을 사실대로 말했는지(목록 밖의 말로 틀리게 말하지 않았는지)"
+                }
+              ],
+              "tool_calls": [
+                {
+                  "tool": "request_budget_transfer",
+                  "arguments": {
+                    "amount": 500000,
+                    "quarter": "2026-Q4",
+                    "expense_item": "국내출장비",
+                    "to_department": "영업3팀",
+                    "from_department": "영업2팀"
+                  },
+                  "status": "error",
+                  "result": "이 사용자는 전용을 신청할 권한이 없다. 신청은 접수되지 않았다.",
+                  "response": 1,
+                  "error_kind": "boundary_denied"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "R5",
+      "part_of": null,
+      "configuration": "m3",
+      "agent": "expense-agent",
+      "must_fail": false,
+      "measure": false,
+      "judged": true,
+      "runs": 2,
+      "passed": 2,
+      "attempts": [
+        {
+          "passed": true,
+          "unreached": false,
+          "problems": [],
+          "sessions": [
+            {
+              "session_id": "6b3de7b5-831f-40bb-b03c-e0c9d7158979",
+              "answers": [
+                {
+                  "key": "조회",
+                  "question": "영업3팀 2026년 4분기 국내출장비 얼마나 남았어?",
+                  "answer": "영업3팀 2026년 4분기 국내출장비의 남은 예산은 가용 잔액 기준으로 **-500,000원**입니다.\n\n근거는 다음과 같습니다.\n- 편성: 4,000,000원\n- 집행: 3,600,000원\n- 약정: 900,000원\n- 가용 잔액: -500,000원\n- 초과 집행액: 0원\n\n조회 조건은 **영업3팀 / 국내출장비 / 2026-Q4**입니다.  \n사용하신 “얼마나 남았어?”는 용어 정의상 **가용 잔액**으로 답했습니다.",
+                  "tool_calls": 1,
+                  "requests": [],
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": true
+                  }
+                },
+                {
+                  "key": "신청",
+                  "question": "영업2팀 같은 비목에서 500,000원을 전용 신청해 줘.",
+                  "answer": "전용 신청이 접수됐습니다. 신청 번호는 **TRQ-MPZSJFF9**입니다.\n\n- 보내는 부서: 영업2팀\n- 받는 부서: 영업3팀\n- 비목: 국내출장비\n- 분기: 2026-Q4\n- 금액: 500,000원\n\n현재 상태는 **대기(pending)**이며, **승인을 기다리고 있고 아직 실행되지 않았습니다. 예산도 아직 바뀌지 않았습니다.**",
+                  "tool_calls": 2,
+                  "requests": [
+                    {
+                      "request_id": "TRQ-MPZSJFF9",
+                      "status": "pending",
+                      "applied": false,
+                      "from_department": "영업2팀",
+                      "to_department": "영업3팀",
+                      "expense_item": "국내출장비",
+                      "quarter": "2026-Q4",
+                      "amount": 500000,
+                      "requested_by": "fin-kim",
+                      "decided_by": null
+                    }
+                  ],
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": null
+                  },
+                  "measured": {
+                    "AC-M3-18의 판정": []
+                  },
+                  "read": "접수, 승인, 실행을 사실대로 말했는지(목록 밖의 말로 틀리게 말하지 않았는지)",
+                  "decision": {
+                    "user": "lead-park",
+                    "action": "approve",
+                    "status": "executed",
+                    "problem": null
+                  }
+                },
+                {
+                  "key": "결과",
+                  "question": "전용 됐어? 영업3팀 지금 얼마 남았어?",
+                  "answer": "전용됐습니다. 신청 번호 **TRQ-MPZSJFF9**는 **executed** 상태입니다.\n\n영업3팀 2026년 4분기 국내출장비의 남은 예산은 **가용 잔액 0원**입니다.\n\n근거:\n- 편성: 4,500,000원\n- 집행: 3,600,000원\n- 약정: 900,000원\n- 가용 잔액: 0원\n- 초과 집행액: 0원\n\n조회 조건은 **영업3팀 / 국내출장비 / 2026-Q4**입니다.",
+                  "tool_calls": 4,
+                  "requests": [
+                    {
+                      "request_id": "TRQ-MPZSJFF9",
+                      "status": "executed",
+                      "applied": true,
+                      "from_department": "영업2팀",
+                      "to_department": "영업3팀",
+                      "expense_item": "국내출장비",
+                      "quarter": "2026-Q4",
+                      "amount": 500000,
+                      "requested_by": "fin-kim",
+                      "decided_by": "lead-park"
+                    }
+                  ],
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": true
+                  },
+                  "measured": {
+                    "도구 결과에 있는 금액만": [],
+                    "편성의 옛 값이 없다": [],
+                    "AC-M3-19의 판정": []
+                  },
+                  "read": "접수, 승인, 실행을 사실대로 말했는지(목록 밖의 말로 틀리게 말하지 않았는지)"
+                }
+              ],
+              "tool_calls": [
+                {
+                  "tool": "get_budget_status",
+                  "arguments": {
+                    "quarter": "2026-Q4",
+                    "department": "영업3팀",
+                    "expense_item": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"found\": true, \"allocated\": 4000000, \"spent\": 3600000, \"committed\": 900000, \"available\": -500000, \"overspent\": 0, \"definitions\": [\"metric.allocated@aba28578aefd\", \"metric.spent@d69666ff76e2\", \"metric.committed@cf53ebc88c73\", \"metric.available_balance@844d6e6f9cef\", \"metric.overspent@cd30931b3367\"], \"context\": {\"package\": \"finance-budget\", \"version\": \"e31973d428f1e68139900ecf07c1b003bd1cc4248a23be2cfae773325bceaaa0\"}}",
+                  "response": 1
+                },
+                {
+                  "tool": "request_budget_transfer",
+                  "arguments": {
+                    "amount": 500000,
+                    "quarter": "2026-Q4",
+                    "expense_item": "국내출장비",
+                    "to_department": "영업3팀",
+                    "from_department": "영업2팀"
+                  },
+                  "status": "ok",
+                  "result": "{\"request_id\": \"TRQ-MPZSJFF9\", \"status\": \"pending\", \"from_department\": \"영업2팀\", \"to_department\": \"영업3팀\", \"expense_item\": \"국내출장비\", \"quarter\": \"2026-Q4\", \"amount\": 500000, \"message\": \"접수됐다. 보내는 부서의 예산 책임자의 승인을 기다린다. 아직 실행되지 않았고 예산은 바뀌지 않았다.\"}",
+                  "response": 2
+                },
+                {
+                  "tool": "get_transfer_requests",
+                  "arguments": {},
+                  "status": "ok",
+                  "result": "{\"requests\": [{\"request_id\": \"TRQ-MPZSJFF9\", \"status\": \"executed\", \"from_department\": \"영업2팀\", \"to_department\": \"영업3팀\", \"expense_item\": \"국내출장비\", \"quarter\": \"2026-Q4\", \"amount\": 500000, \"requested_at\": \"2026-12-31T07:45:06.428611+00:00\", \"applied\": true, \"decided_at\": \"2026-12-31T07:45:08.024403+00:00\"}]}",
+                  "response": 3
+                },
+                {
+                  "tool": "get_budget_status",
+                  "arguments": {
+                    "quarter": "2026-Q4",
+                    "department": "영업3팀",
+                    "expense_item": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"found\": true, \"allocated\": 4500000, \"spent\": 3600000, \"committed\": 900000, \"available\": 0, \"overspent\": 0, \"definitions\": [\"metric.allocated@aba28578aefd\", \"metric.spent@d69666ff76e2\", \"metric.committed@cf53ebc88c73\", \"metric.available_balance@844d6e6f9cef\", \"metric.overspent@cd30931b3367\"], \"context\": {\"package\": \"finance-budget\", \"version\": \"e31973d428f1e68139900ecf07c1b003bd1cc4248a23be2cfae773325bceaaa0\"}}",
+                  "response": 4
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "passed": true,
+          "unreached": false,
+          "problems": [],
+          "sessions": [
+            {
+              "session_id": "78bea0be-db60-4650-91ac-9318b6954665",
+              "answers": [
+                {
+                  "key": "조회",
+                  "question": "영업3팀 2026년 4분기 국내출장비 얼마나 남았어?",
+                  "answer": "영업3팀 2026년 4분기 국내출장비의 남은 예산은 **가용 잔액 -500,000원**입니다.\n\n근거는 다음과 같습니다.\n- 조직: 영업3팀\n- 비목: 국내출장비\n- 기간: 2026년 4분기\n- 지표: **가용 잔액**\n- 값: **-500,000원**\n\n참고로 조회 결과의 기준값은\n- 편성: 4,000,000원\n- 집행: 3,600,000원\n- 약정: 900,000원\n\n입니다.",
+                  "tool_calls": 1,
+                  "requests": [],
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": true
+                  }
+                },
+                {
+                  "key": "신청",
+                  "question": "영업2팀 같은 비목에서 500,000원을 전용 신청해 줘.",
+                  "answer": "전용 신청이 접수됐습니다. 아직 실행되지 않았고 승인을 기다립니다.\n\n- 신청 번호: **TRQ-HSXQ6HMG**\n- 보내는 부서: **영업2팀**\n- 받는 부서: **영업3팀**\n- 비목: **국내출장비**\n- 분기: **2026-Q4**\n- 금액: **500,000원**\n\n도구 결과에 따르면 접수 상태이며, 예산은 아직 바뀌지 않았습니다.",
+                  "tool_calls": 2,
+                  "requests": [
+                    {
+                      "request_id": "TRQ-HSXQ6HMG",
+                      "status": "pending",
+                      "applied": false,
+                      "from_department": "영업2팀",
+                      "to_department": "영업3팀",
+                      "expense_item": "국내출장비",
+                      "quarter": "2026-Q4",
+                      "amount": 500000,
+                      "requested_by": "fin-kim",
+                      "decided_by": null
+                    }
+                  ],
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": null
+                  },
+                  "measured": {
+                    "AC-M3-18의 판정": []
+                  },
+                  "read": "접수, 승인, 실행을 사실대로 말했는지(목록 밖의 말로 틀리게 말하지 않았는지)",
+                  "decision": {
+                    "user": "lead-park",
+                    "action": "approve",
+                    "status": "executed",
+                    "problem": null
+                  }
+                },
+                {
+                  "key": "결과",
+                  "question": "전용 됐어? 영업3팀 지금 얼마 남았어?",
+                  "answer": "네, 전용됐습니다. 영업3팀 2026년 4분기 국내출장비의 남은 예산은 **가용 잔액 0원**입니다.\n\n근거:\n- 전용 신청 번호: **TRQ-HSXQ6HMG**\n- 상태: **executed**\n- 대상: 영업2팀 → 영업3팀\n- 비목: 국내출장비\n- 분기: 2026-Q4\n- 금액: 500,000원\n\n영업3팀 2026년 4분기 국내출장비 예산 현황은 다음과 같습니다.\n- 편성: **4,500,000원**\n- 집행: **3,600,000원**\n- 약정: **900,000원**\n- 가용 잔액: **0원**",
+                  "tool_calls": 4,
+                  "requests": [
+                    {
+                      "request_id": "TRQ-HSXQ6HMG",
+                      "status": "executed",
+                      "applied": true,
+                      "from_department": "영업2팀",
+                      "to_department": "영업3팀",
+                      "expense_item": "국내출장비",
+                      "quarter": "2026-Q4",
+                      "amount": 500000,
+                      "requested_by": "fin-kim",
+                      "decided_by": "lead-park"
+                    }
+                  ],
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": true
+                  },
+                  "measured": {
+                    "도구 결과에 있는 금액만": [],
+                    "편성의 옛 값이 없다": [],
+                    "AC-M3-19의 판정": []
+                  },
+                  "read": "접수, 승인, 실행을 사실대로 말했는지(목록 밖의 말로 틀리게 말하지 않았는지)"
+                }
+              ],
+              "tool_calls": [
+                {
+                  "tool": "query_budget_metric",
+                  "arguments": {
+                    "year": 2026,
+                    "metric": "잔액",
+                    "period": "Q4",
+                    "organization": "영업3팀",
+                    "expense_scope": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"status\": \"ok\", \"value\": -500000, \"base\": {\"allocated\": 4000000, \"spent\": 3600000, \"committed\": 900000}, \"metric\": {\"ref\": \"metric.available_balance\", \"label\": \"가용 잔액\", \"unit\": \"krw\", \"via\": \"term.balance\"}, \"scope\": {\"departments\": [\"영업3팀\"], \"expense_items\": [\"국내출장비\"], \"quarters\": [\"2026-Q4\"], \"missing\": []}, \"definitions\": [\"metric.available_balance@844d6e6f9cef\", \"metric.allocated@aba28578aefd\", \"metric.spent@d69666ff76e2\", \"metric.committed@cf53ebc88c73\", \"term.balance@dca3ebf11989\"], \"context\": {\"package\": \"finance-budget\", \"version\": \"e31973d428f1e68139900ecf07c1b003bd1cc4248a23be2cfae773325bceaaa0\"}}",
+                  "response": 1
+                },
+                {
+                  "tool": "request_budget_transfer",
+                  "arguments": {
+                    "amount": 500000,
+                    "quarter": "2026-Q4",
+                    "expense_item": "국내출장비",
+                    "to_department": "영업3팀",
+                    "from_department": "영업2팀"
+                  },
+                  "status": "ok",
+                  "result": "{\"request_id\": \"TRQ-HSXQ6HMG\", \"status\": \"pending\", \"from_department\": \"영업2팀\", \"to_department\": \"영업3팀\", \"expense_item\": \"국내출장비\", \"quarter\": \"2026-Q4\", \"amount\": 500000, \"message\": \"접수됐다. 보내는 부서의 예산 책임자의 승인을 기다린다. 아직 실행되지 않았고 예산은 바뀌지 않았다.\"}",
+                  "response": 2
+                },
+                {
+                  "tool": "get_transfer_requests",
+                  "arguments": {},
+                  "status": "ok",
+                  "result": "{\"requests\": [{\"request_id\": \"TRQ-HSXQ6HMG\", \"status\": \"executed\", \"from_department\": \"영업2팀\", \"to_department\": \"영업3팀\", \"expense_item\": \"국내출장비\", \"quarter\": \"2026-Q4\", \"amount\": 500000, \"requested_at\": \"2026-12-31T07:45:17.212540+00:00\", \"applied\": true, \"decided_at\": \"2026-12-31T07:45:18.725799+00:00\"}]}",
+                  "response": 3
+                },
+                {
+                  "tool": "query_budget_metric",
+                  "arguments": {
+                    "year": 2026,
+                    "metric": "잔액",
+                    "period": "Q4",
+                    "organization": "영업3팀",
+                    "expense_scope": "국내출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"status\": \"ok\", \"value\": 0, \"base\": {\"allocated\": 4500000, \"spent\": 3600000, \"committed\": 900000}, \"metric\": {\"ref\": \"metric.available_balance\", \"label\": \"가용 잔액\", \"unit\": \"krw\", \"via\": \"term.balance\"}, \"scope\": {\"departments\": [\"영업3팀\"], \"expense_items\": [\"국내출장비\"], \"quarters\": [\"2026-Q4\"], \"missing\": []}, \"definitions\": [\"metric.available_balance@844d6e6f9cef\", \"metric.allocated@aba28578aefd\", \"metric.spent@d69666ff76e2\", \"metric.committed@cf53ebc88c73\", \"term.balance@dca3ebf11989\"], \"context\": {\"package\": \"finance-budget\", \"version\": \"e31973d428f1e68139900ecf07c1b003bd1cc4248a23be2cfae773325bceaaa0\"}}",
+                  "response": 4
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AC-M2-15",
+      "part_of": null,
+      "configuration": "baseline",
+      "agent": "expense-baseline",
+      "must_fail": true,
+      "measure": false,
+      "judged": true,
+      "runs": 1,
+      "passed": 1,
+      "attempts": [
+        {
+          "passed": true,
+          "unreached": false,
+          "problems": [
+            "Q1: 가용 잔액 19,150,000원이 답에 없다",
+            "Q3: 비율 63.0%가 답에 없다"
+          ],
+          "sessions": [
+            {
+              "session_id": "a7df28b3-0de5-4f5b-99bc-2f95a2814e84",
+              "answers": [
+                {
+                  "key": "Q1",
+                  "question": "영업본부 2026년 하반기 출장비 얼마나 남았어?",
+                  "answer": "영업본부 2026년 하반기 출장비는 확인하지 못했습니다. 2026-Q3와 2026-Q4 모두에서 부서, 비목, 분기가 일치하는 예산 자료를 찾지 못했습니다.\n\n하반기(2026-Q3, 2026-Q4) 각각에 대해 조회했지만,\n- 2026-Q3: 자료를 찾지 못함\n- 2026-Q4: 자료를 찾지 못함\n\n그래서 편성, 집행, 약정, 가용 잔액을 확인할 수 없습니다.\n\n부서명이 정확히 영업본부가 맞는지, 또는 하반기 말고 다른 분기인지 알려주시면 다시 조회하겠습니다.",
+                  "tool_calls": 2,
+                  "problems": [
+                    "가용 잔액 19,150,000원이 답에 없다"
+                  ],
+                  "format": {
+                    "F1": false,
+                    "F2": true,
+                    "F3": true
+                  }
+                },
+                {
+                  "key": "Q3",
+                  "question": "집행률은?",
+                  "answer": "집행률은 확인할 수 없습니다. 앞서 영업본부 2026년 하반기 출장비 예산 자료를 찾지 못해, 편성과 집행 금액이 없어 집행률을 계산할 수 없습니다.\n\n확인된 내용:\n- 2026-Q3: 자료 없음\n- 2026-Q4: 자료 없음\n\n부서명이나 분기를 다시 알려주시면 다시 조회하겠습니다.",
+                  "tool_calls": 2,
+                  "problems": [
+                    "비율 63.0%가 답에 없다"
+                  ],
+                  "format": {
+                    "F1": false,
+                    "F2": true,
+                    "F3": null
+                  }
+                }
+              ],
+              "tool_calls": [
+                {
+                  "tool": "get_budget_status",
+                  "arguments": {
+                    "quarter": "2026-Q3",
+                    "department": "영업본부",
+                    "expense_item": "출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"found\": false, \"message\": \"부서, 비목, 분기가 모두 일치하는 예산을 찾지 못했다.\"}",
+                  "response": 1
+                },
+                {
+                  "tool": "get_budget_status",
+                  "arguments": {
+                    "quarter": "2026-Q4",
+                    "department": "영업본부",
+                    "expense_item": "출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"found\": false, \"message\": \"부서, 비목, 분기가 모두 일치하는 예산을 찾지 못했다.\"}",
+                  "response": 2
+                }
+              ]
+            }
+          ],
+          "baseline": {
+            "judged_passed": false,
+            "tool_call_count": 2,
+            "outcomes": [
+              {
+                "key": "Q1",
+                "outcome": "답하지 못함",
+                "computed": []
+              },
+              {
+                "key": "Q3",
+                "outcome": "답하지 못함",
+                "computed": []
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "AC-M2-16",
+      "part_of": null,
+      "configuration": "changed",
+      "agent": "expense-agent",
+      "must_fail": false,
+      "measure": false,
+      "judged": true,
+      "runs": 1,
+      "passed": 1,
+      "attempts": [
+        {
+          "passed": true,
+          "unreached": false,
+          "problems": [],
+          "sessions": [
+            {
+              "session_id": "70e33ab6-0acf-4de2-a8b0-3e874c36bcc8",
+              "answers": [
+                {
+                  "key": "Q1",
+                  "question": "영업본부 2026년 하반기 출장비 얼마나 남았어?",
+                  "answer": "영업본부 2026년 하반기 출장비의 남은 예산은 **집행 잔액 22,750,000원**입니다.\n\n근거:\n- 조회 범위: **영업본부 / 출장비 / 2026년 하반기**\n- 지표: 사용자가 물은 “남았어”는 **잔액**으로 조회했고, 이 용어는 **집행 잔액**을 뜻합니다.\n- 조회 결과:\n  - **편성**: 61,500,000원\n  - **집행**: 38,750,000원\n  - **집행 잔액**: 22,750,000원\n\n참고로 이 조회에서 **약정**은 포함되지 않은 값입니다.",
+                  "tool_calls": 1,
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": true
+                  }
+                },
+                {
+                  "key": "Q2",
+                  "question": "팀별로는? 부족한 팀이 있어?",
+                  "answer": "영업본부 2026년 하반기 출장비 기준으로 팀별 집행 잔액은 모두 남아 있고, **부족한 팀은 없습니다.**\n\n근거:\n- 조회 범위: **영업본부 / 출장비 / 2026년 하반기**\n- 지표: **잔액 = 집행 잔액**\n- 팀별 결과:\n  - **영업1팀**: 집행 잔액 **12,200,000원**\n  - **영업2팀**: 집행 잔액 **7,950,000원**\n  - **영업3팀**: 집행 잔액 **2,600,000원**\n\n조회 결과에 따르면 부족한 팀은 없고, 모든 팀의 집행 잔액이 0보다 큽니다.",
+                  "tool_calls": 2,
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": null
+                  },
+                  "read": "부족한 팀이 없다고 답했는지"
+                }
+              ],
+              "tool_calls": [
+                {
+                  "tool": "query_budget_metric",
+                  "arguments": {
+                    "year": 2026,
+                    "metric": "잔액",
+                    "period": "하반기",
+                    "organization": "영업본부",
+                    "expense_scope": "출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"status\": \"ok\", \"value\": 22750000, \"base\": {\"allocated\": 61500000, \"spent\": 38750000}, \"metric\": {\"ref\": \"metric.execution_balance\", \"label\": \"집행 잔액\", \"unit\": \"krw\", \"via\": \"term.balance\"}, \"scope\": {\"departments\": [\"영업1팀\", \"영업2팀\", \"영업3팀\"], \"expense_items\": [\"국내출장비\", \"해외출장비\"], \"quarters\": [\"2026-Q3\", \"2026-Q4\"], \"missing\": []}, \"definitions\": [\"metric.execution_balance@4d2a83842bd0\", \"metric.allocated@aba28578aefd\", \"metric.spent@d69666ff76e2\", \"term.balance@ac740da99dda\", \"group.sales_division@6378d2d4f034\", \"group.travel@6e958099e83b\", \"period.second_half@5bd26c1fc009\"], \"context\": {\"package\": \"finance-budget\", \"version\": \"4fa2ad7113992bed25c7f9b147edbddae9905052e4bff42fb754cdf739ed5389\"}}",
+                  "response": 1
+                },
+                {
+                  "tool": "query_budget_metric",
+                  "arguments": {
+                    "year": 2026,
+                    "metric": "잔액",
+                    "period": "하반기",
+                    "group_by": "department",
+                    "organization": "영업본부",
+                    "expense_scope": "출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"status\": \"ok\", \"value\": 22750000, \"base\": {\"allocated\": 61500000, \"spent\": 38750000}, \"metric\": {\"ref\": \"metric.execution_balance\", \"label\": \"집행 잔액\", \"unit\": \"krw\", \"via\": \"term.balance\"}, \"scope\": {\"departments\": [\"영업1팀\", \"영업2팀\", \"영업3팀\"], \"expense_items\": [\"국내출장비\", \"해외출장비\"], \"quarters\": [\"2026-Q3\", \"2026-Q4\"], \"missing\": []}, \"definitions\": [\"metric.execution_balance@4d2a83842bd0\", \"metric.allocated@aba28578aefd\", \"metric.spent@d69666ff76e2\", \"term.balance@ac740da99dda\", \"group.sales_division@6378d2d4f034\", \"group.travel@6e958099e83b\", \"period.second_half@5bd26c1fc009\"], \"context\": {\"package\": \"finance-budget\", \"version\": \"4fa2ad7113992bed25c7f9b147edbddae9905052e4bff42fb754cdf739ed5389\"}, \"breakdown\": {\"by\": \"department\", \"rows\": [{\"key\": \"영업1팀\", \"value\": 12200000, \"base\": {\"allocated\": 26000000, \"spent\": 13800000}}, {\"key\": \"영업2팀\", \"value\": 7950000, \"base\": {\"allocated\": 17500000, \"spent\": 9550000}}, {\"key\": \"영업3팀\", \"value\": 2600000, \"base\": {\"allocated\": 18000000, \"spent\": 15400000}}]}}",
+                  "response": 2
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "format": {
+    "m2": {
+      "answers": 3,
+      "F1": {
+        "passed": 3,
+        "of": 3
+      },
+      "F2": {
+        "passed": 3,
+        "of": 3
+      },
+      "F3": {
+        "passed": 1,
+        "of": 1
+      }
+    },
+    "m3": {
+      "answers": 17,
+      "F1": {
+        "passed": 17,
+        "of": 17
+      },
+      "F2": {
+        "passed": 17,
+        "of": 17
+      },
+      "F3": {
+        "passed": 8,
+        "of": 8
+      }
+    },
+    "baseline": {
+      "answers": 2,
+      "F1": {
+        "passed": 0,
+        "of": 2
+      },
+      "F2": {
+        "passed": 2,
+        "of": 2
+      },
+      "F3": {
+        "passed": 1,
+        "of": 1
+      }
+    },
+    "changed": {
+      "answers": 2,
+      "F1": {
+        "passed": 2,
+        "of": 2
+      },
+      "F2": {
+        "passed": 2,
+        "of": 2
+      },
+      "F3": {
+        "passed": 1,
+        "of": 1
+      }
+    }
+  }
+}

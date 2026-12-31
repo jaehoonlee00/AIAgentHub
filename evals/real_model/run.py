@@ -9,6 +9,7 @@ import json
 import sys
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol
@@ -86,7 +87,9 @@ JUDGED = in_order(*CRITERIA, *M3_CRITERIA)
 # --only로 고를 수 있는 것
 ALL = in_order(*CRITERIA, *M3_CRITERIA, *MEASURES, *M3_MEASURES)
 # 구성마다 한 세션, M3의 기준마다 한 번, 회귀 묶음의 R5. 끝까지 가는지만 본다.
-SMOKES = in_order(*SMOKE, *M3_CRITERIA, *(one for one in REGRESSION if one.id == "R5"))
+SMOKES = in_order(
+    *SMOKE, *M3_CRITERIA, *(replace(one, runs=None) for one in REGRESSION if one.id == "R5")
+)
 # 결과에 남기는 신청 줄의 열. 세션마다 다른 id와 판은 뺀다.
 KEPT = ("request_id", "status", "applied", *INPUTS, "requested_by", "decided_by")
 
