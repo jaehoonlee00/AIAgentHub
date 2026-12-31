@@ -2,9 +2,9 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://aiagenthub.invalid/contracts/context/bindings.schema.json",
   "title": "컨텍스트 패키지와 코드가 만나는 이름 bindings.json",
-  "description": "패키지가 가리킬 수 있는 원장의 자료 이름, 도구의 출력 항목이 따르는 지표, 지표의 이름을 받는 도구의 입력 항목, 행동 계약의 검사가 값을 묻는 도구. 패키지의 검사 명령이 이 파일에 비추어 패키지를 본다.",
+  "description": "패키지가 가리킬 수 있는 원장의 자료 이름, 도구의 출력 항목이 따르는 지표, 지표의 이름을 받는 도구의 입력 항목, 보내는 부서와 받는 부서를 받는 도구의 입력 항목, 행동 계약의 검사가 값을 묻는 도구. 패키지의 검사 명령이 이 파일에 비추어 패키지를 본다.",
   "type": "object",
-  "required": ["sources", "tool_outputs", "metric_arguments", "contract_lookup"],
+  "required": ["sources", "tool_outputs", "metric_arguments", "transfer_arguments", "contract_lookup"],
   "additionalProperties": false,
   "properties": {
     "$comment": { "type": "string" },
@@ -39,6 +39,20 @@
       "propertyNames": { "pattern": "^[a-z0-9_]{1,64}$" },
       "additionalProperties": { "type": "string", "pattern": "^[a-z0-9_]{1,64}$" }
     },
+    "transfer_arguments": {
+      "type": "object",
+      "description": "보내는 부서와 받는 부서를 받는 도구와 그 입력의 두 항목. 에이전트의 도구 목록에 이 도구가 있을 때만 하네스가 대화의 조회 조건에 '전용 신청의 부서' 줄을 적고, 줄에 이 항목의 이름을 적는다(README.md의 '대화의 조회 조건', ADR-T114-01). 도구의 입력을 견주거나 막는 데에는 쓰지 않는다.",
+      "propertyNames": { "pattern": "^[a-z0-9_]{1,64}$" },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["from", "to"],
+        "additionalProperties": false,
+        "properties": {
+          "from": { "type": "string", "pattern": "^[a-z0-9_]{1,64}$", "description": "보내는 부서를 받는 입력의 항목" },
+          "to": { "type": "string", "pattern": "^[a-z0-9_]{1,64}$", "description": "받는 부서를 받는 입력의 항목" }
+        }
+      }
+    },
     "contract_lookup": {
       "type": "object",
       "description": "조항의 check마다, 검사 서비스가 값을 묻는 도구.",
@@ -61,6 +75,7 @@
       "sources": { "budget_allocated": { "server": "expense-ledger", "description": "칸의 편성" } },
       "tool_outputs": { "get_budget_status": { "allocated": "allocated" } },
       "metric_arguments": { "query_budget_metric": "metric" },
+      "transfer_arguments": { "request_budget_transfer": { "from": "from_department", "to": "to_department" } },
       "contract_lookup": { "metric_at_least": { "server": "expense-ledger", "tool": "query_budget_metric" } }
     }
   ]

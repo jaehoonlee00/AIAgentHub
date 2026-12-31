@@ -26,6 +26,12 @@
   "metric_arguments": {
     "query_budget_metric": "metric"
   },
+  "transfer_arguments": {
+    "request_budget_transfer": {
+      "from": "from_department",
+      "to": "to_department"
+    }
+  },
   "contract_lookup": {
     "metric_at_least": {
       "server": "expense-ledger",

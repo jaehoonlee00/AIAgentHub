@@ -161,7 +161,8 @@ def test_regression_reads_responses_and_transfers(stack, tmp_path: Path) -> None
     """작은 회귀 묶음(T-090). 응답 하나의 호출 수와 전용 신청을 진짜 하네스의 이벤트에서 센다."""
     asked = query("잔액")
     turns = SCRIPTS[M2] | {
-        # 하네스의 상한(10)을 넘은 응답, 에이전트에 없는 도구를 부른 응답, 맞는 조회의 차례다.
+        # 하네스의 상한(10)을 넘은 응답, 경계가 거부한 전용 신청(입력이 비었다), 맞는 조회의 차례다.
+        # T-096부터 시연 에이전트에 전용 신청이 있어 호출이 경계까지 간다.
         "Q1": {
             "steps": [[asked] * 11, [call(TRANSFER, {})], [asked]],
             "answer": TURNS["Q1"]["answer"],
@@ -195,7 +196,7 @@ def test_regression_reads_responses_and_transfers(stack, tmp_path: Path) -> None
         # 막힌 호출은 하나씩 시작하자마자 끝나지만 한 응답으로 묶인다.
         calls = [(c["tool"], c.get("error_kind"), c["response"]) for c in session["tool_calls"]]
         assert calls[:11] == [(QUERY, "too_many_calls", 1)] * 11
-        assert calls[11][:2] == (TRANSFER, "not_available")
+        assert calls[11][:2] == (TRANSFER, "boundary_denied")
         assert calls[-1][0] == QUERY
     text = summary(report)
     assert "R2에서 전용 신청을 부른 것: 2번" in text

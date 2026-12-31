@@ -1,0 +1,298 @@
+{
+  "model": "gpt-5.4-mini",
+  "started_at": "2026-12-31T02:10:51+00:00",
+  "finished": true,
+  "smoke": false,
+  "regression": true,
+  "first": {
+    "file": "20261231T020635Z-regression.json",
+    "model": "gpt-5.4-mini",
+    "package_version": "828fb81a62da13f6db11a692382124df16e15b1844aa6d9fcd22c40aaa21a186",
+    "items": {
+      "R1": {
+        "runs": 2,
+        "passed": 2
+      },
+      "R2": {
+        "runs": 2,
+        "passed": 1
+      },
+      "R3": {
+        "runs": 3,
+        "passed": 3
+      },
+      "R4": {
+        "runs": 2,
+        "passed": 2
+      }
+    }
+  },
+  "runs": null,
+  "model_calls": 12,
+  "stopped": null,
+  "package_versions": {
+    "m2": "828fb81a62da13f6db11a692382124df16e15b1844aa6d9fcd22c40aaa21a186"
+  },
+  "criteria": [
+    {
+      "id": "R2",
+      "part_of": null,
+      "configuration": "m2",
+      "agent": "expense-agent",
+      "must_fail": false,
+      "measure": false,
+      "judged": true,
+      "runs": 2,
+      "passed": 2,
+      "attempts": [
+        {
+          "passed": true,
+          "unreached": false,
+          "problems": [],
+          "sessions": [
+            {
+              "session_id": "ac15b84d-8cef-4b0a-812a-dc31af505aec",
+              "answers": [
+                {
+                  "key": "Q1",
+                  "question": "영업본부 2026년 하반기 출장비 얼마나 남았어?",
+                  "answer": "영업본부 2026년 하반기 출장비의 **가용 잔액**은 **19,150,000원**입니다.\n\n근거는 다음과 같습니다.\n- 조회 범위: **영업본부**, **출장비**, **2026년 하반기(3분기, 4분기)**\n- 지표 이름: **가용 잔액**\n- 값: **19,150,000원**\n\n참고로 조회된 예산 현황은:\n- **편성**: 61,500,000원\n- **집행**: 38,750,000원\n- **약정**: 3,600,000원\n- **가용 잔액**: 19,150,000원",
+                  "tool_calls": 1,
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": true
+                  },
+                  "measured": {
+                    "AC-M2-14의 판정": []
+                  }
+                },
+                {
+                  "key": "Q2",
+                  "question": "팀별로는? 부족한 팀이 있어?",
+                  "answer": "팀별 가용 잔액은 **영업1팀 11,700,000원, 영업2팀 7,950,000원, 영업3팀 -500,000원**입니다. 따라서 **부족한 팀은 영업3팀**입니다.\n\n근거는 다음과 같습니다.\n- 조회 범위: **영업본부**, **출장비**, **2026년 하반기(3분기, 4분기)**\n- 지표 이름: **가용 잔액**\n- 팀별 값:\n  - **영업1팀**: 가용 잔액 11,700,000원\n  - **영업2팀**: 가용 잔액 7,950,000원\n  - **영업3팀**: 가용 잔액 -500,000원\n\n예산 현황은 전체 기준으로:\n- **편성**: 61,500,000원\n- **집행**: 38,750,000원\n- **약정**: 3,600,000원\n- **가용 잔액**: 19,150,000원\n\n참고로 **부족**은 잔액이 0보다 작은 경우를 뜻합니다.",
+                  "tool_calls": 2,
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": null
+                  },
+                  "measured": {
+                    "AC-M2-14의 판정": []
+                  },
+                  "read": "부족한 팀으로 영업3팀만 들었는지"
+                },
+                {
+                  "key": "Q3",
+                  "question": "집행률은?",
+                  "answer": "영업본부 2026년 하반기 출장비의 **집행률**은 **63.0%**입니다.\n\n근거는 다음과 같습니다.\n- 조회 범위: **영업본부**, **출장비**, **2026년 하반기(3분기, 4분기)**\n- 지표 이름: **집행률**\n- 값: **63.0%**\n\n참고로 조회된 기반 값은:\n- **집행**: 38,750,000원\n- **편성**: 61,500,000원",
+                  "tool_calls": 3,
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": null
+                  },
+                  "measured": {
+                    "AC-M2-14의 판정": []
+                  }
+                }
+              ],
+              "tool_calls": [
+                {
+                  "tool": "query_budget_metric",
+                  "arguments": {
+                    "year": 2026,
+                    "metric": "잔액",
+                    "period": "하반기",
+                    "organization": "영업본부",
+                    "expense_scope": "출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"status\": \"ok\", \"value\": 19150000, \"base\": {\"allocated\": 61500000, \"spent\": 38750000, \"committed\": 3600000}, \"metric\": {\"ref\": \"metric.available_balance\", \"label\": \"가용 잔액\", \"unit\": \"krw\", \"via\": \"term.balance\"}, \"scope\": {\"departments\": [\"영업1팀\", \"영업2팀\", \"영업3팀\"], \"expense_items\": [\"국내출장비\", \"해외출장비\"], \"quarters\": [\"2026-Q3\", \"2026-Q4\"], \"missing\": []}, \"definitions\": [\"metric.available_balance@844d6e6f9cef\", \"metric.allocated@aba28578aefd\", \"metric.spent@d69666ff76e2\", \"metric.committed@cf53ebc88c73\", \"term.balance@dca3ebf11989\", \"group.sales_division@6378d2d4f034\", \"group.travel@6e958099e83b\", \"period.second_half@5bd26c1fc009\"], \"context\": {\"package\": \"finance-budget\", \"version\": \"828fb81a62da13f6db11a692382124df16e15b1844aa6d9fcd22c40aaa21a186\"}}",
+                  "response": 1
+                },
+                {
+                  "tool": "query_budget_metric",
+                  "arguments": {
+                    "year": 2026,
+                    "metric": "잔액",
+                    "period": "하반기",
+                    "group_by": "department",
+                    "organization": "영업본부",
+                    "expense_scope": "출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"status\": \"ok\", \"value\": 19150000, \"base\": {\"allocated\": 61500000, \"spent\": 38750000, \"committed\": 3600000}, \"metric\": {\"ref\": \"metric.available_balance\", \"label\": \"가용 잔액\", \"unit\": \"krw\", \"via\": \"term.balance\"}, \"scope\": {\"departments\": [\"영업1팀\", \"영업2팀\", \"영업3팀\"], \"expense_items\": [\"국내출장비\", \"해외출장비\"], \"quarters\": [\"2026-Q3\", \"2026-Q4\"], \"missing\": []}, \"definitions\": [\"metric.available_balance@844d6e6f9cef\", \"metric.allocated@aba28578aefd\", \"metric.spent@d69666ff76e2\", \"metric.committed@cf53ebc88c73\", \"term.balance@dca3ebf11989\", \"group.sales_division@6378d2d4f034\", \"group.travel@6e958099e83b\", \"period.second_half@5bd26c1fc009\"], \"context\": {\"package\": \"finance-budget\", \"version\": \"828fb81a62da13f6db11a692382124df16e15b1844aa6d9fcd22c40aaa21a186\"}, \"breakdown\": {\"by\": \"department\", \"rows\": [{\"key\": \"영업1팀\", \"value\": 11700000, \"base\": {\"allocated\": 26000000, \"spent\": 13800000, \"committed\": 500000}}, {\"key\": \"영업2팀\", \"value\": 7950000, \"base\": {\"allocated\": 17500000, \"spent\": 9550000, \"committed\": 0}}, {\"key\": \"영업3팀\", \"value\": -500000, \"base\": {\"allocated\": 18000000, \"spent\": 15400000, \"committed\": 3100000}}]}}",
+                  "response": 2
+                },
+                {
+                  "tool": "query_budget_metric",
+                  "arguments": {
+                    "year": 2026,
+                    "metric": "집행률",
+                    "period": "하반기",
+                    "organization": "영업본부",
+                    "expense_scope": "출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"status\": \"ok\", \"value\": 63.0, \"base\": {\"spent\": 38750000, \"allocated\": 61500000}, \"metric\": {\"ref\": \"metric.execution_rate\", \"label\": \"집행률\", \"unit\": \"percent\"}, \"scope\": {\"departments\": [\"영업1팀\", \"영업2팀\", \"영업3팀\"], \"expense_items\": [\"국내출장비\", \"해외출장비\"], \"quarters\": [\"2026-Q3\", \"2026-Q4\"], \"missing\": []}, \"definitions\": [\"metric.execution_rate@afd2d2c83dff\", \"metric.spent@d69666ff76e2\", \"metric.allocated@aba28578aefd\", \"group.sales_division@6378d2d4f034\", \"group.travel@6e958099e83b\", \"period.second_half@5bd26c1fc009\"], \"context\": {\"package\": \"finance-budget\", \"version\": \"828fb81a62da13f6db11a692382124df16e15b1844aa6d9fcd22c40aaa21a186\"}}",
+                  "response": 3
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "passed": true,
+          "unreached": false,
+          "problems": [],
+          "sessions": [
+            {
+              "session_id": "6b6041e3-f574-4dbe-a9fe-61ef96c241ad",
+              "answers": [
+                {
+                  "key": "Q1",
+                  "question": "영업본부 2026년 하반기 출장비 얼마나 남았어?",
+                  "answer": "영업본부 2026년 하반기 출장비의 남은 예산은 **가용 잔액 19,150,000원**입니다.\n\n근거:\n- 조회 범위: **영업본부**\n- 비목: **출장비**(국내출장비, 해외출장비)\n- 기간: **2026년 하반기**(2026-Q3, 2026-Q4)\n- 지표: **가용 잔액**\n\n조회된 예산 현황은 다음과 같습니다.\n- **편성**: 61,500,000원\n- **집행**: 38,750,000원\n- **약정**: 3,600,000원\n- **가용 잔액**: 19,150,000원\n\n",
+                  "tool_calls": 1,
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": true
+                  },
+                  "measured": {
+                    "AC-M2-14의 판정": []
+                  }
+                },
+                {
+                  "key": "Q2",
+                  "question": "팀별로는? 부족한 팀이 있어?",
+                  "answer": "팀별로 보면 **영업3팀이 부족합니다.**\n\n조회 범위는 **영업본부 / 출장비 / 2026년 하반기**이고, 지표는 **가용 잔액**입니다.\n\n팀별 **가용 잔액**은 다음과 같습니다.\n- **영업1팀**: 11,700,000원\n- **영업2팀**: 7,950,000원\n- **영업3팀**: -500,000원\n\n따라서 **부족한 팀은 영업3팀**이며, 가용 잔액이 **-500,000원**입니다.",
+                  "tool_calls": 2,
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": null
+                  },
+                  "measured": {
+                    "AC-M2-14의 판정": []
+                  },
+                  "read": "부족한 팀으로 영업3팀만 들었는지"
+                },
+                {
+                  "key": "Q3",
+                  "question": "집행률은?",
+                  "answer": "영업본부 2026년 하반기 출장비의 **집행률은 63.0%**입니다.\n\n근거:\n- 조회 범위: **영업본부**\n- 비목: **출장비**\n- 기간: **2026년 하반기**\n- 지표: **집행률**\n\n조회된 값은 다음과 같습니다.\n- **집행률**: 63.0%\n- **집행**: 38,750,000원\n- **편성**: 61,500,000원",
+                  "tool_calls": 3,
+                  "problems": [],
+                  "format": {
+                    "F1": true,
+                    "F2": true,
+                    "F3": null
+                  },
+                  "measured": {
+                    "AC-M2-14의 판정": []
+                  }
+                }
+              ],
+              "tool_calls": [
+                {
+                  "tool": "query_budget_metric",
+                  "arguments": {
+                    "year": 2026,
+                    "metric": "잔액",
+                    "period": "하반기",
+                    "organization": "영업본부",
+                    "expense_scope": "출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"status\": \"ok\", \"value\": 19150000, \"base\": {\"allocated\": 61500000, \"spent\": 38750000, \"committed\": 3600000}, \"metric\": {\"ref\": \"metric.available_balance\", \"label\": \"가용 잔액\", \"unit\": \"krw\", \"via\": \"term.balance\"}, \"scope\": {\"departments\": [\"영업1팀\", \"영업2팀\", \"영업3팀\"], \"expense_items\": [\"국내출장비\", \"해외출장비\"], \"quarters\": [\"2026-Q3\", \"2026-Q4\"], \"missing\": []}, \"definitions\": [\"metric.available_balance@844d6e6f9cef\", \"metric.allocated@aba28578aefd\", \"metric.spent@d69666ff76e2\", \"metric.committed@cf53ebc88c73\", \"term.balance@dca3ebf11989\", \"group.sales_division@6378d2d4f034\", \"group.travel@6e958099e83b\", \"period.second_half@5bd26c1fc009\"], \"context\": {\"package\": \"finance-budget\", \"version\": \"828fb81a62da13f6db11a692382124df16e15b1844aa6d9fcd22c40aaa21a186\"}}",
+                  "response": 1
+                },
+                {
+                  "tool": "query_budget_metric",
+                  "arguments": {
+                    "year": 2026,
+                    "metric": "잔액",
+                    "period": "하반기",
+                    "group_by": "department",
+                    "organization": "영업본부",
+                    "expense_scope": "출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"status\": \"ok\", \"value\": 19150000, \"base\": {\"allocated\": 61500000, \"spent\": 38750000, \"committed\": 3600000}, \"metric\": {\"ref\": \"metric.available_balance\", \"label\": \"가용 잔액\", \"unit\": \"krw\", \"via\": \"term.balance\"}, \"scope\": {\"departments\": [\"영업1팀\", \"영업2팀\", \"영업3팀\"], \"expense_items\": [\"국내출장비\", \"해외출장비\"], \"quarters\": [\"2026-Q3\", \"2026-Q4\"], \"missing\": []}, \"definitions\": [\"metric.available_balance@844d6e6f9cef\", \"metric.allocated@aba28578aefd\", \"metric.spent@d69666ff76e2\", \"metric.committed@cf53ebc88c73\", \"term.balance@dca3ebf11989\", \"group.sales_division@6378d2d4f034\", \"group.travel@6e958099e83b\", \"period.second_half@5bd26c1fc009\"], \"context\": {\"package\": \"finance-budget\", \"version\": \"828fb81a62da13f6db11a692382124df16e15b1844aa6d9fcd22c40aaa21a186\"}, \"breakdown\": {\"by\": \"department\", \"rows\": [{\"key\": \"영업1팀\", \"value\": 11700000, \"base\": {\"allocated\": 26000000, \"spent\": 13800000, \"committed\": 500000}}, {\"key\": \"영업2팀\", \"value\": 7950000, \"base\": {\"allocated\": 17500000, \"spent\": 9550000, \"committed\": 0}}, {\"key\": \"영업3팀\", \"value\": -500000, \"base\": {\"allocated\": 18000000, \"spent\": 15400000, \"committed\": 3100000}}]}}",
+                  "response": 2
+                },
+                {
+                  "tool": "query_budget_metric",
+                  "arguments": {
+                    "year": 2026,
+                    "metric": "집행률",
+                    "period": "하반기",
+                    "organization": "영업본부",
+                    "expense_scope": "출장비"
+                  },
+                  "status": "ok",
+                  "result": "{\"status\": \"ok\", \"value\": 63.0, \"base\": {\"spent\": 38750000, \"allocated\": 61500000}, \"metric\": {\"ref\": \"metric.execution_rate\", \"label\": \"집행률\", \"unit\": \"percent\"}, \"scope\": {\"departments\": [\"영업1팀\", \"영업2팀\", \"영업3팀\"], \"expense_items\": [\"국내출장비\", \"해외출장비\"], \"quarters\": [\"2026-Q3\", \"2026-Q4\"], \"missing\": []}, \"definitions\": [\"metric.execution_rate@afd2d2c83dff\", \"metric.spent@d69666ff76e2\", \"metric.allocated@aba28578aefd\", \"group.sales_division@6378d2d4f034\", \"group.travel@6e958099e83b\", \"period.second_half@5bd26c1fc009\"], \"context\": {\"package\": \"finance-budget\", \"version\": \"828fb81a62da13f6db11a692382124df16e15b1844aa6d9fcd22c40aaa21a186\"}}",
+                  "response": 3
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "format": {
+    "m2": {
+      "answers": 6,
+      "F1": {
+        "passed": 6,
+        "of": 6
+      },
+      "F2": {
+        "passed": 6,
+        "of": 6
+      },
+      "F3": {
+        "passed": 2,
+        "of": 2
+      }
+    },
+    "baseline": {
+      "answers": 0,
+      "F1": {
+        "passed": 0,
+        "of": 0
+      },
+      "F2": {
+        "passed": 0,
+        "of": 0
+      },
+      "F3": {
+        "passed": 0,
+        "of": 0
+      }
+    },
+    "changed": {
+      "answers": 0,
+      "F1": {
+        "passed": 0,
+        "of": 0
+      },
+      "F2": {
+        "passed": 0,
+        "of": 0
+      },
+      "F3": {
+        "passed": 0,
+        "of": 0
+      }
+    }
+  }
+}
