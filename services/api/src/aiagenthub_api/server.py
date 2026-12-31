@@ -12,6 +12,7 @@ from fastapi import FastAPI
 
 from aiagenthub_api.app import create_app
 from aiagenthub_api.config import Settings
+from aiagenthub_api.identity import authenticator
 from aiagenthub_api.runner import Runner
 from aiagenthub_api.store import Store, open_pool
 
@@ -34,7 +35,9 @@ async def open_app(settings: Settings, open_harness: OpenHarness) -> AsyncGenera
             logger.warning("run.finished", extra={**ids, "status": "interrupted"})
         runner = Runner(harness, store, settings.signer)
         try:
-            yield create_app(harness, store, runner, settings.default_agent_id)
+            yield create_app(
+                harness, store, runner, settings.default_agent_id, authenticator(settings.oidc)
+            )
         finally:
             await runner.stop()
 

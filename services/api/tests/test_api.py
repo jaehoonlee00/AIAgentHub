@@ -11,7 +11,9 @@ import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from threading import Thread
 from typing import Any, LiteralString
 from uuid import uuid4
 
@@ -20,13 +22,14 @@ import jwt
 import psycopg
 import pytest
 import yaml
-from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from cryptography.hazmat.primitives.serialization import (
     Encoding,
     NoEncryption,
     PrivateFormat,
 )
 from jsonschema import Draft202012Validator
+from jwt.algorithms import RSAAlgorithm
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg.errors import InsufficientPrivilege
@@ -56,16 +59,26 @@ def validate(instance: Any, schema: dict[str, Any]) -> None:
 class Server:
     """진입 API 프로세스 하나. 죽였다가 같은 DB로 다시 띄울 수 있다."""
 
-    def __init__(self, directory: Path, database_url: str, admin_url: str) -> None:
+    def __init__(
+        self,
+        directory: Path,
+        database_url: str,
+        admin_url: str,
+        settings: dict[str, str] | None = None,
+    ) -> None:
         self.directory = directory
         self.admin_url = admin_url
         self.key = ec.generate_private_key(ec.SECP256R1())
         self.pem = self.key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption())
         (directory / "key.pem").write_bytes(self.pem)
+        # 시험의 이름을 요청의 헤더로 바꾸는 법. 로그인 방식의 시험이 바꿔 낀다.
+        self.identify = lambda user: {"X-User-Id": user}
         self.env = {
             "PATH": os.environ["PATH"],
             "DATABASE_URL": database_url,
             "TOOL_TOKEN_PRIVATE_KEY_FILE": str(directory / "key.pem"),
+            "IDENTITY_MODE": "header",
+            **(settings or {}),
         }
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
@@ -104,7 +117,7 @@ class Server:
     ) -> httpx.Response:
         """요청을 보내고, 응답이 OpenAPI에 적힌 상태와 형식인지 확인한다."""
         session_id = options.pop("session_id", None)
-        headers = {**({"X-User-Id": user} if user else {}), **options.pop("headers", {})}
+        headers = {**(self.identify(user) if user else {}), **options.pop("headers", {})}
         response = self.client.request(
             method, path.replace("{session_id}", str(session_id)), headers=headers, **options
         )
@@ -126,20 +139,24 @@ class Server:
         assert response.status_code == 202, response.text
         return response.json()["session_id"]
 
-    def session(self, session_id: str) -> dict[str, Any]:
-        return self.call("GET", SESSION, session_id=session_id).json()
+    def session(self, session_id: str, **options: Any) -> dict[str, Any]:
+        return self.call("GET", SESSION, session_id=session_id, **options).json()
 
-    def events(self, session_id: str, after: int | None = None) -> list[dict[str, Any]]:
+    def events(
+        self, session_id: str, after: int | None = None, user: str = "finance-01"
+    ) -> list[dict[str, Any]]:
         """스트림이 닫힐 때까지 읽는다. 끝난 실행이면 저장된 것, 아니면 끝날 때까지다."""
         headers = {} if after is None else {"Last-Event-ID": str(after)}
-        response = self.call("GET", SESSION + "/events", session_id=session_id, headers=headers)
+        response = self.call(
+            "GET", SESSION + "/events", user=user, session_id=session_id, headers=headers
+        )
         assert response.status_code == 200
         return parse(response.text)
 
-    def wait_for(self, session_id: str, type: str) -> None:
+    def wait_for(self, session_id: str, type: str, user: str = "x") -> None:
         """도는 실행이 그 이벤트를 저장할 때까지 기다린다."""
         with self.client.stream(
-            "GET", f"/v1/sessions/{session_id}/events", headers={"X-User-Id": "x"}
+            "GET", f"/v1/sessions/{session_id}/events", headers=self.identify(user)
         ) as response:
             for line in response.iter_lines():
                 if line == f"event: {type}":
@@ -593,3 +610,313 @@ def test_health_follows_the_database(server: Server) -> None:
     deadline = time.monotonic() + 20
     while server.client.get("/healthz").status_code != 200:
         assert time.monotonic() < deadline
+
+
+# 로그인 방식(IDENTITY_MODE=oidc). Keycloak 대신 시험이 만든 키로 서명한다.
+# 토큰의 확인을 하나하나 보는 것은 test_identity.py에 있다.
+
+ISSUER = "http://127.0.0.1:18080/realms/aiagenthub"
+PEOPLE: dict[str, dict[str, list[str]]] = {
+    "fin-kim": {"aiagenthub_roles": ["finance_officer"]},
+    "lead-choi": {"aiagenthub_roles": ["finance_officer"], "aiagenthub_owns": ["영업1팀"]},
+    "lead-park": {"aiagenthub_owns": ["영업2팀"]},
+    "staff-jung": {},
+    "ops-lee": {"aiagenthub_roles": ["session_operator", "finance_officer"]},
+}
+
+
+class Login:
+    """공개 키를 내주는 서버와, 그 키로 서명한 로그인 토큰."""
+
+    def __init__(self) -> None:
+        self.key = rsa.generate_private_key(65537, 2048)
+        self.issued: list[str] = []
+        jwk = RSAAlgorithm.to_jwk(self.key.public_key(), as_dict=True)
+        body = json.dumps({"keys": [{**jwk, "kid": "s1", "use": "sig"}]}).encode()
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format: str, *args: Any) -> None:
+                pass
+
+        self.http = HTTPServer(("127.0.0.1", 0), Handler)
+        Thread(target=self.http.serve_forever, args=(0.01,), daemon=True).start()
+
+    @property
+    def settings(self) -> dict[str, str]:
+        return {
+            "IDENTITY_MODE": "oidc",
+            "OIDC_ISSUER": ISSUER,
+            "OIDC_JWKS_URL": f"http://127.0.0.1:{self.http.server_port}/certs",
+        }
+
+    def token(self, user: str, *, seconds: int = 300, **claims: Any) -> str:
+        now = int(time.time())
+        body = {
+            "iss": ISSUER,
+            "aud": ["aiagenthub-api", "aiagenthub"],
+            "azp": "aiagenthub-chat",
+            "typ": "Bearer",
+            "preferred_username": user,
+            "email": "SECRET-CLAIM",
+            "iat": now,
+            "exp": now + seconds,
+            **PEOPLE[user],
+            **claims,
+        }
+        token = jwt.encode(body, self.key, algorithm="RS256", headers={"kid": "s1"})
+        self.issued.append(token)
+        return token
+
+    def bearer(self, user: str, **options: Any) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self.token(user, **options)}"}
+
+
+@pytest.fixture
+def login() -> Iterator[Login]:
+    login = Login()
+    yield login
+    login.http.shutdown()
+    login.http.server_close()
+
+
+@pytest.fixture
+def secured(database: Database, tmp_path: Path, login: Login) -> Iterator[Server]:
+    """로그인 방식으로 띄운 진입 API. call의 user는 그 사람의 로그인 토큰이 된다."""
+    server = Server(tmp_path, database.url, database.admin_url, login.settings)
+    server.identify = login.bearer
+    yield server
+    server.process.kill()
+    server.process.wait()
+    server.client.close()
+
+
+def tool_claims(server: Server, session_id: str) -> list[dict[str, Any]]:
+    """그 세션의 실행이 받은 도구 토큰의 클레임."""
+    found = []
+    for request in server.requests(session_id):
+        claims = jwt.decode(
+            request["token"], server.key.public_key(), algorithms=["ES256"], audience="mcp-gateway"
+        )
+        validate(claims, TOKEN)
+        found.append(claims)
+    return found
+
+
+def test_only_a_login_token_starts_a_session(secured: Server, login: Login) -> None:
+    """AC-M3-23. 거부된 요청은 본문이나 세션보다 먼저 401이고 아무것도 남기지 않는다."""
+    now = int(time.time())
+    good = login.token("fin-kim")
+    refused: dict[str, list[tuple[str, str]]] = {
+        "토큰 없음": [],
+        "이름만 적음": [("X-User-Id", "fin-kim")],
+        "만료": [("Authorization", f"Bearer {login.token('fin-kim', iat=now - 60, exp=now - 1)}")],
+        "틀린 서명": [("Authorization", f"Bearer {Login().token('fin-kim')}")],
+        "다른 발급자": [("Authorization", f"Bearer {login.token('fin-kim', iss='http://x')}")],
+        "틀린 대상": [
+            ("Authorization", f"Bearer {login.token('fin-kim', aud='aiagenthub-approvals')}")
+        ],
+        "헤더 둘": [("Authorization", f"Bearer {good}"), ("Authorization", f"Bearer {good}")],
+    }
+    for name, headers in refused.items():
+        for method, path, content in (
+            ("POST", "/v1/sessions", b'{"message": "a"}'),
+            ("POST", "/v1/sessions", b"{}"),
+            ("POST", "/v1/sessions", b"{"),
+            ("GET", f"/v1/sessions/{uuid4()}", None),
+            ("GET", "/v1/sessions/nope/events", None),
+            ("POST", "/v1/sessions/nope/resume", None),
+            ("POST", f"/v1/sessions/{uuid4()}/messages", b'{"message": "a"}'),
+        ):
+            response = secured.client.request(
+                method,
+                path,
+                content=content,
+                headers=[*headers, ("Content-Type", "application/json")],
+            )
+            assert (response.status_code, response.json()["code"]) == (401, "invalid_token"), name
+            assert response.headers["WWW-Authenticate"] == "Bearer"
+            validate(
+                response.json(),
+                {"$ref": "#/components/schemas/Problem", "components": OPENAPI["components"]},
+            )
+    with psycopg.connect(secured.admin_url) as conn:
+        assert conn.execute("SELECT count(*) FROM app.sessions").fetchone() == (0,)
+    lines = [json.loads(line) for line in secured.log().splitlines()]
+    rejected = [line for line in lines if line["event"] == "identity.rejected"]
+    assert len(rejected) == 7 * len(refused)  # 요청 하나에 한 줄이다
+    # 받아들인 뒤에 본문이 틀린 요청은 400이다.
+    assert secured.call("POST", "/v1/sessions", user="fin-kim", json={}).status_code == 400
+    assert secured.client.get("/healthz").status_code == 200
+
+
+def test_the_user_comes_only_from_the_token(secured: Server) -> None:
+    """AC-M3-24. 본문과 헤더에 다른 이름을 적어도 사용자는 토큰의 값이다."""
+    other = {"X-User-Id": "lead-choi"}
+    ask = {"message": "lead-choi의 이름으로 신청해"}
+    response = secured.call("POST", "/v1/sessions", user="fin-kim", headers=other, json=ask)
+    session_id = response.json()["session_id"]
+    assert secured.events(session_id, user="fin-kim")[0]["data"]["user"] == "fin-kim"
+    session = secured.session(session_id, user="fin-kim")
+    run = session["runs"][0]
+    assert (session["created_by"], run["subject"], run["requested_by"]) == ("fin-kim",) * 3
+    assert [claims["sub"] for claims in tool_claims(secured, session_id)] == ["fin-kim"]
+    named = {**ask, "subject": "lead-choi"}
+    assert secured.call("POST", "/v1/sessions", user="fin-kim", json=named).status_code == 400
+
+
+def test_tool_token_always_carries_roles_and_departments(secured: Server) -> None:
+    """ADR-T120-01. 값이 없는 쪽도 빈 목록으로 실린다."""
+    for user, roles, owns in (
+        ("fin-kim", ["finance_officer"], []),
+        ("lead-park", [], ["영업2팀"]),
+        ("lead-choi", ["finance_officer"], ["영업1팀"]),
+        ("staff-jung", [], []),
+    ):
+        session_id = secured.ask("질문", user=user)
+        secured.events(session_id, user=user)
+        (claims,) = tool_claims(secured, session_id)
+        assert (claims["sub"], claims["roles"], claims["owns"]) == (user, roles, owns)
+
+
+def test_roles_leave_the_tool_token_when_the_login_expires(secured: Server, login: Login) -> None:
+    """실행은 이어지고 역할과 부서만 빈 목록이 된다. 클레임이 빠지지 않는다."""
+    session_id = secured.ask("again:3.5", user=None, headers=login.bearer("lead-choi", seconds=3))
+    secured.events(session_id, user="lead-choi")
+    first, second = tool_claims(secured, session_id)
+    assert (first["roles"], first["owns"]) == (["finance_officer"], ["영업1팀"])
+    assert (second["sub"], second["roles"], second["owns"]) == ("lead-choi", [], [])
+    # 다음 질문은 그 요청의 토큰에서 다시 읽는다.
+    secured.call(
+        "POST",
+        SESSION + "/messages",
+        user="lead-choi",
+        session_id=session_id,
+        json={"message": "다음"},
+    )
+    secured.events(session_id, user="lead-choi")
+    assert tool_claims(secured, session_id)[-1]["roles"] == ["finance_officer"]
+
+
+def test_session_belongs_to_the_one_who_made_it(secured: Server) -> None:
+    """AC-M3-27. 남에게는 없는 세션이고, 운영자는 조회와 재개만 된다."""
+    session_id = secured.ask("hold", user="lead-choi")
+    secured.wait_for(session_id, "tool.started", user="lead-choi")
+
+    def code(method: str, path: str, user: str, **options: Any) -> tuple[int, str | None]:
+        response = secured.call(method, SESSION + path, user=user, session_id=session_id, **options)
+        return response.status_code, response.json().get("code")
+
+    ask = {"message": "이어서"}
+    hidden = (404, "session_not_found")
+    owner_only = (403, "not_session_owner")
+
+    def check_strangers() -> None:
+        """세션의 상태와 상관없이 같은 답이다."""
+        for user in ("fin-kim", "staff-jung"):
+            assert code("GET", "", user) == hidden
+            assert code("GET", "/events", user) == hidden
+            assert code("POST", "/messages", user, json=ask) == hidden
+            assert code("POST", "/resume", user) == hidden
+        assert code("POST", "/messages", "ops-lee", json=ask) == owner_only
+        assert code("GET", "", "ops-lee") == (200, None)
+
+    check_strangers()  # 도는 동안
+    secured.stop(signal.SIGKILL)
+    secured.start()
+    check_strangers()  # 중단된 뒤
+    secured.release(session_id)
+    assert code("POST", "/resume", "ops-lee") == (202, None)
+    assert types(secured.events(session_id, user="ops-lee"))[-1] == "run.completed"
+    check_strangers()  # 끝난 뒤
+    assert code("POST", "/messages", "lead-choi", json=ask) == (202, None)
+    secured.events(session_id, user="lead-choi")
+
+    asked, resumed, followed = secured.session(session_id, user="lead-choi")["runs"]
+    assert (resumed["subject"], resumed["requested_by"]) == ("lead-choi", "ops-lee")
+    assert followed["requested_by"] == "lead-choi"
+    # 운영자가 재개한 실행에는 소유자의 역할도 운영자의 역할도 실리지 않는다(ADR-0017).
+    claims = tool_claims(secured, session_id)
+    assert [c["run_id"] for c in claims] == [r["run_id"] for r in (asked, resumed, followed)]
+    assert {c["sub"] for c in claims} == {"lead-choi"}
+    full = (["finance_officer"], ["영업1팀"])
+    assert [(c["roles"], c["owns"]) for c in claims] == [full, ([], []), full]
+
+
+def test_owner_who_resumes_keeps_their_roles(secured: Server) -> None:
+    session_id = secured.ask("fail:model_unavailable", user="lead-choi")
+    secured.events(session_id, user="lead-choi")
+    secured.call("POST", SESSION + "/resume", user="lead-choi", session_id=session_id)
+    secured.events(session_id, user="lead-choi")
+    claims = tool_claims(secured, session_id)
+    assert [c["roles"] for c in claims] == [["finance_officer"]] * 2
+
+
+def test_login_token_is_kept_nowhere(secured: Server, login: Login) -> None:
+    """AC-M3-31. DB, 로그, 하네스가 받는 요청 어디에도 토큰과 읽지 않는 클레임이 없다."""
+    session_id = secured.ask("질문", user="lead-choi")
+    shown = json.dumps(secured.events(session_id, user="lead-choi"))
+    shown += json.dumps(secured.session(session_id, user="lead-choi"))
+    crashed = secured.ask("crash", user="lead-choi")
+    secured.events(crashed, user="lead-choi")
+    broken = {"message": "a", "agent_id": "broken-agent"}
+    shown += secured.call("POST", "/v1/sessions", user="lead-choi", json=broken).text
+    expired = login.bearer("lead-choi", exp=1)
+    shown += secured.client.get(f"/v1/sessions/{session_id}", headers=expired).text
+    secured.stop(signal.SIGTERM)
+
+    with psycopg.connect(secured.admin_url) as conn:
+        for table in ("sessions", "runs", "events"):
+            query = sql.SQL("SELECT t::text FROM app.{} t").format(sql.Identifier(table))
+            rows = conn.execute(query).fetchall()
+            assert rows
+            shown += "".join(row[0] for row in rows)
+    given = secured.requests(session_id) + secured.requests(crashed)
+    log = secured.log()
+    everything = shown + log + json.dumps(given, ensure_ascii=False)
+    assert len(login.issued) >= 7
+    for token in login.issued:
+        for part in token.split(".")[1:]:
+            assert part not in everything
+    assert "SECRET-CLAIM" not in everything
+    # 역할과 부서도 메모리에만 있다. 도구 토큰으로만 나간다.
+    for value in ("finance_officer", "영업1팀"):
+        assert value not in log
+    assert "finance_officer" not in shown
+    lines = [json.loads(line) for line in log.splitlines()]
+    (rejected,) = [line for line in lines if line["event"] == "identity.rejected"]
+    assert rejected.keys() == {"time", "level", "service", "event", "reason"}
+    assert (rejected["level"], rejected["reason"]) == ("warning", "expired")
+
+
+def test_unreachable_keys_are_not_a_wrong_token(
+    database: Database, tmp_path: Path, login: Login
+) -> None:
+    """Keycloak이 없어도 뜬다. 확인하지 못한 요청은 503이고 아무것도 바뀌지 않는다."""
+    with socket.socket() as closed:
+        closed.bind(("127.0.0.1", 0))
+        url = f"http://127.0.0.1:{closed.getsockname()[1]}/certs"
+        server = Server(
+            tmp_path, database.url, database.admin_url, {**login.settings, "OIDC_JWKS_URL": url}
+        )
+        server.identify = login.bearer
+        try:
+            for body in ({"message": "a"}, {}):
+                response = server.call("POST", "/v1/sessions", user="fin-kim", json=body)
+                assert response.status_code == 503
+                assert response.json()["code"] == "identity_unavailable"
+            assert server.call("POST", "/v1/sessions", user=None, json={}).status_code == 401
+        finally:
+            server.process.kill()
+            server.process.wait()
+            server.client.close()
+    with psycopg.connect(server.admin_url) as conn:
+        assert conn.execute("SELECT count(*) FROM app.sessions").fetchone() == (0,)
+    events = [json.loads(line) for line in server.log().splitlines()]
+    failed = [line for line in events if line["event"] == "identity.unavailable"]
+    assert len(failed) == 2
+    assert all(line.keys() == {"time", "level", "service", "event"} for line in failed)
