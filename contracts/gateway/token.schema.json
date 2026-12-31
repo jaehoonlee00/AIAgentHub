@@ -6,6 +6,7 @@
   "type": "object",
   "required": ["iss", "aud", "sub", "act", "sid", "run_id", "iat", "exp"],
   "additionalProperties": false,
+  "dependentRequired": { "roles": ["owns"], "owns": ["roles"] },
   "properties": {
     "iss": { "const": "aiagenthub-api" },
     "aud": { "const": "mcp-gateway" },
@@ -22,7 +23,7 @@
       "type": "array",
       "maxItems": 8,
       "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$" },
-      "description": "선택. 단계 2에서만 싣는다. 사용자의 역할이고 로그인 토큰에서 옮긴 값이다. 없는 것과 빈 목록은 같다. 싣는 때는 README.md의 '역할과 부서를 싣는 길'"
+      "description": "선택. 단계 2에서만 싣는다. 사용자의 역할이고 로그인 토큰에서 옮긴 값이다. oidc에서는 비었어도 싣는다. 빈 목록은 역할이 없는 사람이고, 없는 것은 단계 1(header)의 토큰이다. 둘은 다르다. 싣는 때는 README.md의 '역할과 부서를 싣는 길'"
     },
     "owns": {
       "type": "array",
@@ -56,6 +57,18 @@
       "run_id": "0b0c2f0e-6a52-4c55-9a55-0f8f5f2f7f10",
       "roles": ["finance_officer"],
       "owns": ["영업1팀"],
+      "iat": 1798683000,
+      "exp": 1798683300
+    },
+    {
+      "iss": "aiagenthub-api",
+      "aud": "mcp-gateway",
+      "sub": "fin-kim",
+      "act": { "sub": "expense-agent" },
+      "sid": "3f0e7a52-5c0e-4a39-9d5e-6a3f0f6f1a01",
+      "run_id": "0b0c2f0e-6a52-4c55-9a55-0f8f5f2f7f10",
+      "roles": [],
+      "owns": [],
       "iat": 1798683000,
       "exp": 1798683300
     }

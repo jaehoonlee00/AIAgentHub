@@ -26,6 +26,7 @@ def test_every_variable_in_the_contract_is_listed() -> None:
         for name in re.findall(r"`(\w+)`", row.split("|")[1])
     }
     assert {"CONTEXT_PACKAGES_DIR", "CONTRACT_LOOKUP_URL", "LEDGER_WRITER_DB_PASSWORD"} <= names
+    assert {"IDENTITY_MODE", "LEDGER_CREDENTIALS_SOURCE"} <= names
     assert len(names) > 20
     assert names <= SETTINGS.keys() | COMMENTED.keys()
 
