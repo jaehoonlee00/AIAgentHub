@@ -58,12 +58,13 @@ owns: [services/mcp-servers/expense-ledger/, contracts/approvals/writer.openapi.
 - **`vault`에서는 연결 풀을 쓰지 않고 요청마다 접속을 새로 맺는다.** `psycopg_pool`은 접속을 뒤에서 맺어서 뜰 때와 요청이 없을 때도 금고를 읽고, 받지 못한 까닭을 부른 쪽에 주지 않으며(`PoolTimeout`), 수명이 지난 접속도 한 번은 내준다. 계약의 "읽는 때"의 다섯과 하나씩 어긋난다. 접속의 수명이 요청 하나라 300초를 넘지 않고, 교체 뒤에 옛 비밀번호로 맺은 접속이 남는 시간도 그만큼이다. 접속 한 번은 이 세션의 컨테이너에서 가운데 값 17ms였다(다른 시험이 함께 돌 때, 50번).
 - 접속 하나를 맺는 데 3초를 준다. 한 번 더 맺어 보므로 풀의 5초보다 짧게 두었다.
 - `vault`에서 있으면 안 되는 접속 주소는 셋의 이름을 적지 않고 `LEDGER_…DATABASE_URL`의 꼴로 찾는다. 원장 MCP 서버의 코드에 쓰기 역할의 변수 이름을 두지 않는 단계 1의 시험을 지키려는 것이다.
-- `VAULT_ADDR`이 `/`로 끝나거나 사용자, 질의가 들어 있어도 `config.invalid`다.
+- `VAULT_ADDR`이 `/`로 끝나거나 사용자, 질의가 들어 있어도, `httpx2`가 주소로 읽지 못해도 `config.invalid`다.
+- 승인 하나는 접속을 네 번까지 맺는다(읽기, 승인, 실행, 다시 읽기). 계약의 "요청 하나에 역할마다 많아야 두 번"을 지키려고 요청 안에서 금고를 읽은 횟수를 센다(`credentials.one_request`). 두 번 읽은 뒤에 접속을 맺지 못하면 더 읽지 않고 DB의 실패로 끝낸다. 다음 요청은 다시 읽는다.
 - 새 접속을 맺지 못해 다시 읽을 때 `credentials.connect_failed`(`warning`)에 `role`과 `error_type`을 남긴다. 계약의 두 사건에 더한 것이다.
 
 **검증.**
 
-- `make check`: `3173 passed, 2 skipped`, `== 결과: 통과`(T-105, T-106이 든 main을 합친 뒤).
+- `make check`: `3175 passed, 2 skipped`, `== 결과: 통과`(T-105, T-106이 든 main을 합치고 첫 검토의 지적을 반영한 뒤).
 - 통합 시험: 598개 통과(원장 124, `infra/`와 `scripts/` 76, 나머지 398. 묶음마다 PostgreSQL을 따로 띄워 돌렸다). main을 합치기 전의 수이고, 합친 뒤에는 원장 124개를 다시 돌려 통과했다.
 - 종단 시험: 133개 통과(61 + 30 + 42. 사본 셋을 함께 돌렸다). 구성 시험까지 함께 돌려 부하가 25를 넘은 동안 `test_ac_m3_13_approval_is_cut_by_the_time_limit[before_commit-45]` 하나가 실패했고 혼자 돌리자 통과했다. 실행을 45초 멈춰 둔 사이에 확인을 마쳐야 하는 시험이라 느려진 탓으로 본다. 이것도 main을 합치기 전이다. 합친 뒤의 전체는 CI가 본다.
 - 새 시험은 `test_credentials.py`(DB 없음)와 `test_vault.py`(가짜 금고와 진짜 PostgreSQL)이고, 가짜 금고는 `tests/conftest.py`에 있다. 단계 1의 시험은 변수 하나를 더 주는 것 말고는 그대로다. "모르는 클레임"의 예였던 `roles`만 `groups`로 바꿨다.
@@ -71,6 +72,7 @@ owns: [services/mcp-servers/expense-ledger/, contracts/approvals/writer.openapi.
 **확인하지 못한 것.**
 
 - 진짜 OpenBao에 붙여 보지 않았다. 구성에 넣는 T-108과 종단 시험 T-109가 본다.
-- 승인 하나는 접속을 여러 번 맺는다(읽기, 승인, 실행, 다시 읽기). 가진 값이 없던 첫 요청이 승인을 적은 뒤 DB나 금고를 잃으면 금고를 세 번 읽을 수 있다. 계약의 "요청 하나에 역할마다 많아야 두 번"을 이 경우에만 넘는다. 답 없이 멈춘 금고를 기다리는 것은 두 번(4초)까지다.
 
-**새로 생긴 일, 사람 결정이 필요한 것.** 없다.
+**새로 생긴 일.** `docs/backlog/inbox/T-107-connect-failed-event-in-contract.md`(계약의 글).
+
+**사람 결정이 필요한 것.** 없다.

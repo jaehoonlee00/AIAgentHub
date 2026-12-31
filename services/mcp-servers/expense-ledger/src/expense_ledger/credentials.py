@@ -6,8 +6,9 @@
 
 import asyncio
 import logging
-from collections.abc import AsyncGenerator, Awaitable, Callable
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Protocol, Self
 
@@ -24,6 +25,24 @@ READ_SECONDS = 2
 CONNECT_SECONDS = 3
 # 다른 요청이 접속을 다 쓰고 있을 때 기다리는 시간. 풀의 timeout과 같다.
 WAIT_SECONDS = 5
+# 요청 하나가 역할마다 금고를 읽는 횟수의 상한(contracts/vault/README.md의 "읽는 때")
+MAX_READS = 2
+
+# 지금 요청이 역할마다 금고를 읽은 횟수. one_request 밖에서는 없다.
+_reads: ContextVar[dict[str, int] | None] = ContextVar("vault_reads", default=None)
+
+
+@contextmanager
+def one_request() -> Generator[None]:
+    """접속을 여러 번 맺는 요청 하나. 이 안에서는 역할마다 금고를 MAX_READS번까지만 읽는다.
+
+    접속을 한 번만 맺는 요청은 감싸지 않아도 상한을 넘지 않는다.
+    """
+    token = _reads.set({})
+    try:
+        yield
+    finally:
+        _reads.reset(token)
 
 
 @dataclass(frozen=True)
@@ -152,11 +171,23 @@ class VaultConnections:
             # 까닭을 가리지 않는다. psycopg는 틀린 비밀번호에 sqlstate를 주지 않는다.
             extra = {"role": self._role.username, "error_type": type(error).__name__}
             logger.warning("credentials.connect_failed", extra=extra)
+            if self._read_out():
+                raise  # 이 요청은 이미 다시 읽어 보았다. 다음 요청이 다시 읽는다
         # 예외 밖에서 다시 한다. 앞의 접속 실패가 뒤의 예외에 딸려 가지 않게 한다.
         return await self._connect(await self._read())
 
+    def _read_out(self) -> bool:
+        reads = _reads.get()
+        return reads is not None and reads.get(self._role.username, 0) >= MAX_READS
+
     async def _read(self) -> SecretStr:
         self._held = None  # 받지 못하면 앞서 가졌던 값으로 물러서지 않는다
+        if self._read_out():
+            # 가진 값도 없다. 금고의 답이 아니므로 credentials.unavailable을 남기지 않는다.
+            raise CredentialsUnavailableError("read_limit")
+        reads = _reads.get()
+        if reads is not None:
+            reads[self._role.username] = reads.get(self._role.username, 0) + 1
         password = await read_password(self._vault, self._role)
         self._held = password
         return password

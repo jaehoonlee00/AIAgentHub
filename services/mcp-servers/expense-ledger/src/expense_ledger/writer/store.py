@@ -25,6 +25,7 @@ from expense_ledger.credentials import (
     CredentialsUnavailableError,
     Role,
     VaultConnections,
+    one_request,
 )
 from expense_ledger.writer.config import Settings
 
@@ -290,6 +291,10 @@ class Transfers:
         승인을 이 호출이 적었으면 그 뒤로는 UnavailableError를 내지 않는다.
         그 오류는 "바뀐 것이 없다"는 뜻으로 부른 쪽에 가기 때문이다.
         """
+        with one_request():
+            return await self._approve(request_id, decided_by, decision_id)
+
+    async def _approve(self, request_id: str, decided_by: str, decision_id: UUID) -> Request:
         request = await self._existing(request_id)
         recorded = False
         if request["status"] == "pending":
@@ -309,6 +314,12 @@ class Transfers:
         return request
 
     async def reject(
+        self, request_id: str, decided_by: str, decision_id: UUID, reason: str
+    ) -> Request:
+        with one_request():
+            return await self._reject(request_id, decided_by, decision_id, reason)
+
+    async def _reject(
         self, request_id: str, decided_by: str, decision_id: UUID, reason: str
     ) -> Request:
         request = await self._existing(request_id)

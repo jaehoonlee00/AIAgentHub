@@ -9,6 +9,7 @@ import time
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import jwt
@@ -92,6 +93,8 @@ def test_env_does_not_read_the_vault_settings(load: Any) -> None:
                 "http://openbao:port",
                 "http://user:SECRET@openbao:8200",
                 "http://openbao:8200?x=1",
+                "http://open\tbao:8200",
+                "http://☃..",
             ],
         ),
         ("VAULT_TOKEN_FILE", ["", "/nonexistent"]),
@@ -221,6 +224,8 @@ async def test_unreachable_or_slow_vault(
 ) -> None:
     # 프록시 설정을 쓰지 않는다. 쓰면 아래의 성공이 실패가 된다.
     monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:1")
+    for name in ("NO_PROXY", "no_proxy"):  # 돌리는 환경이 루프백을 빼 두면 시험이 무뎌진다
+        monkeypatch.delenv(name, raising=False)
     await credentials.read_password(settings, ledger.READER)
 
     # 답을 조금씩 보내 읽기마다의 제한에 걸리지 않아도 2초에 끊는다.
@@ -280,6 +285,7 @@ class _Database:
 
 class _Connection:
     closed = False
+    status = "pending"  # 승인 시험이 보는 신청의 상태
 
     async def __aenter__(self) -> "_Connection":
         return self
@@ -356,6 +362,45 @@ async def test_never_falls_back_to_the_old_password(
             async with connections.connection():
                 pass
         assert len(database.tried) == tried
+
+
+async def test_one_request_reads_at_most_twice(
+    vault: Any, settings: VaultSettings, database: _Database, lines: Any
+) -> None:
+    async with VaultConnections(settings, ledger.READER, _nothing, 1) as connections:
+
+        async def connect() -> None:
+            async with connections.connection():
+                pass
+
+        with credentials.one_request():
+            await connect()
+            database.password = "elsewhere"
+            for reads in (2, 2, 2):  # 두 번째 접속이 다시 읽고, 그 뒤로는 읽지 않는다
+                with pytest.raises(OperationalError):
+                    await connect()
+                assert len(vault.reads) == reads
+            # 가진 값으로 맺어지면 상한에 닿은 요청도 이어진다.
+            database.password = PASSWORD
+            await connect()
+        assert len(vault.reads) == 2
+
+        # 상한은 요청마다다. 다음 요청은 다시 읽는다.
+        database.password = "rotated"
+        vault.passwords["ledger-reader"] = ("ledger_reader", "rotated")
+        with credentials.one_request():
+            await connect()
+        assert len(vault.reads) == 3
+
+        # 금고를 잃어도 두 번까지 묻는다. 셋째부터는 금고의 실패로 남기지 않는다.
+        database.password = "elsewhere"
+        vault.raw = (503, {}, b"{}")
+        with credentials.one_request():
+            for _ in range(3):
+                with pytest.raises(CredentialsUnavailableError):
+                    await connect()
+        assert len(vault.reads) == 5
+    assert [line["event"] for line in lines()].count("credentials.unavailable") == 2
 
 
 async def test_a_connection_that_cannot_be_configured_is_closed(
@@ -489,6 +534,41 @@ class _Raising:
 
     async def __aexit__(self, *_: object) -> None:
         pass
+
+
+async def test_an_approval_reads_the_vault_at_most_twice(
+    monkeypatch: pytest.MonkeyPatch, vault: Any, settings: VaultSettings, database: _Database
+) -> None:
+    """가진 값이 없던 첫 승인이 승인을 적은 뒤 DB를 잃는다. 접속은 네 번 맺어 본다."""
+    decision_id = uuid.uuid4()
+    row: dict[str, Any] = {"request_id": "TRQ-1", "requested_by": "fin-kim", "amount": 1}
+    row |= dict.fromkeys(("from_department", "expense_item", "quarter"), "x")
+
+    async def execute(self: _Connection, statement: str, *_: object) -> _Connection:
+        self.status = "approved" if statement == store._APPROVE else "pending"
+        return self
+
+    async def fetchone(self: _Connection) -> dict[str, Any]:
+        return row | {"status": self.status}
+
+    async def commit(self: _Connection) -> None:
+        database.password = "elsewhere"
+
+    async def rollback(self: _Connection) -> None:
+        pass
+
+    monkeypatch.setattr(_Connection, "cursor", lambda self, **_: self, raising=False)
+    for method in (execute, fetchone, commit, rollback):
+        monkeypatch.setattr(_Connection, method.__name__, method, raising=False)
+
+    async with VaultConnections(settings, ledger.READER, _nothing, 1) as connections:
+        transfers = object.__new__(store.Transfers)
+        transfers._pool = connections
+        transfers._settings = cast("Any", SimpleNamespace(pause=None))
+        found = await transfers.approve("TRQ-1", "lead-park", decision_id)
+    assert found["status"] == "approved"
+    assert len(database.opened) == 2  # 읽기와 승인. 실행과 다시 읽기는 맺지 못했다
+    assert len(vault.reads) == 2
 
 
 async def test_resume_failures_leave_only_the_kind(

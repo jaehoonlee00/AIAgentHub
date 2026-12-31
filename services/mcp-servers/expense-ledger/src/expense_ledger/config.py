@@ -5,6 +5,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
+import httpx2
 from psycopg import ProgrammingError
 from psycopg.conninfo import conninfo_to_dict
 from pydantic import SecretStr
@@ -95,7 +96,8 @@ def _is_vault_address(address: str) -> bool:
     try:
         parts = urlsplit(address)
         _ = parts.port  # 숫자가 아니면 ValueError다
-    except ValueError:
+        httpx2.URL(address)  # 금고를 읽을 때 쓰는 해석기도 받아야 한다
+    except (ValueError, httpx2.InvalidURL):
         return False
     return bool(parts.hostname) and not ("@" in parts.netloc or parts.query or parts.fragment)
 
