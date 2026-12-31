@@ -1,6 +1,6 @@
 """정책 패키지를 일부러 어긋나게 고치면 정책 검사가 실패하는지 확인한다.
 
-contracts/policy/README.md의 "검사" 여섯을 하나씩 어긴 사본을 만든다.
+contracts/policy/README.md의 "검사" 일곱을 하나씩 어긴 사본을 만든다.
 """
 
 import json
@@ -274,6 +274,54 @@ def test_declared_tool_missing_from_the_tool_contracts_fails(root: Path, opa: st
         "contracts/tools/에 없는 도구다: request_budget_transfers",
         "허용된 쓰기 도구가 통제 선언에 없다: request_budget_transfer",
     )
+
+
+# --- 7. 행동 계약이 있는 도구와 통제 선언의 도구가 같다
+
+PACKAGE = "packages/context/finance-budget/package.yaml"
+
+
+def test_contracted_tool_missing_from_controls_fails(root: Path, opa: str) -> None:
+    """허용 규칙에서 빠져 4번에는 걸리지 않아도, 계약이 걸린 도구가 선언에 없으면 실패한다."""
+    for config in (CONFIG, TEST_CONFIG):
+        text = (root / config).read_text(encoding="utf-8")
+        assert '"request_budget_transfer"' in text
+        for listed in ('"request_budget_transfer", ', ', "request_budget_transfer"'):
+            text = text.replace(listed, "")
+        (root / config).write_text(text, encoding="utf-8")
+    (root / CONTROLS).write_text("tools: {}\n", encoding="utf-8")
+    result = check(root, opa)
+    fails_with(
+        result,
+        f"행동 계약이 있는 도구가 통제 선언에 없다: request_budget_transfer ({PACKAGE})",
+    )
+    assert "허용된 쓰기 도구가 통제 선언에 없다" not in result.stdout
+
+
+def test_contract_moved_to_another_tool_fails(root: Path, opa: str) -> None:
+    replace(root, PACKAGE, "tool: request_budget_transfer", "tool: get_budget_status")
+    fails_with(
+        check(root, opa),
+        f"행동 계약이 있는 도구가 통제 선언에 없다: get_budget_status ({PACKAGE})",
+        "선언된 도구의 행동 계약이 컨텍스트 패키지에 없다: request_budget_transfer",
+    )
+
+
+def test_declared_tool_without_a_contract_fails(root: Path, opa: str) -> None:
+    path = root / PACKAGE
+    text = path.read_text(encoding="utf-8")
+    head, found, _ = text.partition("\ncontracts:\n")
+    assert found and "request_budget_transfer" not in head
+    path.write_text(head + "\n", encoding="utf-8")
+    fails_with(
+        check(root, opa),
+        "선언된 도구의 행동 계약이 컨텍스트 패키지에 없다: request_budget_transfer",
+    )
+
+
+def test_contract_whose_tool_cannot_be_read_fails(root: Path, opa: str) -> None:
+    replace(root, PACKAGE, "tool: request_budget_transfer", "tool: [request_budget_transfer]")
+    fails_with(check(root, opa), PACKAGE, "contracts의 tool을 읽을 수 없다")
 
 
 # --- 6. Rego의 시험

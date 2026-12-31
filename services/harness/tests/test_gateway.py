@@ -227,3 +227,65 @@ async def test_denial_through_the_real_gateway_becomes_a_fixed_phrase(
     async with asyncio.timeout(10):
         while audit_log.read_text(encoding="utf-8").count(f"rejected: {expected}") < 3:
             await asyncio.sleep(0.05)
+
+
+# 아래 둘은 conftest.py의 가짜 MCP 서버와 같은 값이다.
+TRANSFER = "request_budget_transfer"
+TRANSFER_ARGUMENTS = {
+    "from_department": "영업2팀",
+    "to_department": "영업3팀",
+    "expense_item": "국내출장비",
+    "quarter": "2026-Q4",
+    "amount": 500_000,
+}
+# 실행 하나가 낼 수 있는 전용 신청의 수(ADR-T083-06). 기준 설정의 localRateLimit과 같다.
+TRANSFERS_PER_RUN = 5
+
+
+async def test_request_over_the_gateway_limit_becomes_a_fixed_phrase(
+    audit_log: Path,
+    key: ec.EllipticCurvePrivateKey,
+    gateway: Any,
+    model: Any,
+    writer: str,
+    check: tuple[PassEverything, str],
+    ask: Callable[..., RunRequest],
+) -> None:
+    """실행 하나의 전용 신청이 게이트웨이의 상한을 넘으면 모델은 고정 문구를 받는다(T-113).
+
+    게이트웨이는 검사 서비스에 묻기 전에 스스로 `rate limit exceeded (retry after …)`를 도구의
+    오류 결과로 준다. 그 글이 그대로 가면 모델이 기다렸다 다시 신청하라는 말로 읽을 수 있다.
+    """
+    asked = TRANSFERS_PER_RUN + 1
+
+    def reply(body: dict[str, Any]) -> dict[str, Any]:
+        # 한 응답에 신청 하나씩, 상한보다 하나 더 부른다.
+        done = sum(message["role"] == "tool" for message in body["messages"])
+        if done == asked:
+            return {"role": "assistant", "content": "확인했습니다."}
+        call = {"name": TRANSFER, "arguments": json.dumps(TRANSFER_ARGUMENTS)}
+        return {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [{"id": f"call_{done}", "type": "function", "function": call}],
+        }
+
+    model.reply = reply
+    async with open_harness() as harness:
+        events = [e async for e in harness.run(signed(ask(agent=writer), key))]
+    completed = [event.data for event in events if event.type == "tool.completed"]
+    kinds = [data.get("error_kind") for data in completed]
+    assert kinds == [None] * TRANSFERS_PER_RUN + ["boundary_denied"]
+    refused = completed[-1]["result"]
+    assert "신청의 수를 넘었다" in refused and "접수되지 않았다" in refused
+    # MCP 서버에는 다섯만 닿았고 검사 서비스에도 다섯만 물었다. 수를 세는 것이 검사보다 먼저다.
+    assert gateway.count(TRANSFER) == TRANSFERS_PER_RUN
+    assert check[0].asked == TRANSFERS_PER_RUN
+    # 게이트웨이의 글(기다릴 시간, 상한, 남은 수)은 모델에게 가지 않는다.
+    told = json.dumps(model.requests[-1], ensure_ascii=False)
+    for word in ("rate limit", "retry after", "remaining"):
+        assert word not in told
+    # 감사 기록에는 게이트웨이의 사유가 남는다.
+    async with asyncio.timeout(10):
+        while '"reason":"RateLimit"' not in audit_log.read_text(encoding="utf-8").replace(" ", ""):
+            await asyncio.sleep(0.05)
