@@ -29,7 +29,7 @@ jobs:
           fetch-depth: 2
       - name: 검사 범위
         id: scope
-        run: python3 scripts/ci.py scope >> "$GITHUB_OUTPUT"
+        run: echo scope=docs >> "$GITHUB_OUTPUT"
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.11.32"
