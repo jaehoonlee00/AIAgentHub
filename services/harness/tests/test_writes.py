@@ -331,6 +331,8 @@ NOT_CHECKED = "지금은 확인할 수 없어 접수되지 않았다"
         ("contract_unchecked record_failed", NOT_CHECKED),
         ("control_denied identity", "이 도구는 쓸 수 없다"),
         ("control_denied not_allowed", "이 도구는 쓸 수 없다"),
+        # 게이트웨이가 스스로 낸 글. 실행 하나의 신청이 상한을 넘었다.
+        ("rate limit exceeded (retry after 3599s; limit 5, remaining 0)", "신청의 수를 넘었다"),
         # 낱말이 글의 어디에 있어도 찾는다.
         (f"mcp: mcpGuardrails rejected: contract_violation {CLAUSE}", "업무 규칙에 맞지 않아"),
         ("앞의 글\n둘째 줄 policy_denied over_limit 뒤의 글", "건당 한도를 넘는다"),

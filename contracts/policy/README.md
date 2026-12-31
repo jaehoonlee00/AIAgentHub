@@ -68,8 +68,8 @@ packages/policy/
 - **OPA에는 `transfer.rego`, `authz.rego`, `data` 셋만 넘긴다. `packages/policy/` 전체를 넘기지 않는다.** 전체를 넘기면 `controls.yaml`이 OPA의 자료로 읽히고 자료가 `data.data.aiagenthub.org`가 되어, 모든 판정이 `data_version` 없는 기본값(`policy_invalid`)이 된다(OPA 1.23.3에서 확인).
 - `--skip-version-check`가 없으면 `opa run`은 뜰 때 GitHub에 새 판이 있는지 묻는다(OPA 1.23.3의 `opa run --help`). 모델 엔드포인트 말고는 바깥을 부르지 않으므로 끈다.
 - OPA의 REST API에는 기본으로 인증이 없고 정책과 자료를 고치는 API(`PUT /v1/policies`, `PUT /v1/data`)가 열려 있다. `--authorization=basic`과 `system.authz`로 **`POST /v1/data/aiagenthub/transfer/request`, `…/decide`, `…/list`와 `GET /health`만** 허용한다. `aiagenthub` 아래를 접두사로 열지 않는다(`POST /v1/data/aiagenthub/org`가 자료 전체를 돌려주지 않게). 자료와 정책을 읽거나 고치는 요청, `POST /v1/query`, `POST /v1/data`는 401이다(확인했다).
-- OPA는 네트워크 `policy`에만 붙이고 호스트에 포트를 열지 않는다. 그 네트워크에는 검사 서비스와 승인 창구만 붙는다. `runtime`, 게이트웨이, 원장 MCP 서버에서는 닿지 않는다.
-- 부른 쪽을 인증하지 않는다. 그 네트워크에 붙은 것은 누구나 물을 수 있다. 물어서 알 수 있는 것은 판정과 자료의 판이다.
+- OPA는 네트워크 `policy`와 `policy-approval`에만 붙이고 호스트에 포트를 열지 않는다. 앞의 것에는 검사 서비스만, 뒤의 것에는 승인 창구만 함께 붙는다(ADR-T095-01). `runtime`, 게이트웨이, 원장 MCP 서버에서는 닿지 않는다.
+- 부른 쪽을 인증하지 않는다. 그 두 네트워크에 붙은 것은 누구나 물을 수 있다. 물어서 알 수 있는 것은 판정과 자료의 판이다.
 
 ## 통제 선언
 
@@ -86,6 +86,7 @@ tools:
 검사 서비스는 시작할 때 이 파일을 읽고(`CONTROLS_FILE`), 아래를 지킨다.
 
 - 선언된 도구에 `contract: required`인데 컨텍스트 패키지에 그 도구의 행동 계약이 없으면 **뜨지 않는다**.
+- 거꾸로 컨텍스트 패키지에 행동 계약이 있는 도구가 선언에 없어도 **뜨지 않는다**(T-094가 더했다). 선언이 비었거나 낡은 채 붙으면 계약이 걸린 쓰기 도구가 정책 없이 지나가기 때문이다. 그래서 계약이 있는 도구와 선언된 도구는 언제나 같다(`contracts/gateway/README.md`의 "판정의 순서").
 - 선언된 도구의 호출은 정책의 허용과 계약의 통과를 **모두** 받아야 넘어간다. 허용 규칙에 없어 보이는 호출도 넘기지 않고 스스로 거부한다(`contracts/gateway/README.md`의 "판정의 순서"). 게이트웨이와 검사 서비스가 다른 허용 규칙을 보게 되어도, 선언된 도구는 둘 다 허용해야만 실행된다.
 - 선언되지 않은 도구는 M2처럼 다룬다.
 
@@ -101,3 +102,4 @@ tools:
 4. 어느 에이전트에든 허용된 도구(운영 설정과 시험 설정의 `allow`) 가운데 도구 계약의 `annotations.readOnlyHint`가 `true`가 아닌 것은 모두 통제 선언에 있다. 쓰기 도구를 허용하면서 통제를 빠뜨릴 수 없게 한다.
 5. 통제 선언의 도구는 모두 `contracts/tools/`에 있는 도구다.
 6. Rego의 시험(`opa test`)이 통과한다. OPA 바이너리가 필요하다. `make check`가 받는 방법은 구현하는 작업이 정하고(agentgateway를 받는 방법과 같게), 받지 못하면 건너뛰지 않고 실패한다.
+7. 컨텍스트 패키지에 행동 계약이 있는 도구와 통제 선언의 도구가 같다. 어긋난 채로는 검사 서비스가 뜨지 않으므로(위 "통제 선언") 띄우기 전에 알게 한다.

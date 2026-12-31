@@ -104,6 +104,18 @@ services:
       TEST_DELAY_TOOL: ${TEST_DELAY_TOOL:-}
       TEST_DELAY_SECONDS: ${TEST_DELAY_SECONDS:-}
 
+  expense-ledger-writer:
+    healthcheck: *fast-start
+    environment:
+      # 빈 글이면 꺼진 것이다. 켜는 값은 contracts/approvals/README.md의 "실행 서비스"에 있다.
+      TEST_WRITER_PAUSE: ${TEST_WRITER_PAUSE:-}
+      TEST_WRITER_PAUSE_SECONDS: ${TEST_WRITER_PAUSE_SECONDS:-}
+
+  approvals:
+    healthcheck: *fast-start
+    # 개발용 구성의 8010과 부딪히지 않게 바꾼다. 덧붙이면 둘 다 열리므로 갈음한다.
+    ports: !override ["127.0.0.1:${E2E_APPROVALS_PORT:-18010}:8010"]
+
   runtime:
     healthcheck: *fast-start
     volumes:

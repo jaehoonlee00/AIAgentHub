@@ -191,6 +191,8 @@ def test_step_id_is_read_and_never_made_up(config: dict[str, Any], expected: str
         "POLICY_DENIED",
         "contract violation",
         "guardrail check",
+        "rate limit",
+        "Rate limit exceeded",
     ],
 )
 def test_other_texts_are_not_boundary_denials(text: str) -> None:
@@ -216,10 +218,15 @@ def test_fixed_phrases_carry_no_values() -> None:
         "contract_unchecked",
         "guardrail check failed",
         "control_denied",
+        "rate limit exceeded (retry after 3599s; limit 5, remaining 0)",
     ]
     phrases = [writes.boundary_phrase(text) for text in texts]
     assert all(phrase is not None and "접수되지 않았다" in phrase for phrase in phrases)
-    assert len(set(phrases)) == 6
+    assert len(set(phrases)) == 7
+    # 게이트웨이가 적은 기다릴 시간과 상한은 문구에 없다. 다시 신청하라는 말로 읽힌다.
+    limited = phrases[-1]
+    assert limited is not None
+    assert not any(word in limited for word in ("retry", "3599", "5", "remaining"))
     fixed = [
         *phrases,
         writes.ONE_WRITE_PER_RESPONSE,

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """정책 패키지의 검사.
 
-contracts/policy/README.md의 "검사" 여섯을 본다.
+contracts/policy/README.md의 "검사" 일곱을 본다.
 
 1. 자료가 org.schema.json에, 통제 선언이 controls.schema.json에 맞는다.
 2. 자료의 owns에 든 부서가 모두 컨텍스트 패키지에 정의된 부서의 이름이다.
@@ -10,6 +10,7 @@ contracts/policy/README.md의 "검사" 여섯을 본다.
    모두 통제 선언에 있다.
 5. 통제 선언의 도구는 모두 contracts/tools/에 있는 도구다.
 6. Rego의 시험(opa test)이 통과한다.
+7. 컨텍스트 패키지에 행동 계약이 있는 도구와 통제 선언의 도구가 같다.
 
 더 보는 것이 하나 있다. contracts/policy/의 예에 든 data_version이 진짜 자료의 판과 같다.
 
@@ -183,14 +184,61 @@ class Checker:
                     allowed.setdefault(name, set()).add(config)
         return allowed if intact else None
 
+    def contract_tools(self) -> dict[str, set[Path]] | None:
+        """컨텍스트 패키지에 행동 계약이 있는 도구와, 그 계약이 든 패키지.
+
+        검사 서비스가 뜰 때 읽는 것(패키지마다 contracts의 tool)과 같은 자리를 읽는다.
+        """
+        found: dict[str, set[Path]] = {}
+        packages = sorted((self.root / "packages/context").glob("*/package.yaml"))
+        if not packages:
+            self.err("packages/context", "컨텍스트 패키지가 없어 행동 계약을 견줄 수 없다")
+            return None
+        for package in packages:
+            relative = package.relative_to(self.root)
+            document = self.load(relative)
+            if document is None:
+                return None
+            contracts = document.get("contracts") if isinstance(document, dict) else None
+            if contracts is None:
+                continue
+            try:
+                names = [body["tool"] for body in contracts.values()]
+            except (KeyError, TypeError, AttributeError):
+                names = [None]
+            for name in names:
+                if not isinstance(name, str):
+                    # 읽지 못한 계약은 어느 도구에 걸리는지 모른다. 통과시키지 않는다.
+                    self.err(relative, "contracts의 tool을 읽을 수 없다")
+                    return None
+                found.setdefault(name, set()).add(relative)
+        return found
+
+    def check_contracts(self, declared: set[str]) -> None:
+        """검사 7. 어긋난 채로는 검사 서비스가 뜨지 않는다(contracts/gateway/README.md).
+
+        계약이 있는 도구가 선언에 없으면 그 도구는 정책 없이, 선언된 도구에 계약이 없으면
+        계약의 검사 없이 지나갈 수 있어서다. 뜬 뒤가 아니라 병합 전에 알게 한다.
+        """
+        contracted = self.contract_tools()
+        if contracted is None:
+            return
+        for name in sorted(set(contracted) - declared):
+            where = ", ".join(sorted(str(package) for package in contracted[name]))
+            self.err(CONTROLS, f"행동 계약이 있는 도구가 통제 선언에 없다: {name} ({where})")
+        for name in sorted(declared - set(contracted)):
+            self.err(CONTROLS, f"선언된 도구의 행동 계약이 컨텍스트 패키지에 없다: {name}")
+
     def check_controls(self) -> None:
-        """검사 1(통제 선언), 4, 5."""
+        """검사 1(통제 선언), 4, 5, 7."""
         controls = self.load(CONTROLS)
         declared: set[str] | None = None
         if controls is not None and self.conforms(CONTROLS, controls, "controls.schema.json"):
             declared = set(controls["tools"])
         tools = self.tools()
         allowed = self.allowed_tools()
+        if declared is not None:
+            self.check_contracts(declared)
         if declared is None or tools is None:
             return
         for name in sorted(declared - set(tools)):

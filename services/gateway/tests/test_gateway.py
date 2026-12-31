@@ -561,7 +561,7 @@ async def rate_limited(gateway: Gateway, done: Call) -> dict[str, Any]:
     record = gateway.record(done.call_id)
     assert record["reason"] == "RateLimit" and record["error"] == "mcp: rate limit exceeded"
     assert read(record) == ("거부", "실행 안 됨")
-    # 게이트웨이는 도구를 읽기 전에 센다. 무엇을 불렀는지는 기록에 없다. 신원과 접수 키는 있다.
+    # 무엇을 불렀는지는 기록에 없다(까닭은 확인하지 않았다). 신원과 접수 키는 있다.
     assert not record.keys() & {"audit.method", "audit.tool", "audit.arguments", "audit.is_error"}
     assert record["trace.id"] == done.trace_id
     return record
