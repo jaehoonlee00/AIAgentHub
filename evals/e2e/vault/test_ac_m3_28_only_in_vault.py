@@ -35,7 +35,8 @@ def container_settings(stack) -> Secret:
     """만들어진 컨테이너 모두의 설정. 끝난 migrate의 것도 든다."""
     ids = stack._run("ps", "--all", "--quiet").stdout.split()
     done = subprocess.run(["docker", "inspect", *ids], capture_output=True, text=True)
-    assert done.returncode == 0
+    failed = done.returncode != 0  # done을 단언에 쓰면 실패할 때 받은 출력이 그대로 찍힌다
+    assert not failed
     return Secret(done.stdout)
 
 
