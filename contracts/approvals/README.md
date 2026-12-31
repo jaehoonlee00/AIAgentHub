@@ -35,7 +35,7 @@
 |---|---|---|
 | 1 | 사람을 인증한다. `IDENTITY_MODE`가 `header`이면(단계 1) `X-User-Id`, `oidc`이면(단계 2) Keycloak의 로그인 토큰이다(`contracts/identity/README.md`). `header`에서 `Authorization`을 실은 요청은 `X-User-Id`가 함께 있어도 받지 않는다. `oidc`에서는 `X-User-Id`를 읽지 않는다 | 401. `header`는 `missing_identity`, `oidc`는 `invalid_token`. `oidc`에서 공개 키를 읽지 못해 확인하지 못하면 503 `identity_unavailable` |
 | 2 | 경로와 본문의 형식을 본다. 거절이면 사유가 있어야 한다 | 400 |
-| 3 | 실행 서비스에서 신청을 읽는다. 3초를 기다린다 | 없으면 4번을 `list`로 물어 책임지는 부서가 있는 사람에게만 404, 아니면 403(판정을 받지 못하면 503 `policy_unavailable`). 닿지 못하거나 쓸 수 있는 답을 받지 못하면 503 `ledger_unavailable` |
+| 3 | 실행 서비스에서 신청을 읽는다. 3초를 기다린다 | 없으면 4번을 `list`로 물어 책임지는 부서가 있는 사람에게만 404, 아니면 403(판정을 받지 못하면 503 `policy_unavailable`). 닿지 못하거나 쓸 수 있는 답을 받지 못하면 503 `ledger_unavailable`. 단계 2에서 실행 서비스가 503 `credentials_unavailable`로 답했으면 같은 코드의 503 |
 | 4 | 정책에 묻는다(`decide`). `request`에는 3번에서 읽은 값을 넣는다 | 여기서는 끝나지 않는다. 허용, 거부, 받지 못함을 들고 5번으로 간다 |
 | 5 | 기록에 `attempt` 한 줄을 쓰고 디스크까지 내린다. 4번의 판정이 무엇이든 쓴다 | 쓰지 못하면 503 `record_failed` |
 | | 4번의 판정이 허용이 아니면 여기서 끝난다 | 거부면 403 `not_permitted`. 받지 못했으면 503 `policy_unavailable` |
@@ -72,7 +72,7 @@
 
 - 단계 2에서 표에 한 줄이 더해진다. 실행 서비스의 503 `credentials_unavailable`은 `ledger_unavailable`과 같은 보장(이 요청으로 바뀐 것이 없다)이다. 읽기(3번, `GET`)에서는 503 `credentials_unavailable`, 결정(6번)에서도 503 `credentials_unavailable`이고 `result`에는 3번에서 읽은 값을 적는다. 승인 창구가 이 코드를 모르면 "그 밖의 모든 것"으로 읽어 `execution_unknown`이 되고, 금고가 없어 실행되지 않은 것이 "반영됐을 수 있다"로 전해진다(AC-M3-29). 3번의 읽기에서 이 코드를 받으면 결정은 4번으로 가지 않고 거기서 끝난다. `ledger_unavailable`과 같다.
 - "3번에서 읽은 값"은 실행 서비스가 바뀐 것이 없다고 답했을 때 적는다. 3번과 6번 사이에 다른 결정이 끼어들어 409가 됐으면 그 값은 끼어든 결정의 앞의 것이다. `conflict`가 그것을 알리고, 지금의 상태는 신청 줄에 있다.
-- 읽기에서는 무엇이 틀렸든 바뀐 것이 없으므로 모두 `ledger_unavailable`이다. 결정에서는 보낸 뒤의 일을 알 수 없으면 `execution_unknown`이다. 반영되지 않았다고 미루어 답하지 않는다.
+- 읽기에서는 무엇이 틀렸든 바뀐 것이 없으므로 모두 `ledger_unavailable`이다(실행 서비스가 형식에 맞는 503 `credentials_unavailable`로 답한 때만 위 항목대로 그 코드다). 결정에서는 보낸 뒤의 일을 알 수 없으면 `execution_unknown`이다. 반영되지 않았다고 미루어 답하지 않는다.
 
 ## 거절 사유
 

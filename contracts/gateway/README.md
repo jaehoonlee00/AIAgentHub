@@ -272,7 +272,7 @@ M3에서 전용 신청이 진짜 쓰기 도구가 되면서 검사 서비스가 
 
 | 순서 | 보는 것 | 걸리면 | 거부의 글 | 판정 기록의 `outcome` |
 |---|---|---|---|---|
-| 1 | `metadata_context`의 다섯 값과 `step_id`가 있고 형식이 맞는다 | 거부 | `control_denied identity` | 기록 없음. `control.denied`(`warning`) 로그 |
+| 1 | `metadata_context`의 다섯 값과 `step_id`가 있고 형식이 맞는다. 단계 2부터 `roles`, `owns`가 실려 왔으면 그 형식도 맞는다("역할과 부서를 싣는 길") | 거부 | `control_denied identity` | 기록 없음. `control.denied`(`warning`) 로그 |
 | 2 | 그 에이전트에게 그 도구를 허용하는 `allow` 규칙이 있다 | 거부 | `control_denied not_allowed` | 기록 없음. `control.denied` 로그 |
 | 3 | 정책이 허용한다 | 거부 | `policy_denied <사유>` | `denied` |
 | | 정책의 판정을 받지 못했다 | 거부 | `policy_unchecked <사유>` | `unchecked` |
@@ -313,7 +313,7 @@ M3에서 전용 신청이 진짜 쓰기 도구가 되면서 검사 서비스가 
 | `mcp: mcpGuardrails rejected: ` 뒤의 글 | 뜻 | PRD의 말 |
 |---|---|---|
 | `control_denied not_allowed` | 그 에이전트에게 허용되지 않은 도구다(통제 선언에 든 도구일 때) | 허용 목록의 거부 |
-| `control_denied identity` | 신원이나 접수 키가 없거나 형식이 틀렸다 | 허용 목록의 거부 |
+| `control_denied identity` | 신원이나 접수 키가 없거나 형식이 틀렸다. 실려 온 역할이나 부서의 형식이 틀렸다(단계 2) | 허용 목록의 거부 |
 | `policy_denied`로 시작 | 정책이 거부했다. 사유가 이어진다 | 정책의 거부 |
 | `policy_unchecked`로 시작 | 정책의 판정을 받지 못했다 | 판정을 받지 못함 |
 | `contract_violation`으로 시작 | 계약 위반 | 행동 계약의 거부 |

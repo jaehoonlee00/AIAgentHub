@@ -27,6 +27,9 @@ owns: [infra/, .env.example, contracts/common.md, Makefile, scripts/tests/test_e
 
 ## 완료 기준
 
+- 구성 시험: **단계 2의 구성에서 OPA에 붙은 자료가 `data-token/`의 것이고 `identity_source`가 `token`이다.** `header`가 없음을 보는 시험과 같은 자리에 둔다. 어긋나면 권한이 넓어지는 쪽으로 틀리고 정상 흐름에서는 드러나지 않는다(`contracts/identity/README.md`의 "방식").
+- 구성 시험(띄운 영역에서 읽는다): 이름 고치기와 가입이 꺼져 있다, 두 클라이언트의 `fullScopeAllowed`가 꺼져 있다, 서비스 계정을 켠 클라이언트가 없다, 접근 토큰의 수명이 300초 이하다, 추측 방어가 켜져 있다. 금고의 세 역할의 교체 주기가 24시간 이하다.
+- 단계 2의 구성은 단계 1의 구성과 DB의 볼륨을 함께 쓰지 않고 처음의 DB에서 시작한다.
 - 구성 시험: Keycloak의 포트를 루프백 밖에 열지 않고 금고의 포트는 호스트에 열지 않는다. 한 서비스의 금고 토큰으로 다른 서비스의 경로를 읽으면 403이다. `runtime`에서 금고에 닿지 않는다. 띄우는 설정, 서비스의 환경 변수, 비밀 파일에 원장의 DB 비밀번호가 없다(AC-M3-28).
 - 띄워서: Keycloak에서 받은 `fin-kim`의 토큰으로 T1을 신청하고 `lead-park`의 토큰으로 승인하면 실행된다. 이름만 적은 요청은 거부된다. 금고에서 쓰기 역할의 비밀번호를 바꾼 뒤 다음 전용이 실행된다.
 - 클라우드 세션의 구성에서도 뜬다. 뜨지 않으면 무엇이 막는지 적는다.
@@ -38,6 +41,9 @@ owns: [infra/, .env.example, contracts/common.md, Makefile, scripts/tests/test_e
 - 채우는 수용 기준: AC-M3-26, 28, 29, 30의 구성 쪽.
 - 계약은 `contracts/identity/`, `contracts/vault/`, `contracts/common.md`의 "단계 2에서 더하는 것"이고 이유는 ADR-T104-01, ADR-T104-02다. T-104가 손으로 띄워 본 것은 `docs/spikes/stage-two-check.md`에 있다.
 - T-104가 확인하지 못한 것: `quay.io/keycloak/keycloak:26.8.4`가 클라우드 세션과 GitHub CI에서 받아지는지(Docker Hub의 `keycloak/keycloak:26.8.4`는 받아졌다), 영역을 파일로 읽어 들이는 것(관리 API로 만들었다), 게이트웨이가 도는 동안 `jwks.json`을 다시 읽는지.
+- 금고의 루트 토큰은 파일로 준다. 인자나 환경 변수로 주면 `docker inspect`에 보인다. 서비스를 끊는 절차(토큰 거두기와 역할 교체)를 `infra/README.md`에 적는다.
+- 금고의 준비가 끝나기 전에는 원장의 두 서비스의 상태 확인이 실패한다(`contracts/vault/README.md`의 "상태 확인"). 띄우는 순서를 그에 맞춘다.
+- (T-104의 설계 검토의 추측) Keycloak의 `--hostname`과 `OIDC_ISSUER`에는 호스트 포트가 들어가는데 구성 시험은 포트를 빈 것으로 고른다. 포트를 먼저 정해야 할 수 있다.
 - 손으로 만든 서비스 토큰의 수명은 768시간이었고 서비스는 스스로 늘리지 못한다. 끝나는 때의 절차를 `infra/README.md`에 적는다.
 - 운영 구성(고가용성, 봉인 해제, 백업)은 범위 밖이다(`docs/prd/prd-m3.md` 6절). 개발용 구성이다.
 

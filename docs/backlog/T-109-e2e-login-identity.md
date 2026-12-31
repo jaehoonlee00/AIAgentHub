@@ -25,7 +25,7 @@ owns: [evals/src/, evals/tests/, evals/e2e/conftest.py, evals/e2e/identity/, eva
 - 기준마다 PRD의 "이것이 관찰된다"가 모두 단언으로 있다.
 - `make e2e`가 두 구성에서 모두 통과한다. CI가 어느 구성을 돌리는지 `evals/README.md`에 적는다. CI의 시간이 크게 늘면 조정자에게 알린다.
 - 구현의 틀린 곳을 찾았을 때는 T-098의 완료 기준과 같게 한다.
-- `make check`가 통과한다. `code-reviewer` 검토를 받았다.
+- `make check`가 통과한다. `security-reviewer`, `code-reviewer` 검토를 받았다. 신원의 짝이 어긋난 구성(`oidc`에 `policy_data`의 자료)을 잡는 종단 시험이 여기뿐이다. Keycloak에서 역할을 뺀 사람의 신청과 운영자가 재개한 실행의 신청이 거부되는 것을 본다.
 
 ## 참고
 

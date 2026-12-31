@@ -23,6 +23,8 @@ owns: [services/mcp-servers/expense-ledger/, contracts/approvals/writer.openapi.
 ## 완료 기준
 
 - 가짜 금고와 진짜 PostgreSQL(`integration`): 금고가 내려가 있어도 서버는 뜨고, 실행이 `credentials_unavailable`로 끝나며 원장이 그대로다(AC-M3-29). 사유 넷(`token_unreadable`, `vault_unreachable`, `vault_denied`, `vault_invalid`)이 로그에서 갈린다. 금고와 DB의 비밀번호를 함께 바꾸면 다시 띄우지 않고 다음 전용이 실행된다(AC-M3-30).
+- 원장 MCP 서버의 시험: `roles`와 `owns`가 든 도구 토큰을 받는다. 그 밖의 모르는 클레임, `exp - iat`가 300을 넘는 토큰, `iat`가 60초 넘게 앞선 토큰은 거부한다.
+- 상태 확인(`/healthz`)은 `vault`에서도 같은 규칙으로 DB에 닿아 본다(`contracts/vault/README.md`의 "상태 확인"). 금고가 없으면 503이고 프로세스는 떠 있다.
 - 금고의 토큰과 받은 비밀번호가 로그, 오류의 글, 도구 결과에 남지 않는다.
 - 단계 1의 시험이 그대로 통과한다.
 - `make check`, `make check-integration`, `make e2e`가 통과한다. `security-reviewer`, `code-reviewer` 검토를 받았다.
