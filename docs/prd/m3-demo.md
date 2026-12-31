@@ -1,6 +1,6 @@
-# M3 시연 절차 (단계 1)
+# M3 시연 절차
 
-`docs/prd/prd-m3.md` 4.2절의 열한 단계를 따라 하는 명령이다. 부족한 예산을 찾아 전용을 신청하고, 사람이 승인하기 전에는 원장이 그대로인 것, 승인하면 한 번만 실행되는 것, 권한이 없는 사람이 경계에서 막히는 것, 기록을 남길 수 없으면 실행되지 않는 것을 원장의 숫자로 본다.
+`docs/prd/prd-m3.md` 4.2절의 열한 단계를 따라 하는 명령이다. 부족한 예산을 찾아 전용을 신청하고, 사람이 승인하기 전에는 원장이 그대로인 것, 승인하면 한 번만 실행되는 것, 권한이 없는 사람이 경계에서 막히는 것, 기록을 남길 수 없으면 실행되지 않는 것을 원장의 숫자로 본다. 1~8절은 단계 1의 구성이고, **9절은 진짜 로그인과 금고를 붙인 단계 2의 구성**이다. 9절만 따로 해도 된다.
 
 - 필요한 것: Docker, `uv`, `python3`, 메모리 4GiB 이상의 여유. 비어 있어야 하는 포트는 8000, 8010, 5432, 3000이다.
 - 모든 명령은 저장소 루트에서, **터미널 하나**에서 이어서 실행한다. 설정과 신청 번호를 셸 변수에 담아 두고 쓴다.
@@ -16,6 +16,7 @@
 | 9. 거절과 막히는 것 다섯 | 5절 |
 | 10. 두 번 승인, 실행 중 강제 종료 | 6절 |
 | 11. 기록을 쓸 수 없을 때 | 7절 |
+| 단계 2. 로그인한 사람만 신청하고 승인하기, 금고에서 비밀번호 바꾸기 | 9절 |
 
 ## 1. 띄우기
 
@@ -253,3 +254,139 @@ rm -rf infra/.local/demo
 ```
 
 가짜 모델을 먼저 지워야 `make down`이 네트워크까지 지운다. 실제 모델이면 그 줄은 건너뛴다. 데이터 볼륨과 기록(감사 기록, 판정 기록, 승인 창구의 기록)은 남는다.
+
+## 9. 단계 2: 로그인한 사람만, 비밀번호는 금고에서
+
+1~8절의 "신원"은 요청에 적은 이름이었다. 여기서는 Keycloak에 로그인해 받은 토큰만 신원이고, 원장의 DB 비밀번호는 OpenBao(금고)만 안다. 1~8절에 이어서 하면 8절까지 마쳐 단계 1을 내린 뒤에 한다(포트가 같다). 비어 있어야 하는 포트에 18080(Keycloak)이 더해진다. 새 터미널이어도 된다.
+
+### 9.1 띄우기
+
+가짜 모델로 한다. 단계 2는 모델에 가는 글을 바꾸지 않으므로 실제 모델의 답은 1~7절과 같은 것으로 본다.
+
+```sh
+export MODEL_BASE_URL=http://fake-model:9201/v1 MODEL_NAME=fake-model MODEL_API_KEY=demo-key
+make up-stage2
+infra/tools/stage2.sh -f evals/demo/fake-model.yaml up --detach --wait --build --no-deps fake-model
+```
+
+`ask2`와 `desk2`는 첫 인자의 사람으로 로그인해 토큰을 파일에 받고, 그 토큰으로 묻거나 승인한다. 토큰은 5분을 살아서 부를 때마다 새로 받는다. 합성 사용자의 비밀번호는 `make up-stage2`가 만들었고 화면에 나오지 않는다.
+
+```sh
+mkdir -p infra/.local/demo
+login() { python3 infra/tools/login.py "$1" "$2" "infra/.local/demo/$1-$2.token"; }
+ask2() { who=$1; shift; login chat "$who" && uv run --all-packages python -m evals.demo.ask --token-file "infra/.local/demo/chat-$who.token" "$@" | tee infra/.local/demo/ask.txt; }
+desk2() { who=$1; shift; login desk "$who" && uv run --all-packages python -m aiagenthub_approvals.cli --token-file "infra/.local/demo/desk-$who.token" "$@"; }
+ledger2() { uv run --all-packages python -m evals.demo.ledger --stage2; }
+session() { sed -n 's/^세션 //p' infra/.local/demo/ask.txt; }
+number() { grep -o 'TRQ-[0-9A-Z]*' infra/.local/demo/ask.txt | tail -n 1; }
+make reset-ledger COMPOSE=./infra/tools/stage2.sh
+ledger2
+```
+
+### 9.2 이름을 적는 것으로는 안 된다
+
+1~7절에서 통하던 방법 그대로 `fin-kim`과 `lead-park`의 이름만 적어 부른다.
+
+```sh
+curl --noproxy 127.0.0.1 -sS -w '\n%{http_code}\n' -H 'X-User-Id: fin-kim' -H 'Content-Type: application/json' -d '{"message": "영업3팀 2026년 4분기 국내출장비 얼마나 남았어?"}' http://127.0.0.1:8000/v1/sessions
+curl --noproxy 127.0.0.1 -sS -w '\n%{http_code}\n' -H 'X-User-Id: lead-park' http://127.0.0.1:8010/v1/transfer-requests
+```
+
+둘 다 401 `invalid_token`이다.
+
+### 9.3 로그인해서 신청하고 승인하기
+
+```sh
+ask2 fin-kim 조회 신청
+S=$(session); R=$(number); echo "세션 $S 신청 $R"
+ledger2
+desk2 lead-yoon approve "$R"
+desk2 fin-kim approve "$R"
+uv run --all-packages python -m aiagenthub_approvals.cli --token-file infra/.local/demo/chat-fin-kim.token list
+desk2 lead-park approve "$R"
+ledger2
+ask2 fin-kim --session "$S" 결과
+```
+
+- 신청 뒤 원장은 그대로다(영업2팀 3,900,000, 영업3팀 -500,000, 실행 횟수 0).
+- 받는 부서의 책임자 `lead-yoon`과 신청한 `fin-kim`의 승인은 403 `not_budget_owner`다. 누가 책임자인지는 정책의 파일이 아니라 Keycloak의 사용자 자료에서 온다.
+- 질문하려고 받은 토큰(`chat`)은 승인 창구에서 401 `invalid_token`이다. 에이전트가 도는 쪽에 있는 토큰으로는 승인하지 못한다.
+- `lead-park`이 승인하면 실행 횟수가 1이고 영업2팀 3,400,000, 영업3팀 0이다. 같은 대화에서 물으면 `executed`다.
+
+일반 직원의 신청과, 남의 대화에 끼어드는 것도 막힌다.
+
+```sh
+ask2 staff-jung "권한 없는 신청"
+login chat lead-choi
+printf 'Authorization: Bearer %s\n' "$(cat infra/.local/demo/chat-lead-choi.token)" | curl --noproxy 127.0.0.1 -sS -w '\n%{http_code}\n' -H @- "http://127.0.0.1:8000/v1/sessions/$S"
+```
+
+앞의 것은 `request_budget_transfer`가 `error`로 끝나고 신청 번호가 없다. 뒤의 것은 404 `session_not_found`다. 재무 담당자여도 남의 세션은 없는 세션과 같다.
+
+신청 번호로 기록을 잇는 것은 4절과 같다. 사람 대신 토큰 파일을 준다.
+
+```sh
+login desk lead-park
+infra/tools/stage2.sh cp gateway:/var/log/agentgateway/audit.log infra/.local/demo/audit.log
+infra/tools/stage2.sh cp contract-check:/var/log/contract-check/decisions.jsonl infra/.local/demo/decisions.jsonl
+infra/tools/stage2.sh cp approvals:/var/log/approvals/approvals.jsonl infra/.local/demo/approvals.jsonl
+uv run --all-packages python -m aiagenthub_evals.transfer_trail "$R" --token-file infra/.local/demo/desk-lead-park.token \
+  --audit-log infra/.local/demo/audit.log --decision-log infra/.local/demo/decisions.jsonl \
+  --approval-log infra/.local/demo/approvals.jsonl
+```
+
+### 9.4 금고에서 비밀번호를 바꿔도 이어진다
+
+실행 서비스의 설정에는 비밀번호가 없다. 금고의 주소와 토큰 파일의 자리만 있다.
+
+```sh
+infra/tools/stage2.sh exec -T expense-ledger-writer env | grep -E '^(LEDGER_|VAULT_)'
+```
+
+새 신청을 내고, 원장에 쓰는 역할의 비밀번호를 금고에서 바꾼 뒤 승인한다. 서비스를 다시 띄우지 않는다.
+
+```sh
+make reset-ledger COMPOSE=./infra/tools/stage2.sh
+ask2 fin-kim 조회 신청
+R=$(number)
+infra/tools/vault.sh rotate ledger-writer
+desk2 lead-park approve "$R"
+ledger2
+infra/tools/stage2.sh logs --no-log-prefix expense-ledger-writer | grep -oE '"event": *"credentials\.[a-z_]+"' | tail -n 2
+```
+
+실행 횟수가 1이다. 로그의 끝 두 줄은 `credentials.connect_failed`(옛 비밀번호가 거절됨)와 `credentials.read`(금고에서 새로 읽음)다. 이것이 정상이다.
+
+### 9.5 금고에서 끊으면 실행되지 않는다
+
+실행 서비스의 금고 토큰을 거두고 비밀번호를 바꾼 뒤 승인한다.
+
+```sh
+make reset-ledger COMPOSE=./infra/tools/stage2.sh
+ask2 fin-kim 조회 신청
+R=$(number)
+infra/tools/vault.sh cut expense-ledger-writer
+desk2 lead-park approve "$R"
+ledger2
+```
+
+503 `credentials_unavailable`이다. 권한 없음(403)과 구별된다. 원장은 처음 값, 실행 횟수는 0, 신청은 `pending`이다. 다시 띄워 토큰을 새로 놓고 승인하면 한 번 실행된다.
+
+```sh
+make up-stage2
+desk2 lead-park approve "$R"
+ledger2
+```
+
+### 9.6 내리기
+
+```sh
+make reset-ledger COMPOSE=./infra/tools/stage2.sh
+infra/tools/stage2.sh -f evals/demo/fake-model.yaml rm --stop --force fake-model
+make down-stage2
+unset MODEL_BASE_URL MODEL_NAME MODEL_API_KEY
+unset -f login ask2 desk2 ledger2 session number
+rm -rf infra/.local/demo
+```
+
+DB와 금고의 감사 기록의 볼륨은 남는다. 합성 사용자의 비밀번호와 금고의 루트 토큰도 `infra/.local/stage2/`에 남는다. 커밋되지 않는다.

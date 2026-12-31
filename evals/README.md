@@ -108,10 +108,10 @@
 | `fake_otlp` | 가짜 OTLP/HTTP 서버, 이를 다루는 `FakeOtlp`, 스팬을 계약에 비추어 보는 `span_problems`, 스팬에 남은 정의와 판을 읽는 `span_context` |
 | `serving` | `running(app)`은 시험 안에서 가짜 서버를 빈 포트에 띄운다 |
 | `api_client` | 진입 API의 `ApiClient`. 사용자마다 하나씩 만든다. `login`을 주면 이름이 아니라 로그인 토큰으로 부른다 |
-| `keycloak` | 단계 2의 로그인 서버 `Keycloak`. `login`과 `token`은 접근 토큰을, `person`과 `change`는 사용자 자료의 역할과 부서를 다룬다. `expired_token`, `foreign_token`, `with_claims_changed`는 믿지 말아야 할 토큰을 만든다 |
+| `keycloak` | 단계 2의 로그인 서버 `Keycloak`. `login`과 `token`은 접근 토큰을, `person`과 `change`는 사용자 자료의 역할과 부서를 다룬다. `expired_token`, `foreign_token`, `with_claims_changed`는 믿지 말아야 할 토큰을 만든다. `issued`(받은 로그인 토큰 전부), `client_secrets`, `pieces_of`(토큰의 머리, 내용, 서명을 따로 찾게 나눈다)는 남은 기록에서 비밀을 찾을 때 쓴다 |
 | `parts` | 구성마다 도는 시험(`E2E_STAGE`)과 나눠 돌릴 때의 한 몫(`E2E_PART`)을 고른다 |
 | `tokens` | `make_token`. 시험 키로 도구 토큰을 만든다. `omit`으로 클레임을 뺀다. 단계 2의 구성에서는 역할과 부서가 그 사람의 로그인 토큰에서 옮겨 실린다. `token_header`는 실행 중에 쓰인 토큰을 찾을 때 쓴다 |
-| `secret` | `Secret`은 실패한 시험의 출력에 값이 드러나지 않는 글이다. `bearer(토큰)`은 `Authorization` 헤더의 값을, `dump_json`은 비밀이 든 JSON의 글을 만든다 |
+| `secret` | `Secret`은 실패한 시험의 출력에 값이 드러나지 않는 글이다. `bearer(토큰)`은 `Authorization` 헤더의 값을, `dump_json`은 비밀이 든 JSON의 글을 만든다. `lines_of`는 여러 비밀을 한 번에 찾게 줄로 모은다 |
 | `audit` | `read_audit`. 감사 기록을 `contracts/gateway/README.md`의 표대로 읽는다. 행동 계약의 검사가 막은 기록에는 까닭(`refusal`)이 있다. `expected_received`는 기록대로라면 MCP 서버가 받았을 호출 수다 |
 | `decisions` | `read_decisions`는 행동 계약의 판정 기록을 읽고, `decisions_of`는 감사 기록의 `call_id`로 잇는다 |
 | `prompts` | `injected`는 모델이 받은 요청에 붙은 정의와 판을, `system_text`와 `tool_names`는 지침과 보인 도구를 준다 |
@@ -144,6 +144,7 @@
 |---|---|
 | 역할과 부서 바꾸기 | `stack.keycloak.change(이름, roles=(), owns=("영업2팀",))`. 뒤의 요청은 새로 로그인한 토큰으로 나가고, 시험이 끝나면 되돌아간다 |
 | 틀린 신원으로 부르기 | `stack.api(None, {"Authorization": bearer(토큰)})`, `stack.desk.call(..., headers=...)`. 맞는 토큰에 남의 이름을 더 실으려면 `stack.api(이름, {"X-User-Id": 다른 이름})` |
+| 금고의 비밀번호를 바꾸고 찾기 | `stack.rotate_password("ledger-writer")`, `stack.vault_password(역할)`. 이 구성에서 금고가 내준 것은 바꾸기 전의 것까지 `stack.vault_passwords_issued`와 `stack.vault_tokens_issued`에 모인다. 금고를 새로 준비하면(`up.sh --stage2`) `stack.remember_vault()`를 부른다 |
 | 신원과 짝이 어긋난 정책의 자료 | `stack.use_policy_data("data")`. 띄운 정책 엔진의 방식은 `stack.policy_source()`로 읽는다. 띄울 때마다 짝이 맞는지 한 번 단언한다 |
 
 ### 띄워 둔 전체 구성(`stack`)
