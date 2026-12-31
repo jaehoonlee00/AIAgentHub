@@ -2,7 +2,7 @@
 id: T-120
 title: 단계 2의 구현 앞에 계약 다듬기 (정책의 답에 자료의 방식, 감사 기록의 스키마, 남은 글)
 role: architect
-status: todo
+status: done
 phase: 2
 milestone: M3
 depends_on: [T-103, T-104]
@@ -47,4 +47,30 @@ T-105와 T-106이 코드를 쓰기 전에 정해야 고치는 양이 적은 것 
 
 ## 결과
 
-(끝낼 때 채운다)
+계약과 문서만 고쳤다. 코드는 고치지 않았다.
+
+**1. 신원의 방식의 짝** (ADR-T120-01)
+
+- 정책의 답에 자료의 `identity_source`가 실린다(`contracts/pending/policy/result.schema.json`. T-106이 옮긴다). `oidc`인 승인 창구와, `roles`와 `owns`가 실린 도구 토큰을 받은 검사 서비스는 그 값이 `token`이 아니면 `allow`를 보기 전에 닫는다. 답은 503 `policy_unavailable`과 `policy_unchecked policy_invalid`다. 사유의 새 이름은 만들지 않았다. 기록의 스키마 둘과 하네스의 문구가 그대로다.
+- `oidc`의 도구 토큰은 두 클레임을 비었어도 언제나 둘 다 싣는다. 하나만 있으면 `control_denied identity`다. 다섯 경우의 표는 `contracts/gateway/README.md`의 "진입 API가 싣는 때" 아래에 있다. 운영자의 재개는 맞는 구성에서 지금처럼 `not_requester`다(ADR-0017 그대로).
+- **T-105와 T-106의 산출물과 완료 기준이 달라졌다.** 두 작업 파일을 이 PR에서 고쳤다. T-105: "싣지 않는다"가 "빈 목록을 싣는다"가 됐다. T-106: `transfer.rego`, 승인 창구, 검사 서비스를 한 PR에서 바꾸고, 하나만 실린 클레임을 거부하고, 다섯 경우의 표를 시험한다.
+
+**2. 감사 기록** `audit-record.schema.json`이 `control_denied identity`의 줄에서 신원이 빠진 것과 `audit.call_id`가 목록인 것을 받는다. 두 꼴을 `examples`에 넣어 `make check`가 본다.
+
+**3. 조회의 404** 그대로 두고 `m3.md` 6절과 `contracts/approvals/`에 적었다.
+
+**4. 글** 적힌 대로 고쳤다. 하나는 다르게 적었다. 짝 없는 서러게이트(Cs)는 실행 서비스도 400으로 거절하므로(`test_unreadable_bodies`) 저장될 수 있는 것은 Cf뿐이다. 제안함의 `T-102-write-back-verified-items.md`를 `m3.md`의 2절, 6절, 10절에 옮기고 지웠다. 그 한계는 고치지 않기로 했다(까닭은 6절).
+
+**확인한 것**
+
+- 예시 둘은 `main`의 스키마에서 떨어지고 고친 스키마를 지난다. 같은 줄의 `error`를 `control_denied not_allowed`, `policy_denied …`, `policy_unchecked …`, `contract_violation …`, `contract_unchecked …`, `upstream call timeout`으로 바꾸거나 빼면 모두 떨어진다. 임시 스크립트로 보았다.
+- `transfer.rego`의 임시 사본에 `identity_source`를 붙여 OPA 1.23.3으로 돌렸다. 저장소의 자료(`policy_data`)는 `fin-kim`이 빈 목록 둘로 물어도 `allow: true`를 주고, 답의 `identity_source`로 닫을 수 있다. `token`의 자료에서는 `not_requester`다. 두 클레임이 없는 물음의 판정은 지금과 같다. 자료에 `identity_source`가 없으면 `data_version`이 없는 기본값이다. 답은 바뀔 판의 스키마에 맞는다. 임시 코드는 커밋하지 않았다.
+- `make check` 통과(2827 passed, 2 skipped).
+
+**확인하지 못한 것** 세 구현을 함께 바꿔 종단으로 돌린 것(T-105, T-106, T-109). 게이트웨이가 빈 목록을 그대로 넘기는 것은 T-104의 확인에 기댔다.
+
+**경로 밖에서 고친 것** `contracts/README.md`의 한 문장(`pending/`에 있는 것이 둘에서 셋이 됐다)과 제안함.
+
+**새로 생긴 일** `docs/backlog/inbox/T-120-mode-pair-in-common-and-e2e.md`: 짝이 어긋난 구성을 종단에서 한 번 보는 것(T-109)과 `contracts/common.md`의 한 줄(T-115가 쥐고 있어 남겼다).
+
+**사람 결정이 필요한 것** 없다.

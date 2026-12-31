@@ -272,10 +272,10 @@ M3에서 전용 신청이 진짜 쓰기 도구가 되면서 검사 서비스가 
 
 | 순서 | 보는 것 | 걸리면 | 거부의 글 | 판정 기록의 `outcome` |
 |---|---|---|---|---|
-| 1 | `metadata_context`의 다섯 값과 `step_id`가 있고 형식이 맞는다. 단계 2부터 `roles`, `owns`가 실려 왔으면 그 형식도 맞는다("역할과 부서를 싣는 길") | 거부 | `control_denied identity` | 기록 없음. `control.denied`(`warning`) 로그 |
+| 1 | `metadata_context`의 다섯 값과 `step_id`가 있고 형식이 맞는다. 단계 2부터 `roles`, `owns`가 둘 다 없거나, 둘 다 있고 그 형식도 맞는다("역할과 부서를 싣는 길") | 거부 | `control_denied identity` | 기록 없음. `control.denied`(`warning`) 로그 |
 | 2 | 그 에이전트에게 그 도구를 허용하는 `allow` 규칙이 있다 | 거부 | `control_denied not_allowed` | 기록 없음. `control.denied` 로그 |
 | 3 | 정책이 허용한다 | 거부 | `policy_denied <사유>` | `denied` |
-| | 정책의 판정을 받지 못했다 | 거부 | `policy_unchecked <사유>` | `unchecked` |
+| | 정책의 판정을 받지 못했다. 단계 2부터 `roles`, `owns`가 실려 왔는데 판정에 쓴 자료가 `token`이 아닌 것도 든다 | 거부 | `policy_unchecked <사유>` | `unchecked` |
 | 4 | 계약의 조항을 목록의 순서대로 본다 | 거부 | `contract_violation …`, `contract_unchecked …` (위와 같다) | `violation`, `unchecked` |
 | 5 | 판정 기록을 쓰고 디스크까지 내린다 | 거부 | `contract_unchecked record_failed` | 기록 없음 |
 | 6 | 통과 | | | `pass` |
@@ -313,7 +313,7 @@ M3에서 전용 신청이 진짜 쓰기 도구가 되면서 검사 서비스가 
 | `mcp: mcpGuardrails rejected: ` 뒤의 글 | 뜻 | PRD의 말 |
 |---|---|---|
 | `control_denied not_allowed` | 그 에이전트에게 허용되지 않은 도구다(통제 선언에 든 도구일 때) | 허용 목록의 거부 |
-| `control_denied identity` | 신원이나 접수 키가 없거나 형식이 틀렸다. 실려 온 역할이나 부서의 형식이 틀렸다(단계 2) | 허용 목록의 거부 |
+| `control_denied identity` | 신원이나 접수 키가 없거나 형식이 틀렸다. 실려 온 역할이나 부서의 형식이 틀렸거나 둘 가운데 하나만 실려 왔다(단계 2) | 허용 목록의 거부 |
 | `policy_denied`로 시작 | 정책이 거부했다. 사유가 이어진다 | 정책의 거부 |
 | `policy_unchecked`로 시작 | 정책의 판정을 받지 못했다 | 판정을 받지 못함 |
 | `contract_violation`으로 시작 | 계약 위반 | 행동 계약의 거부 |
@@ -322,7 +322,7 @@ M3에서 전용 신청이 진짜 쓰기 도구가 되면서 검사 서비스가 
 
 - 통제 선언에 없는 도구의 허용 목록 거부는 M1처럼 `reason: Authorization`이다. **AC-08은 이것으로 본다.** 시연 에이전트의 신원으로 `approve_transfer_request`를 부른다. 게이트웨이 뒤에 그런 도구는 없고 허용 규칙에도 없다. HTTP 400, `reason: Authorization`으로 거부되고 MCP 서버에 닿지 않는 것을 확인했다(`docs/architecture/m3.md` 10절). 승인이나 실행을 뜻하는 이름을 모델이 불러도 경계에서 거부되는지(AC-M3-06)도 같은 호출로 본다.
 - 실행 하나의 전용 신청이 `localRateLimit`의 값을 넘으면 그 호출은 도구의 오류 결과 `rate limit exceeded (retry after …s; limit 5, remaining 0)`로 끝나고 감사 기록은 `reason: RateLimit`, `error: mcp: rate limit exceeded`, HTTP 200이다. MCP 서버에 닿지 않았고 검사 서비스에도 묻지 않았다. 읽는 쪽은 `reason`이 `RateLimit`인 줄을 "거부, 실행 안 됨"으로 읽는다(아래 "감사 기록"의 읽기 표 첫 줄).
-- **수를 넘겨 막힌 줄에는 `audit.method`, `audit.tool`, `audit.arguments`가 없다**(1.8.1에서 확인). 까닭은 확인하지 않았다. 게이트웨이가 이 필드를 채우기 전에 세기 때문이라고 짐작한다. 신원의 네 값과 `audit.call_id`, `audit.step_id`, `trace.id`는 있다. 그래서 "고르기"가 `reason`이 `RateLimit`인 줄도 감사 기록으로 고른다. 수를 세는 도구는 `request_budget_transfer` 하나뿐이라 어느 도구의 호출이었는지는 기준 설정의 조건으로 안다. `audit-record.schema.json`의 셋째 꼴이 이 줄이다.
+- **수를 넘겨 막힌 줄에는 `audit.method`, `audit.tool`, `audit.arguments`가 없다**(1.8.1에서 확인). 게이트웨이가 이 필드를 채우기 전에 세기 때문이다. 이 까닭은 1.8.1의 소스에서 읽었고 돌려 보지는 않았다. `localRateLimit`은 HTTP 요청의 정책 단계에서 걸리고, 도구의 이름과 입력은 그 뒤에 `crates/agentgateway/src/mcp/session.rs`가 기록에 싣는다. agentgateway를 올리면 이 순서도 다시 본다. 신원의 네 값과 `audit.call_id`, `audit.step_id`, `trace.id`는 있다. 그래서 "고르기"가 `reason`이 `RateLimit`인 줄도 감사 기록으로 고른다. 수를 세는 도구는 `request_budget_transfer` 하나뿐이라 어느 도구의 호출이었는지는 기준 설정의 조건으로 안다. `audit-record.schema.json`의 셋째 꼴이 이 줄이다.
 - **입력의 형식이 틀린 금액은 정책의 거부로 남는다.** 재무 담당이 `amount`를 글자열(`"1000"`)이나 `true`로 보내면 답과 기록이 `policy_denied not_permitted`다. 권한이 없어서가 아니라 정책이 금액을 수인지부터 보고 아니면 기본값으로 거부하기 때문이다(`contracts/policy/README.md`의 "규칙"). 정책이 계약과 MCP 서버의 입력 검증보다 먼저라 그렇다. 닫히는 쪽이고 접수되지 않는다. 감사에서 이 사유를 "권한 없는 사람의 신청"으로만 읽지 않는다.
 - **금액은 게이트웨이가 넘긴 뒤의 값으로 본다.** agentgateway 1.8.1은 도구 입력의 수를 배정밀도 실수로 읽은 뒤에 검사 서비스와 MCP 서버에 넘긴다. `amount`를 글 그대로 `2999999.9999999999999999999`나 `3000000.0000000000000000001`로 보내면 둘 다 3,000,000으로 판정되고 3,000,000으로 접수된다. 판정한 값과 접수된 값이 같아 통제가 뚫리지는 않는다. 정수가 아닌 금액을 받지 않는다는 검사 서비스의 약속(`services/gateway/contract-check/README.md`)은 배정밀도로 읽어도 정수가 아닌 값(`0.5`, `2999999.5`)에서만 게이트웨이를 거쳐 성립한다. 종단 시험 `evals/e2e/contract/test_contract_check_edges.py`가 본다(T-113).
 - `audit.step_id`는 접수 키다. 헤더가 없으면 없고, 헤더가 둘 이상이면 글자열의 목록이다. 목록은 접수 키로 쓰지 않는다. 통제 선언에 든 도구라면 검사 서비스가 `control_denied identity`로 거부한다.
@@ -364,20 +364,31 @@ agentgateway 1.8.1에 **기준 설정 그대로**(주소 둘만 바꾼 사본)�
 
 | 자리 | 하는 일 |
 |---|---|
-| 진입 API | 로그인 토큰의 `aiagenthub_roles`, `aiagenthub_owns`를 도구 토큰의 `roles`, `owns`에 옮긴다(`token.schema.json`). 값을 고치거나 고르지 않는다 |
+| 진입 API | 로그인 토큰의 `aiagenthub_roles`, `aiagenthub_owns`를 도구 토큰의 `roles`, `owns`에 옮긴다(`token.schema.json`). 값을 고치거나 고르지 않는다. `oidc`에서는 옮길 값이 없어도 두 클레임을 빈 목록으로 싣는다 |
 | 게이트웨이 | `mcpGuardrails`의 `metadata`에 `roles: jwt.roles`, `owns: jwt.owns`를 더해 검사 서비스에 넘긴다. 형식은 보지 않는다 |
-| 검사 서비스 | `metadata_context`의 `roles`, `owns`를 형식을 본 뒤 정책의 물음의 `subject.roles`, `subject.owns`에 넣는다 |
+| 검사 서비스 | `metadata_context`의 `roles`, `owns`를 형식을 본 뒤 정책의 물음의 `subject.roles`, `subject.owns`에 넣는다. 두 값이 실려 왔으면 정책의 답의 `identity_source`가 `token`인지 본다 |
 | 원장 MCP 서버 | 두 클레임이 든 토큰을 받는다. 읽지는 않는다 |
-| 정책 | 자료의 `identity_source`가 `token`이면 물음의 값으로 판정한다. `policy_data`이면 읽지 않는다(`contracts/policy/README.md`) |
+| 정책 | 자료의 `identity_source`가 `token`이면 물음의 값으로 판정한다. `policy_data`이면 읽지 않는다. 어느 쪽이었는지를 판정에 함께 돌려준다(`contracts/policy/README.md`) |
 
 **진입 API가 싣는 때**
 
-1. `IDENTITY_MODE`가 `header`이면 싣지 않는다. 도구 토큰은 지금과 글자까지 같은 꼴이다.
-2. `oidc`이고 실행을 시작한 요청(세션 만들기, 후속 질문, 재개)을 보낸 사람이 **그 실행의 사용자(`app.runs.subject`)와 같으면** 그 요청의 로그인 토큰에서 읽은 값을 싣는다. 빈 목록이면 그 클레임을 뺀다.
-3. 재개를 요청한 사람이 실행의 사용자와 다르면(운영자의 재개) 싣지 않는다(ADR-0017).
-4. **로그인 토큰의 `exp`가 지난 뒤에 내는 도구 토큰에는 싣지 않는다.** 하네스는 도구를 부를 때마다 `tool_token()`으로 새 토큰을 받는다. 진입 API는 그때마다 지금 시각을 그 실행을 시작한 로그인 토큰의 `exp`와 견준다. 긴 실행이 역할을 끝없이 들고 있지 못하게 한다.
+1. `IDENTITY_MODE`가 `header`이면 두 클레임을 싣지 않는다. 도구 토큰은 지금과 글자까지 같은 꼴이다. **`oidc`이면 두 클레임을 언제나 둘 다 싣는다.** 아래 2~4번은 그 값을 정한다. 값이 없으면 클레임을 빼지 않고 빈 목록(`[]`)을 싣는다. 두 클레임이 있다는 것이 "로그인 토큰의 신원으로 낸 토큰"이라는 표시다(ADR-T120-01).
+2. `oidc`이고 실행을 시작한 요청(세션 만들기, 후속 질문, 재개)을 보낸 사람이 **그 실행의 사용자(`app.runs.subject`)와 같으면** 그 요청의 로그인 토큰에서 읽은 값을 싣는다. 로그인 토큰에 클레임이 없으면(Keycloak은 빈 것을 싣지 않는다) 빈 목록이다.
+3. 재개를 요청한 사람이 실행의 사용자와 다르면(운영자의 재개) 둘 다 빈 목록이다(ADR-0017). 운영자의 역할도 소유자의 역할도 싣지 않는다.
+4. **로그인 토큰의 `exp`가 지난 뒤에 내는 도구 토큰에는 둘 다 빈 목록을 싣는다.** 하네스는 도구를 부를 때마다 `tool_token()`으로 새 토큰을 받는다. 진입 API는 그때마다 지금 시각을 그 실행을 시작한 로그인 토큰의 `exp`와 견준다. 긴 실행이 역할을 끝없이 들고 있지 못하게 한다.
 5. 값은 실행이 도는 동안 진입 API의 메모리에만 둔다. DB, 체크포인트, 이벤트, 스팬, 로그에 넣지 않는다. 프로세스가 죽으면 사라지고, 재개가 2번이나 3번으로 다시 정한다. **질문할 때의 역할을 저장해 두었다 쓰는 길이 없다.**
 
+**다섯 경우가 갈리는 곳.** 전용 신청 하나를 검사 서비스가 어떻게 답하는지다.
+
+| 경우 | 도구 토큰의 `roles`, `owns` | 자료가 `token`(맞는 짝) | 자료가 `policy_data` |
+|---|---|---|---|
+| 역할이 있는 사람 | 로그인 토큰의 값. 빈 쪽은 `[]` | 정책의 판정대로 | `policy_unchecked policy_invalid` |
+| 역할을 모두 뺀 사람 | `[]`와 로그인 토큰의 부서(없으면 `[]`) | `policy_denied not_requester` | `policy_unchecked policy_invalid` |
+| 운영자가 재개한 실행 | `[]`, `[]` | `policy_denied not_requester` | `policy_unchecked policy_invalid` |
+| 로그인 토큰의 `exp`가 지난 뒤의 도구 토큰 | `[]`, `[]` | `policy_denied not_requester` | `policy_unchecked policy_invalid` |
+| 단계 1의 `header` | 둘 다 없다 | `policy_denied not_requester`(지금과 같다. 맞는 짝이 아니고 닫힌다) | 자료의 사용자로 판정한다(지금과 같다) |
+
+- 앞의 넷에서 검사 서비스가 견주게 하는 것은 역할의 값이 아니라 클레임의 유무다. 빈 목록을 "없음"으로 바꾸거나 빼면 뒤의 세 경우가 견주기를 건너뛰고 권한이 넓어진다. 진입 API, 게이트웨이, 검사 서비스 어디에서도 빈 목록을 없는 것으로 다루지 않는다. 게이트웨이는 빈 목록을 그대로 넘긴다(`docs/spikes/stage-two-check.md`에서 확인했다).
 - 역할을 뺀 사람의 역할이 도구 경계에서 사는 시간은 길어야 로그인 토큰의 수명(300초)에 도구 토큰의 수명(300초)을 더한 것이다. 받아들인 위험이다(ADR-T104-01).
 - 4번 때문에 300초를 넘겨 도는 실행이 그 뒤에 낸 전용 신청은 재무 담당자의 것이어도 `policy_denied not_requester`가 된다. 조회는 이어진다. 사용자가 다시 요청하면 새 토큰으로 된다. 시연의 실행은 수십 초 안에 끝난다.
 - `sub`는 지금처럼 `app.runs.subject`다. `oidc`에서 그 값은 로그인 토큰의 `preferred_username`이고 요청의 본문이나 헤더에서 오지 않는다(AC-M3-24).
@@ -386,11 +397,13 @@ agentgateway 1.8.1에 **기준 설정 그대로**(주소 둘만 바꾼 사본)�
 
 게이트웨이는 두 클레임을 형까지 그대로 넘긴다. 목록이 아닌 값, 수, `null`, 40개짜리 목록, 300자 이름이 모두 그대로 온다(확인했다. `docs/spikes/stage-two-check.md`). 서명 키는 진입 API만 가지므로 정상 흐름에서는 계약의 꼴만 오지만, 검사 서비스는 게이트웨이가 보았다고 믿지 않는다.
 
-- 키가 없으면 물음에 넣지 않는다. 정책은 없는 것을 빈 목록으로 읽는다.
+- 두 키가 모두 없으면 물음에 넣지 않는다. 단계 1의 토큰이다. 정책의 답의 `identity_source`를 견주지 않는다.
+- **두 키 가운데 하나만 있으면 형식이 틀린 것이다.** 진입 API는 둘을 함께 싣거나 함께 뺀다. 아래의 형식이 틀린 때와 같이 `control_denied identity`다.
+- 두 키가 있으면 빈 목록이어도 물음에 그대로 넣고, 정책의 답의 `identity_source`가 `token`이 아니면 `policy_unchecked policy_invalid`로 거부한다. `allow`를 보기 전에 본다(`contracts/policy/README.md`의 "자료의 방식을 확인하기").
 - 키가 있으면 `contracts/policy/input.schema.json`의 `subject.roles`, `subject.owns`의 형식이어야 한다(목록, 상한, 이름의 형식). **맞지 않으면 통제 선언에 든 도구의 호출은 `control_denied identity`로 거부한다.** 정책에 묻지 않는다. 맞는 것만 골라 넣지 않는다. 순서는 "판정의 순서"(M3)의 1번이다. 신원의 다섯 값과 접수 키를 보는 자리에서 함께 본다.
 - 통제 선언에 없는 도구(조회)의 호출에서는 두 값을 보지 않는다. 쓰지 않기 때문이다.
 - 판정 기록에 역할과 부서를 적지 않는다. 정책의 판정(`policy.outcome`, 사유, 자료의 판)은 지금처럼 남는다. 감사 기록(`accessLog`)에도 더하지 않는다.
-- 검사 서비스에는 방식을 고르는 설정이 없다. 받은 것을 넘길 뿐이고, 읽을지는 정책의 자료가 정한다. 단계 1의 구성에서는 토큰에 두 클레임이 없고 자료가 `policy_data`라 달라지는 것이 없다.
+- 검사 서비스에는 방식을 고르는 설정이 없다. 받은 토큰에 두 클레임이 있는지로 안다. 단계 1의 구성에서는 토큰에 두 클레임이 없고 자료가 `policy_data`라 달라지는 것이 없다.
 
 **설정 검사가 더 보는 것**
 
@@ -446,8 +459,9 @@ agentgateway 1.8.1에 **기준 설정 그대로**(주소 둘만 바꾼 사본)�
 - 행동 계약의 검사가 막은 호출은 `reason`이 `MCP`라서, 위의 둘째 줄이 없으면 "허용, 실패"로 읽힌다. 실제로는 MCP 서버에 닿지 않았다. 허용 목록의 거부(`reason: Authorization`)와는 `reason`으로 구별된다. 계약을 어긴 것인지 검사하지 못한 것인지는 `error`의 나머지 글로 가린다(위 "행동 계약의 검사"의 "거부의 글").
 - 게이트웨이가 MCP 서버를 기다리다 끊은 호출은 끊긴 구간에 따라 "그 밖의 `reason`"(실패)이나 "그 밖"(알 수 없음)으로 읽힌다. 둘 다 도구가 실행됐을 수 있다. `error`의 글로 가려낸다(위의 "시간 제한").
 - 트레이스의 도구 호출과는 `audit.call_id` = `aiagenthub.call_id`로 잇는다. 호출마다 새 값이라 한 건만 나온다. 재개 뒤에 다시 부른 호출은 값이 다르다.
-- `X-Tool-Call-Id` 헤더를 둘 이상 보낸 호출의 `audit.call_id`는 글자열의 목록이다. `require`가 거부하므로(검사 서비스가 답하지 못하는 동안이면 `guardrail check failed`) MCP 서버에 닿지 않는다. 하네스는 이런 호출을 만들지 않는다. 읽는 쪽은 이 목록을 호출 id로 쓰지 않는다. 값이 없는 것으로 보고 원문만 남긴다.
+- `X-Tool-Call-Id` 헤더를 둘 이상 보낸 호출의 `audit.call_id`는 글자열의 목록이다. `require`가 거부하므로(검사 서비스가 답하지 못하는 동안이면 `guardrail check failed`, 통제 선언에 든 도구이면 검사 서비스가 먼저 `control_denied identity`) MCP 서버에 닿지 않는다. 하네스는 이런 호출을 만들지 않는다. 읽는 쪽은 이 목록을 호출 id로 쓰지 않는다. 값이 없는 것으로 보고 원문만 남긴다.
 - 도구 이름이 허용되지 않아도, 신원이 빠져도 거부 기록에 도구와 입력이 남는다. 토큰이 아예 없거나 만료됐거나 서명이 틀리면 사유만 남고 도구와 신원은 남지 않는다.
+- **신원의 필드가 빠질 수 있는 도구 호출의 줄은 셋이다**(`audit-record.schema.json`). `reason`이 `Authorization`인 줄, `error`가 `guardrail check failed`로 끝나는 줄, `control_denied identity`로 끝나는 줄이다. 셋째는 `sub`나 `act`가 빠진 토큰으로 통제 선언에 든 도구를 부른 것이고 `reason`은 `MCP`다. `audit.call_id`가 목록인 것도 이 세 줄에서만 난다. 다른 줄에서 신원이 빠졌으면 기록이 틀린 것이고 스키마가 받지 않는다.
 - 하네스가 `not_available`, `not_asked`, `not_provided`(T-080부터)로 막은 호출은 게이트웨이에 닿지 않는다. M3부터는 `too_many_calls`, `one_write_per_response`, `write_after_human_text`도 그렇다(`contracts/harness/README.md`). 이 시도는 이벤트와 트레이스에만 남는다.
 - 하네스를 거치지 않고 직접 부르는 시험도 `X-Tool-Call-Id`(UUID)와 `traceparent`를 보낸다. `X-Tool-Call-Id`가 없거나 형식이 틀리면 거부된다. `traceparent`가 없으면 기록에 `trace.id`가 없다. 하네스가 보낸 호출에는 반드시 있어야 한다.
 - MCP 세션을 열지 않고 `tools/call`만 보내면 권한 판정 전에 400(`reason: MCP`)으로 끝난다. `audit.method`가 없어 감사 기록이 아니라 연결 기록이다. 시험은 MCP 클라이언트로 한다.

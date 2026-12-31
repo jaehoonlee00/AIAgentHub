@@ -18,7 +18,7 @@
     "audit.session_id": { "type": "string" },
     "audit.run_id": { "type": "string" },
     "audit.call_id": {
-      "description": "X-Tool-Call-Id 헤더. 헤더가 둘 이상이면 목록이다. 목록은 reason이 Authorization이거나 error가 guardrail check failed인, 실행되지 않은 호출의 기록에 있다",
+      "description": "X-Tool-Call-Id 헤더. 헤더가 둘 이상이면 목록이다. 목록은 reason이 Authorization이거나 error가 guardrail check failed나 control_denied identity인, 실행되지 않은 호출의 기록에 있다",
       "anyOf": [
         { "type": "string" },
         { "type": "array", "items": { "type": "string" }, "minItems": 2 }
@@ -38,12 +38,12 @@
   },
   "anyOf": [
     {
-      "title": "도구 호출. 신원이 빠져 거부된 호출에는 빠진 값의 필드가 없다. 행동 계약의 검사는 신원을 보는 규칙보다 먼저 돌아서, 검사 서비스가 답하지 못해 막힌 호출(error가 mcp: mcpGuardrails rejected: guardrail check failed)에도 빠진 값이 있을 수 있다",
+      "title": "도구 호출. 신원이 빠져 거부된 호출에는 빠진 값의 필드가 없다. 행동 계약의 검사는 신원을 보는 규칙보다 먼저 돌아서, 검사 서비스가 답하지 못해 막힌 호출(error가 mcp: mcpGuardrails rejected: guardrail check failed)과 검사 서비스가 신원이나 접수 키를 보고 막은 호출(control_denied identity. 통제 선언에 든 도구일 때)에도 빠진 값이 있을 수 있다. 그 밖의 줄에서는 빠질 수 없다",
       "required": ["audit.method", "audit.tool", "audit.arguments"],
       "properties": { "audit.method": { "const": "tools/call" } },
       "if": { "not": { "anyOf": [
         { "properties": { "reason": { "const": "Authorization" } }, "required": ["reason"] },
-        { "properties": { "error": { "type": "string", "const": "mcp: mcpGuardrails rejected: guardrail check failed" } }, "required": ["error"] }
+        { "properties": { "error": { "type": "string", "enum": ["mcp: mcpGuardrails rejected: guardrail check failed", "mcp: mcpGuardrails rejected: control_denied identity"] } }, "required": ["error"] }
       ] } },
       "then": { "required": ["audit.user", "audit.agent", "audit.session_id", "audit.run_id", "audit.call_id"], "properties": { "audit.call_id": { "type": "string", "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" } } }
     },
@@ -53,9 +53,59 @@
       "properties": { "reason": { "const": "JwtAuth" } }
     },
     {
-      "title": "M3부터. 실행 하나의 전용 신청이 localRateLimit의 수를 넘었다. 이 줄에는 audit.method, audit.tool, audit.arguments가 없다(1.8.1에서 확인. 까닭은 확인하지 않았다). 신원은 토큰에 있던 만큼 있다",
+      "title": "M3부터. 실행 하나의 전용 신청이 localRateLimit의 수를 넘었다. 이 줄에는 audit.method, audit.tool, audit.arguments가 없다(1.8.1에서 확인. 이 필드를 채우기 전에 세기 때문이다. README.md의 '감사 기록 읽기'). 신원은 토큰에 있던 만큼 있다",
       "required": ["reason", "error"],
       "properties": { "reason": { "const": "RateLimit" }, "error": { "const": "mcp: rate limit exceeded" } }
+    }
+  ],
+  "examples": [
+    {
+      "time": "2026-12-31T09:00:00Z",
+      "scope": "request",
+      "http.status": 200,
+      "duration": "3ms",
+      "reason": "MCP",
+      "error": "mcp: mcpGuardrails rejected: control_denied identity",
+      "audit.agent": "expense-agent",
+      "audit.session_id": "3f0e7a52-5c0e-4a39-9d5e-6a3f0f6f1a01",
+      "audit.run_id": "0b0c2f0e-6a52-4c55-9a55-0f8f5f2f7f10",
+      "audit.call_id": "7d0c2f0e-6a52-4c55-9a55-0f8f5f2f7f21",
+      "audit.step_id": "5a0c2f0e-6a52-4c55-9a55-0f8f5f2f7f31",
+      "audit.method": "tools/call",
+      "audit.tool": "request_budget_transfer",
+      "audit.arguments": {
+        "from_department": "영업2팀",
+        "to_department": "영업3팀",
+        "expense_item": "국내출장비",
+        "quarter": "2026-Q4",
+        "amount": 500000
+      }
+    },
+    {
+      "time": "2026-12-31T09:00:00Z",
+      "scope": "request",
+      "http.status": 200,
+      "duration": "3ms",
+      "reason": "MCP",
+      "error": "mcp: mcpGuardrails rejected: control_denied identity",
+      "audit.agent": "expense-agent",
+      "audit.session_id": "3f0e7a52-5c0e-4a39-9d5e-6a3f0f6f1a01",
+      "audit.run_id": "0b0c2f0e-6a52-4c55-9a55-0f8f5f2f7f10",
+      "audit.call_id": [
+        "7d0c2f0e-6a52-4c55-9a55-0f8f5f2f7f21",
+        "7d0c2f0e-6a52-4c55-9a55-0f8f5f2f7f22"
+      ],
+      "audit.step_id": "5a0c2f0e-6a52-4c55-9a55-0f8f5f2f7f31",
+      "audit.method": "tools/call",
+      "audit.tool": "request_budget_transfer",
+      "audit.arguments": {
+        "from_department": "영업2팀",
+        "to_department": "영업3팀",
+        "expense_item": "국내출장비",
+        "quarter": "2026-Q4",
+        "amount": 500000
+      },
+      "audit.user": "fin-kim"
     }
   ]
 }
