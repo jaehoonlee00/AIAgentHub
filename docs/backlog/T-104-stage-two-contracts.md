@@ -39,6 +39,7 @@ ADR-T083-08(임시)의 방향을 돌려 본 뒤 계약으로 굳힌다. 단계 2
 - T-092가 알린 것: 승인 창구가 요청한 사람을 얻는 자리는 `services/approvals/src/aiagenthub_approvals/identity.py` 하나이고, 명령 쪽은 `cli.py`의 `identity_headers`다. 단계 1은 `Authorization` 헤더가 있는 요청을 모두 401 `missing_identity`로 거부한다(`contracts/approvals/openapi.yaml`). 단계 2의 계약은 이 줄과 `invalid_token`의 쓰임을 함께 정한다.
 - T-092의 보안 검토가 남긴 것(PR 102): 승인 창구는 `Host` 헤더를 보지 않는다(DNS 리바인딩). 단계 1에서는 루프백에만 열고 신원이 요청에 적힌 이름이라 받아들인 위험 안에 있다. 단계 2에서는 토큰이 막는다. 단계 2의 계약이 승인 창구가 받는 `Host`를 정할지, 토큰에 맡길지를 적는다.
 - T-093의 설계 검토가 남긴 것(PR 105): 실행 서비스의 503 `ledger_unavailable`은 "이 요청으로 바뀐 것이 없다"는 보장이다(`contracts/approvals/writer.openapi.yaml`). 단계 2에서 금고의 자격증명을 받지 못했을 때의 답(`credentials_unavailable`)을 정할 때, 그것이 같은 보장을 갖는지와 승인 창구가 알아보는 코드(`ledger.py`의 `_REFUSALS`)에 넣을지를 함께 정한다. 지금대로면 승인 창구는 모르는 코드를 `execution_unknown`으로 읽는다.
+- PR 107의 설계 검토가 남긴 것: `contracts/pending/`을 다시 만들면 `docs/03-workflow.md`의 "계약 먼저"대로 `contracts/pending/README.md`도 생긴다. T-106의 `owns`는 `contracts/pending/gateway/`뿐이라 그 README가 빠지는데 T-106은 `pending/`을 지우게 되어 있다. T-106의 작업 파일을 맞춰 볼 때 `owns`를 함께 맞춘다.
 
 ## 결과
 

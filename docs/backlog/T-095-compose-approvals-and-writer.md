@@ -60,7 +60,7 @@ owns: [infra/, .env.example, contracts/common.md, Makefile, scripts/tests/test_e
 
 **검증.**
 
-- `make check`: `2407 passed, 2 skipped, 672 deselected`, 결과 통과.
+- `make check`: `2413 passed, 2 skipped, 675 deselected`, 결과 통과(PR 107을 담은 `main`에 맞춘 뒤). 아래 통합 시험과 종단 시험은 맞추기 전에 돌렸다. 맞춘 뒤의 것은 CI가 본다.
 - 통합 시험: 570개 통과. 나눠서 함께 돌렸다(구성 시험 밖 499, `infra/tests/` 71). `make check-integration` 한 번으로는 CI가 돌린다.
 - 종단 시험: 102개 통과. 프로젝트 이름, 포트, 이미지 태그를 달리한 사본 둘에서 나눠 함께 돌렸다(50, 52).
 - 클라우드 세션의 구성(`infra/tools/cloud.sh up`)에서 `fin-kim`의 T1을 게이트웨이로 접수하고 승인권자의 명령으로 결정했다. `fin-kim`의 승인은 403 `not_budget_owner`, `lead-park`의 승인은 `실행됨`이고 영업3팀의 가용 잔액이 -500,000에서 0이 됐다. `make reset-ledger` 뒤에 -500,000이다. 같은 흐름이 `infra/tests/test_compose.py`에 시험으로 있다.
@@ -72,4 +72,4 @@ owns: [infra/, .env.example, contracts/common.md, Makefile, scripts/tests/test_e
 - 도구 토큰의 키를 다시 만든 뒤 `runtime`과 원장 MCP 서버를 다시 띄우는 절차는 코드로 본 것이고 돌려 보지 않았다.
 - 구성 시험은 네트워크를 스물여섯까지 쓴다. 개발용 구성(열둘)을 띄운 채 돌리면 주소 범위가 모자란다. `infra/README.md`에 적었다.
 
-**새로 생긴 일.** 없다.
+**새로 생긴 일.** 이 작업에서 나온 것은 없다. PR 107(T-113)의 검토가 남긴 것을 병합 뒤에 받아 `docs/backlog/inbox/T-113-review-followups.md`와 T-104, T-101의 "참고"에 적었다.
