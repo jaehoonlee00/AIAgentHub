@@ -32,6 +32,8 @@ make up-langfuse
 infra/tools/compose.sh -f evals/demo/fake-model.yaml up --detach --wait --build --no-deps fake-model
 ```
 
+명령마다 나오는 `Found orphan containers` 경고는 가짜 모델과 Langfuse를 다른 구성 파일로 띄웠다는 뜻이라 무시한다. 경고가 권하는 `--remove-orphans`를 쓰면 둘이 지워진다.
+
 되풀이해 쓰는 명령 셋을 짧은 이름으로 둔다. `ask`는 질문을 보내고, `desk`는 승인권자의 명령이고, `ledger`는 원장을 저장소에서 바로 읽는다. `ask`는 화면에 나온 것을 파일에도 남겨, 뒤에서 세션 ID와 신청 번호를 꺼내 쓴다.
 
 ```sh
@@ -179,7 +181,7 @@ ledger
 
 세 번 모두 "실행됨"이라고 답하지만 실행 횟수는 1이고, 영업2팀 3,400,000, 영업3팀 0이다. 두 번 실행됐으면 2,900,000과 500,000이 된다.
 
-**실행 중에 강제 종료.** 실행 서비스를 원장에 커밋하기 바로 앞에서 60초 멈추게 다시 만들고, 승인을 보낸 뒤 멈춘 사이에 SIGKILL로 죽인다. 둘째 블록은 **한 번에** 붙여 넣는다.
+**실행 중에 강제 종료.** 실행 서비스를 원장에 커밋하기 바로 앞에서 60초 멈추게 다시 만들고, 승인을 보낸 뒤 멈춘 사이에 SIGKILL로 죽인다. 둘째 블록은 **한 번에** 붙여 넣는다. 승인의 답이 503이 아니면 멈추기 전에 끝난 것이니 `$R`이 비었는지 보고 이 부분을 처음부터 다시 한다.
 
 ```sh
 make reset-ledger
@@ -190,7 +192,7 @@ R=$(number)
 
 ```sh
 desk --user lead-park approve "$R" &
-until infra/tools/compose.sh logs --no-log-prefix expense-ledger-writer | grep -q test_pause.waiting; do sleep 0.5; done
+for i in $(seq 60); do infra/tools/compose.sh logs --no-log-prefix expense-ledger-writer | grep -q test_pause.waiting && break; sleep 0.5; done
 infra/tools/compose.sh kill --signal SIGKILL expense-ledger-writer
 wait
 ledger
