@@ -6,7 +6,7 @@ status: todo
 phase: 4
 milestone: M3
 depends_on: [T-092, T-093, T-094]
-owns: [infra/, .env.example, contracts/common.md, Makefile, scripts/tests/test_env_example.py, contracts/policy/README.md, docs/architecture/m3.md, docs/decisions/, evals/e2e/failure_boundary/test_ac16_secrets.py]
+owns: [infra/, .env.example, contracts/common.md, Makefile, scripts/tests/test_env_example.py, contracts/policy/README.md, docs/architecture/m3.md, docs/decisions/, evals/e2e/failure_boundary/]
 ---
 
 ## 목표
