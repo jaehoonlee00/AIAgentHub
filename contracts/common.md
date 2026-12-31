@@ -79,7 +79,7 @@ M2에서 아래가 더해진다. 각 서비스의 구현 PR이 병합되면서 �
 
 시작하지 못하면 진입 API와 같은 로그를 남기고 0이 아닌 코드로 끝난다. `LEDGER_DATABASE_URL`이 없거나 접속 주소의 형식이 아니면, 또 `TEST_DELAY_TOOL`이 있는데 도구 이름이 아니거나 `TEST_DELAY_SECONDS`가 없거나 유한한 양수가 아니면 `config.invalid`다. 포트가 이미 쓰이는 것 같은 그 밖의 이유는 `startup.failed`다.
 
-M2부터 `CONTEXT_PACKAGE`가 없거나 그 id의 패키지가 디렉터리에 없으면 `config.invalid`이고, 컨텍스트 패키지를 읽지 못하거나 패키지가 검사에 실패하면 `context.invalid`를 남기고 끝난다(`contracts/context/README.md`의 "읽는 때"). 패키지 없이 뜨는 길은 없다. `CONTEXT_PACKAGES_DIR`을 빈 글로 주면 없는 것과 같아 기본값을 쓴다(세 서비스 모두). `CONTEXT_PACKAGE`가 없으면 디렉터리를 읽기 전에 `config.invalid`로 끝난다. 그래서 디렉터리에 틀린 패키지가 있어도 그때는 `context.invalid`가 함께 남지 않고, 변수를 채운 뒤에 드러난다. 서버가 자기 패키지를 더 보는 것은 `contracts/tools/README.md`의 "컨텍스트 패키지를 쓰는 도구"에 있다.
+M2부터 `CONTEXT_PACKAGE`가 없거나 그 id의 패키지가 디렉터리에 없으면 `config.invalid`이고, 컨텍스트 패키지를 읽지 못하거나 패키지가 검사에 실패하면 `context.invalid`를 남기고 끝난다(`contracts/context/README.md`의 "읽는 때"). 패키지 없이 뜨는 길은 없다. `CONTEXT_PACKAGES_DIR`을 빈 글로 주면 없는 것과 같아 기본값을 쓴다(패키지를 읽는 네 서비스, 곧 하네스, 원장 MCP 서버, 검사 서비스, 실행 서비스 모두). `CONTEXT_PACKAGE`가 없으면 디렉터리를 읽기 전에 `config.invalid`로 끝난다. 그래서 디렉터리에 틀린 패키지가 있어도 그때는 `context.invalid`가 함께 남지 않고, 변수를 채운 뒤에 드러난다. 서버가 자기 패키지를 더 보는 것은 `contracts/tools/README.md`의 "컨텍스트 패키지를 쓰는 도구"에 있다.
 
 DB에 닿지 못하는 것은 틀린 비밀번호를 포함해 시작 실패가 아니다. 서버는 뜨고, 그동안의 조회는 `isError`로 끝나며 호출마다 `tool.failed`(`error`) 한 줄에 도구 이름과 예외의 종류, 위치가 남는다. 그래서 컨테이너가 떠 있는 것만으로는 원장에 닿는지 알 수 없다.
 
@@ -89,7 +89,7 @@ M2에서 더한다. `python -m aiagenthub_contract_check`의 실행 주소, 시�
 
 ### DB 준비
 
-`db/`는 마이그레이션, 역할 만들기, 합성 데이터 넣기를 명령 하나 `python -m aiagenthub_db`로 제공한다. 이미지는 `runtime`과 같은 파이썬 이미지를 쓴다. 여러 번 돌려도 결과가 같다. `infra/`는 이 명령을 일회성 컨테이너 `migrate`로 돌리고, 끝난 뒤에 `runtime`과 `expense-ledger`를 띄운다. 역할의 비밀번호는 `migrate`가 위 변수로 받아 정하고, `infra/`가 같은 값으로 `DATABASE_URL`과 `LEDGER_DATABASE_URL`을 만든다.
+`db/`는 마이그레이션, 역할 만들기, 합성 데이터 넣기를 명령 하나 `python -m aiagenthub_db`로 제공한다. 이미지는 `runtime`과 같은 파이썬 이미지를 쓴다. 여러 번 돌려도 결과가 같다. `infra/`는 이 명령을 일회성 컨테이너 `migrate`로 돌리고, 끝난 뒤에 `runtime`, `expense-ledger`, `expense-ledger-writer`를 띄운다. 역할의 비밀번호는 `migrate`가 위 변수로 받아 정하고, `infra/`가 같은 값으로 `DATABASE_URL`과 `LEDGER_DATABASE_URL`을 만든다.
 
 관리 역할, `runtime`, `ledger_reader`, `ledger_intake`, `ledger_writer`의 비밀번호는 서로 달라야 한다. 같으면 한 역할의 접속을 쥔 쪽이 다른 역할로 접속한다. `runtime`은 도구 경계를 거치지 않고 원장을 읽고, 접수 도구는 승인과 실행을 적을 수 있게 된다. `migrate`는 같은 값을 발견하면 DB에 접속하지 않고 `config.invalid`로 끝난다. 관리 역할의 비밀번호는 `DATABASE_ADMIN_URL`이나 `PGPASSWORD`에 있을 때만 비교하므로 `passfile` 같은 다른 방법으로 주지 않는다.
 
@@ -192,7 +192,7 @@ M2에서 게이트웨이가 도구 호출을 MCP 서버로 넘기기 전에 검�
 | 변수 | 쓰는 곳 | 기본값 | 내용 |
 |---|---|---|---|
 | `AGENT_MAX_TOOL_CALLS_PER_RESPONSE` | 하네스 | `10` | 모델의 응답 하나에 든 도구 호출의 상한. 넘으면 그 응답의 호출을 하나도 보내지 않는다. 1 이상 50 이하 |
-| `AGENT_HUMAN_TEXT_TOOLS` | 하네스 | `get_transfer_requests` | 사람이 쓴 글을 결과에 싣는 도구의 이름. 쉼표로 나눈다. 이 도구의 결과를 모델에게 준 실행에서는 쓰기 도구를 부르지 않는다(`contracts/harness/README.md`). 빈 값을 주면 `config.invalid`로 뜨지 않는다. 끄는 길을 두지 않는다 |
+| `AGENT_HUMAN_TEXT_TOOLS` | 하네스 | `get_transfer_requests` | 사람이 쓴 글을 결과에 싣는 도구의 이름. 쉼표로 나눈다. 이 도구의 결과를 모델에게 준 실행에서는 쓰기 도구를 부르지 않는다(`contracts/harness/README.md`). 빈 값을 주면 `config.invalid`로 뜨지 않는다. **적은 값은 기본값에 더해지지 않고 기본값을 갈음한다.** `get_transfer_requests`를 뺀 값을 주면 그 도구에 대해서는 규칙이 조용히 꺼진다. 다른 도구를 더할 때는 `get_transfer_requests`를 함께 적는다. 구성 시험은 빈 글로 넘기는 것만 막는다 |
 | `TOOL_TOKEN_JWKS_FILE` | 원장 MCP 서버 | 필수 | 도구 토큰의 공개 키(`jwks.json`). 게이트웨이가 읽는 것과 같은 파일을 읽기 전용으로 붙인다 |
 | `LEDGER_INTAKE_DATABASE_URL` | 원장 MCP 서버 | 필수 | `ledger_intake` 역할의 접속 주소 (비밀). 접수 도구만 쓴다 |
 | `LEDGER_WRITER_DATABASE_URL` | 실행 서비스 | 필수 | `ledger_writer` 역할의 접속 주소 (비밀). **이 변수를 받는 프로세스는 실행 서비스 하나다.** 읽기도 이 역할로 한다. 실행 서비스에는 다른 DB 접속 주소를 주지 않는다 |
@@ -207,7 +207,7 @@ M2에서 게이트웨이가 도구 호출을 MCP 서버로 넘기기 전에 검�
 - 승인 창구에는 DB의 접속 주소나 비밀번호, 서명 키, 모델 키를 주지 않는다. 검사 서비스도 그대로 주지 않는다. OPA에는 환경 변수로 주는 값이 없다.
 - `runtime`에는 위의 어느 변수도 주지 않는다(`AGENT_MAX_TOOL_CALLS_PER_RESPONSE`와 `AGENT_HUMAN_TEXT_TOOLS`만 예외다). 특히 `POLICY_URL`, `LEDGER_WRITER_URL`을 주지 않고, 그 서비스들이 붙은 네트워크에 `runtime`을 붙이지 않는다.
 - 원장 MCP 서버는 `LEDGER_INTAKE_DATABASE_URL`이나 `TOOL_TOKEN_JWKS_FILE`이 없으면 `config.invalid`로 뜨지 않는다. 접수 도구만 못 쓰는 채로 뜨지 않는다.
-- 단계 2에서는 원장의 세 접속 주소가 환경 변수에서 사라지고 금고에서 온다. 그 변수는 ADR-T083-08과 뒤따르는 계약이 정한다.
+- 단계 2에서 `LEDGER_CREDENTIALS_SOURCE`가 `vault`이면 원장의 세 접속 주소를 환경 변수로 주지 않고 금고에서 읽는다. 아래 "단계 2에서 더하는 것"과 `contracts/vault/README.md`에 있다.
 
 ### 프로세스와 네트워크
 
@@ -239,7 +239,7 @@ M2에서 게이트웨이가 도구 호출을 MCP 서버로 넘기기 전에 검�
 | `record_failed` | 503 | 승인 창구의 기록을 쓰지 못했다. 아무것도 바뀌지 않았다 |
 | `ledger_unavailable` | 503 | 실행 서비스나 DB에 닿지 못했다. 아무것도 바뀌지 않았다. **승인을 적은 뒤에 실행을 마치지 못한 것은 이 코드가 아니다.** 그때는 200이고 `status`가 `approved`다(아래 "시간 제한") |
 | `execution_unknown` | 503 | 실행 서비스의 답을 받지 못했다. **반영됐을 수 있다.** 신청을 다시 읽으면 안다. 같은 승인을 다시 보내도 한 번만 실행된다 |
-| `invalid_token` | 401 | 단계 2. 토큰이 없거나 검증에 실패했다 |
+| `invalid_token` | 401 | 단계 2(`IDENTITY_MODE=oidc`). 로그인 토큰이 없거나 검증에 실패했다. 진입 API도 같은 코드를 쓴다(아래 "단계 2에서 더하는 것") |
 
 ### 시간 제한
 
@@ -272,9 +272,87 @@ M2에서 게이트웨이가 도구 호출을 MCP 서버로 넘기기 전에 검�
 | `step_id` | UUID | LangGraph(도구 단계의 id). 하네스가 `X-Tool-Step-Id`로 보낸다 |
 | `request_id` | `^TRQ-[0-9A-HJKMNP-TV-Z]{8}$` | 원장 MCP 서버의 접수 도구 |
 | `decision_id` | UUID | 승인 창구. 승인이나 거절의 요청마다 새로 |
-| 역할 | `^[a-z][a-z0-9_]{0,39}$` | 정책의 자료(단계 2에서는 Keycloak) |
+| 역할 | `^[a-z][a-z0-9_]{0,39}$` | 정책의 자료(단계 2의 `oidc` 방식에서는 Keycloak) |
 
 ### 로깅
 
 - `service`에 `approvals`, `expense-ledger-writer`가 더해진다. OPA의 로그는 OPA의 형식(JSON) 그대로 둔다.
 - 승인 창구와 실행 서비스의 로그에 거절 사유의 글, 금액, 부서의 이름, 로그인 토큰을 넣지 않는다. 신청 번호, 사용자, `decision_id`, 결과의 이름은 넣는다.
+
+## 단계 2에서 더하는 것
+
+M3 단계 2(로그인과 금고, T-104)가 더하는 설정, 프로세스, 오류 코드, 시간 제한이다. 각 서비스의 구현 PR이 병합되면서 생긴다. 자세한 약속은 `contracts/identity/README.md`와 `contracts/vault/README.md`에 있고 여기는 한곳에서 보는 요약이다. 둘이 다르면 그쪽이 맞다.
+
+### 설정
+
+아래 표는 위 "설정"의 시험이 세는 표가 아니다(머리의 글이 다르다). 변수가 구성과 `.env.example`에 들어가는 때는 표 아래에 적었다.
+
+| 변수 | 받는 프로세스 | 기본값 | 내용 |
+|---|---|---|---|
+| `IDENTITY_MODE` | 진입 API, 승인 창구 | **없다. 필수** | `header`(단계 1의 `X-User-Id`)나 `oidc`(로그인 토큰). 없거나 다른 값이면 `config.invalid`로 뜨지 않는다 |
+| `OIDC_ISSUER` | 진입 API, 승인 창구 | `oidc`에서 필수 | 로그인 토큰의 `iss`와 견줄 값 |
+| `OIDC_JWKS_URL` | 진입 API, 승인 창구 | `oidc`에서 필수 | 로그인 토큰의 공개 키를 읽는 주소 |
+| `LEDGER_CREDENTIALS_SOURCE` | 원장 MCP 서버, 실행 서비스 | **없다. 필수** | `env`(단계 1의 접속 주소)나 `vault`(금고). 없거나 다른 값이면 `config.invalid`로 뜨지 않는다 |
+| `VAULT_ADDR` | 원장 MCP 서버, 실행 서비스 | `vault`에서 필수 | 금고의 주소 |
+| `VAULT_TOKEN_FILE` | 원장 MCP 서버, 실행 서비스 | `vault`에서 필수 | 그 서비스의 금고 토큰이 든 파일 (비밀). 서비스마다 다른 파일을 읽기 전용으로 붙인다 |
+| `LEDGER_DATABASE_TARGET` | 원장 MCP 서버, 실행 서비스 | `vault`에서 필수 | 사용자와 비밀번호가 없는 접속 주소 |
+| `LEDGER_ROTATOR_DB_PASSWORD` | `migrate` | 없음 | 금고가 DB에 붙는 역할 `ledger_rotator`의 처음 비밀번호 (비밀). **있을 때만 그 역할을 만든다.** 돌 때마다 이 값으로 다시 정한다. 다른 다섯 역할의 것과 달라야 한다. 단계 1의 구성에는 주지 않는다 |
+
+- **`oidc`인 구성의 OPA에는 `identity_source: token`의 자료를 붙인다.** 변수는 아니지만 같은 스위치다. 어긋나면 권한이 넓어지는 쪽으로 틀린다(`contracts/identity/README.md`의 "방식"). 단계 2의 구성 시험이 본다.
+- **방식을 고르는 두 변수에는 기본값이 없다.** 단계 1의 방식(`header`, `env`)은 약한 쪽이다. 변수가 빠졌을 때 약한 쪽으로 뜨는 일을 막는다.
+- 두 변수는 구현보다 먼저 구성에 들어가야 한다. 서비스가 변수를 필수로 읽기 시작하는 PR(T-105, T-106, T-107)이 `infra/`를 고치지 못하고, 변수가 구성에 없으면 그 PR에서 종단 시험이 뜨지 않는다. 그래서 `infra/`의 작업 하나(T-115)가 먼저 `IDENTITY_MODE=header`와 `LEDGER_CREDENTIALS_SOURCE=env`를 구성과 `.env.example`에 넣고, 그 PR에서 두 변수를 위 "M3에서 더하는 것"의 표로 옮긴다(시험이 그 표와 구성을 견준다). 서비스가 아직 읽지 않는 변수는 있어도 해가 없다. 나머지는 단계 2의 구성을 만드는 작업(T-108)이 넣는다. `LEDGER_ROTATOR_DB_PASSWORD`를 읽는 것은 T-116이 만든다.
+- `vault`에서는 `LEDGER_DATABASE_URL`, `LEDGER_INTAKE_DATABASE_URL`, `LEDGER_WRITER_DATABASE_URL`을 주지 않는다. 있으면 뜨지 않는다.
+- `migrate`는 단계 2에서도 돌 때마다 접속 역할의 비밀번호를 변수의 값으로 정한다(위 "DB 준비"). 금고가 바꾼 값이 그때 처음 값으로 돌아가므로, **단계 2의 띄우는 명령은 `migrate`가 돈 뒤마다 금고의 준비를 다시 한다**(연결 설정, `rotate-root`, 세 역할의 교체. `contracts/vault/README.md`의 "다시 띄울 때"). 준비가 끝나면 변수의 값은 DB가 받지 않는 처음 값이다.
+- `runtime`에는 `VAULT_ADDR`, `VAULT_TOKEN_FILE`을, 원장의 두 서비스에는 `OIDC_*`를 주지 않는다. 검사 서비스, 게이트웨이, OPA에는 위의 어느 것도 주지 않는다. 검사 서비스에는 신원의 방식을 알리는 설정이 없다. 도구 토큰에 실려 온 것만 본다(`contracts/gateway/README.md`의 "역할과 부서를 싣는 길").
+
+### 프로세스와 네트워크
+
+| 프로세스 | 이미지 | 포트 | 붙는 네트워크 | 호스트에 여는 포트 |
+|---|---|---|---|---|
+| Keycloak(`keycloak`) | 공식 이미지 26.8.4 그대로(ADR-0016) | 8080 | `identity-api`, `identity-approval`, `identity-port` | 루프백의 한 포트. 사람이 로그인한다 |
+| OpenBao(`openbao`) | 공식 이미지 2.7.4 그대로(ADR-0016) | 8200 | `vault-ledger`, `vault-writer`, `vault-db` | 없다 |
+| 진입 API(`runtime`) | 그대로 | 그대로 | 그대로에 `identity-api`를 더한다 | 그대로 |
+| 승인 창구 | 그대로 | 그대로 | 그대로에 `identity-approval`을 더한다 | 그대로 |
+| 원장 MCP 서버 | 그대로 | 그대로 | 그대로에 `vault-ledger`를 더한다 | 그대로 |
+| 실행 서비스 | 그대로 | 그대로 | 그대로에 `vault-writer`를 더한다 | 그대로 |
+| `postgres` | 그대로 | 그대로 | 그대로에 `vault-db`를 더한다 | 그대로 |
+
+- 네트워크의 이름은 이 표가 정한다. `identity-port`를 뺀 다섯은 `internal`이다. `identity-port`는 `approvals-port`처럼 포트를 호스트의 루프백에 열려고만 두고, Keycloak만 붙으며 바깥과 연결을 맺지 못하게 한다.
+- **Keycloak으로 가는 길은 묻는 쪽마다 따로다.** `identity-api`에는 Keycloak과 `runtime`만, `identity-approval`에는 Keycloak과 승인 창구만 붙는다. 하나로 두면 `runtime`이 승인 창구에 닿는다. 로그인 토큰의 대상이 달라 승인은 못 하지만, 에이전트의 프로세스에서 승인 창구로 가는 길을 두지 않는 단계 1의 규칙을 지킨다.
+- **금고로 가는 길도 묻는 쪽마다 따로다.** `vault-ledger`에는 금고와 원장 MCP 서버만, `vault-writer`에는 금고와 실행 서비스만, `vault-db`에는 금고와 `postgres`만 붙는다. 하나로 두면 원장 MCP 서버가 실행 서비스에 닿는다(위 "프로세스와 네트워크"의 `ledger-write`와 같은 까닭이다).
+- `runtime`, 게이트웨이, 검사 서비스, 승인 창구, OPA는 금고가 붙은 네트워크에 붙지 않는다. 구성 시험이 `runtime`의 컨테이너에서 금고의 이름이 풀리지 않는 것을 본다.
+- `runtime`은 Keycloak의 공개 키 주소만 읽는다. 그래도 같은 네트워크라 Keycloak의 다른 API(토큰 발급, 관리 API)에 닿는다. 받아들인다(`docs/architecture/m3.md` 6절).
+- Keycloak의 `--hostname`은 사람이 로그인하는 주소로 고정한다. 그래야 `iss`가 부른 이름에 따라 달라지지 않는다.
+- 두 서비스 모두 개발 모드로 띄운다(Keycloak `start-dev`, OpenBao `-dev`). 운영 모드(TLS, 봉인, 영속 저장)는 범위 밖이다. 금고의 감사 기록은 설정 파일로 켠다(`contracts/vault/README.md`).
+- Keycloak이나 금고에 닿지 못하는 것은 어느 서비스에서도 시작 실패가 아니다.
+
+### 오류 코드
+
+| code | 상태 | 쓰는 곳 | 뜻 |
+|---|---|---|---|
+| `invalid_token` | 401 | 진입 API, 승인 창구 | `oidc`에서 로그인 토큰이 없거나 검증에 실패했다. 어느 것이 틀렸는지는 답에 없다 |
+| `identity_unavailable` | 503 | 진입 API, 승인 창구 | 공개 키를 읽지 못해 토큰을 확인하지 못했다. 아무것도 바뀌지 않았다 |
+| `not_session_owner` | 403 | 진입 API | 세션을 볼 수는 있지만 소유자만 할 수 있는 일이다(운영자의 후속 질문) |
+| `credentials_unavailable` | 503 | 실행 서비스, 승인 창구 | 금고에서 DB의 자격증명을 받지 못했다. 아무것도 바뀌지 않았다. `ledger_unavailable`과 같은 보장이다 |
+
+- `oidc`에서는 `missing_identity`를 쓰지 않는다. 그 코드는 `header` 방식의 것이다.
+- 원장 MCP 서버의 도구는 금고에서 받지 못한 것을 모델에게 `isError`로만 알리고 사유는 로그(`tool.failed`의 `reason: credentials_unavailable`)에 남긴다.
+
+### 시간 제한
+
+| 거는 곳 | 값 | 재는 것 | 넘기면 |
+|---|---|---|---|
+| 진입 API, 승인 창구 | 3초 | Keycloak에서 공개 키를 읽는 시간. 모르는 `kid` 때문에 다시 읽는 것은 60초에 한 번, 담아 둔 키가 없을 때의 읽기는 5초에 한 번까지다 | 담아 둔 키가 없으면 503 `identity_unavailable`, 있으면 그 키로 본다 |
+| 원장 MCP 서버, 실행 서비스 | 2초 | 금고에서 값 하나를 읽는 시간. 요청 하나에 역할마다 많아야 두 번 | `credentials.unavailable`의 `vault_unreachable` |
+| 원장 MCP 서버, 실행 서비스 | 300초 | DB 접속 하나를 쓰는 길이 | 접속을 닫고 새로 맺는다 |
+| Keycloak | 300초 이하 | 로그인 토큰의 수명. 받는 쪽도 `exp - iat`가 300 이하인지 본다 | 다시 로그인한다 |
+| OpenBao | 24시간 이하 | 세 접속 역할의 교체 주기(`rotation_period`) | 금고가 비밀번호를 바꾼다 |
+
+- 금고 읽기는 역할 하나에 두 번(4초), 두 역할을 쓰는 접수 도구에서 네 번(8초)까지이고 접수 도구의 15초 안이다. 승인 창구가 신청을 읽는 3초와 검사 서비스가 값을 묻는 4초보다는 길 수 있다. 그때 승인 창구는 지금처럼 `ledger_unavailable`로, 검사 서비스는 `lookup_timeout`으로 답한다. 금고가 답 없이 멈춘 때에만 그렇고(연결이 거절되면 바로 끝난다), 원인은 원장의 두 서비스의 로그 `credentials.unavailable`에 있다. 어느 쪽이든 바뀐 것이 없고 거부하는 쪽으로 끝난다.
+- 역할을 뺀 뒤에도 옛 권한이 남는 시간은 로그인 토큰의 300초에 도구 토큰의 300초를 더한 600초까지다(ADR-T104-01).
+
+### 로깅
+
+- 더해지는 사건: `identity.rejected`(`warning`, `reason`), `identity.unavailable`(`error`), `credentials.read`(`info`, `role`), `credentials.unavailable`(`error`, `role`, `reason`).
+- **로그인 토큰, 금고의 토큰, 금고에서 읽은 비밀번호는 어느 로그에도 넣지 않는다.** 로그인 토큰의 클레임 값과 금고의 답도 넣지 않는다.
+- Keycloak과 OpenBao의 로그는 그 형식 그대로 둔다.

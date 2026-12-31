@@ -1,0 +1,178 @@
+openapi: 3.1.0
+info:
+  title: 전용의 실행 서비스 (expense-ledger-writer)
+  version: 0.1.0
+  description: |
+    원장의 쓰기 역할(`ledger_writer`)을 가진 단 하나의 프로세스다. 승인 창구만 부른다.
+
+    - MCP 서버가 아니다. 게이트웨이의 대상에 넣지 않는다. 네트워크 `approval`(승인 창구와)과 `ledger-write`(`postgres`와)에만 붙는다. `runtime`, 게이트웨이, 검사 서비스, 원장 MCP 서버에서 닿지 않는다.
+    - 부른 쪽을 따로 인증하지 않는다(M2의 서비스 사이와 같다. `docs/architecture/m3.md` 8절). 그래서 `decided_by`는 승인 창구가 인증한 값이라고 믿는다. 그래도 DB가 막는 것이 있다. 자기 신청의 승인, 끝난 신청의 변경, 두 번째 실행은 이 서비스의 코드가 틀려도 DB가 거절한다(`contracts/db/ledger.sql`).
+    - 정책에 묻지 않는다. 묻는 것은 승인 창구다.
+    - 모든 쓰기는 조건부다. 같은 요청을 몇 번 보내도 전용은 한 번만 반영된다.
+    - 503 `ledger_unavailable`은 승인에서도 거절에서도 **이 요청으로 바뀐 것이 없다**는 보장이다. 결정을 적는 커밋을 보낸 뒤 답을 받지 못해 적혔는지 모를 때는 이 코드로 답하지 않는다. 신청을 다시 읽어 그 상태로 답하고(200이나 409), 읽지 못하거나 아직 `pending`으로 보이면 500 `internal_error`로 답한다. 승인을 적은 요청은 그 뒤의 실행이 어떻게 되든 503으로 답하지 않는다. 승인 창구는 500을 `execution_unknown`으로 전한다(README.md의 "실행 서비스의 답을 읽는 방법").
+    - 단계 2(T-107이 구현한다)에서 DB의 자격증명을 금고에서 받지 못하면 503 `credentials_unavailable`이다. `ledger_unavailable`과 **같은 보장**이다. 이 요청으로 바뀐 것이 없다. 조회에서도 결정에서도 같다. 승인을 적은 뒤에 금고를 읽지 못해 실행을 마치지 못한 것은 이 코드가 아니고, `ledger_unavailable`의 때처럼 200과 `approved`다. 두 코드를 가르는 까닭은 원인을 남기려는 것이다(`contracts/vault/README.md`의 "받지 못한 때"). `LEDGER_CREDENTIALS_SOURCE`가 `env`이면 이 코드는 나지 않는다.
+    - 결정의 본문은 `Content-Type`이 `application/json`인 것만, 8KiB까지 받는다. 아니면 400이다. `Decision`에 없는 항목은 읽지 않는다. 본문을 읽는 시간에는 제한을 두지 않았다(M3의 생략. 닿는 쪽이 승인 창구뿐이다).
+    - 없는 경로는 404 `not_found`, 그 경로에서 쓸 수 없는 메서드는 405 `method_not_allowed`다(`contracts/common.md`).
+    - 오류 형식은 `contracts/common.md`와 같다. 설명은 README.md의 "실행 서비스"에 있다.
+servers:
+  - url: http://expense-ledger-writer:9104
+paths:
+  /healthz:
+    get:
+      operationId: health
+      summary: DB에 닿는지
+      responses:
+        '200': { description: 닿는다 }
+        '503': { description: 닿지 못한다 }
+  /v1/transfer-requests:
+    get:
+      operationId: listRequests
+      summary: 보내는 부서로 신청을 읽는다
+      parameters:
+        - name: from_department
+          in: query
+          required: true
+          description: 여러 번 줄 수 있다. 하나 이상이어야 한다.
+          schema:
+            type: array
+            minItems: 1
+            maxItems: 32
+            items: { type: string, minLength: 1, maxLength: 50 }
+        - name: status
+          in: query
+          required: true
+          schema: { type: string, enum: [pending, approved, rejected, executed, failed] }
+      responses:
+        '200':
+          description: 접수한 순서. 200건까지
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [requests]
+                properties:
+                  requests:
+                    type: array
+                    maxItems: 200
+                    items: { $ref: 'openapi.yaml#/components/schemas/TransferRequest' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/transfer-requests/{request_id}:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      operationId: getRequest
+      summary: 신청 하나를 읽는다
+      responses:
+        '200':
+          description: 신청
+          content:
+            application/json:
+              schema: { $ref: 'openapi.yaml#/components/schemas/TransferRequest' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/transfer-requests/{request_id}/approve:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    post:
+      operationId: approveAndExecute
+      summary: 승인을 적고 실행한다
+      description: |
+        1. `pending`이면 `approved`로 바꾸고 결정한 사람을 적는다(트랜잭션 하나).
+        2. `approved`이면 실행한다(트랜잭션 하나). 보내는 칸을 잠그고, 계약의 기준 지표를 다시 계산하고, 모자라지 않으면 전용의 줄을 넣고 `executed`로, 모자라면 `failed`로 바꾼다.
+        3. `executed`나 `failed`이면 아무것도 바꾸지 않고 지금의 신청을 돌려준다.
+        4. `rejected`이면 409 `already_decided`다.
+
+        403은 `self_approval`이다. `decided_by`가 신청한 사람과 같다. 승인 창구의 정책이 먼저 거르므로 정상 흐름에서는 나지 않는다. 승인 창구는 403 `not_permitted`(`reason`은 `self_approval`)로 답한다.
+        503은 `ledger_unavailable`이다. 이 요청으로 바뀐 것이 없다. 승인을 적지 못했거나, 이미 `approved`인 신청의 남은 실행을 하지 못했고 신청을 읽지도 못했다.
+        500은 `internal_error`다. 커밋이 됐는지 모른다. 신청을 다시 읽으면 안다.
+        2번은 누가 승인했는지를 다시 묻지 않는다. 1번에서 적힌 결정을 실행할 뿐이다. 그래서 끊긴 실행을 다시 띄운 프로세스가 사람 없이 마칠 수 있다.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Decision' }
+      responses:
+        '200':
+          description: 지금의 신청. status는 executed나 failed다. 승인은 적었지만 실행을 마치지 못했으면(잠금이나 문장의 시간 초과) approved이고 applied가 false다. 재실행이 마친다
+          content:
+            application/json:
+              schema: { $ref: 'openapi.yaml#/components/schemas/TransferRequest' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/transfer-requests/{request_id}/reject:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    post:
+      operationId: reject
+      summary: 거절을 적는다
+      description: |
+        `pending`이면 `rejected`로 바꾼다. 이미 `rejected`이면 그대로 돌려준다. 그 밖의 상태면 409 `already_decided`다.
+
+        403은 `self_approval`이다. `decided_by`가 신청한 사람과 같다. 거절도 결정이라 승인과 같이 막는다(DB의 제약 `decided_by <> requested_by`).
+        503은 `ledger_unavailable`이다. 거절을 적지 못했고 이 요청으로 바뀐 것이 없다.
+        500은 `internal_error`다. 거절을 적는 커밋이 됐는지 모른다. 신청을 다시 읽으면 안다.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/Decision'
+                - type: object
+                  required: [reason]
+                  properties:
+                    reason: { $ref: 'openapi.yaml#/components/schemas/RejectionReason' }
+      responses:
+        '200':
+          description: 지금의 신청
+          content:
+            application/json:
+              schema: { $ref: 'openapi.yaml#/components/schemas/TransferRequest' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+components:
+  parameters:
+    RequestId:
+      name: request_id
+      in: path
+      required: true
+      schema: { $ref: 'openapi.yaml#/components/schemas/RequestId' }
+  responses:
+    Problem:
+      description: 오류
+      content:
+        application/problem+json:
+          schema:
+            type: object
+            required: [type, title, status, code]
+            properties:
+              type: { type: string }
+              title: { type: string }
+              status: { type: integer }
+              code:
+                type: string
+                enum: [invalid_request, request_not_found, already_decided, self_approval, ledger_unavailable, credentials_unavailable, internal_error, not_found, method_not_allowed]
+              detail: { type: string }
+  schemas:
+    Decision:
+      type: object
+      required: [decided_by, decision_id]
+      properties:
+        decided_by:
+          $ref: 'openapi.yaml#/components/schemas/Identifier'
+          description: 승인 창구가 인증한 사람
+        decision_id:
+          type: string
+          format: uuid
+          description: 승인 창구의 기록(approval-record.schema.json)에 있는 값. 신청 줄에 적어 둘을 잇는다

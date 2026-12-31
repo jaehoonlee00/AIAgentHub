@@ -8,9 +8,16 @@ info:
     - 세션 하나에는 동시에 도는 실행(run)이 하나뿐이다.
     - 메시지 전송과 재개는 실행을 시작만 하고 바로 돌아온다(202). 진행은 이벤트 스트림이나 세션 조회로 본다.
     - 클라이언트가 스트림을 끊어도 실행은 계속된다.
-    - `X-User-Id`는 M1의 시험용 신원이다. 인증이 아니다(docs/architecture/m1.md 4절).
+    - 사람의 신원을 얻는 방식은 둘이고 설정 `IDENTITY_MODE`가 고른다(`contracts/identity/README.md`). 한 프로세스는 하나만 받는다.
+      - `header`: `X-User-Id`에 적힌 이름이다. M1의 시험용 신원이고 인증이 아니다(docs/architecture/m1.md 4절). 단계 1의 구성과 시험 구성에서 쓴다.
+      - `oidc`(M3 단계 2. T-105가 구현한다): Keycloak이 낸 로그인 토큰(`Authorization: Bearer`)만 받는다. `X-User-Id`는 읽지 않는다. 토큰이 없거나 확인에 실패하면 401 `invalid_token`이고, 공개 키를 읽지 못해 확인하지 못하면 503 `identity_unavailable`이다. 다른 검사보다 먼저 본다.
+    - `oidc`에서 세션은 만든 사람의 것이다. 조회, 이벤트, 재개는 만든 사람과 `session_operator` 역할만, 후속 메시지는 만든 사람만 된다. 볼 수 없는 사람에게는 404 `session_not_found`이고, 운영자의 후속 메시지는 403 `not_session_owner`다. `header`에서는 M1처럼 세션 id를 아는 누구나 된다.
 servers:
   - url: http://127.0.0.1:8000
+# header에서는 토큰 없이(X-User-Id), oidc에서는 로그인 토큰으로 부른다.
+security:
+  - {}
+  - LoginToken: []
 paths:
   /v1/sessions:
     post:
@@ -37,6 +44,7 @@ paths:
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /v1/sessions/{session_id}:
     parameters:
       - $ref: '#/components/parameters/SessionId'
@@ -53,6 +61,7 @@ paths:
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /v1/sessions/{session_id}/messages:
     parameters:
       - $ref: '#/components/parameters/SessionId'
@@ -63,6 +72,8 @@ paths:
       description: |
         세션 상태가 `completed`일 때만 받는다. `running`이면 409 `run_in_progress`,
         `interrupted`나 `failed`면 409 `resume_required`다.
+        `oidc`에서는 세션을 만든 사람만 보낸다. `session_operator`가 남의 세션에 보내면 403 `not_session_owner`이고,
+        그 밖의 사람에게는 404 `session_not_found`다. 세션의 상태보다 먼저 본다.
       requestBody:
         required: true
         content:
@@ -78,8 +89,10 @@ paths:
         '202': { $ref: '#/components/responses/RunAccepted' }
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /v1/sessions/{session_id}/resume:
     parameters:
       - $ref: '#/components/parameters/SessionId'
@@ -91,6 +104,8 @@ paths:
         세션 상태가 `interrupted`나 `failed`일 때만 받는다. `running`이면 409 `run_in_progress`,
         `completed`면 409 `nothing_to_resume`이다.
         재개한 실행의 `subject`는 원래 질문을 보낸 사용자이고, `requested_by`는 재개를 요청한 사용자다.
+        `oidc`에서는 세션을 만든 사람과 `session_operator`만 재개한다. 운영자가 재개한 실행의 도구 호출은 `subject`의 이름으로,
+        역할과 부서 없이 나간다. 조회는 이어지고 전용 신청은 정책이 거부한다(`contracts/identity/README.md`의 "세션의 소유자").
         요청 본문은 없다.
       responses:
         '202': { $ref: '#/components/responses/RunAccepted' }
@@ -98,6 +113,7 @@ paths:
         '401': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /v1/sessions/{session_id}/events:
     parameters:
       - $ref: '#/components/parameters/SessionId'
@@ -130,15 +146,26 @@ paths:
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /healthz:
     get:
       operationId: health
       summary: 요청을 받을 준비가 됐는지 확인한다
       description: 신원이 필요 없다. DB에 접속할 수 있으면 200이다.
+      security: []
       responses:
         '200': { description: 준비됨 }
         '503': { description: DB에 접속할 수 없음 }
 components:
+  securitySchemes:
+    LoginToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        `IDENTITY_MODE`가 `oidc`일 때의 신원. Keycloak이 낸 접근 토큰이다. 대상(`aud`)에 `aiagenthub-api`가 들어 있고
+        `azp`가 `aiagenthub-chat`이어야 한다. 확인하는 방법과 클레임은 `contracts/identity/`에 있다.
+        도구 토큰(`contracts/gateway/token.schema.json`)은 받지 않는다. `header`에서는 이 헤더를 보지 않는다.
   parameters:
     SessionId:
       name: session_id
@@ -148,8 +175,8 @@ components:
     UserId:
       name: X-User-Id
       in: header
-      required: true
-      description: 시험용 사용자 신원. 없거나 형식이 맞지 않으면 401 `missing_identity`다.
+      required: false
+      description: 시험용 사용자 신원. `IDENTITY_MODE`가 `header`일 때는 반드시 있어야 한다. 없거나 형식이 맞지 않으면 401 `missing_identity`다. `oidc`에서는 읽지 않는다. 있어도 없어도 같다.
       schema: { $ref: '#/components/schemas/Identifier' }
   responses:
     RunAccepted:
@@ -252,5 +279,5 @@ components:
         status: { type: integer }
         code:
           type: string
-          enum: [invalid_request, missing_identity, not_found, method_not_allowed, session_not_found, agent_not_found, run_in_progress, resume_required, nothing_to_resume, internal_error]
+          enum: [invalid_request, missing_identity, invalid_token, identity_unavailable, not_session_owner, not_found, method_not_allowed, session_not_found, agent_not_found, run_in_progress, resume_required, nothing_to_resume, internal_error]
         detail: { type: string }
