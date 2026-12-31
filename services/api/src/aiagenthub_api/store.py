@@ -14,6 +14,7 @@ from psycopg.rows import DictRow, dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
+from aiagenthub_api.identity import Caller
 from aiagenthub_api.problems import Problem
 
 type Connection = AsyncConnection[DictRow]
@@ -69,19 +70,19 @@ class Store:
             await _insert_run(conn, run, requested_by=user)
         return run
 
-    async def add_message(self, session_id: UUID, user: str, message: str) -> Run:
+    async def add_message(self, session_id: UUID, caller: Caller, message: str) -> Run:
         async with self._pool.connection() as conn:
-            latest = await _lock_latest_run(conn, session_id)
+            latest = await _lock_latest_run(conn, session_id, caller, owner_only=True)
             if latest["status"] != "completed":
                 raise Problem("resume_required")
             run_id = uuid4()
-            run = Run(session_id, run_id, run_id, message, latest["agent_id"], user)
-            await _insert_run(conn, run, requested_by=user)
+            run = Run(session_id, run_id, run_id, message, latest["agent_id"], caller.name)
+            await _insert_run(conn, run, requested_by=caller.name)
         return run
 
-    async def resume(self, session_id: UUID, user: str) -> Run:
+    async def resume(self, session_id: UUID, caller: Caller) -> Run:
         async with self._pool.connection() as conn:
-            latest = await _lock_latest_run(conn, session_id)
+            latest = await _lock_latest_run(conn, session_id, caller)
             if latest["status"] == "completed":
                 raise Problem("nothing_to_resume")
             run = Run(
@@ -92,7 +93,7 @@ class Store:
                 latest["agent_id"],
                 latest["subject"],
             )
-            await _insert_run(conn, run, requested_by=user)
+            await _insert_run(conn, run, requested_by=caller.name)
         return run
 
     async def append(self, run: Run, type: str, data: dict[str, Any]) -> None:
@@ -120,14 +121,16 @@ class Store:
                 await _finish(conn, session_id, run_id, "interrupted", None)
         return leftovers
 
-    async def session(self, session_id: UUID) -> tuple[DictRow, list[DictRow], list[DictRow]]:
+    async def session(
+        self, session_id: UUID, caller: Caller
+    ) -> tuple[DictRow, list[DictRow], list[DictRow]]:
         """세션과, 시작한 순서로 늘어놓은 실행, 성공한 도구 호출의 이벤트(저장한 순서).
 
         실행에는 마지막 답(answer)이 붙는다. 셋을 한 시점에서 읽는다.
         """
         async with self._pool.connection() as conn:
             await conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-            session = await _session(conn, session_id)
+            session = await _session(conn, session_id, caller)
             cursor = await conn.execute(
                 "SELECT r.*, CASE WHEN r.status = 'completed' THEN"
                 "  (SELECT e.data ->> 'text' FROM app.events e"
@@ -144,9 +147,9 @@ class Store:
             )
             return session, runs, await cursor.fetchall()
 
-    async def require_session(self, session_id: UUID) -> None:
+    async def require_session(self, session_id: UUID, caller: Caller) -> None:
         async with self._pool.connection() as conn:
-            await _session(conn, session_id)
+            await _session(conn, session_id, caller)
 
     async def events_after(self, session_id: UUID, seq: int, limit: int = 200) -> list[DictRow]:
         async with self._pool.connection() as conn:
@@ -158,20 +161,25 @@ class Store:
             return await cursor.fetchall()
 
 
-async def _session(conn: Connection, session_id: UUID) -> DictRow:
+async def _session(conn: Connection, session_id: UUID, caller: Caller) -> DictRow:
+    """볼 수 없는 세션은 없는 세션과 같은 답이다. 있는지를 알려 주지 않는다."""
     cursor = await conn.execute("SELECT * FROM app.sessions WHERE session_id = %s", (session_id,))
     session = await cursor.fetchone()
-    if session is None:
+    if session is None or not caller.can_see(session["created_by"]):
         raise Problem("session_not_found")
     return session
 
 
-async def _lock_latest_run(conn: Connection, session_id: UUID) -> DictRow:
+async def _lock_latest_run(
+    conn: Connection, session_id: UUID, caller: Caller, *, owner_only: bool = False
+) -> DictRow:
     """가장 최근 실행을 읽는다. 같은 세션에서 실행을 시작하려는 다른 요청은 기다리게 한다."""
     await conn.execute(
         "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"app.sessions/{session_id}",)
     )
-    session = await _session(conn, session_id)
+    session = await _session(conn, session_id, caller)
+    if owner_only and not caller.can_write(session["created_by"]):
+        raise Problem("not_session_owner")
     cursor = await conn.execute(
         "SELECT * FROM app.runs WHERE session_id = %s ORDER BY started_at DESC LIMIT 1",
         (session_id,),
