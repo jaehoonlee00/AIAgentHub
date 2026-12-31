@@ -1,0 +1,38 @@
+{
+  "attributes": [
+    {
+      "name": "username",
+      "displayName": "${username}",
+      "permissions": { "view": ["admin", "user"], "edit": ["admin"] },
+      "validations": {
+        "length": { "min": 1, "max": 64 },
+        "pattern": { "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$", "error-message": "사용자 이름의 형식이 아니다" }
+      }
+    },
+    {
+      "name": "email",
+      "displayName": "${email}",
+      "permissions": { "view": ["admin", "user"], "edit": ["admin"] },
+      "validations": { "email": {}, "length": { "max": 255 } }
+    },
+    {
+      "name": "firstName",
+      "displayName": "${firstName}",
+      "permissions": { "view": ["admin", "user"], "edit": ["admin"] },
+      "validations": { "length": { "max": 255 } }
+    },
+    {
+      "name": "lastName",
+      "displayName": "${lastName}",
+      "permissions": { "view": ["admin", "user"], "edit": ["admin"] },
+      "validations": { "length": { "max": 255 } }
+    },
+    {
+      "name": "owns",
+      "displayName": "예산을 책임지는 부서",
+      "multivalued": true,
+      "permissions": { "view": ["admin"], "edit": ["admin"] },
+      "validations": { "length": { "min": 1, "max": 50 } }
+    }
+  ]
+}

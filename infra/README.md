@@ -1,6 +1,6 @@
 # 로컬 실행 구성
 
-`compose.yaml`이 플랫폼의 컨테이너와 네트워크를 띄운다. 명령은 모두 저장소 루트에서 실행한다. Docker와 uv가 필요하다. Langfuse의 구성은 `infra/langfuse/`에, 종단 시험이 덧붙이는 구성은 `compose.e2e.yaml`에, 클라우드 세션에서 덧붙이는 구성은 `compose.cloud.yaml`에 있다.
+`compose.yaml`이 플랫폼의 컨테이너와 네트워크를 띄운다. 로그인 서버와 금고를 붙인 단계 2의 구성은 `compose.stage2.yaml`에 있다(아래 "단계 2: 로그인과 금고"). 명령은 모두 저장소 루트에서 실행한다. Docker와 uv가 필요하다. Langfuse의 구성은 `infra/langfuse/`에, 종단 시험이 덧붙이는 구성은 `compose.e2e.yaml`에, 클라우드 세션에서 덧붙이는 구성은 `compose.cloud.yaml`에 있다.
 
 실제 모델 평가(`evals.real_model.run`)는 띄워 둔 개발용 구성에 `evals/real_model/compose.eval.yaml`을 덧붙여 시험용 허용 규칙(`expense-tester` 등)과 에이전트 정의로 바꾸고, 끝나도 그대로 둔다. 띄울 때 쓴 명령을 다시 부르면 돌아온다(`evals/real_model/README.md`의 "세 구성").
 
@@ -10,6 +10,8 @@
 make up            # 플랫폼
 make up-langfuse   # 플랫폼과 Langfuse
 make down
+make up-stage2     # 로그인과 금고를 붙인 구성(아래 "단계 2")
+make down-stage2
 make reset-ledger  # 띄워 둔 원장을 처음으로(신청과 전용을 모두 지운다)
 ```
 
@@ -29,7 +31,7 @@ Langfuse의 서비스를 다룰 때는 `Makefile`의 `LANGFUSE`에 있는 옵션
 
 설정은 `.env.example`을 `.env`로 복사해 바꾼다.
 
-신원과 DB 자격증명의 방식을 고르는 두 변수는 `compose.yaml`에 값으로 적혀 있고 `.env`로 바꾸지 않는다. `runtime`과 `approvals`는 `IDENTITY_MODE=header`(요청에 적힌 이름), `expense-ledger`와 `expense-ledger-writer`는 `LEDGER_CREDENTIALS_SOURCE=env`(환경 변수의 접속 주소)다. 두 변수에는 기본값이 없다(`contracts/common.md`).
+신원과 DB 자격증명의 방식을 고르는 두 변수는 `compose.yaml`에 값으로 적혀 있고 `.env`로 바꾸지 않는다. `runtime`과 `approvals`는 `IDENTITY_MODE=header`(요청에 적힌 이름), `expense-ledger`와 `expense-ledger-writer`는 `LEDGER_CREDENTIALS_SOURCE=env`(환경 변수의 접속 주소)다. 두 변수에는 기본값이 없다(`contracts/common.md`). 단계 2의 구성에는 `oidc`와 `vault`가 적혀 있다.
 
 ## 컨텍스트 패키지
 
@@ -81,7 +83,7 @@ uv run python -m aiagenthub_approvals.cli --user lead-park list
 uv run python -m aiagenthub_approvals.cli --user lead-park approve TRQ-7K2M9QXA
 ```
 
-- **단계 1의 신원은 요청에 적힌 이름이다. 진입 API와 승인 창구를 루프백 밖에 열지 않는다.** 두 포트에 닿는 사람은 누구의 이름으로든 신청하고 승인할 수 있다. 포트를 넘겨주는 도구나 프록시도 앞에 두지 않는다. 승인 창구는 `Authorization` 헤더가 있는 요청을 401로 거부하므로, 그 헤더를 붙이는 프록시를 거치면 모든 요청이 막힌다. 로그인은 단계 2에서 생긴다.
+- **단계 1의 신원은 요청에 적힌 이름이다. 진입 API와 승인 창구를 루프백 밖에 열지 않는다.** 두 포트에 닿는 사람은 누구의 이름으로든 신청하고 승인할 수 있다. 포트를 넘겨주는 도구나 프록시도 앞에 두지 않는다. 승인 창구는 `Authorization` 헤더가 있는 요청을 401로 거부하므로, 그 헤더를 붙이는 프록시를 거치면 모든 요청이 막힌다. 로그인은 단계 2의 구성에 있다.
 - **`ledger_writer`의 접속 주소는 `expense-ledger-writer`에만 준다.** 실행 서비스는 부르는 쪽을 확인하지 않으므로 `approval`(승인 창구와 만난다)과 `ledger-write`(`postgres`와 만난다)에만 붙인다. `db-ledger`에 붙이지 않는다. 거기에는 모델의 호출을 받는 원장 MCP 서버가 있다. 포트를 호스트에 열지 않는다.
 - 승인 창구는 비밀을 받지 않고 DB에 닿지 않는다.
 - 띄우는 순서에 기대지 않는다. 정책 엔진이나 실행 서비스가 늦게 뜨거나 내려가 있으면 승인 창구의 요청이 503으로 끝나고 신청은 그대로다.
@@ -97,6 +99,96 @@ infra/tools/compose.sh exec approvals tail -f /var/log/approvals/approvals.jsonl
 
 `make reset-ledger`가 신청과 전용을 모두 지운다(`python -m aiagenthub_db.reset_transfers`. `contracts/db/README.md`). 편성과 다른 표는 그대로다. `postgres`가 떠 있어야 한다. 감사 기록, 판정 기록, 승인 창구의 기록은 지우지 않으므로 거기에는 지운 신청의 번호가 남는다. 시험과 시연에만 쓴다. 지우기 전에 묻지 않는다.
 
+## 단계 2: 로그인과 금고
+
+`compose.stage2.yaml`이 `compose.yaml` 위에 Keycloak(로그인 서버)과 OpenBao(금고)를 더하고 방식을 바꾼다. 로그인한 사람만 묻고 신청하고 승인하며, 원장의 DB 비밀번호는 금고만 안다. 단계 1의 구성(`make up`)은 시험과 시연에 그대로 쓴다. 까닭은 ADR-T108-01에 있다.
+
+```
+make up-stage2      # 띄운다. 다시 부르면 Keycloak과 금고, 로그인을 확인하는 두 서비스를 새로 만들고 금고를 다시 준비한다
+make down-stage2    # 내린다. 볼륨은 남는다
+infra/tools/stage2.sh logs openbao    # 다른 Compose 명령. compose.sh와 쓰는 법이 같다
+make reset-ledger COMPOSE=./infra/tools/stage2.sh
+```
+
+프로젝트 이름(`aiagenthub-stage2`), 볼륨, 비밀의 디렉터리(`infra/.local/stage2/`)가 단계 1과 다르다. 단계 1의 DB에는 확인하지 않은 이름의 세션과 신청이 있어서 이어 쓰지 않는다. 볼륨은 프로젝트 이름으로만 나뉘므로 단계 2를 띄울 때 `COMPOSE_PROJECT_NAME`이나 `-p`로 단계 1의 이름(`aiagenthub`)을 주지 않는다. 호스트의 포트는 같으므로 둘을 함께 띄우려면 한쪽의 포트를 바꾼다.
+
+```mermaid
+flowchart LR
+  person["사람"] -->|"로그인 (루프백 18080)"| keycloak
+  person -->|"aiagenthub-api 토큰"| runtime
+  person -->|"aiagenthub-approvals 토큰"| approvals
+  runtime -->|"공개 키, identity-api"| keycloak
+  approvals -->|"공개 키, identity-approval"| keycloak
+  runtime -->|"도구 토큰(역할, 부서)"| gateway --> ledger["expense-ledger"]
+  gateway --> check["contract-check"] --> opa["opa (data-token)"]
+  approvals --> opa
+  approvals --> writer["expense-ledger-writer"]
+  ledger -->|"읽기, 접수 역할, vault-ledger"| openbao
+  writer -->|"쓰기 역할, vault-writer"| openbao
+  openbao -->|"비밀번호 교체, vault-db"| postgres
+  ledger --> postgres
+  writer --> postgres
+```
+
+바뀌는 것은 넷이다. `runtime`과 `approvals`가 `IDENTITY_MODE=oidc`, 원장의 두 서비스가 `LEDGER_CREDENTIALS_SOURCE=vault`, `opa`의 자료가 `packages/policy/data-token`, `migrate`가 `ledger_rotator`를 만든다. 신원의 방식 둘과 `opa`의 자료는 짝이 맞아야 한다. 어긋나면 신청, 승인, 목록이 닫힌다(`contracts/identity/README.md`).
+
+| 네트워크 | 붙는 것 | 바깥 통신 |
+|---|---|---|
+| `identity-api` | `keycloak`, `runtime` | 없음 |
+| `identity-approval` | `keycloak`, `approvals` | 없음 |
+| `identity-port` | `keycloak` | 루프백 포트만(`KEYCLOAK_PORT`, 18080) |
+| `vault-ledger` | `openbao`, `expense-ledger` | 없음 |
+| `vault-writer` | `openbao`, `expense-ledger-writer` | 없음 |
+| `vault-db` | `openbao`, `postgres` | 없음 |
+
+### 로그인해서 묻고 승인하기
+
+화면이 없어서 명령으로 로그인한다. 합성 사용자의 비밀번호는 `make up-stage2`가 만들어 `infra/.local/stage2/keycloak/user-passwords.json`에 둔다.
+
+```
+python3 infra/tools/login.py chat fin-kim /tmp/fin-kim.token
+printf 'Authorization: Bearer %s\n' "$(cat /tmp/fin-kim.token)" | curl --noproxy 127.0.0.1 -H @- -H 'Content-Type: application/json' \
+  -d '{"message": "영업3팀 2026년 4분기 국내출장비 얼마나 남았어?"}' http://127.0.0.1:8000/v1/sessions
+
+python3 infra/tools/login.py desk lead-park /tmp/lead-park.token
+uv run python -m aiagenthub_approvals.cli --token-file /tmp/lead-park.token list
+```
+
+- 토큰은 5분 산다. 끝나면 다시 로그인한다. `chat`의 토큰은 진입 API만, `desk`의 토큰은 승인 창구만 받는다. `X-User-Id`만 적은 요청은 401이다.
+- 사용자, 역할, 부서는 `infra/keycloak/realm.json`에, 사용자 프로필은 `user-profile.json`에 있다. 고치고 `make up-stage2`를 다시 부르면 쓰인다. **Keycloak의 자료는 컨테이너 안에만 있다.** 관리 화면에서 고친 것은 다음에 띄울 때 사라진다. 관리자는 `admin`이고 비밀번호는 `infra/.local/stage2/keycloak/admin-password`다.
+- 틀린 비밀번호를 거듭 넣으면 그 계정이 잠시 잠긴다. 시간이 지나면 풀린다.
+- Keycloak의 이벤트 기록(로그인 성공, 관리 화면의 변경)은 켜지 않았다. 로그에는 실패한 로그인만 남는다. PoC에서 생략한 것이다. 도구 호출과 승인의 기록은 단계 1과 같이 남는다.
+- `KEYCLOAK_PORT`는 토큰의 발급자에 들어간다. 바꾸면 `make up-stage2`를 다시 부른다. `login.py`도 셸의 이 변수를 읽는다. `.env`에만 적었으면 `--url http://127.0.0.1:포트`를 준다. 발급자의 끝에 `/`를 붙이면 서비스는 뜨지만 모든 토큰이 거부된다.
+
+### 금고
+
+금고는 메모리에만 두는 개발 모드다. 새로 뜰 때마다 비어 있고, 띄우는 명령이 `infra/tools/vault.sh prepare`로 채운다. 순서는 이렇다. `migrate`가 원장의 역할을 처음 비밀번호로 되돌린다. 금고가 `ledger_rotator`로 DB에 붙어 자기 비밀번호를 바꾸고(`rotate-root`) 세 역할의 비밀번호를 바꾼다. 서비스마다 토큰을 하나 만들어 파일에 적는다. 그 뒤에 원장의 두 서비스를 새로 만들어 띄운다. 끝나면 `secrets.env`의 원장 비밀번호 넷은 DB가 받지 않는 처음 값이다.
+
+```
+infra/tools/vault.sh rotate ledger-writer        # 비밀번호를 지금 바꾼다. 서비스는 다시 띄우지 않는다
+infra/tools/vault.sh cut expense-ledger-writer   # 서비스 하나를 끊는다
+infra/tools/stage2.sh exec openbao tail -f /openbao/logs/audit.log   # 누가 무엇을 읽었는지
+```
+
+- 비밀번호는 24시간마다 저절로 바뀐다. 바꾼 뒤 서비스의 로그에 `credentials.connect_failed` 다음에 `credentials.read`가 남는 것이 정상이다.
+- **`expense-ledger`나 `expense-ledger-writer`를 손으로 띄울 때는 `--no-deps`를 준다.** 주지 않으면 `migrate`가 다시 돌아 DB의 비밀번호가 처음 값으로 돌아가고, 두 서비스는 금고의 값으로 붙지 못한다. `openbao`를 다시 시작해도 금고가 비어 같은 일이 생긴다. 어느 쪽이든 `make up-stage2`를 다시 부르면 풀린다. 부르는 동안(1분쯤) 원장의 요청은 실패할 수 있다.
+- 금고의 포트는 호스트에 열지 않는다. 위의 명령은 모두 금고의 컨테이너 안에서 돈다.
+- `openbao`의 표준 출력은 버린다. 개발 모드가 뜰 때 루트 토큰을 거기에 찍기 때문이다. 로그는 표준 오류로 나온다.
+
+**토큰이 끝날 때.** 서비스의 금고 토큰은 768시간(32일) 산다. 서비스는 스스로 늘리지 못한다. 끝나면 새 접속을 맺을 때 `credentials.unavailable`(`vault_denied`)이 남고 원장의 요청이 실패한다. `make up-stage2`를 다시 부르면 새 토큰이 놓인다.
+
+**서비스를 끊을 때.** `vault.sh cut`이 토큰을 거두고, 그 서비스가 읽던 역할의 비밀번호를 바꾼다. 토큰만 거두면 서비스가 이미 읽은 비밀번호로 계속 붙는다. 열려 있던 접속은 길어야 300초 더 산다. 바로 끊으려면 `infra/tools/stage2.sh stop <서비스>`도 부른다.
+
+**`ledger_rotator`나 금고가 장악됐을 때.** 그 역할은 원장의 세 역할의 비밀번호를 바꿀 수 있고, 비밀번호를 바꾸는 것만으로는 그동안 DB에 남긴 것을 믿을 수 없다. DB의 볼륨과 비밀을 모두 새로 만든다. **이 구성의 신청, 세션, 기록이 사라진다.** 조사할 기록은 먼저 옮긴다.
+
+```
+infra/tools/stage2.sh cp openbao:/openbao/logs/audit.log ./vault-audit.log
+make down-stage2
+docker volume rm aiagenthub-stage2_postgres-data aiagenthub-stage2_vault-audit
+rm -r infra/.local/stage2      # 비밀번호, 루트 토큰, 서비스 토큰, 도구 토큰의 키
+make up-stage2
+```
+
 ## 비밀
 
 `tools/make_secrets.py`가 `infra/.local/`에 만든다. 커밋하지 않는다. 이미 있는 파일은 덮어쓰지 않는다. M3 전에 만든 `secrets.env`에는 새 역할 둘의 비밀번호가 없어서, 그 두 줄만 끝에 더한다. 있던 값은 그대로다.
@@ -107,9 +199,19 @@ infra/tools/compose.sh exec approvals tail -f /var/log/approvals/approvals.jsonl
 | `keys/tool-token.pem` | 도구 토큰의 개인 키. `runtime`에만 붙는다 |
 | `keys/jwks.json` | 공개 키. `gateway`와 `expense-ledger`에 읽기 전용으로 붙는다. 원장 MCP 서버는 게이트웨이가 넘긴 도구 토큰을 이 키로 스스로 다시 검증한다(ADR-T083-02). 키를 다시 만들면 `gateway`, `runtime`, **원장 MCP 서버(`expense-ledger`)**를 함께 다시 띄운다 |
 
+`make up-stage2`는 같은 것을 `infra/.local/stage2/`에 따로 만들고 아래를 더한다.
+
+| 파일 | 내용 |
+|---|---|
+| `secrets.env` | 위의 것에 `LEDGER_ROTATOR_DB_PASSWORD`(처음 값), `VAULT_GID`(루트 토큰의 파일을 읽을 그룹). 원장의 비밀번호 넷은 금고를 준비한 뒤로 DB가 받지 않는다 |
+| `keycloak/admin-password`, `keycloak/realm.json` | 관리자의 비밀번호, 합성 사용자의 비밀번호를 더한 영역. `keycloak`에만 붙는다. 영역은 부를 때마다 다시 만든다 |
+| `keycloak/user-passwords.json` | 합성 사용자의 비밀번호. 로그인하는 명령이 읽는다. 어디에도 붙지 않는다 |
+| `vault/root-token` | 금고의 루트 토큰. `openbao`에만 붙는다 |
+| `vault/expense-ledger.token`, `vault/expense-ledger-writer.token` | 서비스의 금고 토큰. 그 서비스에만 하나씩 붙는다. 같은 파일에 덮어쓴다. 바꿔치기하면 붙여 둔 컨테이너가 옛 파일을 본다 |
+
 - 다른 디렉터리에 만들려면 인자로 준다. 종단 시험은 `infra/.local/test-keys`에 따로 만든 키와 프로젝트 이름 `aiagenthub-e2e`를 쓴다. 손으로 그렇게 띄우려면 `LOCAL_DIR=... infra/tools/compose.sh -p 다른이름 ...`처럼 준다. `-p`로 프로젝트 이름을 나누지 않으면 개발용 컨테이너와 감사 기록, DB 볼륨을 함께 쓰게 된다.
 - `.env`에 같은 이름의 값을 적어도 만들어 둔 값이 앞선다. 값을 바꾸려면 `secrets.env`를 고친다.
-- 떠 있는 동안 키를 지우고 다시 만들었으면 `infra/tools/compose.sh restart runtime expense-ledger`를 부른 뒤 띄울 때 쓴 명령을 부른다. `runtime`은 개인 키를, `expense-ledger`는 공개 키를 시작할 때 한 번 읽고, `make up`은 붙인 파일이 바뀐 것만으로 둘을 다시 만들지 않는다. `runtime`을 두면 옛 키로 서명해 도구 호출이 거부된다. `expense-ledger`를 두면 전용 신청과 신청의 상태 읽기만 실패하고 조회는 되어 알아채기 어렵다(코드로 본 것이고 돌려 보지 않았다).
+- 도구 토큰의 키를 다시 만들려면 `infra/tools/new_tool_key.sh make up`을 부른다. 뒤에는 띄울 때 쓴 명령을 적는다(단계 2면 `infra/tools/new_tool_key.sh --stage2 make up-stage2`). 키를 읽는 셋(`runtime`, `gateway`, `expense-ledger`)을 지우고, 새 이름(`k1` 다음은 `k2`)의 키를 만든 뒤 띄운다. 돌던 실행은 중단되고, 재개하면 새 키의 토큰으로 이어진다. 파일을 손으로 지우고 다시 만들지 않는다. 이름이 같아 옛 키를 쥔 서비스가 어느 것인지 알 수 없다.
 - 개인 키는 `runtime`을 돌리는 사용자만 읽는다. 그래서 `runtime`은 키를 만든 사용자의 번호(`RUNTIME_UID`)로 돈다. root가 만들면 키의 주인을 10001로 바꾸고 10001로 돈다. 컨테이너의 사용자 번호를 바꿔 붙이는 rootless Docker에서는 이 방식이 맞지 않을 수 있다(확인하지 않았다).
 
 ## 예전 볼륨이 있을 때
@@ -141,14 +243,14 @@ make up
 | `postgres-port` | `postgres` | 루프백 포트만 |
 | `approvals-port` | `approvals` | 루프백 포트만 |
 
-Langfuse를 합치면 `langfuse-backend`와 `langfuse-ui`가 더해진다(`infra/langfuse/README.md`).
+단계 2의 구성이 더하는 여섯은 위 "단계 2: 로그인과 금고"에 있다. Langfuse를 합치면 `langfuse-backend`와 `langfuse-ui`가 더해진다(`infra/langfuse/README.md`).
 
 - 정책 엔진으로 가는 네트워크는 둘이다. 하나로 두면 `contract-check`에서 `approvals`에 닿아, 검사 서비스를 장악한 쪽이 책임자의 이름을 적어 승인할 수 있다(ADR-T095-01).
 - `internal` 네트워크에만 붙은 컨테이너는 포트를 열 수 없어 `postgres-port`와 `approvals-port`를 따로 두었다. 하나를 함께 쓰면 승인 창구가 PostgreSQL에 닿는다. 주소 변환을 꺼서 바깥과 연결을 맺지 못하지만 완전한 차단은 아니다. 응답이 필요 없는 패킷과 이 컴퓨터로 가는 연결은 막지 않는다. 이름 풀이도 남는다. 이런 네트워크의 컨테이너는 Docker의 DNS로 바깥 이름을 풀 수 있어, 승인 창구가 장악되면 이름 풀이에 실어 적은 양의 자료를 내보낼 수 있다. 승인 창구에 비밀이 없고 `postgres-port`도 같은 방식이라 막지 않았다. 폐쇄망 검증에서 다시 본다.
 - `internal`은 컨테이너에서 이 컴퓨터로 가는 연결까지 막지는 않는다. 모든 주소(`0.0.0.0`)에 연 이 컴퓨터의 서비스에는 닿을 수 있다.
 - `~/.docker/config.json`에 `proxies`가 있으면 Docker가 `HTTP_PROXY`, `HTTPS_PROXY`를 모든 컨테이너에 넣는다. `compose config`에는 보이지 않는다. 이 구성을 띄울 때는 그 설정을 쓰지 않는다.
-- 밖에 여는 포트는 진입 API(`API_PORT`, 8000), 승인 창구(`APPROVALS_PORT`, 8010), PostgreSQL(`POSTGRES_PORT`, 5432), Langfuse 화면(`LANGFUSE_PORT`, 3000)이고 모두 `127.0.0.1`에만 연다.
-- Docker가 네트워크에 나눠 줄 주소 범위는 기본으로 서른 개쯤이다. 개발용 구성(열둘. Langfuse를 합치면 열넷), 종단 시험(열셋), 구성 시험(스물여섯) 가운데 둘을 함께 띄우면 모자랄 수 있다. 구성 시험은 개발용 구성을 내리고 돌린다. 모자라면 `all predefined address pools have been fully subnetted`로 실패한다. 하나를 내리고 다시 한다.
+- 밖에 여는 포트는 진입 API(`API_PORT`, 8000), 승인 창구(`APPROVALS_PORT`, 8010), PostgreSQL(`POSTGRES_PORT`, 5432), Langfuse 화면(`LANGFUSE_PORT`, 3000), 단계 2의 Keycloak(`KEYCLOAK_PORT`, 18080)이고 모두 `127.0.0.1`에만 연다.
+- Docker가 네트워크에 나눠 줄 주소 범위는 기본으로 서른 개쯤이다. 개발용 구성(열둘. Langfuse를 합치면 열넷), 단계 2의 구성(열여덟), 종단 시험(열셋), 구성 시험(스물여섯) 가운데 둘을 함께 띄우면 모자랄 수 있다. 구성 시험은 개발용 구성을 내리고 돌린다. 모자라면 `all predefined address pools have been fully subnetted`로 실패한다. 하나를 내리고 다시 한다.
 
 ## 이미지
 
@@ -157,6 +259,7 @@ Langfuse를 합치면 `langfuse-backend`와 `langfuse-ui`가 더해진다(`infra
 | `aiagenthub-python:local` | `runtime`, `expense-ledger`, `expense-ledger-writer`, `approvals`, `migrate`, `contract-check` | `images/python.Dockerfile` |
 | `aiagenthub-gateway:local` | `gateway` | `images/gateway.Dockerfile` |
 | `aiagenthub-opa:local` | `opa` | `images/opa.Dockerfile` |
+| `keycloak/keycloak:26.8.4`, `openbao/openbao:2.7.4` | 단계 2의 `keycloak`, `openbao` | 공식 이미지 그대로(ADR-0016). Docker Hub에서 받는다 |
 | `aiagenthub-python-test:local` | 종단 시험의 가짜 서버 | `images/python.Dockerfile`의 단계 `test` |
 
 시험용 이미지는 첫 이미지에 `evals` 패키지를 더한 것이다. `make up`은 만들지 않는다.
@@ -170,7 +273,7 @@ Langfuse를 합치면 `langfuse-backend`와 `langfuse-ui`가 더해진다(`infra
 
 내려받는 일은 이미지를 만들 때 끝나고 띄운 뒤에는 없다. 파이썬 패키지는 `uv.lock`의 해시로, agentgateway는 `scripts/agentgateway.env`의 SHA-256으로, OPA는 `scripts/opa.env`의 SHA-256으로 확인한다(값은 `compose.yaml`에 옮겨 적었고 같은지는 `tests/test_compose.py`가 본다). 바탕 이미지(파이썬, 데비안, PostgreSQL)는 태그만, 이미지를 만들 때 쓰는 `uv`는 버전만 고정했다. 같은 태그의 내용이 바뀌면 알아채지 못한다. PoC라서 생략한 것이다.
 
-폐쇄망에서는 `.env`의 `PYTHON_IMAGE`, `GATEWAY_BASE_IMAGE`, `OPA_BASE_IMAGE`, `POSTGRES_IMAGE`, `PACKAGE_INDEX_URL`, `AGENTGATEWAY_DOWNLOAD_BASE`, `OPA_DOWNLOAD_BASE`를 내부 주소로 바꾼다. `OPA_DOWNLOAD_BASE`에는 `v<버전>/opa_linux_<amd64|arm64>_static`을 주는 주소를 적는다(`scripts/fetch-opa.sh`가 읽는 것과 같은 변수다). 내부 저장소가 사설 인증서를 쓰면 `BUILD_CA_FILE`에 인증서 묶음의 경로를 준다. 패키지를 받을 때만 쓰고 이미지에 남지 않는다. Docker가 저장소 밖의 파일이라 읽기를 거부하면(`additional privileges requested`) `infra/.local/`에 복사해 그 경로를 준다. 이미지와 agentgateway는 Docker 데몬이 받으므로 데몬이 그 인증서를 믿어야 한다.
+폐쇄망에서는 `.env`의 `PYTHON_IMAGE`, `GATEWAY_BASE_IMAGE`, `OPA_BASE_IMAGE`, `POSTGRES_IMAGE`, `KEYCLOAK_IMAGE`, `OPENBAO_IMAGE`, `PACKAGE_INDEX_URL`, `AGENTGATEWAY_DOWNLOAD_BASE`, `OPA_DOWNLOAD_BASE`를 내부 주소로 바꾼다. `OPA_DOWNLOAD_BASE`에는 `v<버전>/opa_linux_<amd64|arm64>_static`을 주는 주소를 적는다(`scripts/fetch-opa.sh`가 읽는 것과 같은 변수다). 내부 저장소가 사설 인증서를 쓰면 `BUILD_CA_FILE`에 인증서 묶음의 경로를 준다. 패키지를 받을 때만 쓰고 이미지에 남지 않는다. Docker가 저장소 밖의 파일이라 읽기를 거부하면(`additional privileges requested`) `infra/.local/`에 복사해 그 경로를 준다. 이미지와 agentgateway는 Docker 데몬이 받으므로 데몬이 그 인증서를 믿어야 한다.
 
 클라우드 세션에서는 root로 `dockerd`를 먼저 띄우고 `BUILD_CA_FILE=/root/.ccr/ca-bundle.crt`를 준다. `make check-integration`에도 필요하다. 띄울 때는 아래 "클라우드 세션에서"의 명령이 이 값을 대신 준다.
 
@@ -182,6 +285,7 @@ Claude Code의 클라우드 세션에서는 `make up`만으로 `runtime`이 실�
 infra/tools/cloud.sh up              # make up 자리. Langfuse까지 띄우려면 up --langfuse
 infra/tools/cloud.sh sync            # 세션의 프록시 포트나 인증서가 바뀌었을 때
 infra/tools/cloud.sh down            # make down 자리
+infra/tools/cloud.sh --stage2 up     # make up-stage2 자리. sync와 down에도 --stage2를 준다
 ```
 
 - `MODEL_BASE_URL`, `MODEL_NAME`, `MODEL_API_KEY`는 `make up`처럼 셸이나 `.env`에서 읽는다. 키는 프록시가 붙이므로 `MODEL_API_KEY`에는 가짜 값을 준다. 비우면 `runtime`이 시작하지 않는다.
@@ -239,4 +343,4 @@ E2E_PART=2/4 make e2e                # 넷으로 나눈 것 가운데 둘째 몫
 
 ## 시험
 
-`infra/tests/test_make_secrets.py`와 `test_model_relay.py`는 `make check`에서, `infra/tests/test_compose.py`와 `test_cloud.py`는 `make check-integration`에서 돈다. CI는 통합 시험을 셋으로 나누고 `infra/`의 것을 첫 몫에 모은다. 실패한 몫은 `INTEGRATION_PART=1/3 make check-integration`처럼 다시 돌린다. `test_model_relay.py`는 넘기는 프로그램에 더해 `cloud.sh`의 `sync`와 `down`도 본다. Docker 자리에 가짜 명령을 두고 부르며, 기록은 `CLOUD_STATE_DIR`로 준 임시 디렉터리에 남겨 띄워 둔 것을 건드리지 않는다. `test_cloud.py`는 `compose.cloud.yaml`이 `runtime`만 바꾸는지 보고, 넘기는 프로그램을 띄워 다른 네트워크와 기본 브리지의 컨테이너가 프록시 자리에 닿지 못하는지 본다. `test_compose.py`는 변수, 포트, 네트워크, 붙는 파일을 세 구성(플랫폼만, Langfuse를 합친 것, 종단 시험) 모두에서 보고, 네트워크 분리는 Langfuse를 합친 전체를 띄워 본다. 프로젝트 이름, 비밀, 포트를 따로 써서 띄워 둔 개발용 구성을 건드리지 않는다. 이미지 이름은 함께 쓴다.
+`infra/tests/test_make_secrets.py`와 `test_model_relay.py`는 `make check`에서, `infra/tests/test_compose.py`, `test_stage2.py`, `test_cloud.py`는 `make check-integration`에서 돈다. CI는 통합 시험을 셋으로 나누고 `infra/`의 것을 첫 몫에 모은다. 실패한 몫은 `INTEGRATION_PART=1/3 make check-integration`처럼 다시 돌린다. `test_model_relay.py`는 넘기는 프로그램에 더해 `cloud.sh`의 `sync`와 `down`도 본다. Docker 자리에 가짜 명령을 두고 부르며, 기록은 `CLOUD_STATE_DIR`로 준 임시 디렉터리에 남겨 띄워 둔 것을 건드리지 않는다. `test_cloud.py`는 `compose.cloud.yaml`이 `runtime`만 바꾸는지 보고, 넘기는 프로그램을 띄워 다른 네트워크와 기본 브리지의 컨테이너가 프록시 자리에 닿지 못하는지 본다. `test_compose.py`는 변수, 포트, 네트워크, 붙는 파일을 네 구성(플랫폼만, Langfuse를 합친 것, 종단 시험, 단계 2) 모두에서 보고, 네트워크 분리는 Langfuse를 합친 전체를 띄워 본다. `test_stage2.py`는 단계 2를 진짜 Keycloak과 OpenBao, 가짜 모델로 띄워 로그인한 토큰으로 신청하고 승인하고, 비밀번호 교체, 끊기, 키 다시 만들기를 본다(4분쯤). 프로젝트 이름, 비밀, 포트를 따로 써서 띄워 둔 개발용 구성을 건드리지 않는다. 이미지 이름은 함께 쓴다.

@@ -19,10 +19,13 @@ FAKE = """#!/bin/sh
 echo "$*" >> "$CALLS"
 for word in "$@"; do
   case "$word" in
-    build|stop|rm|up|logs|exec|restart) command=$word; break ;;
+    build|stop|rm|up|logs|exec|restart|config) command=$word; break ;;
   esac
 done
 case " $FAIL " in *" $command "*) exit 1 ;; esac
+if [ "$command" = config ]; then
+  printf '%s\n' expense-ledger expense-ledger-writer keycloak migrate openbao postgres runtime
+fi
 if [ "$command" = exec ]; then
   case "$*" in
     *" contract-check "*) [ -n "$SEEN_BY_CHECK" ] || exit 1; echo "$SEEN_BY_CHECK" ;;
@@ -54,18 +57,63 @@ def tools(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def up(tools: Path, **env: str) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+def up(
+    tools: Path, *options: str, **env: str
+) -> tuple[subprocess.CompletedProcess[str], list[str]]:
     calls = tools / "calls"
     calls.write_text("", encoding="utf-8")
     settings = {"FAIL": "", "SEEN_BY_CHECK": "same", "SEEN_BY_GATEWAY": "same"}
     settings |= {"LEDGER": "new", "WRITER": "new", "AFTER": "new"} | env
     result = subprocess.run(
-        [tools / "up.sh", "-p", "name"],
+        [tools / "up.sh", *options, "-p", "name"],
         env=os.environ | settings | {"CALLS": str(calls)},
         capture_output=True,
         text=True,
     )
     return result, calls.read_text(encoding="utf-8").splitlines()
+
+
+FAKE_VAULT = """#!/bin/sh
+echo "vault $*" >> "$CALLS"
+case " $FAIL " in *" vault "*) exit 1 ;; esac
+"""
+
+
+@pytest.fixture
+def stage2(tools: Path) -> Path:
+    """단계 2에서 부르는 둘도 가짜로 둔다. compose.sh가 불리면 드러나게 지운다."""
+    (tools / "compose.sh").rename(tools / "stage2.sh")
+    (tools / "vault.sh").write_text(FAKE_VAULT, encoding="utf-8")
+    (tools / "vault.sh").chmod(0o755)
+    return tools
+
+
+def test_stage2_prepares_the_vault_before_the_ledger_services(stage2: Path) -> None:
+    result, calls = up(stage2, "--stage2")
+    assert result.returncode == 0, result.stderr
+    # migrate가 돈 뒤에 금고를 준비하고, 그다음의 두 서비스가 migrate를 다시 돌리지 않는다.
+    assert calls[:7] == [
+        "-p name build",
+        "-p name stop gateway",
+        "-p name rm --stop --force gateway contract-check opa keycloak openbao runtime approvals",
+        "-p name config --services",
+        "-p name up --detach --wait keycloak openbao postgres runtime",
+        "vault prepare -p name",
+        "-p name up --detach --wait --no-deps --force-recreate"
+        " expense-ledger expense-ledger-writer",
+    ]
+
+
+@pytest.mark.parametrize("failing", ["config", "up", "vault"])
+def test_stage2_does_not_start_the_ledger_services_on_an_unprepared_vault(
+    stage2: Path, failing: str
+) -> None:
+    result, calls = up(stage2, "--stage2", FAIL=failing)
+    assert result.returncode == 1
+    assert "띄우지 못했다" in result.stderr
+    assert not [call for call in calls if "--no-deps" in call]
+    assert f"{LOGS} keycloak openbao" in calls
+    assert ("금고를 준비하지 못했다" in result.stderr) == (failing == "vault")
 
 
 def test_pair_is_removed_before_anything_is_started(tools: Path) -> None:

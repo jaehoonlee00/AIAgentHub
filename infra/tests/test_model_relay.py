@@ -406,10 +406,10 @@ class Cloud:
                 self.heads.append(connection.recv(1000))
                 connection.sendall(OK)
 
-    def run(self, command: str, port: int | None = None) -> subprocess.CompletedProcess[str]:
+    def run(self, *command: str, port: int | None = None) -> subprocess.CompletedProcess[str]:
         env = self.env | {"CLOUD_RELAY_PORT": str(port or self.port)}
         return subprocess.run(
-            [TOOLS / "cloud.sh", command], env=env, capture_output=True, text=True, timeout=60
+            [TOOLS / "cloud.sh", *command], env=env, capture_output=True, text=True, timeout=60
         )
 
     def relays(self) -> list[int]:
@@ -456,6 +456,17 @@ def test_sync_reads_target_on_the_host_and_waits_for_the_listening_line(cloud: C
     # 목적지는 컨테이너 안에서 받은 답(가짜의 exec는 주소만 준다)이 아니라 적혀 있는 설정에서 온다.
     assert cloud.connect() == OK
     assert cloud.heads == [HEAD]
+
+
+def test_stage2_uses_its_own_project(cloud: Cloud) -> None:
+    done = cloud.run("--stage2", "sync")
+    assert done.returncode == 0, done.stderr
+    (pid,) = cloud.relays()
+    command = Path(f"/proc/{pid}/cmdline").read_text().split("\0")
+    assert command[command.index("--network") + 1] == "aiagenthub-stage2_edge"
+    done = cloud.run("--stage2", "down")
+    assert done.returncode == 0, done.stderr
+    assert "stage2.sh down" in done.stdout and cloud.relays() == []
 
 
 def test_sync_fails_when_something_else_holds_the_port(cloud: Cloud) -> None:

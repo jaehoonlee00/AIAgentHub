@@ -1,5 +1,6 @@
 #!/bin/sh
 # 이미지를 만들고 모두 띄운다. 비밀은 먼저 만들어 둔다(make up). 인자는 docker compose의 공통 옵션이다(-p, -f, --env-file).
+# 맨 앞에 --stage2를 주면 단계 2의 구성을 띄운다(make up-stage2). 달라지는 것은 아래의 start에 있다.
 # contract-check가 준비된 뒤에 gateway가, migrate가 끝난 뒤에 runtime, expense-ledger, expense-ledger-writer가 뜬다. 실패하면 이유가 적힌 로그를 보여 주고 1로 끝난다.
 #
 # gateway, contract-check, opa는 부를 때마다 함께 새로 만든다. 다른 서비스는 이미지나 구성이 바뀐 것만 다시 만든다.
@@ -11,7 +12,14 @@
 # 컨텍스트 패키지도 붙인 파일이라, 고친 뒤 부르면 새로 만든 contract-check만 새 판을 읽는다. 띄운 뒤에
 # runtime, expense-ledger, expense-ledger-writer가 읽은 판을 견줘 다른 것을 다시 시작한다.
 set -eu
-compose="$(dirname "$0")/compose.sh"
+tools=$(dirname "$0")
+compose="$tools/compose.sh"
+stage2=
+if [ "${1:-}" = --stage2 ]; then
+  stage2=1
+  compose="$tools/stage2.sh"
+  shift
+fi
 config=/etc/agentgateway/config.yaml
 
 "$compose" "$@" build
@@ -19,13 +27,39 @@ config=/etc/agentgateway/config.yaml
 # gateway를 먼저 멈춘다. 옛 규칙의 gateway가 새 규칙의 contract-check에 묻는 순간을 만들지 않으려는 것이다.
 # 이미지를 만든 뒤에 하므로, 만들다 실패하면 떠 있던 셋은 그대로다. 처음 띄울 때는 지울 것이 없어 지나간다.
 "$compose" "$@" stop gateway
-"$compose" "$@" rm --stop --force gateway contract-check opa
+# keycloak도 영역의 파일을 뜰 때 한 번 읽는다. openbao는 새로 만들어 빈 금고에서 준비를 시작한다. 쌓인 토큰이 남지 않는다.
+# 새 keycloak은 서명 키도 새것이다. runtime과 approvals는 키를 담아 두고 모르는 키는 60초에 한 번만 다시 읽어서,
+# 그대로 두면 띄운 뒤에도 맞는 로그인이 401로 거부될 수 있다(contracts/identity/README.md). 함께 새로 만든다.
+"$compose" "$@" rm --stop --force gateway contract-check opa ${stage2:+keycloak openbao runtime approvals}
+
+# 단계 2에서는 원장의 두 서비스를 맨 뒤에 띄운다. migrate가 돌 때마다 원장의 DB 비밀번호를 처음 값으로 되돌리므로,
+# 그 뒤에 금고가 바꾸고 토큰을 써 둔 다음이라야 두 서비스가 붙는다. --no-deps가 없으면 migrate가 또 돈다.
+# 두 서비스는 떠 있었어도 새로 만든다. 준비하는 동안 DB에 닿지 못한 실행 서비스는 unhealthy가 되어 있고,
+# up --wait는 다음 상태 확인을 기다리지 않고 그것을 실패로 본다. 옛 비밀번호로 맺은 접속도 이때 끊긴다.
+# if 안에서 부르면 set -e가 듣지 않는다. 그래서 &&로 잇는다.
+start() {
+  if [ -z "$stage2" ]; then
+    "$compose" "$@" up --detach --wait
+    return
+  fi
+  services=$("$compose" "$@" config --services) &&
+    others=$(printf '%s\n' "$services" | grep -vx -e expense-ledger -e expense-ledger-writer -e migrate) &&
+    # shellcheck disable=SC2086
+    "$compose" "$@" up --detach --wait $others &&
+    { "$tools/vault.sh" prepare "$@" || {
+      # migrate는 돌았고 금고가 비밀번호를 다 바꾸지 못했다.
+      echo "금고를 준비하지 못했다. 원장의 DB가 secrets.env의 처음 비밀번호를 아직 받을 수 있다. 다시 부르거나 내린다." >&2
+      false
+    }; } &&
+    "$compose" "$@" up --detach --wait --no-deps --force-recreate expense-ledger expense-ledger-writer
+}
 
 started=1
-if ! "$compose" "$@" up --detach --wait; then
+if ! start "$@"; then
   started=
   echo "띄우지 못했다. 아래는 로그의 끝부분이다. config.invalid가 있으면 그 variable이 없거나 틀린 변수다." >&2
-  "$compose" "$@" logs --tail 20 migrate expense-ledger expense-ledger-writer opa contract-check gateway approvals runtime >&2 || true
+  "$compose" "$@" logs --tail 20 migrate expense-ledger expense-ledger-writer opa contract-check gateway approvals runtime \
+    ${stage2:+keycloak openbao} >&2 || true
 fi
 
 # 둘을 만드는 사이에 파일이 바꿔치기되면 서로 다른 파일을 붙들고 뜬다. 두 컨테이너가 보는 파일의 내용을 견준다.
