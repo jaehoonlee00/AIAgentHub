@@ -2,6 +2,7 @@
 
 시험은 픽스처 `stack` 하나를 받아 쓴다. 컨테이너와 DB는 한 번 띄워 함께 쓰므로 세션 ID로 자기 것을
 고른다. 바꾼 설정, 에이전트 정의, 컨텍스트 패키지, 각본, 멈춘 서비스는 시험이 끝나면 되돌아간다.
+전용 신청을 받은 시험 뒤에는 다음 시험이 시작할 때 원장을 처음으로 되돌린다(M3).
 
 개발용 구성과는 프로젝트 이름, 볼륨, 포트, 키가 다르다. `.env`는 읽지 않는다.
 """
@@ -26,14 +27,19 @@ from typing import Any
 import pytest
 import yaml
 from aiagenthub_context import load_packages
+from aiagenthub_evals import ledger
 from aiagenthub_evals.api_client import ApiClient
+from aiagenthub_evals.approvals import ApprovalDesk, ApprovalRecord, read_approval_records
 from aiagenthub_evals.audit import AuditRecord, read_audit
 from aiagenthub_evals.decisions import Decision, read_decisions
 from aiagenthub_evals.fake_model import FakeModel
 from aiagenthub_evals.fake_otlp import FakeOtlp
 from aiagenthub_evals.logs import count_tool_received, log_events
 from aiagenthub_evals.scenarios import REQUESTER, TRANSFER, TRANSFER_TOOL
+from aiagenthub_evals.scenarios import query as metric_query
+from aiagenthub_evals.scenarios_m3 import ITEM, QUARTER
 from aiagenthub_evals.tokens import KEY_FILE_VARIABLE, make_token
+from aiagenthub_evals.transfer_trail import Trail, trail_of
 
 ROOT = Path(__file__).resolve().parents[2]
 PROJECT = "aiagenthub-e2e"
@@ -42,18 +48,36 @@ AGENT_DEFS = ROOT / "infra/.local/e2e-agent-defs"
 FAILURE_LOGS = ROOT / "infra/.local/e2e-logs"
 AUDIT_LOG = "/var/log/agentgateway/audit.log"
 DECISION_LOG = "/var/log/contract-check/decisions.jsonl"
+APPROVAL_LOG = "/var/log/approvals/approvals.jsonl"
+# 쓰지 못하게 할 수 있는 기록. 서비스와 그 기록 파일이다(AC-M3-15).
+RECORDS = {"contract-check": DECISION_LOG, "approvals": APPROVAL_LOG}
+WRITER = "expense-ledger-writer"
 CONTEXT_PACKAGES = ROOT / "infra/.local/e2e-context-packages"
 PACKAGE = "finance-budget"
 # 컨텍스트 패키지를 시작할 때 한 번 읽는 서비스
-READERS = ("expense-ledger", "contract-check", "runtime")
-# 시험이 멈추거나 다시 띄울 수 있는 서비스. 먼저 떠야 하는 것부터 적는다.
-RESTORED = ("postgres", "expense-ledger", "opa", "contract-check", "gateway", "runtime")
+READERS = ("expense-ledger", WRITER, "contract-check", "runtime")
+# 시험이 멈추거나 죽이거나 다시 띄울 수 있는 서비스. 먼저 떠야 하는 것부터 적는다.
+RESTORED = (
+    "postgres",
+    "expense-ledger",
+    WRITER,
+    "opa",
+    "contract-check",
+    "approvals",
+    "gateway",
+    "runtime",
+)
+# DB에 이어 두고 쓰는 서비스. DB가 돌아오면 새로 이어지게 다시 띄운다.
+DATABASE_USERS = ("expense-ledger", WRITER, "runtime")
+# 서비스마다 시험이 바꾸는 환경 변수의 머리. 시험이 끝나면 처음 값으로 되돌린다.
+CONFIGURED = {"runtime": "MODEL_", "expense-ledger": "TEST_DELAY_", WRITER: "TEST_WRITER_"}
 # 정책 엔진이 읽는 자료의 사본. 시험이 한도를 고칠 때 저장소의 것을 건드리지 않는다(AC-M3-05).
 POLICY_DATA = ROOT / "infra/.local/e2e-policy-data"
 POLICY_DATA_FILE = "aiagenthub/org/data.json"
 
 # 다시 띄워도 주소가 바뀌지 않게 정해 둔다. 운영체제가 임시로 나눠 주는 범위보다 낮다.
 API_PORT, POSTGRES_PORT, MODEL_PORT, MODEL_2_PORT, OTLP_PORT = 18000, 15432, 19201, 19211, 19202
+APPROVALS_PORT = 18010
 # 컨테이너 안에서 본 주소
 MODEL_URL = "http://fake-model:9201/v1"
 MODEL_2_URL = "http://fake-model-2:9201/v1"
@@ -165,6 +189,12 @@ class RawCall:
         [answer] = [message for message in messages if "result" in message]
         return answer["result"]
 
+    @property
+    def text(self) -> str:
+        """결과에 든 글. 경계가 거부한 호출이면 거부의 글이다. DirectCall.text와 같은 자리다."""
+        content = self.result.get("content") or []
+        return "".join(item.get("text", "") for item in content if isinstance(item, dict))
+
 
 class Stack:
     """띄워 둔 전체 구성."""
@@ -197,6 +227,7 @@ class Stack:
             "E2E_FAKE_MODEL_PORT": str(MODEL_PORT),
             "E2E_FAKE_MODEL_2_PORT": str(MODEL_2_PORT),
             "E2E_FAKE_OTLP_PORT": str(OTLP_PORT),
+            "E2E_APPROVALS_PORT": str(APPROVALS_PORT),
             "E2E_AGENT_DEFS_DIR": str(AGENT_DEFS),
             "CONTEXT_PACKAGES_DIR": str(CONTEXT_PACKAGES),
             "E2E_POLICY_DATA_DIR": str(POLICY_DATA),
@@ -213,6 +244,9 @@ class Stack:
         self._calls_before: Counter[str] = Counter()
         self._audit_before = 0
         self._decisions_before = 0
+        self._approvals_before = 0
+        self._transfers_received = 0
+        self._blocked: set[str] = set()
 
         # 컨테이너 안에서 본 주소. set_model과 call_tool에 넣는다.
         self.model_url, self.model_2_url = MODEL_URL, MODEL_2_URL
@@ -221,6 +255,8 @@ class Stack:
         self.model = FakeModel(f"http://127.0.0.1:{MODEL_PORT}")
         self.model_2 = FakeModel(f"http://127.0.0.1:{MODEL_2_PORT}")
         self.otlp = FakeOtlp(f"http://127.0.0.1:{OTLP_PORT}")
+        # 승인 창구. 승인권자의 이름은 부를 때마다 준다: stack.desk.approve("lead-park", 번호)
+        self.desk = ApprovalDesk(f"http://127.0.0.1:{APPROVALS_PORT}")
 
     # --- 시험이 보고 부르는 것
 
@@ -262,7 +298,7 @@ class Stack:
 
     def decision_text(self) -> str:
         """판정 기록 파일 전부. 검사 서비스가 멈춰 있어도 읽는다."""
-        return self._file("contract-check", DECISION_LOG)
+        return self._file("contract-check", self._record_path("contract-check"))
 
     def context_packages(self) -> list[dict[str, Any]]:
         """app.context_packages의 줄. version, package_id, content, recorded_at.
@@ -272,9 +308,98 @@ class Stack:
         query = (
             "SELECT coalesce(jsonb_agg(p ORDER BY recorded_at), '[]') FROM app.context_packages p"
         )
-        psql = 'psql -v ON_ERROR_STOP=1 -At -U "$POSTGRES_USER" "$POSTGRES_DB"'
-        result = self._run("exec", "-T", "postgres", "sh", "-c", psql, stdin=query)
-        return json.loads(result.stdout)
+        return json.loads(self._psql(query))
+
+    # --- 원장과 신청(M3). 모두 저장소에서 바로 읽는다. 도구 호출과 감사 기록을 남기지 않는다
+
+    def cell(
+        self, department: str, expense_item: str = ITEM, quarter: str = QUARTER
+    ) -> ledger.Cell:
+        """원장의 한 칸의 지금 값. 편성(allocated), 집행, 약정과 가용 잔액(available).
+
+        기본은 국내출장비 2026-Q4다. PRD 4.6절의 값과 견준다. 없는 칸이면 LookupError다.
+        """
+        scope = {"department": department, "expense_item": expense_item, "quarter": quarter}
+        return ledger.read_cell(self._psql(ledger.CELL_QUERY, **scope))
+
+    def transfer_requests(self, session_id: str | None = None) -> list[dict[str, Any]]:
+        """신청 줄(ledger.transfer_requests). 접수한 순서다. session_id를 주면 그 세션의 것만.
+
+        열 그대로에 applied(전용의 줄이 있는가)를 더했다. 시험이 시작할 때는 비어 있다.
+        """
+        rows = ledger.read_rows(self._psql(ledger.REQUESTS_QUERY))
+        return [row for row in rows if session_id is None or row["session_id"] == session_id]
+
+    def transfer_request(self, request_id: str) -> dict[str, Any]:
+        """신청 번호의 신청 줄. 없으면 LookupError다."""
+        found = [row for row in self.transfer_requests() if row["request_id"] == request_id]
+        if not found:
+            raise LookupError(f"그런 신청이 없다: {request_id}")
+        return found[0]
+
+    def executions(self, request_id: str | None = None) -> int:
+        """실행 횟수. 원장에 반영된 전용(ledger.transfers의 줄)의 수다.
+
+        request_id를 주면 그 신청의 것만 센다. DB가 신청 하나에 줄 하나만 받으므로 0이나 1이다.
+        """
+        rows = ledger.read_rows(self._psql(ledger.TRANSFERS_QUERY))
+        return sum(request_id is None or row["request_id"] == request_id for row in rows)
+
+    def reset_ledger(self) -> None:
+        """신청과 전용을 모두 지워 처음의 원장으로 되돌린다(contracts/db/README.md의 명령).
+
+        전용 신청을 받은 시험 뒤에는 다음 시험이 시작할 때 저절로 불린다. 시험 가운데에서 처음의
+        원장이 다시 필요할 때 직접 부른다.
+        """
+        reset = ["python", "-m", "aiagenthub_db.reset_transfers"]
+        self._run("run", "--rm", "--no-deps", "-T", "migrate", *reset)
+
+    def metric(self, name: str = "잔액", **scope: Any) -> int:
+        """시맨틱 조회 도구로 읽은 지표의 값. 기본은 영업본부 2026년 하반기 출장비의 가용 잔액이다.
+
+        여러 칸의 합은 이것으로 본다(본부 안의 전용으로 바뀌지 않는 19,150,000). scope는
+        scenarios.query의 인자다. 게이트웨이를 거치므로 감사 기록과 tool_calls()에 한 건씩 남는다.
+        """
+        asked = metric_query(name, **scope)
+        # 시험용 에이전트에게는 이 도구가 허용돼 있지 않아 시연 에이전트의 신원으로 묻는다.
+        answer = self.call_tool(make_token(), asked["tool"], asked["arguments"])
+        assert not answer.is_error and answer.content is not None, answer.text
+        return answer.content["value"]
+
+    def approval_records(self, request_id: str | None = None) -> list[ApprovalRecord]:
+        """이 시험이 시작된 뒤의 승인 창구의 기록. request_id를 주면 그 신청의 것만.
+
+        attempt는 실행 서비스를 부르기 전에 쓰이므로 승인 창구가 답한 뒤에는 기다리지 않아도 있다.
+        """
+        records = read_approval_records(self.approval_text())[self._approvals_before :]
+        return [r for r in records if request_id is None or r.request_id == request_id]
+
+    def approval_text(self) -> str:
+        """승인 창구의 기록 파일 전부. 승인 창구가 멈췄거나 기록을 막아 둔 동안에도 읽는다."""
+        return self._file("approvals", self._record_path("approvals"))
+
+    def trail(self, request_id: str) -> Trail:
+        """신청 번호로 기록 넷과 스팬을 잇는다. trail.problems()가 비어 있으면 빠진 데가 없다.
+
+        감사 기록은 응답 뒤에 쓰이므로 그 신청의 줄이 나타날 때까지 기다린다. 스팬은 이 시험에서
+        하네스가 보낸 것만 있다. 직접 보낸 신청(request_transfer)에는 스팬이 없다.
+        """
+        request = self.transfer_request(request_id)
+        deadline = time.monotonic() + 15
+        while True:
+            audit = read_audit(self.audit_text())
+            if any(record.call_id == request["call_id"] for record in audit):
+                break
+            if time.monotonic() > deadline:
+                break  # 없는 채로 돌려준다. problems()가 알린다.
+            time.sleep(0.2)
+        return trail_of(
+            request,
+            audit=audit,
+            decisions=read_decisions(self.decision_text()),
+            approvals=read_approval_records(self.approval_text()),
+            spans=self.otlp.spans(request["session_id"]),
+        )
 
     def recall_package(self, version: str) -> str:
         """판으로 그때의 패키지 내용을 되찾는다. contracts/db/README.md의 명령을 그대로 부른다.
@@ -393,10 +518,73 @@ class Stack:
 
     def kill_runtime(self) -> None:
         """진입 API와 하네스의 프로세스를 SIGKILL로 죽인다."""
+        self.kill_service("runtime")
+
+    def kill_service(self, service: str) -> None:
+        """RESTORED에 있는 서비스의 프로세스를 SIGKILL로 죽인다. start_service로 다시 띄운다.
+
+        죽일 때는 잠들어 기다리지 않고 wait_for_event로 잡는다.
+        """
+        assert service in RESTORED, f"되돌리지 못하는 서비스다: {service}"
         self._changed = True
-        self._run("kill", "--signal", "SIGKILL", "runtime")
+        self._run("kill", "--signal", "SIGKILL", service)
         # kill은 신호만 보낸다. 끝날 때까지 기다리고, 이미 끝났을 때의 실패는 넘긴다.
-        self._run("wait", "runtime", check=False)
+        self._run("wait", service, check=False)
+
+    def wait_for_event(
+        self, service: str, event: str, seconds: float = 30, **fields: Any
+    ) -> dict[str, Any]:
+        """서비스의 지금 컨테이너가 이 이벤트의 로그를 남길 때까지 기다려 그 줄을 준다.
+
+        fields를 주면 그 값이 같은 줄만 본다. 예: wait_for_event(WRITER, "test_pause.waiting",
+        point="before_commit"). 컨테이너를 다시 만든 뒤의 로그만 보므로 앞선 줄에 속지 않는다.
+        """
+        deadline = time.monotonic() + seconds
+        while True:
+            for line in log_events(self._container_logs(service), event):
+                if all(line.get(name) == value for name, value in fields.items()):
+                    return line
+            assert time.monotonic() < deadline, f"{service}가 {event}를 남기지 않았다"
+            time.sleep(0.1)
+
+    def pause_writer(self, point: str, seconds: float = 60) -> None:
+        """실행 서비스가 point에 닿으면 seconds초를 멈추게 하고 다시 만든다.
+
+        point는 before_execute, before_commit, after_commit 가운데 하나다
+        (contracts/approvals/README.md의 "실행 서비스"). 닿으면 test_pause.waiting을 남긴다.
+        멈춘 동안 승인 창구는 15초 뒤 503 execution_unknown으로 답하므로 승인은 다른 스레드에서
+        보낸다. 멈춤을 푼 채로 다시 띄우려면 resume_writer()다. 시험이 끝나면 저절로 풀린다.
+        """
+        settings = {"TEST_WRITER_PAUSE": point, "TEST_WRITER_PAUSE_SECONDS": str(seconds)}
+        self._configure(WRITER, **settings)
+
+    def resume_writer(self) -> None:
+        """멈춤을 끄고 실행 서비스를 다시 만든다. 죽어 있었으면 여기서 뜬다.
+
+        다시 뜬 실행 서비스는 approved로 남은 실행을 스스로 마친다.
+        """
+        self._configure(WRITER, TEST_WRITER_PAUSE="", TEST_WRITER_PAUSE_SECONDS="")
+        self._up(WRITER)
+
+    def block_records(self, service: str) -> None:
+        """서비스가 자기 기록을 쓰지 못하게 한다. contract-check(판정 기록)나 approvals다.
+
+        두 서비스는 줄을 쓸 때마다 파일을 연다. 파일을 옆으로 옮기고 그 이름의 디렉터리를 만들면
+        여는 데서 실패한다. 컨테이너를 다시 띄우지 않는다. 그동안에도 decision_text()와
+        approval_text()는 옮겨 둔 파일을 읽는다. unblock_records로 되돌리고, 시험이 끝나면 풀린다.
+        """
+        path = RECORDS[service]
+        assert service not in self._blocked, f"{service}의 기록은 이미 막혀 있다"
+        self._changed = True
+        self._run("exec", "-T", service, "sh", "-c", f"mv {path} {path}.kept && mkdir {path}")
+        self._blocked.add(service)
+
+    def unblock_records(self, service: str) -> None:
+        """막아 둔 기록을 다시 쓸 수 있게 한다. 앞서 쓴 줄은 그대로 있다."""
+        path = RECORDS[service]
+        assert service in self._blocked, f"{service}의 기록은 막혀 있지 않다"
+        self._run("exec", "-T", service, "sh", "-c", f"rmdir {path} && mv {path}.kept {path}")
+        self._blocked.discard(service)
 
     def start_runtime(self) -> None:
         self._up("runtime")
@@ -418,8 +606,8 @@ class Stack:
     def start_service(self, service: str) -> None:
         """멈춘 서비스를 다시 띄운다. 준비될 때까지 기다린다.
 
-        postgres면 DB를 쓰는 expense-ledger와 runtime도 다시 띄운다. 돌던 실행은 중단된다.
-        일부러 멈춰 둔 둘도 뜨고, 그때 있는 패키지를 새로 읽는다.
+        postgres면 DB를 쓰는 expense-ledger, expense-ledger-writer, runtime도 다시 띄운다.
+        돌던 실행은 중단된다. 일부러 멈춰 둔 것도 뜨고, 그때 있는 패키지를 새로 읽는다.
         """
         if service == "postgres":
             self._start_database()
@@ -499,7 +687,10 @@ class Stack:
         return after
 
     def reload_context(self, *services: str) -> None:
-        """패키지를 읽는 서비스(기본은 셋 모두)를 다시 띄우고, 지금 파일의 판을 읽었는지 본다."""
+        """패키지를 읽는 서비스(기본은 넷 모두)를 다시 띄우고, 지금 파일의 판을 읽었는지 본다.
+
+        넷은 하네스, 원장 MCP 서버, 검사 서비스, 실행 서비스다(docs/architecture/m3.md 4절).
+        """
         services = services or READERS
         assert set(services) <= set(READERS), "패키지를 읽지 않는 서비스가 있다"
         self._changed = True
@@ -548,6 +739,12 @@ class Stack:
 
     def begin_test(self) -> None:
         self._calls_before = count_tool_received(self.logs("expense-ledger"))
+        # 신청은 접수 도구로만 생긴다. 앞의 시험에서 그 도구가 호출을 받았으면 원장을 되돌린다.
+        # 시험마다 DB를 읽지 않으려고 이미 읽은 로그로 가린다.
+        if self._calls_before[TRANSFER_TOOL] != self._transfers_received:
+            self.reset_ledger()
+            self._transfers_received = self._calls_before[TRANSFER_TOOL]
+        self._approvals_before = len(read_approval_records(self.approval_text()))
         self._audit_before = len(read_audit(self.audit_text()))
         self._decisions_before = len(read_decisions(self.decision_text()))
 
@@ -561,9 +758,11 @@ class Stack:
             if self._changed:
                 if self._database_stopped:
                     self._start_database()
-                for service in ("runtime", "expense-ledger"):
+                for service in CONFIGURED:
                     self._configure(service, **self._defaults_of(service))
                 self._up(*RESTORED)
+                for service in sorted(self._blocked):
+                    self.unblock_records(service)
                 if self._policy_changed:
                     self._restart_policy()
                     self._policy_changed = False
@@ -586,7 +785,7 @@ class Stack:
         print(f"\n서비스 로그: {FAILURE_LOGS.relative_to(ROOT)}/", file=sys.stderr)
 
     def _defaults_of(self, service: str) -> dict[str, str]:
-        prefix = {"runtime": "MODEL_", "expense-ledger": "TEST_DELAY_"}[service]
+        prefix = CONFIGURED[service]
         names = [name for name in self._settings if name.startswith(prefix)]
         return {name: self._defaults.get(name, "") for name in names}
 
@@ -610,9 +809,8 @@ class Stack:
         검사 서비스의 4초를 넘길 수 있고, healthcheck는 포트만 봐서 이것을 모른다.
         """
         self._up("postgres")
-        users = ("expense-ledger", "runtime")
-        self._run("restart", "--no-deps", *users)
-        self._up(*users)
+        self._run("restart", "--no-deps", *DATABASE_USERS)
+        self._up(*DATABASE_USERS)
         self._database_stopped = False
 
     def _up(self, *services: str) -> None:
@@ -642,6 +840,17 @@ class Stack:
         if token is not None:
             headers["Authorization"] = f"Bearer {token}"
         return call_id, trace_id, headers
+
+    def _record_path(self, service: str) -> str:
+        """서비스의 기록 파일이 지금 있는 자리. 막아 둔 동안에는 옮겨 둔 파일이다."""
+        return RECORDS[service] + (".kept" if service in self._blocked else "")
+
+    def _psql(self, query: str, **variables: str) -> str:
+        """관리 역할로 문장 하나를 돌린 출력. variables는 문장의 :'이름' 자리에 글로 들어간다."""
+        psql = 'psql -v ON_ERROR_STOP=1 -At -U "$POSTGRES_USER" "$@" "$POSTGRES_DB"'
+        given = [part for name, value in variables.items() for part in ("-v", f"{name}={value}")]
+        command = ["exec", "-T", "postgres", "sh", "-c", psql, "sh", *given]
+        return self._run(*command, stdin=query).stdout
 
     def _file(self, service: str, path: str) -> str:
         """컨테이너의 파일 하나. 멈춘 컨테이너에서도 읽는다."""
