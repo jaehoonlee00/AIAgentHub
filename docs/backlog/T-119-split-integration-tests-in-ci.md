@@ -2,7 +2,7 @@
 id: T-119
 title: CI의 통합 시험을 나눠 함께 돌리기
 role: platform-dev
-status: todo
+status: done
 phase: 4
 milestone: M3
 depends_on: [T-117]
@@ -36,4 +36,16 @@ CI의 `check-integration`은 PR 112에서 17분 1초 걸렸고 제한은 30분�
 
 ## 결과
 
-(끝낼 때 채운다)
+**한 일.**
+
+- CI의 `check-integration`을 셋으로 나눠 서로 다른 컴퓨터에서 함께 돌린다. 몫마다 `INTEGRATION_PART=몫/3 make check-integration`을 부른다. 로컬의 `make check-integration`은 그대로 전부 돈다.
+- 시험 파일로 나눈다(`scripts/ci.py`의 `part_of`). 첫 몫은 전체 구성을 띄우는 `infra/`이고, 나머지 파일은 남은 몫에 돌아가며 든다. pytest가 모은 파일을 받으므로 새 파일을 등록하지 않아도 한 몫에 든다. 잘못 준 몫과 빈 몫은 오류다.
+- 종단 시험을 셋에서 넷으로 나눴다. T-099 뒤로 가장 긴 몫이 18분이었다. 나누는 법은 그대로다.
+- `scripts/ci.py verify`는 일곱 몫을 하나씩 본다. 필수 검사 `check`의 이름, 규칙 세트, 한 번만 도는 것은 그대로다.
+- `owns` 밖의 `infra/README.md`에서 몫의 수와 다시 돌리는 법을 고쳤다.
+
+**검증.**
+
+- 로컬에서 세 몫을 함께 돌려 71, 334, 169개가 통과했다. 합이 574개로 나누기 전의 CI(PR 117)와 같다.
+- 진짜 CI의 시간은 재는 중이다.
+
