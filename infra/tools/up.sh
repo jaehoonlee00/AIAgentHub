@@ -1,14 +1,15 @@
 #!/bin/sh
 # 이미지를 만들고 모두 띄운다. 비밀은 먼저 만들어 둔다(make up). 인자는 docker compose의 공통 옵션이다(-p, -f, --env-file).
-# contract-check가 준비된 뒤에 gateway가, migrate가 끝난 뒤에 runtime과 expense-ledger가 뜬다. 실패하면 이유가 적힌 로그를 보여 주고 1로 끝난다.
+# contract-check가 준비된 뒤에 gateway가, migrate가 끝난 뒤에 runtime, expense-ledger, expense-ledger-writer가 뜬다. 실패하면 이유가 적힌 로그를 보여 주고 1로 끝난다.
 #
-# gateway와 contract-check는 부를 때마다 함께 새로 만든다. 다른 서비스는 이미지나 구성이 바뀐 것만 다시 만든다.
-# 둘은 같은 설정 파일에서 allow 규칙을 읽는데, docker compose up은 붙인 파일의 내용이 바뀐 것을 변경으로 보지
+# gateway, contract-check, opa는 부를 때마다 함께 새로 만든다. 다른 서비스는 이미지나 구성이 바뀐 것만 다시 만든다.
+# 앞의 둘은 같은 설정 파일에서 allow 규칙을 읽는데, docker compose up은 붙인 파일의 내용이 바뀐 것을 변경으로 보지
 # 않는다. 그대로 두면 바꿔치기된 설정 파일을 한쪽만 새로 보아 규칙이 갈린다(ADR-T045-01).
-# 새로 만드는 동안에는 도구 호출이 닿지 않는다.
+# opa도 같은 까닭이다. 정책과 자료를 시작할 때 한 번 읽으므로, 두면 한도를 낮추거나 사람을 뺀 변경이 쓰이지 않는다.
+# 새로 만드는 동안에는 도구 호출이 닿지 않고, 승인 창구의 요청은 503으로 끝난다.
 #
 # 컨텍스트 패키지도 붙인 파일이라, 고친 뒤 부르면 새로 만든 contract-check만 새 판을 읽는다. 띄운 뒤에
-# runtime과 expense-ledger가 읽은 판을 견줘 다른 것을 다시 시작한다.
+# runtime, expense-ledger, expense-ledger-writer가 읽은 판을 견줘 다른 것을 다시 시작한다.
 set -eu
 compose="$(dirname "$0")/compose.sh"
 config=/etc/agentgateway/config.yaml
@@ -16,15 +17,15 @@ config=/etc/agentgateway/config.yaml
 "$compose" "$@" build
 
 # gateway를 먼저 멈춘다. 옛 규칙의 gateway가 새 규칙의 contract-check에 묻는 순간을 만들지 않으려는 것이다.
-# 이미지를 만든 뒤에 하므로, 만들다 실패하면 떠 있던 둘은 그대로다. 처음 띄울 때는 지울 것이 없어 지나간다.
+# 이미지를 만든 뒤에 하므로, 만들다 실패하면 떠 있던 셋은 그대로다. 처음 띄울 때는 지울 것이 없어 지나간다.
 "$compose" "$@" stop gateway
-"$compose" "$@" rm --stop --force gateway contract-check
+"$compose" "$@" rm --stop --force gateway contract-check opa
 
 started=1
 if ! "$compose" "$@" up --detach --wait; then
   started=
   echo "띄우지 못했다. 아래는 로그의 끝부분이다. config.invalid가 있으면 그 variable이 없거나 틀린 변수다." >&2
-  "$compose" "$@" logs --tail 20 migrate expense-ledger contract-check gateway runtime >&2 || true
+  "$compose" "$@" logs --tail 20 migrate expense-ledger expense-ledger-writer opa contract-check gateway approvals runtime >&2 || true
 fi
 
 # 둘을 만드는 사이에 파일이 바꿔치기되면 서로 다른 파일을 붙들고 뜬다. 두 컨테이너가 보는 파일의 내용을 견준다.
@@ -54,7 +55,7 @@ loaded() {
 # contract-check는 방금 만들었으므로 지금의 파일을 읽었다. 그것과 다른 서비스의 이름을 적는다.
 outdated() {
   current=$(loaded "$@" logs --no-log-prefix --no-color contract-check)
-  for service in expense-ledger runtime; do
+  for service in expense-ledger expense-ledger-writer runtime; do
     seen=$(loaded "$@" logs --no-log-prefix --no-color "$service")
     if [ -z "$current" ] || [ "$seen" != "$current" ]; then echo "$service"; fi
   done

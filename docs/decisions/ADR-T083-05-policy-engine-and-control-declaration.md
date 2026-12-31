@@ -4,6 +4,7 @@
 - 날짜: 2026-12-30
 - 결정자: architect
 - 수준: L1
+- 바뀐 것: 결정 7의 네트워크는 ADR-T095-01이 `policy`와 `policy-approval` 둘로 나눴다
 
 ## 맥락
 

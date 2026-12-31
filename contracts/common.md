@@ -187,7 +187,7 @@ M2에서 게이트웨이가 도구 호출을 MCP 서버로 넘기기 전에 검�
 통제 계층(T-083)이 더하는 설정, 오류 코드, 시간 제한, 식별자다. 각 서비스의 구현 PR이 병합되면서 생긴다. 설계는 `docs/architecture/m3.md`에 있다.
 
 ### 설정
-구성과 `.env.example`을 보는 시험(`infra/tests/test_compose.py`, `scripts/tests/test_env_example.py`)은 머리의 첫 두 칸이 `변수`와 `쓰는 곳`인 표 셋(M1, M2, M3)을 읽는다. 그 머리의 글을 이 파일의 다른 곳에 그대로 적으면 표로 센다. 아래 표의 변수는 각 서비스의 구현 PR이 구성에 넣는다. 지금 구성에 든 것은 `migrate`의 두 비밀번호다(T-086).
+구성과 `.env.example`을 보는 시험(`infra/tests/test_compose.py`, `scripts/tests/test_env_example.py`)은 머리의 첫 두 칸이 `변수`와 `쓰는 곳`인 표 셋(M1, M2, M3)을 읽는다. 그 머리의 글을 이 파일의 다른 곳에 그대로 적으면 표로 센다. 아래 표의 변수는 모두 구성에 들어 있다(T-095).
 
 | 변수 | 쓰는 곳 | 기본값 | 내용 |
 |---|---|---|---|
@@ -202,6 +202,7 @@ M2에서 게이트웨이가 도구 호출을 MCP 서버로 넘기기 전에 검�
 | `CONTROLS_FILE` | 검사 서비스 | 필수 | 통제 선언(`packages/policy/controls.yaml`). 읽기 전용으로 붙인다. 시작할 때 한 번 읽는다 |
 | `APPROVAL_LOG_PATH` | 승인 창구 | 필수 | 승인 창구의 기록 파일. 디렉터리를 볼륨으로 붙인다 |
 | `LEDGER_WRITER_URL` | 승인 창구 | 필수 | 실행 서비스의 주소. 예: `http://expense-ledger-writer:9104` |
+| `TEST_WRITER_PAUSE`, `TEST_WRITER_PAUSE_SECONDS` | 실행 서비스 | 없음 | 시험에서만. 종단 시험의 구성에만 넘긴다(`approvals/README.md`의 "실행 서비스"). 빈 글이면 꺼진 것이다 |
 
 - 승인 창구에는 DB의 접속 주소나 비밀번호, 서명 키, 모델 키를 주지 않는다. 검사 서비스도 그대로 주지 않는다. OPA에는 환경 변수로 주는 값이 없다.
 - `runtime`에는 위의 어느 변수도 주지 않는다(`AGENT_MAX_TOOL_CALLS_PER_RESPONSE`와 `AGENT_HUMAN_TEXT_TOOLS`만 예외다). 특히 `POLICY_URL`, `LEDGER_WRITER_URL`을 주지 않고, 그 서비스들이 붙은 네트워크에 `runtime`을 붙이지 않는다.
@@ -212,12 +213,14 @@ M2에서 게이트웨이가 도구 호출을 MCP 서버로 넘기기 전에 검�
 
 | 프로세스 | 실행 | 포트 | 붙는 네트워크 | 호스트에 여는 포트 |
 |---|---|---|---|---|
-| OPA | `opa run --server`(`contracts/policy/README.md`) | 8181 | `policy` | 없다 |
-| 승인 창구 | `python -m aiagenthub_approvals` | 8010 | `policy`, `approval` | 루프백의 8010 |
+| OPA | `opa run --server`(`contracts/policy/README.md`) | 8181 | `policy`, `policy-approval` | 없다 |
+| 승인 창구 | `python -m aiagenthub_approvals` | 8010 | `policy-approval`, `approval`, `approvals-port` | 루프백의 8010 |
 | 실행 서비스 | `python -m expense_ledger.writer` | 9104 | `approval`, `ledger-write` | 없다 |
 | 검사 서비스 | 그대로 | 9103 | 그대로에 `policy`를 더한다 | 없다 |
 
-- `policy`, `approval`, `ledger-write`는 새 네트워크이고 셋 다 `internal`이다. `runtime`과 게이트웨이는 어느 쪽에도 붙지 않는다. 그래서 에이전트의 프로세스에서 OPA, 승인 창구, 실행 서비스로 가는 길이 없다.
+- `policy`, `policy-approval`, `approval`, `ledger-write`는 새 네트워크이고 넷 다 `internal`이다. `runtime`과 게이트웨이는 어느 쪽에도 붙지 않는다. 그래서 에이전트의 프로세스에서 OPA, 승인 창구, 실행 서비스로 가는 길이 없다.
+- OPA로 가는 길은 묻는 쪽마다 따로다(ADR-T095-01). `policy`에는 OPA와 검사 서비스만, `policy-approval`에는 OPA와 승인 창구만 붙는다. 하나로 두면 검사 서비스에서 승인 창구에 닿아, 단계 1에서는 요청에 적은 이름(`X-User-Id`)만으로 승인을 지어낼 수 있다.
+- `approvals-port`는 승인 창구의 포트를 호스트의 루프백에 열려고 둔다. `internal` 네트워크에만 붙은 컨테이너는 포트를 열 수 없다. 승인 창구만 붙고, 주소 변환을 꺼서 바깥과 연결을 맺지 못하게 한다(`postgres-port`와 같다).
 - `ledger-write`에는 실행 서비스와 `postgres`만 붙는다. 실행 서비스를 `db-ledger`에 붙이지 않는다. 거기에는 모델의 호출을 받는 원장 MCP 서버가 있고, 실행 서비스의 API에는 인증이 없다. 붙이면 원장 MCP 서버를 장악한 쪽이 신청을 넣고(`ledger_intake`) 승인까지 부를 수 있다. 구성 시험이 원장 MCP 서버의 컨테이너에서 실행 서비스의 이름이 풀리지 않는 것을 본다.
 - 승인 창구와 실행 서비스의 실행 주소는 진입 API처럼 인자(`--host`, `--port`)로만 받는다. 시작 실패의 로그는 진입 API와 같다. `service`는 `approvals`와 `expense-ledger-writer`다.
 - 승인 창구는 시작할 때 기록 파일을 이어 쓰게 열 수 없으면 `APPROVAL_LOG_PATH`의 `config.invalid`로 뜨지 않는다. OPA나 실행 서비스에 닿지 못하는 것은 시작 실패가 아니다. 그동안의 요청은 503이다.

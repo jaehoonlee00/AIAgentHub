@@ -10,9 +10,10 @@
 make up            # 플랫폼
 make up-langfuse   # 플랫폼과 Langfuse
 make down
+make reset-ledger  # 띄워 둔 원장을 처음으로(신청과 전용을 모두 지운다)
 ```
 
-- `make up`은 비밀이 없으면 만들고, 이미지를 만들고, 모든 서비스를 띄운다. 떠 있을 때 다시 부르면 이미지나 구성이 바뀐 서비스만 다시 만드는데, `gateway`와 `contract-check`는 부를 때마다 함께 새로 만든다(아래 "검사 서비스"). 그 몇 초 동안은 도구 호출이 닿지 않는다. `contract-check`가 준비된 뒤에 `gateway`가 뜬다. `postgres`가 준비되면 `migrate`가 DB를 준비하고, 그것이 성공한 뒤에 `expense-ledger`가, `gateway`까지 준비된 뒤에 `runtime`이 뜬다. 끝나면 `http://127.0.0.1:8000/healthz`가 200이다.
+- `make up`은 비밀이 없으면 만들고, 이미지를 만들고, 모든 서비스를 띄운다. 떠 있을 때 다시 부르면 이미지나 구성이 바뀐 서비스만 다시 만드는데, `gateway`, `contract-check`, `opa`는 부를 때마다 함께 새로 만든다(아래 "정책 엔진", "검사 서비스"). 그 몇 초 동안은 도구 호출이 닿지 않고 승인 창구의 요청은 503으로 끝난다. `contract-check`가 준비된 뒤에 `gateway`가 뜬다. `postgres`가 준비되면 `migrate`가 DB를 준비하고, 그것이 성공한 뒤에 `expense-ledger`와 `expense-ledger-writer`가, `gateway`까지 준비된 뒤에 `runtime`이 뜬다. `approvals`는 아무것도 기다리지 않는다. 끝나면 `http://127.0.0.1:8000/healthz`가 200이다.
 - `.env`에 `MODEL_BASE_URL`, `MODEL_NAME`, `MODEL_API_KEY`가 있어야 한다. 없으면 `runtime`이 시작하지 않고, `make up`이 빠진 변수의 이름(`config.invalid`의 `variable`)이 적힌 로그를 보여 주고 실패한다. 다른 서비스는 떠 있다.
 - `make up-langfuse`는 Langfuse의 비밀도 만들고 여섯 서비스를 함께 띄운다. `runtime`은 `infra/langfuse/.local/otlp.env`의 두 값으로 트레이스를 보낸다. 이 값은 `.env`와 셸의 것보다 앞서고 `runtime`에만 간다. 화면은 `http://localhost:3000`이다(`infra/langfuse/README.md`). 뒤에 `make up`을 부르면 Langfuse는 떠 있지만 `runtime`은 `.env`의 주소로 돌아간다.
 - `make down`은 Langfuse까지 내린다. 볼륨은 남긴다.
@@ -30,22 +31,22 @@ Langfuse의 서비스를 다룰 때는 `Makefile`의 `LANGFUSE`에 있는 옵션
 
 ## 컨텍스트 패키지
 
-`packages/context`가 `runtime`, `expense-ledger`, `contract-check`의 `/app/packages/context`에 읽기 전용으로 붙는다. 세 컨테이너는 `CONTEXT_PACKAGES_DIR=/app/packages/context`를, `expense-ledger`는 `CONTEXT_PACKAGE=finance-budget`도 받는다(`contracts/common.md`).
+`packages/context`가 `runtime`, `expense-ledger`, `expense-ledger-writer`, `contract-check`의 `/app/packages/context`에 읽기 전용으로 붙는다. 네 컨테이너는 `CONTEXT_PACKAGES_DIR=/app/packages/context`를, `expense-ledger`와 `expense-ledger-writer`는 `CONTEXT_PACKAGE=finance-budget`도 받는다(`contracts/common.md`).
 
 - 다른 디렉터리를 붙이려면 `.env`나 셸의 `CONTEXT_PACKAGES_DIR`에 경로를 준다. 저장소 루트에서 본 경로나 절대 경로다. 이 값은 붙일 원본을 고를 뿐이고 컨테이너 안의 경로는 그대로다. 없는 디렉터리를 주면 Docker가 만들지 않고 멈춘다.
-- 서비스는 패키지를 시작할 때 한 번 읽는다. 파일을 고쳤으면(`git pull`로 바뀐 것도) 읽는 서비스를 모두 다시 띄운다(`docs/architecture/m2.md` 4절). 띄울 때 쓴 명령(`make up`)을 다시 부르면 된다. `tools/up.sh`가 새로 만든 `contract-check`와 다른 판을 읽은 `runtime`, `expense-ledger`를 다시 시작한다. 판은 서비스가 시작할 때 적은 로그 `context.loaded`로 안다. 띄운 뒤 다시 시작하기까지의 몇 초 동안은 판이 섞여 있다. 명령이 실패로 끝났으면 섞인 채일 수 있으니 성공할 때까지 다시 부른다. `infra/tools/compose.sh up`은 이 일을 하지 않는다.
+- 서비스는 패키지를 시작할 때 한 번 읽는다. 파일을 고쳤으면(`git pull`로 바뀐 것도) 읽는 서비스를 모두 다시 띄운다(`docs/architecture/m2.md` 4절). 띄울 때 쓴 명령(`make up`)을 다시 부르면 된다. `tools/up.sh`가 새로 만든 `contract-check`와 다른 판을 읽은 `runtime`, `expense-ledger`, `expense-ledger-writer`를 다시 시작한다. 실행 서비스를 빠뜨리면 승인할 때 옛 식으로 잔액을 다시 본다. 판은 서비스가 시작할 때 적은 로그 `context.loaded`로 안다. 띄운 뒤 다시 시작하기까지의 몇 초 동안은 판이 섞여 있다. 명령이 실패로 끝났으면 섞인 채일 수 있으니 성공할 때까지 다시 부른다. `infra/tools/compose.sh up`은 이 일을 하지 않는다.
 - **리뷰를 거친 `packages/context` 밖의 것을 운영에 붙이지 않는다.** 패키지의 행동 계약이 도구 호출을 막거나 통과시킨다. 셸에 `CONTEXT_PACKAGES_DIR`이 남은 채 `make up`을 하면 그 디렉터리의 계약으로 뜬다.
-- 값이 가리키는 디렉터리는 통째로 붙는다. 패키지만 든 디렉터리를 준다. `infra/.local`처럼 비밀이 든 디렉터리를 주면 그 파일들이 세 컨테이너에 읽기 전용으로 붙는다.
+- 값이 가리키는 디렉터리는 통째로 붙는다. 패키지만 든 디렉터리를 준다. `infra/.local`처럼 비밀이 든 디렉터리를 주면 그 파일들이 네 컨테이너에 읽기 전용으로 붙는다.
 
 ## 정책 엔진
 
-`opa`는 전용 신청을 누가 얼마까지 낼 수 있는지를 판정하는 정책 엔진(OPA 1.23.3, Apache-2.0)이다. 검사 서비스가 전용 신청마다 묻는다(`contracts/policy/README.md`). M3에서 더했다.
+`opa`는 전용 신청을 누가 얼마까지 낼 수 있는지를 판정하는 정책 엔진(OPA 1.23.3, Apache-2.0)이다. 검사 서비스가 전용 신청마다, 승인 창구가 결정과 목록마다 묻는다(`contracts/policy/README.md`). M3에서 더했다.
 
 - 이미지는 공식 이미지를 쓰지 않고, 공식 배포 파일(정적 링크판)을 받아 SHA-256을 확인한 뒤 게이트웨이와 같은 바탕(데비안 slim)에 얹어 만든다. 이미지에 든 것은 바탕과 실행 파일 하나다. 정책과 자료는 넣지 않고 띄울 때 붙인다.
 - 붙는 것은 `packages/policy/`의 `transfer.rego`, `authz.rego`, `data/` 셋이고 모두 읽기 전용이다. 디렉터리 전체를 붙이지 않는다. 통제 선언(`controls.yaml`)까지 자료로 읽혀 모든 판정이 틀어진다. 통제 선언은 `contract-check`에만 붙는다.
-- `policy` 네트워크에만 붙고 포트를 호스트에 열지 않는다. 부르는 쪽을 확인하지 않으므로 `runtime`, `gateway`, `expense-ledger`에서 닿지 않아야 한다. 환경 변수는 하나도 받지 않는다. 뜰 때 새 판이 있는지 바깥에 묻지 않는다(`--skip-version-check`).
-- **정책과 자료는 시작할 때 한 번 읽는다.** 고쳤으면(`git pull`로 바뀐 것도) `infra/tools/compose.sh up --detach --wait --force-recreate opa`로 다시 만든다. `make up`은 붙인 파일의 내용이 바뀐 것을 변경으로 보지 않아 `opa`를 다시 만들지 않는다. 지금 어느 자료로 판정하는지는 판정 기록의 `policy.data_version`으로 안다. 이것을 `make up`이 하게 하는 것은 `docs/backlog/inbox/T-094-up-recreates-policy-engine.md`의 제안이다.
-- `opa`가 내려가 있으면 전용 신청만 `policy_unchecked policy_unavailable`로 거부되고 조회는 된다. `contract-check`는 `opa`가 준비된 뒤에 뜬다. 띄우는 명령이 정책 엔진의 실패를 알리게 하려는 것이고, 떠 있는 동안에는 기대지 않는다.
+- `policy`(검사 서비스와 만난다)와 `policy-approval`(승인 창구와 만난다) 네트워크에만 붙고 포트를 호스트에 열지 않는다. 부르는 쪽을 확인하지 않으므로 `runtime`, `gateway`, `expense-ledger`에서 닿지 않아야 한다. 환경 변수는 하나도 받지 않는다. 뜰 때 새 판이 있는지 바깥에 묻지 않는다(`--skip-version-check`).
+- **정책과 자료는 시작할 때 한 번 읽는다.** 고쳤으면(`git pull`로 바뀐 것도) 띄울 때 쓴 명령(`make up`)을 다시 부른다. `tools/up.sh`가 부를 때마다 `opa`를 새로 만든다. `infra/tools/compose.sh up`은 붙인 파일의 내용이 바뀐 것을 변경으로 보지 않아 새로 만들지 않는다. 정책이나 자료가 틀려 `opa`가 뜨지 못하면 `contract-check`와 `gateway`도 뜨지 않아 도구 호출이 모두 막히고, 로그가 까닭을 보여 준다. 지금 어느 자료로 판정하는지는 판정 기록의 `policy.data_version`으로 안다. 정책의 글(`.rego`)만 고친 것은 이 값으로 드러나지 않는다.
+- `opa`가 내려가 있으면 전용 신청만 `policy_unchecked policy_unavailable`로 거부되고 조회는 된다. 승인 창구의 요청은 503 `policy_unavailable`이다. `contract-check`는 `opa`가 준비된 뒤에 뜬다. 띄우는 명령이 정책 엔진의 실패를 알리게 하려는 것이고, 떠 있는 동안에는 기대지 않는다.
 - 종단 시험의 구성(`compose.e2e.yaml`)에서는 `E2E_POLICY_DATA_DIR`로 자료의 자리를 바꿀 수 있다. 한도를 바꾼 사본으로 보는 시험이 쓴다. 개발용 구성에는 이 길이 없다.
 
 ## 검사 서비스
@@ -60,12 +61,39 @@ Langfuse의 서비스를 다룰 때는 `Makefile`의 `LANGFUSE`에 있는 옵션
 - **`make up`은 `gateway`와 `contract-check`를 부를 때마다 함께 새로 만든다**(`tools/up.sh`. `make up-langfuse`와 `tools/cloud.sh up`도 이것을 부른다). `docker compose up`은 붙인 파일의 내용이 바뀐 것을 변경으로 보지 않아, 그대로 두면 바꿔치기된 설정을 한쪽만 새로 보게 된다. 그래서 이미지를 만든 다음 `gateway`를 먼저 멈추고 둘을 지운 뒤에 띄운다. 옛 규칙의 `gateway`가 새 규칙의 `contract-check`에 묻는 순간이 없다. 띄우기가 끝나면(다른 서비스가 뜨지 못해 실패한 때에도) 두 컨테이너가 보는 설정 파일의 내용이 같은지 견주고, 다르거나 읽지 못하면(둘을 만드는 사이에 파일이 또 바꿔치기된 때다) `gateway`를 멈추고 실패한다. 같은 명령을 다시 부르면 된다. 멈춘 `gateway`만 손으로 띄우지 않는다.
 - **둘 가운데 하나만 손으로 다시 만들거나 다시 시작하지 않는다**(`docker restart`, `infra/tools/compose.sh up gateway`, `restart contract-check` 같은 것). 설정이 바꿔치기된 뒤라면 다른 하나는 옛 파일을 계속 보고 있어 둘의 규칙이 갈리고, 검사 서비스는 이것을 잡지 못한다. 둘을 다시 띄울 일이 있으면 띄울 때 쓴 명령을 다시 부른다. 둘만 손으로 다시 만들어야 하면 `infra/tools/compose.sh up --detach --wait --force-recreate contract-check gateway`처럼 둘을 한 명령에 적는다(Compose 5.8.1은 옛 것 둘을 지운 뒤에 새 것을 띄운다. 띄울 때 쓴 `-f`, `--env-file`을 함께 준다).
 
-- 패키지를 고쳤을 때는 `runtime`, `expense-ledger`, `contract-check`를 다시 띄운다(`docs/architecture/m2.md` 4절). 마지막으로 띄운 뒤 게이트웨이의 설정 파일이 바뀌지 않았으면(`git pull`로 바뀐 것도 바뀐 것이다) `gateway`는 다시 띄우지 않아도 된다. 다시 뜬 컨테이너의 주소가 바뀌어도 `gateway`가 요청마다 이름을 다시 풀어 따라간다(ADR-T069-01). 이때만 위의 "둘 가운데 하나만"의 예외다. 설정이 바뀌었는지 모르면 띄울 때 쓴 명령을 다시 부른다.
+- 패키지를 고쳤을 때는 `runtime`, `expense-ledger`, `expense-ledger-writer`, `contract-check`를 다시 띄운다(`docs/architecture/m2.md` 4절). 마지막으로 띄운 뒤 게이트웨이의 설정 파일이 바뀌지 않았으면(`git pull`로 바뀐 것도 바뀐 것이다) `gateway`는 다시 띄우지 않아도 된다. 다시 뜬 컨테이너의 주소가 바뀌어도 `gateway`가 요청마다 이름을 다시 풀어 따라간다(ADR-T069-01). 이때만 위의 "둘 가운데 하나만"의 예외다. 설정이 바뀌었는지 모르면 띄울 때 쓴 명령을 다시 부른다.
 - 판정 기록은 볼륨 `contract-decisions`의 `/var/log/contract-check/decisions.jsonl`에 쌓인다. `make down`으로는 지워지지 않는다. 이 볼륨은 `contract-check`에만 붙는다.
 
 ```
 infra/tools/compose.sh exec contract-check tail -f /var/log/contract-check/decisions.jsonl
 ```
+
+## 승인 창구와 실행 서비스
+
+`approvals`는 예산 책임자가 기다리는 전용 신청을 보고 승인하거나 거절하는 창구이고, `expense-ledger-writer`는 그 결정을 적고 전용을 원장에 반영하는 서비스다(`contracts/approvals/README.md`). M3에서 더했다. 둘 다 `aiagenthub-python:local`로 띄운다.
+
+승인권자의 명령은 이 컴퓨터에서 부른다. 승인 창구의 포트를 바꿨으면(`APPROVALS_PORT`) `--url`로 준다.
+
+```
+uv run python -m aiagenthub_approvals.cli --user lead-park list
+uv run python -m aiagenthub_approvals.cli --user lead-park approve TRQ-7K2M9QXA
+```
+
+- **단계 1의 신원은 요청에 적힌 이름이다. 진입 API와 승인 창구를 루프백 밖에 열지 않는다.** 두 포트에 닿는 사람은 누구의 이름으로든 신청하고 승인할 수 있다. 포트를 넘겨주는 도구나 프록시도 앞에 두지 않는다. 승인 창구는 `Authorization` 헤더가 있는 요청을 401로 거부하므로, 그 헤더를 붙이는 프록시를 거치면 모든 요청이 막힌다. 로그인은 단계 2에서 생긴다.
+- **`ledger_writer`의 접속 주소는 `expense-ledger-writer`에만 준다.** 실행 서비스는 부르는 쪽을 확인하지 않으므로 `approval`(승인 창구와 만난다)과 `ledger-write`(`postgres`와 만난다)에만 붙인다. `db-ledger`에 붙이지 않는다. 거기에는 모델의 호출을 받는 원장 MCP 서버가 있다. 포트를 호스트에 열지 않는다.
+- 승인 창구는 비밀을 받지 않고 DB에 닿지 않는다.
+- 띄우는 순서에 기대지 않는다. 정책 엔진이나 실행 서비스가 늦게 뜨거나 내려가 있으면 승인 창구의 요청이 503으로 끝나고 신청은 그대로다.
+- 승인 창구에는 `/healthz`가 없어 포트로 준비됐는지를 본다. 실행 서비스는 `/healthz`로 보고, DB에 닿지 못하면 준비되지 않은 것이다.
+- 둘 다 멈추라는 신호를 받으면 하던 결정을 20초까지 기다린다. 그래서 `stop_grace_period`가 30초다. `docker stop -t`나 `down --timeout`으로 더 짧게 주면 하던 실행이 끊긴다. 끊겨도 자료는 맞고, 승인까지 적힌 것은 실행 서비스가 다음에 뜰 때 마친다.
+- 승인 창구의 기록은 볼륨 `approval-records`의 `/var/log/approvals/approvals.jsonl`에 쌓인다. 거부된 시도도 남는다. 이 볼륨은 `approvals`에만 붙고 `make down`으로는 지워지지 않는다. 쓰지 못하면 승인과 거절이 503 `record_failed`로 끝나고 원장은 그대로다.
+
+```
+infra/tools/compose.sh exec approvals tail -f /var/log/approvals/approvals.jsonl
+```
+
+### 원장을 처음으로 되돌리기
+
+`make reset-ledger`가 신청과 전용을 모두 지운다(`python -m aiagenthub_db.reset_transfers`. `contracts/db/README.md`). 편성과 다른 표는 그대로다. `postgres`가 떠 있어야 한다. 감사 기록, 판정 기록, 승인 창구의 기록은 지우지 않으므로 거기에는 지운 신청의 번호가 남는다. 시험과 시연에만 쓴다. 지우기 전에 묻지 않는다.
 
 ## 비밀
 
@@ -75,11 +103,11 @@ infra/tools/compose.sh exec contract-check tail -f /var/log/contract-check/decis
 |---|---|
 | `secrets.env` | DB 비밀번호 다섯(관리 역할, `runtime`, `ledger_reader`, `ledger_intake`, `ledger_writer`. 서로 달라야 한다. 같으면 `migrate`가 멈춘다), `SESSION_KEY`, `TOOL_TOKEN_KEY_ID`, `RUNTIME_UID` |
 | `keys/tool-token.pem` | 도구 토큰의 개인 키. `runtime`에만 붙는다 |
-| `keys/jwks.json` | 공개 키. `gateway`와 `expense-ledger`에 읽기 전용으로 붙는다. 원장 MCP 서버는 게이트웨이가 넘긴 도구 토큰을 이 키로 스스로 다시 검증한다(ADR-T083-02). 키를 다시 만들면 `gateway`, `runtime`, `expense-ledger`를 함께 다시 띄운다 |
+| `keys/jwks.json` | 공개 키. `gateway`와 `expense-ledger`에 읽기 전용으로 붙는다. 원장 MCP 서버는 게이트웨이가 넘긴 도구 토큰을 이 키로 스스로 다시 검증한다(ADR-T083-02). 키를 다시 만들면 `gateway`, `runtime`, **원장 MCP 서버(`expense-ledger`)**를 함께 다시 띄운다 |
 
 - 다른 디렉터리에 만들려면 인자로 준다. 종단 시험은 `infra/.local/test-keys`에 따로 만든 키와 프로젝트 이름 `aiagenthub-e2e`를 쓴다. 손으로 그렇게 띄우려면 `LOCAL_DIR=... infra/tools/compose.sh -p 다른이름 ...`처럼 준다. `-p`로 프로젝트 이름을 나누지 않으면 개발용 컨테이너와 감사 기록, DB 볼륨을 함께 쓰게 된다.
 - `.env`에 같은 이름의 값을 적어도 만들어 둔 값이 앞선다. 값을 바꾸려면 `secrets.env`를 고친다.
-- 떠 있는 동안 키를 지우고 다시 만들었으면 `infra/tools/compose.sh restart runtime`을 부른 뒤 띄울 때 쓴 명령을 부른다. `runtime`은 개인 키를 시작할 때 한 번 읽고, `make up`은 붙인 파일이 바뀐 것만으로 `runtime`을 다시 만들지 않는다. 그대로 두면 옛 키로 서명해 도구 호출이 거부된다(코드로 본 것이고 돌려 보지 않았다).
+- 떠 있는 동안 키를 지우고 다시 만들었으면 `infra/tools/compose.sh restart runtime expense-ledger`를 부른 뒤 띄울 때 쓴 명령을 부른다. `runtime`은 개인 키를, `expense-ledger`는 공개 키를 시작할 때 한 번 읽고, `make up`은 붙인 파일이 바뀐 것만으로 둘을 다시 만들지 않는다. `runtime`을 두면 옛 키로 서명해 도구 호출이 거부된다. `expense-ledger`를 두면 전용 신청과 신청의 상태 읽기만 실패하고 조회는 되어 알아채기 어렵다(코드로 본 것이고 돌려 보지 않았다).
 - 개인 키는 `runtime`을 돌리는 사용자만 읽는다. 그래서 `runtime`은 키를 만든 사용자의 번호(`RUNTIME_UID`)로 돈다. root가 만들면 키의 주인을 10001로 바꾸고 10001로 돈다. 컨테이너의 사용자 번호를 바꿔 붙이는 rootless Docker에서는 이 방식이 맞지 않을 수 있다(확인하지 않았다).
 
 ## 예전 볼륨이 있을 때
@@ -102,31 +130,36 @@ make up
 | `boundary` | `runtime`, `gateway` | 없음 |
 | `tools` | `gateway`, `expense-ledger`, `contract-check` | 없음 |
 | `policy` | `opa`, `contract-check` | 없음 |
+| `policy-approval` | `opa`, `approvals` | 없음 |
+| `approval` | `approvals`, `expense-ledger-writer` | 없음 |
+| `ledger-write` | `expense-ledger-writer`, `postgres` | 없음 |
 | `db-runtime` | `runtime`, `postgres` | 없음 |
 | `db-ledger` | `expense-ledger`, `postgres`, `migrate` | 없음 |
 | `observe` | `runtime`, Langfuse의 웹 | 없음 |
 | `postgres-port` | `postgres` | 루프백 포트만 |
+| `approvals-port` | `approvals` | 루프백 포트만 |
 
 Langfuse를 합치면 `langfuse-backend`와 `langfuse-ui`가 더해진다(`infra/langfuse/README.md`).
 
-- `internal` 네트워크에만 붙은 컨테이너는 포트를 열 수 없어 `postgres-port`를 따로 두었다. 주소 변환을 꺼서 바깥과 연결을 맺지 못하지만 완전한 차단은 아니다. 응답이 필요 없는 패킷과 이 컴퓨터로 가는 연결은 막지 않는다.
+- 정책 엔진으로 가는 네트워크는 둘이다. 하나로 두면 `contract-check`에서 `approvals`에 닿아, 검사 서비스를 장악한 쪽이 책임자의 이름을 적어 승인할 수 있다(ADR-T095-01).
+- `internal` 네트워크에만 붙은 컨테이너는 포트를 열 수 없어 `postgres-port`와 `approvals-port`를 따로 두었다. 하나를 함께 쓰면 승인 창구가 PostgreSQL에 닿는다. 주소 변환을 꺼서 바깥과 연결을 맺지 못하지만 완전한 차단은 아니다. 응답이 필요 없는 패킷과 이 컴퓨터로 가는 연결은 막지 않는다.
 - `internal`은 컨테이너에서 이 컴퓨터로 가는 연결까지 막지는 않는다. 모든 주소(`0.0.0.0`)에 연 이 컴퓨터의 서비스에는 닿을 수 있다.
 - `~/.docker/config.json`에 `proxies`가 있으면 Docker가 `HTTP_PROXY`, `HTTPS_PROXY`를 모든 컨테이너에 넣는다. `compose config`에는 보이지 않는다. 이 구성을 띄울 때는 그 설정을 쓰지 않는다.
-- 밖에 여는 포트는 진입 API(`API_PORT`, 8000), PostgreSQL(`POSTGRES_PORT`, 5432), Langfuse 화면(`LANGFUSE_PORT`, 3000)이고 모두 `127.0.0.1`에만 연다.
-- Docker가 네트워크에 나눠 줄 주소 범위는 기본으로 서른 개쯤이다. 개발용 구성과 Langfuse(아홉), 종단 시험(여덟), 구성 시험(열여섯)을 한꺼번에 띄우면 모자라 `all predefined address pools have been fully subnetted`로 실패한다. 하나를 내리고 다시 한다.
+- 밖에 여는 포트는 진입 API(`API_PORT`, 8000), 승인 창구(`APPROVALS_PORT`, 8010), PostgreSQL(`POSTGRES_PORT`, 5432), Langfuse 화면(`LANGFUSE_PORT`, 3000)이고 모두 `127.0.0.1`에만 연다.
+- Docker가 네트워크에 나눠 줄 주소 범위는 기본으로 서른 개쯤이다. 개발용 구성(열둘. Langfuse를 합치면 열넷), 종단 시험(열셋), 구성 시험(스물여섯) 가운데 둘을 함께 띄우면 모자랄 수 있다. 구성 시험은 개발용 구성을 내리고 돌린다. 모자라면 `all predefined address pools have been fully subnetted`로 실패한다. 하나를 내리고 다시 한다.
 
 ## 이미지
 
 | 이미지 | 쓰는 곳 | 파일 |
 |---|---|---|
-| `aiagenthub-python:local` | `runtime`, `expense-ledger`, `migrate`, `contract-check` | `images/python.Dockerfile` |
+| `aiagenthub-python:local` | `runtime`, `expense-ledger`, `expense-ledger-writer`, `approvals`, `migrate`, `contract-check` | `images/python.Dockerfile` |
 | `aiagenthub-gateway:local` | `gateway` | `images/gateway.Dockerfile` |
 | `aiagenthub-opa:local` | `opa` | `images/opa.Dockerfile` |
 | `aiagenthub-python-test:local` | 종단 시험의 가짜 서버 | `images/python.Dockerfile`의 단계 `test` |
 
 시험용 이미지는 첫 이미지에 `evals` 패키지를 더한 것이다. `make up`은 만들지 않는다.
 
-바뀐 것이 없으면 다시 만들어도 이미지 ID가 그대로고, `make up`을 다시 불러도 `runtime`과 `expense-ledger`는 떠 있던 그대로 남는다. 둘이 이것을 지킨다.
+바뀐 것이 없으면 다시 만들어도 이미지 ID가 그대로고, `make up`을 다시 불러도 `runtime`, `expense-ledger`, `expense-ledger-writer`, `approvals`는 떠 있던 그대로 남는다. 둘이 이것을 지킨다.
 
 - 파이썬 이미지를 만드는 서비스는 `runtime` 하나다. 이미지만 따로 만들려면 `infra/tools/compose.sh build runtime`을 부른다. Compose가 서비스의 이름을 이미지의 라벨로 넣으므로, 이미지를 함께 쓰는 서비스마다 `build`를 적으면 마지막에 태그를 쥔 것이 무엇이냐에 따라 ID가 달라지고 서비스가 다시 만들어진다.
 - `tools/compose.sh`가 `BUILDX_NO_DEFAULT_ATTESTATIONS=1`로 출처 증명을 뺀다. 증명에는 만든 시각이 들어가 이미지 ID가 달라진다. Compose 5.1.3은 이것만으로도 서비스를 다시 만들었고 5.8.1은 그러지 않았다. `compose.yaml`의 `provenance: false`는 5.1.3이 듣지 않아 쓰지 않는다. 증명을 뺀 것은 이 컴퓨터에서만 쓰는 이미지라서 PoC에서 생략한 것이다. 이미지를 내부 저장소에 올리거나 폐쇄망으로 옮길 때는 다시 켠다.
@@ -192,9 +225,10 @@ scripts/e2e.sh evals/e2e/smoke -x    # 일부만. 인자는 pytest로 간다
 | `gateway`의 설정 | `services/gateway/config.test.yaml` (`expense-tester` 허용) |
 | `runtime`의 정의 | `packages/agent-defs/`와 `evals/agent-defs/`를 `infra/.local/e2e-agent-defs/`에 모은 것 |
 | `expense-ledger`의 지연 | `TEST_DELAY_TOOL`, `TEST_DELAY_SECONDS` |
+| `expense-ledger-writer`의 멈춤 | `TEST_WRITER_PAUSE`, `TEST_WRITER_PAUSE_SECONDS` |
 | 컨텍스트 패키지(바꿀 때만) | 시험이 `CONTEXT_PACKAGES_DIR`에 고친 패키지의 디렉터리를 주고 다시 띄우면 그것이 붙는다. 주지 않으면 `packages/context`다 |
 
-- 가짜 서버의 포트(19201, 19211, 19202)와 진입 API(18000), PostgreSQL(15432)을 루프백에 연다. 가짜 서버에는 인증이 없다. 게이트웨이와 MCP 서버의 포트는 열지 않는다.
+- 가짜 서버의 포트(19201, 19211, 19202)와 진입 API(18000), 승인 창구(18010. `E2E_APPROVALS_PORT`로 바꾼다), PostgreSQL(15432)을 루프백에 연다. 가짜 서버에는 인증이 없다. 게이트웨이와 MCP 서버의 포트는 열지 않는다.
 - 시험은 픽스처 `stack`으로 서비스를 죽이고, 멈추고, 설정을 바꾼다. 시험이 끝나면 처음 상태로 되돌아간다. 쓰는 법은 `evals/e2e/smoke/test_controls.py`에 있다.
 - 실패하면 모든 서비스의 로그가 `infra/.local/e2e-logs/`에 남는다. CI는 그 끝부분을 보여 준다.
 - 도중에 끊겨 컨테이너가 남았으면 다음 `make e2e`가 지우고 시작한다.

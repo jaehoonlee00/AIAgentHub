@@ -39,6 +39,7 @@ owns: [evals/real_model/, evals/agent-defs/, evals/e2e/real_model/]
 - 권하는 모델: Opus.
 - T-098~T-100과 함께 돈다. 경로가 겹치지 않는다.
 - PR 104 재검토 댓글의 제안: `test_measures_do_not_block`에 Q1~Q3의 경우를 더하면 R2의 `grounded=False`가 시험에 묶인다.
+- PR 107의 설계 검토가 남긴 것: 실제 모델이 신청 수 제한의 고정 문구(`rate limit exceeded`를 바꾼 것. `contracts/harness/README.md`)를 받고 다시 신청하지 않는지는 아직 재지 않았다. 한 실행에 신청 여섯이 나가는 질문을 묶음에 넣을지 여기서 정한다.
 
 ## 결과
 

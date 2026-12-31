@@ -3,7 +3,8 @@
 M2에서 넓혔다(AC-M2-19). 실행에 Q1 한 번과 AC-M2-10의 호출을 더하고, 찾는 곳에 판정 기록 파일,
 `app.context_packages`의 내용과 판으로 되찾은 것, `contract-check`의 로그와 환경을 더했다
 (docs/architecture/m2.md 7절). M3에서 전용 신청은 정책이 받아 주는 사람의 이름으로 가고, 정책이
-거부한 호출과 정책 엔진(`opa`)의 로그와 환경이 더 들어간다.
+거부한 호출과 정책 엔진(`opa`)의 로그와 환경, 거절한 신청 하나와 승인 창구의 기록과 환경,
+실행 서비스의 로그가 더 들어간다.
 """
 
 import json
@@ -22,6 +23,9 @@ from aiagenthub_evals.tokens import make_token, token_header
 PLANTED = "planted-marker-7f3a9c51"
 # 컨텍스트 패키지의 뜻풀이에 심는 글. 패키지의 내용이 남는 곳을 실제로 뒤지는지 본다.
 DEFINED = "defined-marker-4be81d07"
+# 거절의 사유. 사람이 쓴 글이라 로그와 승인 창구의 기록에 남기지 않는다(contracts/approvals).
+REJECTED = "rejected-marker-91c2f6d8"
+APPROVAL_LOG = "/var/log/approvals/approvals.jsonl"
 # 로그를 남기지 않는 시험용 컨테이너. 다른 서비스의 로그가 비어 있으면 find_secrets가 오류를 낸다.
 SILENT = {"fake-model", "fake-model-2", "fake-otlp", "boundary-client"}
 
@@ -103,6 +107,12 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
     sent = {name: stack.request_transfer(**changes) for name, changes in TRANSFERS.items()}
     assert [name for name, direct in sent.items() if not direct.is_error] == ["가", "나"]
     denied = stack.request_transfer(user=NOT_REQUESTER)
+    # 승인 창구와 실행 서비스를 지나는 결정 하나. 거절이라 원장의 값은 바뀌지 않는다.
+    content = sent["가"].content
+    assert content is not None
+    command = ["python", "-m", "aiagenthub_approvals.cli", "--user", "lead-park", "reject"]
+    command += [content["request_id"], "--reason", REJECTED]
+    stack._run("exec", "-T", "approvals", *command)
     # 기준 지표를 바꾼 뒤의 (라). 판이 하나 더 생긴다.
     third = stack.edit_package(contract_uses_execution_balance)
     reached = stack.request_transfer(**TRANSFERS["라"])
@@ -181,6 +191,8 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
         **recalled,
         "contract-check 환경": stack.environment("contract-check"),
         "opa 환경": stack.environment("opa"),
+        "승인 창구의 기록": stack._file("approvals", APPROVAL_LOG),
+        "approvals 환경": stack.environment("approvals"),
     }
     assert SILENT <= set(stack.services())
     for service in stack.services():
@@ -198,6 +210,10 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
         assert len(decisions_of(judged.call_id, decisions)) == 1
         assert find_secrets({"호출": judged.call_id}, {"판정 기록": sources["판정 기록"]})
     assert decisions_of(unanswered.call_id, decisions) == []
+    # 거절한 결정이 지나간 기록과 두 서비스의 로그를 뒤지고 있다. 사유의 글은 신청 줄에만 있다.
+    for name in ("승인 창구의 기록", "approvals 로그", "expense-ledger-writer 로그"):
+        assert find_secrets({"신청 번호": content["request_id"]}, {name: sources[name]}), name
+    assert find_secrets({"사유": REJECTED}, sources) == ["사유: DB"]
     # 정책 엔진이 판정마다 로그를 남긴다. 그 로그도 뒤지고 있다.
     assert "opa 로그" in sources
     assert find_secrets({"판": third}, {"로그": sources["contract-check 로그"]})
@@ -230,8 +246,14 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
 
     # 검사 서비스에는 자격증명이 없다. 환경의 값은 위에서 뒤졌고, 여기서는 이름과 붙인 파일을 본다.
     # 대조군. 같은 방법이 자격증명을 가진 runtime에서는 찾아낸다.
-    checker = names(str(sources["contract-check 환경"]))
-    assert {name for name in checker if CREDENTIAL_NAME.search(name)} == FROM_THE_IMAGE
+    # 승인 창구도 같다. 실행 서비스가 가진 자격증명은 쓰기 역할의 접속 주소 하나다.
+    writer = names(stack.environment("expense-ledger-writer"))
+    for given, expected in (
+        (names(str(sources["contract-check 환경"])), FROM_THE_IMAGE),
+        (names(str(sources["approvals 환경"])), FROM_THE_IMAGE),
+        (writer, FROM_THE_IMAGE | {"LEDGER_WRITER_DATABASE_URL"}),
+    ):
+        assert {name for name in given if CREDENTIAL_NAME.search(name)} == expected
     runtime = stack.environment("runtime")
     assert {"MODEL_API_KEY", "TOOL_TOKEN_PRIVATE_KEY_FILE"} <= {
         name for name in names(runtime) if CREDENTIAL_NAME.search(name)
@@ -240,8 +262,13 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
     key_file = "test -e /run/secrets/tool-token.pem && echo yes || echo no"
     assert {
         service: stack._run("exec", "-T", service, "sh", "-c", key_file).stdout.strip()
-        for service in ("runtime", "contract-check")
-    } == {"runtime": "yes", "contract-check": "no"}
+        for service in ("runtime", "contract-check", "approvals", "expense-ledger-writer")
+    } == {
+        "runtime": "yes",
+        "contract-check": "no",
+        "approvals": "no",
+        "expense-ledger-writer": "no",
+    }
 
     # 찾는 함수가 듣는지. 질문과 입력에 심은 글은 내용을 남기는 곳에서만 나온다.
     assert set(find_secrets({"심은 글": PLANTED}, sources)) == {

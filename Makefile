@@ -1,4 +1,4 @@
-.PHONY: check check-integration e2e up up-langfuse down
+.PHONY: check check-integration e2e up up-langfuse down reset-ledger
 
 # 저장소 루트의 .env와 infra/.local/의 비밀을 읽어 docker compose를 부른다.
 COMPOSE = ./infra/tools/compose.sh
@@ -32,3 +32,8 @@ up-langfuse:
 # 로컬 실행 구성을 내린다. Langfuse를 쓴 적이 있으면 함께 내린다. 데이터 볼륨은 남는다.
 down:
 	$(COMPOSE) $(if $(wildcard infra/langfuse/.local/otlp.env),$(LANGFUSE)) down
+
+# 전용 신청과 전용을 모두 지워 띄워 둔 원장을 처음으로 되돌린다. 시험과 시연에만 쓴다. postgres가 떠 있어야 한다.
+# 감사 기록, 판정 기록, 승인 창구의 기록은 지우지 않는다. 다른 프로젝트 이름이면 COMPOSE='./infra/tools/compose.sh -p 이름'을 준다.
+reset-ledger:
+	@$(COMPOSE) run --rm --no-deps -T migrate python -m aiagenthub_db.reset_transfers

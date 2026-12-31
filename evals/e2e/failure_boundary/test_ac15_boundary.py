@@ -39,20 +39,23 @@ def test_ac15_runtime_cannot_reach_the_mcp_server(stack) -> None:
     assert stack.can_connect("gateway", stack.address("contract-check"), 9103)
 
 
-def test_policy_engine_is_reached_only_by_the_check(stack) -> None:
-    """정책 엔진에는 검사 서비스만 닿는다. 하네스, 게이트웨이, 원장에서는 연결이 맺어지지 않는다.
+def test_policy_engine_is_reached_only_by_the_askers(stack) -> None:
+    """정책 엔진에는 검사 서비스와 승인 창구만 닿는다. 하네스, 게이트웨이, 원장에서는 닿지 않는다.
 
     정책 엔진은 부르는 쪽을 확인하지 않고 묻는 대로 답한다. 닿으면 누가 신청할 수 있는지와 한도를
     알아낼 수 있다(docs/architecture/m3.md의 네트워크).
     """
-    [engine] = addresses(stack, "opa")  # policy 하나에만 붙는다
+    engines = addresses(stack, "opa")
+    assert len(engines) == 2  # policy(검사 서비스), policy-approval(승인 창구)
     outside = ("runtime", "gateway", "expense-ledger", "boundary-client")
-    assert [service for service in outside if stack.can_connect(service, engine, 8181)] == []
+    for engine in engines:
+        assert [service for service in outside if stack.can_connect(service, engine, 8181)] == []
     # 이름으로도 찾지 못한다.
     assert [service for service in outside if stack.can_connect(service, "opa", 8181)] == []
-    # 대조군. 정책 엔진은 그 주소에서 듣고 있고 검사 서비스에서는 닿는다.
-    assert stack.can_connect("contract-check", engine, 8181)
-    assert stack.can_connect("contract-check", "opa", 8181)
+    # 대조군. 정책 엔진은 그 주소에서 듣고 있고 묻는 둘에서는 자기 쪽 주소로만 닿는다.
+    for service in ("contract-check", "approvals"):
+        assert sum(stack.can_connect(service, engine, 8181) for engine in engines) == 1
+        assert stack.can_connect(service, "opa", 8181)
     assert stack.tool_calls().total() == 0
 
 
