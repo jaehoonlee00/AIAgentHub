@@ -12,6 +12,8 @@ from typing import Any, Literal
 
 import httpx2  # 검사 서비스와 같은 HTTP 클라이언트. 버전은 pyproject.toml에 고정한다
 
+from .identity import Person
+
 logger = logging.getLogger("aiagenthub_approvals.policy")
 
 # 묻고 답을 받기까지. 다시 묻지 않는다(contracts/common.md의 "M3에서 더하는 것"의 시간 제한).
@@ -20,7 +22,10 @@ MAX_DEPARTMENTS = 32  # 실행 서비스가 한 번에 받는 보내는 부서�
 
 Rule = Literal["decide", "list"]
 _VERSION = re.compile(r"[0-9a-f]{64}")
-_KEYS = {"allow", "reason", "departments", "data_version"}
+_KEYS = {"allow", "reason", "departments", "data_version", "identity_source"}
+# 판정에 쓴 자료가 역할과 부서를 어디서 읽었는가. TOKEN이면 물음에 실린 값이다.
+TOKEN = "token"
+IDENTITY_SOURCES = {"policy_data", TOKEN}
 # 물음마다 나올 수 있는 거부의 사유. 다른 물음의 사유가 오면 판정을 받지 못한 것으로 본다.
 _DENIALS = {
     "decide": {"not_budget_owner", "self_approval", "not_permitted"},
@@ -36,6 +41,8 @@ class Verdict:
     reason: str | None = None
     data_version: str | None = None
     departments: tuple[str, ...] = ()  # list를 허용했을 때만
+    # 판정에 쓴 자료의 identity_source. 견주는 데만 쓴다. 기록에는 넣지 않는다.
+    identity_source: str | None = None
 
     def record(self) -> dict[str, str]:
         """승인 창구의 기록에 적는 모양(approval-record.schema.json의 policy)."""
@@ -55,21 +62,26 @@ def read_result(rule: Rule, result: Any) -> Verdict | None:
     allow, version = result.get("allow"), result.get("data_version")
     if type(allow) is not bool or not isinstance(version, str) or not _VERSION.fullmatch(version):
         return None
+    source = result.get("identity_source")
+    if not isinstance(source, str) or source not in IDENTITY_SOURCES:
+        return None
     if not allow:
         reason = result.get("reason")
         if "departments" in result or not isinstance(reason, str) or reason not in _DENIALS[rule]:
             return None
-        return Verdict("deny", reason, version)
+        return Verdict("deny", reason, version, identity_source=source)
     if "reason" in result:
         return None
     if rule != "list":
-        return None if "departments" in result else Verdict("allow", None, version)
+        if "departments" in result:
+            return None
+        return Verdict("allow", None, version, identity_source=source)
     departments = result.get("departments")
     if not isinstance(departments, list) or not 1 <= len(departments) <= MAX_DEPARTMENTS:
         return None
     if not all(isinstance(name, str) and 1 <= len(name) <= 50 for name in departments):
         return None
-    return Verdict("allow", None, version, tuple(departments))
+    return Verdict("allow", None, version, tuple(departments), source)
 
 
 class Policy:
@@ -79,7 +91,7 @@ class Policy:
 
     async def may_decide(
         self,
-        user: str,
+        person: Person,
         action: Literal["approve", "reject"],
         request_id: str,
         requested_by: str,
@@ -87,15 +99,15 @@ class Policy:
     ) -> Verdict:
         """승인이나 거절을 해도 되는가. request와 transfer는 저장된 신청에서 읽은 값이어야 한다."""
         stored = {"request_id": request_id, "requested_by": requested_by, "transfer": transfer}
-        return await self._ask("decide", {"action": action, "request": stored}, user)
+        return await self._ask("decide", {"action": action, "request": stored}, person)
 
-    async def may_list(self, user: str) -> Verdict:
+    async def may_list(self, person: Person) -> Verdict:
         """목록을 보아도 되는가. 허용이면 볼 수 있는 보내는 부서가 함께 온다."""
-        return await self._ask("list", {}, user)
+        return await self._ask("list", {}, person)
 
-    async def _ask(self, rule: Rule, question: dict[str, Any], user: str) -> Verdict:
-        # subject에는 인증에서 얻은 사람만 넣는다. 단계 1에서 역할과 부서는 정책의 자료에 있다.
-        body = {"input": {"rule": rule, "subject": {"id": user}, **question}}
+    async def _ask(self, rule: Rule, question: dict[str, Any], person: Person) -> Verdict:
+        # subject에는 인증에서 얻은 것만 넣는다. 단계 1에서 역할과 부서는 정책의 자료에 있다.
+        body = {"input": {"rule": rule, "subject": person.subject(), **question}}
         try:
             async with asyncio.timeout(TIMEOUT_SECONDS):
                 response = await self._http.post(f"{self._base}/{rule}", json=body)
@@ -111,4 +123,10 @@ class Policy:
             return _unchecked(rule, "policy_invalid")
         # 정의되지 않은 경로에 OPA는 200과 빈 객체로 답한다. result가 없으면 판정이 아니다.
         verdict = read_result(rule, answer.get("result") if isinstance(answer, dict) else None)
-        return verdict or _unchecked(rule, "policy_invalid")
+        if verdict is None:
+            return _unchecked(rule, "policy_invalid")
+        # 로그인 신원으로 물었는데 다른 방식의 자료로 낸 판정이다. 허용이든 거부든 쓰지 않는다
+        # (contracts/policy/README.md의 "자료의 방식을 확인하기"). 역할과 부서가 비었어도 견준다.
+        if person.claims is not None and verdict.identity_source != TOKEN:
+            return _unchecked(rule, "policy_invalid", detail="identity_source")
+        return verdict

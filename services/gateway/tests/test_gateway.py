@@ -914,6 +914,32 @@ async def test_check_is_asked_before_every_tool_call(
 
 
 @pytest.mark.parametrize(
+    "carried",
+    [
+        pytest.param({"roles": ["finance_officer"], "owns": ["영업2팀"]}, id="값이 있다"),
+        pytest.param({"roles": [], "owns": []}, id="둘 다 비었다"),
+        pytest.param({"roles": [], "owns": ["영업2팀"]}, id="하나만 비었다"),
+        pytest.param({"roles": []}, id="하나만 있다"),
+        pytest.param({"roles": "finance_officer", "owns": [1, None]}, id="형식이 틀렸다"),
+    ],
+)
+async def test_the_roles_in_the_token_reach_the_check_unchanged(
+    testing: Gateway, ledger: Ledger, check: Check, carried: dict[str, Any]
+) -> None:
+    """빈 목록과 없는 것이 갈려야 검사 서비스가 자료의 방식을 견준다. 형식은 검사 서비스가 본다."""
+    payload = claims("expense-tester") | carried
+    done = await call(payload, TRANSFER, step_id=str(uuid.uuid4()))
+    assert done.error is None and done.call_id is not None
+    [asked] = check.asked
+    assert {key: asked.metadata[key] for key in ("roles", "owns") if key in asked.metadata} == (
+        carried
+    )
+    # 감사 기록에는 역할과 부서를 남기지 않는다.
+    line = json.dumps(testing.record(done.call_id), ensure_ascii=False)
+    assert "finance_officer" not in line and "영업2팀" not in line
+
+
+@pytest.mark.parametrize(
     ("config", "agent", "tool"),
     [("production", "expense-agent", READ_TOOLS[0]), ("testing", "expense-tester", TRANSFER)],
 )

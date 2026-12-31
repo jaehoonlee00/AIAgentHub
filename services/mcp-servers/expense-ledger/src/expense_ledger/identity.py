@@ -6,6 +6,7 @@
 
 import json
 import re
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -22,6 +23,12 @@ STEP_ID = "x-tool-step-id"
 _IDENTIFIER = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 _UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 _CLAIMS = {"iss", "aud", "sub", "act", "sid", "run_id", "iat", "exp"}
+# 단계 2에서 실린다. 둘 다 있거나 둘 다 없다. 꼴만 보고 값은 읽지 않는다(ADR-T104-03).
+_OPTIONAL = {"roles", "owns"}
+_ROLE = re.compile(r"[a-z][a-z0-9_]{0,39}")
+MAX_ROLES, MAX_OWNS, MAX_DEPARTMENT = 8, 32, 50
+MAX_LIFETIME_SECONDS = 300
+MAX_AHEAD_SECONDS = 60  # 발급한 곳의 시계가 앞선 만큼. exp에는 여유를 두지 않는다
 _SCHEME = "Bearer "
 
 
@@ -111,6 +118,11 @@ class Verifier:
             raise RejectedError("token_invalid") from None
         if not _fits(claims):
             raise RejectedError("token_claims")
+        if (
+            claims["exp"] - claims["iat"] > MAX_LIFETIME_SECONDS
+            or claims["iat"] - time.time() > MAX_AHEAD_SECONDS
+        ):
+            raise RejectedError("token_lifetime")
         return Identity(claims["sub"], claims["act"]["sub"], claims["sid"], claims["run_id"])
 
 
@@ -118,7 +130,7 @@ def _fits(claims: Mapping[str, Any]) -> bool:
     """contracts/gateway/token.schema.json의 꼴. 서명이 맞아도 꼴이 다르면 받지 않는다."""
     act = claims.get("act")
     return (
-        claims.keys() == _CLAIMS
+        claims.keys() in (_CLAIMS, _CLAIMS | _OPTIONAL)
         and claims["aud"] == AUDIENCE
         and _identifier(claims["sub"])
         and isinstance(act, dict)
@@ -129,6 +141,25 @@ def _fits(claims: Mapping[str, Any]) -> bool:
             for name in ("sid", "run_id")
         )
         and all(type(claims[name]) is int for name in ("iat", "exp"))
+        and (
+            "roles" not in claims or (_role_names(claims["roles"]) and _departments(claims["owns"]))
+        )
+    )
+
+
+def _role_names(value: Any) -> bool:
+    return (
+        isinstance(value, list)
+        and len(value) <= MAX_ROLES
+        and all(isinstance(name, str) and _ROLE.fullmatch(name) for name in value)
+    )
+
+
+def _departments(value: Any) -> bool:
+    return (
+        isinstance(value, list)
+        and len(value) <= MAX_OWNS
+        and all(isinstance(name, str) and 1 <= len(name) <= MAX_DEPARTMENT for name in value)
     )
 
 

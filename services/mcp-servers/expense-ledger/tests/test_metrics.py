@@ -480,6 +480,7 @@ def extra(record: logging.LogRecord) -> tuple[str, int]:
 
 def settings(directory: Path, package: str = "finance-budget") -> config.Settings:
     env = {
+        "LEDGER_CREDENTIALS_SOURCE": "env",
         "LEDGER_DATABASE_URL": "postgresql://x@db/x",
         "LEDGER_INTAKE_DATABASE_URL": "postgresql://y@db/x",
         "TOOL_TOKEN_JWKS_FILE": "/keys/jwks.json",

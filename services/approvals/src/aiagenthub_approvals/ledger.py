@@ -25,7 +25,7 @@ from pydantic import (
 from .text import is_stored_reason, is_visible
 
 # 신청을 읽는 것(하나, 목록)을 기다리는 시간. 읽기 3초, 정책 1초, 결정 15초를 더해도
-# 승인 창구를 부르는 쪽의 20초 안에 끝난다.
+# 승인 창구를 부르는 쪽의 25초 안에 끝난다(contracts/common.md).
 READ_SECONDS = 3.0
 # 승인이나 거절의 답을 기다리는 시간(contracts/common.md의 "M3에서 더하는 것"의 시간 제한).
 DECIDE_SECONDS = 15.0
@@ -42,6 +42,8 @@ _REFUSALS = {
     "request_not_found": 404,
     "already_decided": 409,
     "ledger_unavailable": 503,
+    # 금고에서 DB의 자격증명을 받지 못했다. ledger_unavailable과 같은 보장이다(단계 2).
+    "credentials_unavailable": 503,
 }
 
 

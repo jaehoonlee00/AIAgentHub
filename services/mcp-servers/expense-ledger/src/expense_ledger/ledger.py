@@ -4,6 +4,7 @@
 """
 
 from collections.abc import Collection, Sequence
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import date
 from typing import Any, LiteralString
@@ -11,6 +12,12 @@ from typing import Any, LiteralString
 from psycopg import AsyncConnection, IsolationLevel
 from psycopg.rows import class_row
 from psycopg_pool import AsyncConnectionPool
+
+from expense_ledger.config import Settings
+from expense_ledger.credentials import Connections, Role, VaultConnections
+
+READER = Role("database/static-creds/ledger-reader", "ledger_reader")
+MAX_CONNECTIONS = 10
 
 
 @dataclass(frozen=True)
@@ -91,12 +98,20 @@ async def _configure(conn: AsyncConnection) -> None:
     await conn.set_read_only(True)
 
 
+def connections(settings: Settings) -> AbstractAsyncContextManager[Connections]:
+    """읽기 역할의 접속을 빌려주는 것. 자격증명이 오는 곳은 설정이 정한다."""
+    if settings.vault is not None:
+        return VaultConnections(settings.vault, READER, _configure, MAX_CONNECTIONS)
+    assert settings.database_url is not None
+    return open_pool(settings.database_url.get_secret_value())
+
+
 def open_pool(database_url: str) -> AsyncConnectionPool:
     return AsyncConnectionPool(
         database_url,
         kwargs={"connect_timeout": 5},
         min_size=1,
-        max_size=10,
+        max_size=MAX_CONNECTIONS,
         timeout=5,
         configure=_configure,
         check=AsyncConnectionPool.check_connection,  # DB를 다시 띄워도 이어서 돈다
@@ -105,7 +120,7 @@ def open_pool(database_url: str) -> AsyncConnectionPool:
 
 
 async def read_budget(
-    pool: AsyncConnectionPool, department: str, expense_item: str, quarter: str
+    pool: Connections, department: str, expense_item: str, quarter: str
 ) -> Budget | None:
     key = (department, expense_item, quarter)
     async with pool.connection() as conn:
@@ -143,7 +158,7 @@ async def read_budget(
 
 
 async def read_cells(
-    pool: AsyncConnectionPool,
+    pool: Connections,
     departments: Sequence[str],
     expense_items: Sequence[str],
     quarters: Sequence[str],

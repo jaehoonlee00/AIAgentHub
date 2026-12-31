@@ -14,6 +14,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = "packages/policy/data/aiagenthub/org/data.json"
+TOKEN_DATA = "packages/policy/data-token/aiagenthub/org/data.json"
 CONTROLS = "packages/policy/controls.yaml"
 CONFIG = "services/gateway/config.yaml"
 TEST_CONFIG = "services/gateway/config.test.yaml"
@@ -53,8 +54,8 @@ def replace(root: Path, file: str, old: str, new: str) -> None:
     path.write_text(text.replace(old, new, 1), encoding="utf-8")
 
 
-def edit_data(root: Path, **changes: object) -> None:
-    path = root / DATA
+def edit_data(root: Path, file: str = DATA, **changes: object) -> None:
+    path = root / file
     org = json.loads(path.read_text(encoding="utf-8"))
     org.update(changes)
     path.write_text(json.dumps(org, ensure_ascii=False), encoding="utf-8")
@@ -136,7 +137,7 @@ def test_malformed_data_or_controls_fail(
     fails_with(check(root, opa), file, expected)
 
 
-@pytest.mark.parametrize("file", [DATA, CONTROLS])
+@pytest.mark.parametrize("file", [DATA, TOKEN_DATA, CONTROLS])
 def test_missing_file_fails(root: Path, opa: str, file: str) -> None:
     (root / file).unlink()
     fails_with(check(root, opa), f"{file}: 파일이 없다")
@@ -191,6 +192,35 @@ def test_without_a_context_package_fails(root: Path, opa: str) -> None:
 def test_token_source_with_users_fails(root: Path, opa: str) -> None:
     edit_data(root, identity_source="token")
     fails_with(check(root, opa), "identity_source가 token인데 users가 비어 있지 않다")
+
+
+def test_token_data_with_users_fails(root: Path, opa: str) -> None:
+    users = json.loads((root / DATA).read_text(encoding="utf-8"))["users"]
+    edit_data(root, TOKEN_DATA, users=users)
+    fails_with(check(root, opa), TOKEN_DATA, "identity_source가 token인데 users가 비어 있지 않다")
+
+
+@pytest.mark.parametrize("file", [DATA, TOKEN_DATA])
+def test_limits_of_the_two_data_must_be_the_same(root: Path, opa: str, file: str) -> None:
+    edit_data(root, file, transfer={"per_request_limit": 2000000})
+    fails_with(check(root, opa), "두 자료의 한도(transfer.per_request_limit)가 다르다")
+
+
+def test_data_of_the_wrong_kind_fails(root: Path, opa: str) -> None:
+    """디렉터리의 이름과 방식이 어긋나면 구성이 맞게 붙여도 다른 방식의 자료가 붙는다."""
+    one, other = (root / DATA).read_bytes(), (root / TOKEN_DATA).read_bytes()
+    (root / DATA).write_bytes(other)
+    (root / TOKEN_DATA).write_bytes(one)
+    fails_with(
+        check(root, opa),
+        "data/의 identity_source는 policy_data여야 한다",
+        "data-token/의 identity_source는 token여야 한다",
+    )
+
+
+def test_second_file_under_the_token_data_fails(root: Path, opa: str) -> None:
+    (root / "packages/policy/data-token/users.json").write_text("{}", encoding="utf-8")
+    fails_with(check(root, opa), "packages/policy/data-token/users.json", "data.json 하나여야 한다")
 
 
 # --- 4. 허용된 쓰기 도구는 통제 선언에 있다
@@ -322,6 +352,17 @@ def test_declared_tool_without_a_contract_fails(root: Path, opa: str) -> None:
 def test_contract_whose_tool_cannot_be_read_fails(root: Path, opa: str) -> None:
     replace(root, PACKAGE, "tool: request_budget_transfer", "tool: [request_budget_transfer]")
     fails_with(check(root, opa), PACKAGE, "contracts의 tool을 읽을 수 없다")
+
+
+@pytest.mark.parametrize("text", ["", "- contracts\n", "계약\n"], ids=["빈 파일", "목록", "글"])
+def test_package_that_is_not_an_object_fails(root: Path, opa: str, text: str) -> None:
+    """계약이 없는 패키지로 읽고 지나가지 않는다."""
+    path = root / "packages/context/another/package.yaml"
+    path.parent.mkdir()
+    path.write_text(text, encoding="utf-8")
+    fails_with(
+        check(root, opa), "packages/context/another/package.yaml", "행동 계약을 읽을 수 없다"
+    )
 
 
 # --- 6. Rego의 시험

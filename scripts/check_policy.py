@@ -6,13 +6,15 @@ contracts/policy/README.md의 "검사" 일곱을 본다.
 1. 자료가 org.schema.json에, 통제 선언이 controls.schema.json에 맞는다.
 2. 자료의 owns에 든 부서가 모두 컨텍스트 패키지에 정의된 부서의 이름이다.
 3. identity_source가 token이면 users가 비어 있다.
+   자료는 구성마다 하나씩 둘이다. 단계 1의 data/는 policy_data, 단계 2의 data-token/은 token이고
+   두 자료의 한도가 같다.
 4. 허용된 도구(운영 설정과 시험 설정의 allow) 가운데 readOnlyHint가 true가 아닌 것은
    모두 통제 선언에 있다.
 5. 통제 선언의 도구는 모두 contracts/tools/에 있는 도구다.
 6. Rego의 시험(opa test)이 통과한다.
 7. 컨텍스트 패키지에 행동 계약이 있는 도구와 통제 선언의 도구가 같다.
 
-더 보는 것이 하나 있다. contracts/policy/의 예에 든 data_version이 진짜 자료의 판과 같다.
+더 보는 것이 하나 있다. contracts/policy/의 예에 든 data_version이 data/의 자료의 판과 같다.
 
 OPA 실행 파일은 --opa나 환경 변수 OPA_BIN으로 받고, 없으면 scripts/fetch-opa.sh로 받는다.
 받지 못하면 실패한다. 건너뛰지 않는다.
@@ -36,7 +38,11 @@ from jsonschema.exceptions import best_match
 
 REPOSITORY = Path(__file__).resolve().parent.parent
 POLICY = Path("packages/policy")
-DATA = POLICY / "data/aiagenthub/org/data.json"
+DATA_FILE = Path("aiagenthub/org/data.json")
+DATA = POLICY / "data" / DATA_FILE
+# 자료의 디렉터리와 그 identity_source. 구성은 둘 가운데 하나만 OPA에 붙인다.
+# 두 디렉터리의 방식이 바뀌어 있으면 구성이 맞게 붙여도 다른 방식의 자료가 붙는다.
+SOURCES = {"data": "policy_data", "data-token": "token"}
 CONTROLS = POLICY / "controls.yaml"
 # opa run과 opa test에 넘기는 경로. 디렉터리 전체를 넘기지 않는다. 통제 선언이 자료로 읽힌다.
 POLICY_PATHS = ("transfer.rego", "authz.rego", "data")
@@ -111,14 +117,28 @@ class Checker:
         return names
 
     def check_data(self) -> Any:
-        """검사 1(자료), 2, 3. 형식에 맞는 자료를 돌려준다."""
-        # OPA는 data/ 아래의 모든 파일을 읽는다. 자료는 한 파일이어야 한다.
-        directory = self.root / POLICY / "data"
-        for extra in sorted(path for path in directory.rglob("*") if path.is_file()):
-            if extra != self.root / DATA:
+        """검사 1(자료), 2, 3. 두 자료를 본다. 형식에 맞는 data/의 자료를 돌려준다."""
+        checked = {name: self.check_org(name, source) for name, source in SOURCES.items()}
+        limits = {
+            name: org["transfer"]["per_request_limit"]
+            for name, org in checked.items()
+            if org is not None
+        }
+        if len(set(limits.values())) > 1:
+            shown = ", ".join(f"{name}/ {limit}" for name, limit in limits.items())
+            self.err(POLICY, f"두 자료의 한도(transfer.per_request_limit)가 다르다: {shown}")
+        return checked["data"]
+
+    def check_org(self, name: str, source: str) -> Any:
+        """자료 하나. 형식에 맞지 않으면 None이다."""
+        directory = POLICY / name
+        file = directory / DATA_FILE
+        # OPA는 디렉터리 아래의 모든 파일을 읽는다. 자료는 한 파일이어야 한다.
+        for extra in sorted(p for p in (self.root / directory).rglob("*") if p.is_file()):
+            if extra != self.root / file:
                 self.err(extra.relative_to(self.root), "정책의 자료는 data.json 하나여야 한다")
-        org = self.load(DATA)
-        if org is None or not self.conforms(DATA, org, "org.schema.json"):
+        org = self.load(file)
+        if org is None or not self.conforms(file, org, "org.schema.json"):
             return None
         departments = self.departments()
         if departments is not None:
@@ -126,12 +146,14 @@ class Checker:
                 for department in entry["owns"]:
                     if department not in departments:
                         self.err(
-                            DATA,
+                            file,
                             f"users.{user}.owns: 컨텍스트 패키지에 정의된 부서가 아니다: "
                             f"{department}",
                         )
         if org["identity_source"] == "token" and org["users"]:
-            self.err(DATA, "identity_source가 token인데 users가 비어 있지 않다")
+            self.err(file, "identity_source가 token인데 users가 비어 있지 않다")
+        if org["identity_source"] != source:
+            self.err(file, f"{name}/의 identity_source는 {source}여야 한다")
         return org
 
     def tools(self) -> dict[str, bool] | None:
@@ -196,10 +218,14 @@ class Checker:
             return None
         for package in packages:
             relative = package.relative_to(self.root)
+            before = len(self.errors)
             document = self.load(relative)
-            if document is None:
+            if not isinstance(document, dict):
+                # 빈 파일이나 목록이면 계약이 있는지 알 수 없다. 읽지 못한 것은 load가 이미 적었다.
+                if len(self.errors) == before:
+                    self.err(relative, "객체가 아니다. 행동 계약을 읽을 수 없다")
                 return None
-            contracts = document.get("contracts") if isinstance(document, dict) else None
+            contracts = document.get("contracts")
             if contracts is None:
                 continue
             try:

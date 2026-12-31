@@ -6,7 +6,8 @@
   "type": "object",
   "required": [
     "allow",
-    "data_version"
+    "data_version",
+    "identity_source"
   ],
   "additionalProperties": false,
   "properties": {
@@ -36,6 +37,13 @@
       "type": "string",
       "pattern": "^[0-9a-f]{64}$",
       "description": "판정에 쓴 자료의 판. 자료를 키 순서로, 빈칸 없이, 한글을 그대로 둔 JSON으로 적은 글(UTF-8)의 SHA-256이다. OPA가 crypto.sha256(json.marshal(data.aiagenthub.org))로 계산한다"
+    },
+    "identity_source": {
+      "enum": [
+        "policy_data",
+        "token"
+      ],
+      "description": "판정에 쓴 자료의 identity_source(org.schema.json). 로그인 토큰의 신원으로 물은 쪽은 이 값이 token이 아니면 allow가 무엇이든 판정을 받지 못한 것(policy_invalid)으로 읽는다. 견주는 때는 README.md의 '자료의 방식을 확인하기'에 있다"
     }
   },
   "if": {
@@ -65,19 +73,22 @@
   "examples": [
     {
       "allow": true,
-      "data_version": "b17ab522cdc281da8768f38cf9bf25c2c2797b4f9ac10b972cbdf8ab73fd4f29"
+      "data_version": "b17ab522cdc281da8768f38cf9bf25c2c2797b4f9ac10b972cbdf8ab73fd4f29",
+      "identity_source": "policy_data"
     },
     {
       "allow": false,
       "reason": "over_limit",
-      "data_version": "b17ab522cdc281da8768f38cf9bf25c2c2797b4f9ac10b972cbdf8ab73fd4f29"
+      "data_version": "b17ab522cdc281da8768f38cf9bf25c2c2797b4f9ac10b972cbdf8ab73fd4f29",
+      "identity_source": "policy_data"
     },
     {
       "allow": true,
       "departments": [
         "영업2팀"
       ],
-      "data_version": "b17ab522cdc281da8768f38cf9bf25c2c2797b4f9ac10b972cbdf8ab73fd4f29"
+      "data_version": "b17ab522cdc281da8768f38cf9bf25c2c2797b4f9ac10b972cbdf8ab73fd4f29",
+      "identity_source": "policy_data"
     }
   ]
 }

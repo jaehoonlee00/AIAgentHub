@@ -21,6 +21,7 @@ POLICY_RECORD = Draft202012Validator(
     DECISION_DOCUMENT["properties"]["policy"] | {"$schema": DECISION_DOCUMENT["$schema"]}
 )
 
+STAMP = {"data_version": DATA_VERSION, "identity_source": "policy_data"}
 RESULTS: list[Any] = [
     allow(),
     deny("not_requester"),
@@ -32,19 +33,28 @@ RESULTS: list[Any] = [
     "allow",
     {"allow": True},
     {"allow": False, "reason": "not_permitted"},
-    {"allow": False, "data_version": DATA_VERSION},
-    {"allow": "true", "data_version": DATA_VERSION},
-    {"allow": 1, "data_version": DATA_VERSION},
-    {"allow": None, "data_version": DATA_VERSION},
-    {"allow": True, "data_version": DATA_VERSION[:-1]},
-    {"allow": True, "data_version": DATA_VERSION.upper()},
-    {"allow": True, "data_version": 7},
+    {"allow": False, **STAMP},
+    {"allow": "true", **STAMP},
+    {"allow": 1, **STAMP},
+    {"allow": None, **STAMP},
+    allow() | {"data_version": DATA_VERSION[:-1]},
+    allow() | {"data_version": DATA_VERSION.upper()},
+    allow() | {"data_version": 7},
     allow() | {"reason": "over_limit"},
     allow() | {"extra": 1},
     deny("unknown"),
     deny("not_permitted") | {"departments": ["영업2팀"]},
-    {"allow": False, "reason": None, "data_version": DATA_VERSION},
-    {"allow": False, "reason": ["over_limit"], "data_version": DATA_VERSION},
+    {"allow": False, "reason": None, **STAMP},
+    {"allow": False, "reason": ["over_limit"], **STAMP},
+    # 자료의 방식이 없거나 모르는 값이면 판정이 아니다.
+    allow("token"),
+    deny("not_requester", "token"),
+    {"allow": True, "data_version": DATA_VERSION},
+    {"allow": False, "reason": "not_requester", "data_version": DATA_VERSION},
+    allow("header"),
+    allow("Token"),
+    allow() | {"identity_source": None},
+    allow() | {"identity_source": ["token"]},
 ]
 
 
@@ -56,6 +66,8 @@ def test_only_results_that_fit_the_schema_are_verdicts(result: Any) -> None:
         assert verdict.outcome == ("allow" if result["allow"] else "deny")
         assert verdict.reason == result.get("reason")
         assert verdict.data_version == DATA_VERSION
+        assert verdict.identity_source == result["identity_source"]
+        assert "identity_source" not in verdict.record()
         POLICY_RECORD.validate(verdict.record())
 
 
@@ -67,7 +79,7 @@ def test_only_results_that_fit_the_schema_are_verdicts(result: Any) -> None:
         pytest.param(deny("not_budget_owner"), id="승인과 목록의 사유"),
         pytest.param(allow() | {"departments": ["영업2팀"]}, id="목록의 답"),
         # 스키마의 패턴(^…$)은 파이썬 jsonschema에서 끝의 줄 바꿈을 받는다. 여기서는 받지 않는다.
-        pytest.param({"allow": True, "data_version": DATA_VERSION + "\n"}, id="끝의 줄 바꿈"),
+        pytest.param(allow() | {"data_version": DATA_VERSION + "\n"}, id="끝의 줄 바꿈"),
     ],
 )
 def test_answers_of_other_questions_are_not_verdicts(result: Any) -> None:

@@ -4,6 +4,7 @@
 """
 
 import secrets
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from typing import Any, LiteralString
 
@@ -11,7 +12,12 @@ from psycopg import AsyncConnection, errors
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
+from expense_ledger.config import Settings
+from expense_ledger.credentials import Connections, Role, VaultConnections
 from expense_ledger.identity import Identity
+
+INTAKE = Role("database/static-creds/ledger-intake", "ledger_intake")
+MAX_CONNECTIONS = 5
 
 # Crockford Base32. 숫자와 헷갈리는 I, L, O, U가 없다.
 _ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
@@ -72,19 +78,26 @@ class Accepted:
     replayed: bool = False  # 같은 단계의 재호출이라 있던 줄로 답했다
 
 
+async def _configure(conn: AsyncConnection) -> None:
+    await conn.set_autocommit(True)  # 문장마다 바로 커밋한다
+
+
+def connections(settings: Settings) -> AbstractAsyncContextManager[Connections]:
+    """접수 역할의 접속을 빌려주는 것. 자격증명이 오는 곳은 설정이 정한다."""
+    if settings.vault is not None:
+        return VaultConnections(settings.vault, INTAKE, _configure, MAX_CONNECTIONS)
+    assert settings.intake_database_url is not None
+    return open_pool(settings.intake_database_url.get_secret_value())
+
+
 def open_pool(database_url: str) -> AsyncConnectionPool:
-    """접수 역할의 접속. 문장마다 바로 커밋한다."""
-
-    async def configure(conn: AsyncConnection) -> None:
-        await conn.set_autocommit(True)
-
     return AsyncConnectionPool(
         database_url,
         kwargs={"connect_timeout": 5},
         min_size=1,
-        max_size=5,
+        max_size=MAX_CONNECTIONS,
         timeout=5,
-        configure=configure,
+        configure=_configure,
         check=AsyncConnectionPool.check_connection,
         open=False,
     )
@@ -141,7 +154,7 @@ async def _existing(conn: AsyncConnection, intake: Intake) -> Accepted:
     return Accepted(found["request_id"], pending=found["status"] == "pending", replayed=True)
 
 
-async def of_session(pool: AsyncConnectionPool, session_id: str) -> list[dict[str, Any]]:
+async def of_session(pool: Connections, session_id: str) -> list[dict[str, Any]]:
     """그 세션에서 접수된 신청과 지금의 상태. 읽기 전용 접속의 한 시점에서 읽는다."""
     async with pool.connection() as conn:
         cursor = await conn.cursor(row_factory=dict_row).execute(

@@ -1,0 +1,7 @@
+{
+  "identity_source": "token",
+  "transfer": {
+    "per_request_limit": 3000000
+  },
+  "users": {}
+}

@@ -2,7 +2,7 @@
 id: T-106
 title: 승인 창구의 토큰 검증, 정책이 역할과 부서를 토큰에서 읽기
 role: backend-dev
-status: todo
+status: done
 phase: 4
 milestone: M3
 depends_on: [T-103, T-104, T-115, T-120]
@@ -59,4 +59,28 @@ owns: [services/approvals/, packages/policy/, services/gateway/, contracts/gatew
 
 ## 결과
 
-(끝낼 때 채운다)
+**한 일.**
+
+- 승인 창구(`services/approvals/`): `IDENTITY_MODE`(`header`, `oidc`)를 필수로 읽는다. `oidc`에서는 `contracts/identity/README.md`의 표 열 줄을 차례로 보고, 공개 키는 처음 필요할 때 읽는다(새 파일 `jwks.py`). 역할과 부서를 비었어도 정책의 물음에 싣고, 판정의 `identity_source`가 `token`이 아니면 허용이든 거부든 쓰지 않는다. `credentials_unavailable`을 전한다. 명령에 `--token-file`을 더했다.
+- 정책(`packages/policy/`): 세 규칙의 답이 자료의 `identity_source`를 싣는다. 단계 2의 자료 `data-token/`을 더했다. 단계 1의 `data/`는 그대로다.
+- 검사 서비스와 게이트웨이의 설정(`services/gateway/`): 두 설정이 `roles`와 `owns`를 토큰에서 넘긴다. 검사 서비스는 둘이 함께 있는지와 형식을 보고 물음에 넣으며, 자료의 방식을 견준다. 설정 검사는 기준 설정까지 함께 바꿔도 두 식이 빠지거나 다른 곳에서 읽으면 실패하고, 허용 규칙에 역할이나 부서가 나와도 실패한다.
+- `contracts/pending/gateway/`와 `contracts/pending/policy/`를 제자리로 옮겼다.
+- `scripts/check_policy.py`: 두 자료를 모두 보고, 디렉터리마다 정해진 방식인지와 두 한도가 같은지 본다. 객체가 아닌 `package.yaml`은 계약이 없는 것으로 읽지 않고 실패한다.
+
+**`owns` 밖에서 고친 것.** `infra/tests/test_compose.py`의 한 곳. 띄운 OPA의 답의 키를 정확히 견주는 시험에 `identity_source`를 더했다.
+
+**검증.**
+
+- `make check`: `3094 passed, 2 skipped`(T-105, T-116을 받아 맞춘 뒤), `== 결과: 통과`.
+- `make check-integration`(맞추기 전): 591개 통과(74 + 340 + 177. 세 몫으로 나눴다)
+- `make e2e`(맞추기 전): `133 passed`. 맞춘 뒤의 것은 CI가 돌린다
+
+**가정한 것과 확인하지 못한 것.** 토큰과 공개 키는 시험이 만든 것이다. 진짜 Keycloak이 낸 토큰으로는 돌려 보지 않았다(구성은 T-108, 종단 시험은 T-109). 진입 API가 클레임을 싣는 것(T-105)과도 아직 붙여 보지 않았다. 지금의 구성은 모두 `header`와 `data/`라 동작이 바뀌지 않는다.
+
+**계약이 막지 않는 것.** `iat`가 미래인 로그인 토큰은 승인 창구도 받는다(진입 API와 같다. PR 125의 검토). 만들려면 Keycloak의 서명 키가 있어야 한다. 뒤에 한 작업으로 함께 맞춘다.
+
+**다음 작업이 알 것.** 단계 2의 구성(T-108)은 OPA에 `data` 자리에 `packages/policy/data-token`을 붙인다. 둘을 함께 붙이지 않는다.
+
+**새로 생긴 일.** `contracts/gateway/README.md`의 감사 기록 설명에 `reason`이 `DownstreamDisconnect`일 수 있다고 적는 제안(T-120의 막지 않는 제안)은 이 작업의 `owns` 밖이라 넣지 않았다. 승인 창구에서 하지 않은 것은 `services/approvals/README.md`에 적었다.
+
+**사람 결정이 필요한 것.** 없다.
