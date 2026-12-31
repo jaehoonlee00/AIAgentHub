@@ -137,7 +137,7 @@
             "failed",
             "unknown"
           ],
-          "description": "실행 서비스가 답한 신청의 상태. 실행 서비스가 바뀐 것이 없다고 답했으면(409, 503 ledger_unavailable 등. README.md의 \"실행 서비스의 답을 읽는 방법\") 승인 창구가 결정에 앞서 읽은 상태다. unknown은 답을 받지 못한 것이다(시간 초과, 연결 끊김). 이때 원장에 반영됐는지는 신청을 다시 읽어야 안다"
+          "description": "실행 서비스가 답한 신청의 상태. 실행 서비스가 바뀐 것이 없다고 답했으면(409, 503 ledger_unavailable, 단계 2의 503 credentials_unavailable 등. README.md의 \"실행 서비스의 답을 읽는 방법\") 승인 창구가 결정에 앞서 읽은 상태다. unknown은 답을 받지 못한 것이다(시간 초과, 연결 끊김). 이때 원장에 반영됐는지는 신청을 다시 읽어야 안다"
         },
         "applied": {
           "type": [

@@ -35,6 +35,7 @@ from aiagenthub_evals.decisions import Decision, read_decisions
 from aiagenthub_evals.fake_model import FakeModel
 from aiagenthub_evals.fake_otlp import FakeOtlp
 from aiagenthub_evals.logs import count_tool_received, log_events
+from aiagenthub_evals.parts import part_of
 from aiagenthub_evals.scenarios import REQUESTER, TRANSFER, TRANSFER_TOOL
 from aiagenthub_evals.scenarios import query as metric_query
 from aiagenthub_evals.scenarios_m3 import ITEM, QUARTER
@@ -150,12 +151,22 @@ print(json.dumps({"status": answer.status_code, "body": answer.text}))
 """
 
 
-def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     # 표시를 빠뜨린 시험이 make check에서 Docker를 띄우지 않게 여기서 붙인다.
     here = Path(__file__).parent
-    for item in items:
-        if item.path.is_relative_to(here):
-            item.add_marker(pytest.mark.e2e)
+    ours = [item for item in items if item.path.is_relative_to(here)]
+    for item in ours:
+        item.add_marker(pytest.mark.e2e)
+    part = os.environ.get("E2E_PART")
+    if part is None:
+        return
+    try:
+        _, others = part_of(ours, part)
+    except ValueError as error:
+        raise pytest.UsageError(str(error)) from None
+    config.hook.pytest_deselected(items=others)
+    left_out = set(others)
+    items[:] = [item for item in items if item not in left_out]
 
 
 @dataclass(frozen=True)

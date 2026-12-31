@@ -142,7 +142,7 @@ make up
 Langfuse를 합치면 `langfuse-backend`와 `langfuse-ui`가 더해진다(`infra/langfuse/README.md`).
 
 - 정책 엔진으로 가는 네트워크는 둘이다. 하나로 두면 `contract-check`에서 `approvals`에 닿아, 검사 서비스를 장악한 쪽이 책임자의 이름을 적어 승인할 수 있다(ADR-T095-01).
-- `internal` 네트워크에만 붙은 컨테이너는 포트를 열 수 없어 `postgres-port`와 `approvals-port`를 따로 두었다. 하나를 함께 쓰면 승인 창구가 PostgreSQL에 닿는다. 주소 변환을 꺼서 바깥과 연결을 맺지 못하지만 완전한 차단은 아니다. 응답이 필요 없는 패킷과 이 컴퓨터로 가는 연결은 막지 않는다.
+- `internal` 네트워크에만 붙은 컨테이너는 포트를 열 수 없어 `postgres-port`와 `approvals-port`를 따로 두었다. 하나를 함께 쓰면 승인 창구가 PostgreSQL에 닿는다. 주소 변환을 꺼서 바깥과 연결을 맺지 못하지만 완전한 차단은 아니다. 응답이 필요 없는 패킷과 이 컴퓨터로 가는 연결은 막지 않는다. 이름 풀이도 남는다. 이런 네트워크의 컨테이너는 Docker의 DNS로 바깥 이름을 풀 수 있어, 승인 창구가 장악되면 이름 풀이에 실어 적은 양의 자료를 내보낼 수 있다. 승인 창구에 비밀이 없고 `postgres-port`도 같은 방식이라 막지 않았다. 폐쇄망 검증에서 다시 본다.
 - `internal`은 컨테이너에서 이 컴퓨터로 가는 연결까지 막지는 않는다. 모든 주소(`0.0.0.0`)에 연 이 컴퓨터의 서비스에는 닿을 수 있다.
 - `~/.docker/config.json`에 `proxies`가 있으면 Docker가 `HTTP_PROXY`, `HTTPS_PROXY`를 모든 컨테이너에 넣는다. `compose config`에는 보이지 않는다. 이 구성을 띄울 때는 그 설정을 쓰지 않는다.
 - 밖에 여는 포트는 진입 API(`API_PORT`, 8000), 승인 창구(`APPROVALS_PORT`, 8010), PostgreSQL(`POSTGRES_PORT`, 5432), Langfuse 화면(`LANGFUSE_PORT`, 3000)이고 모두 `127.0.0.1`에만 연다.
@@ -213,6 +213,7 @@ infra/tools/cloud.sh down            # make down 자리
 ```
 make e2e
 scripts/e2e.sh evals/e2e/smoke -x    # 일부만. 인자는 pytest로 간다
+E2E_PART=2/3 make e2e                # 셋으로 나눈 것 가운데 둘째 몫만
 ```
 
 `evals/e2e/conftest.py`가 `compose.yaml`에 `compose.e2e.yaml`을 덧붙여 새 볼륨으로 띄우고, 끝나면 볼륨까지 지운다. 개발용 구성과 프로젝트 이름(`aiagenthub-e2e`), 키, 포트가 달라 함께 떠 있어도 된다. `.env`는 읽지 않는다. 구성이 읽는 변수 가운데 셸에서 받는 것은 내려받는 곳을 바꾸는 변수(`BUILD_CA_FILE` 등)뿐이고, 나머지는 셸에 있어도 지우고 띄운다.
@@ -231,6 +232,7 @@ scripts/e2e.sh evals/e2e/smoke -x    # 일부만. 인자는 pytest로 간다
 - 가짜 서버의 포트(19201, 19211, 19202)와 진입 API(18000), 승인 창구(18010. `E2E_APPROVALS_PORT`로 바꾼다), PostgreSQL(15432)을 루프백에 연다. 가짜 서버에는 인증이 없다. 게이트웨이와 MCP 서버의 포트는 열지 않는다.
 - 시험은 픽스처 `stack`으로 서비스를 죽이고, 멈추고, 설정을 바꾼다. 시험이 끝나면 처음 상태로 되돌아간다. 쓰는 법은 `evals/e2e/smoke/test_controls.py`에 있다.
 - 실패하면 모든 서비스의 로그가 `infra/.local/e2e-logs/`에 남는다. CI는 그 끝부분을 보여 준다.
+- CI는 셋으로 나눠 서로 다른 컴퓨터에서 함께 돌린다(`.github/workflows/check.yml`의 `e2e`). 시험은 모은 차례대로 돌아가며 나뉘므로 새 시험은 등록하지 않아도 든다. 시험이 늘거나 줄면 다른 몫으로 옮겨 갈 수 있고, 한 파일의 시험도 흩어진다. 그래서 앞의 시험이 남긴 것에 기대는 시험을 만들지 않는다. CI에서 실패한 몫은 같은 커밋에서 같은 `E2E_PART`로 다시 돌린다. 몫의 수는 워크플로의 `matrix`와 `scripts/ci.py`의 `HEAVY`를 함께 바꾼다.
 - 도중에 끊겨 컨테이너가 남았으면 다음 `make e2e`가 지우고 시작한다.
 
 ## 시험
