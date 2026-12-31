@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 종단 시험을 돌린다. make e2e가 부른다. 인자는 pytest에 넘긴다(예: scripts/e2e.sh evals/e2e/smoke).
-# E2E_PART=2/3이면 셋으로 나눈 것 가운데 둘째 몫만 돌린다. CI가 이렇게 나눠 함께 돌린다.
+# E2E_PART=2/4이면 넷으로 나눈 것 가운데 둘째 몫만 돌린다. CI가 이렇게 나눠 함께 돌린다.
 # 띄우고 내리는 일은 evals/e2e/conftest.py가 한다. 실패하면 서비스 로그가 infra/.local/e2e-logs/에 남는다.
 set -euo pipefail
 cd "$(dirname "$0")/.."

@@ -1,6 +1,6 @@
 """AC-M3-08: 같은 승인을 차례로, 또 동시에 두 번 보내도 전용은 한 번이다."""
 
-from threading import Barrier
+import time
 
 from aiagenthub_evals.logs import log_events
 from aiagenthub_evals.scenarios_m3 import APPROVER, INITIAL, T1
@@ -27,20 +27,25 @@ def test_ac_m3_08_same_approval_twice(stack, once) -> None:
     assert_both_accepted_as_one(stack, first, answers)
     once.assert_t1_applied_once(first)
 
-    # 처음의 원장에서 동시에 두 번. 먼저 닿은 것이 커밋 앞에서 3초 멈추므로 뒤의 것과 반드시 겹친다.
+    # 처음의 원장에서 동시에 두 번. 첫 승인이 커밋 앞에서 멈춘 것을 로그로 본 뒤에
+    # 둘째를 보낸다.
     stack.reset_ledger()
     assert stack.executions() == 0 and once.cells() == INITIAL
     stack.pause_writer("before_commit", 3)
     second = once.request(T1)
     paused = len(log_events(stack.logs(WRITER), "test_pause.waiting"))
-    together = Barrier(2)
 
     def approve():
-        together.wait(10)
-        return stack.desk.approve(APPROVER, second)
+        return stack.desk.approve(APPROVER, second), time.monotonic()
 
-    sent = [once.submit(approve) for _ in range(2)]
-    answers = [future.result(timeout=40) for future in sent]
+    sent = [once.submit(approve)]
+    stack.wait_for_event(WRITER, "test_pause.waiting", point="before_commit")
+    second_sent = time.monotonic()
+    sent.append(once.submit(approve))
+    (first_answer, first_answered), (second_answer, _) = [f.result(timeout=40) for f in sent]
+    # 늦게 보냈으면 차례로 보낸 것이다. 겹치지 않은 채로 통과하지 않게 한다.
+    assert second_sent < first_answered, "둘째를 보내기 전에 첫 승인이 끝났다"
+    answers = [first_answer, second_answer]
     assert_both_accepted_as_one(stack, second, answers)
     once.assert_t1_applied_once(second)
 

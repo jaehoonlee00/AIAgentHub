@@ -6,7 +6,7 @@
 import json
 import subprocess
 import sys
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -15,6 +15,7 @@ from jsonschema.exceptions import best_match
 
 from aiagenthub_evals.contracts import validator
 from aiagenthub_evals.decisions import Policy
+from aiagenthub_evals.secret import Secret, reveal
 
 PATH = "/v1/transfer-requests"
 # 승인 창구는 실행 서비스를 15초 기다린다. 부르는 쪽은 그보다 길게 기다린다(contracts/common.md).
@@ -87,12 +88,15 @@ class ApprovalDesk:
         path: str,
         user: str | None = None,
         *,
-        headers: dict[str, str] | None = None,
+        headers: Mapping[str, str | Secret] | None = None,
         params: dict[str, str] | None = None,
         body: Any = None,
     ) -> DeskAnswer:
-        """요청을 그대로 보낸다. 신원 없이, 또는 도구 토큰을 실어 보낼 때 headers를 쓴다."""
-        sent = dict(headers or {})
+        """요청을 그대로 보낸다. 신원 없이, 또는 토큰을 실어 보낼 때 headers를 쓴다.
+
+        토큰은 {"Authorization": bearer(토큰)}으로 준다.
+        """
+        sent = {name: reveal(value) for name, value in (headers or {}).items()}
         if user is not None:
             sent["X-User-Id"] = user
         response = self._http.request(method, path, headers=sent, params=params, json=body)

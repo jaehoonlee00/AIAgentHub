@@ -1,5 +1,7 @@
 """AC-04: 모델 설정만 바꾸면 새 엔드포인트로 가고 이전 엔드포인트로는 가지 않는다."""
 
+from aiagenthub_evals.secret import Secret, bearer
+
 QUESTION = "영업1팀 2026년 4분기 국내출장비가 왜 초과됐는지 알려 줘."
 
 
@@ -17,7 +19,7 @@ def test_ac04_only_the_configured_endpoint_gets_requests(stack) -> None:
     assert stack.model_2.requests() == []
 
     # 이미지는 다시 만들지 않는다. 주소, 이름, 키의 환경 변수만 바뀐다.
-    new_key = f"{stack.model_key}-second"
+    new_key = Secret(f"{stack.model_key.reveal()}-second")
     stack.set_model(stack.model_2_url, "other-model", new_key)
     ask(stack)
 
@@ -25,6 +27,6 @@ def test_ac04_only_the_configured_endpoint_gets_requests(stack) -> None:
     assert [(r["path"], r["body"]["model"], r["status"]) for r in after] == [
         ("/v1/chat/completions", "other-model", 200)
     ] * 4
-    assert {request["authorization"] for request in after} == {f"Bearer {new_key}"}
+    assert {request["authorization"] for request in after} == {bearer(new_key)}
     # 이전 서버는 경로가 다른 요청까지 모두 적는다. 하나도 늘지 않았다.
     assert stack.model.requests() == before

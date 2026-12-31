@@ -871,7 +871,10 @@ def test_transfer_line_uses_only_the_message_just_before(package: Package, betwe
 
 
 def test_transfer_line_stays_cheap_on_names_run_together(package: Package) -> None:
-    """이름을 공백 없이 이은 긴 글에서도 일이 길이에 비례한다(붙은 것을 낱말 끝까지 읽지 않는다)."""
+    """이름을 공백 없이 이은 긴 글에서도 일이 길이에 비례한다(붙은 것을 낱말 끝까지 읽지 않는다).
+
+    전체를 돌릴 때는 쓰레기 수집이 재는 사이에 끼어 수백 ms를 더할 수 있다. 가장 빠른 것으로 견준다.
+    """
 
     def seconds(count: int) -> float:
         started = time.perf_counter()
@@ -880,7 +883,7 @@ def test_transfer_line_stays_cheap_on_names_run_together(package: Package) -> No
         return time.perf_counter() - started
 
     seconds(100)
-    small, large = seconds(2000), seconds(16000)
+    small, large = (min(seconds(count) for _ in range(5)) for count in (2000, 16000))
     assert large < small * 40  # 여덟 배의 글이다. 제곱이면 예순네 배다
 
 

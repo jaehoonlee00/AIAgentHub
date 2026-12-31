@@ -4,8 +4,9 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
-from aiagenthub_evals.audit import expected_received
+from aiagenthub_evals.audit import LOOKUP_TOOL, REJECTED, expected_received
 from aiagenthub_evals.fake_model import SALES_1
+from aiagenthub_evals.scenarios import REQUESTER, TRANSFER, TRANSFER_TOOL
 from aiagenthub_evals.tokens import make_token
 
 QUESTION = "영업1팀 2026년 4분기 국내출장비가 왜 초과됐는지 알려 줘."
@@ -124,3 +125,53 @@ def test_ac15_gateway_denies_broken_identities_while_serving_others(stack) -> No
     everything = stack.audit(at_least=8)
     assert stack.decisions() == []
     assert stack.tool_calls() == expected_received(everything, [])
+
+
+def test_ac15_write_tool_needs_a_whole_identity(stack) -> None:
+    """신원이 빠졌거나 호출의 번호가 둘인 전용 신청은 접수되지 않는다.
+
+    통제가 걸린 도구라 허용 목록보다 먼저 검사 서비스가 막는다. 그 줄은 신원이 비었거나 번호가
+    목록이다. 계약의 스키마가 그 줄을 받아야 뒤의 기록까지 읽힌다(T-120).
+    """
+    session_id, again = str(uuid.uuid4()), str(uuid.uuid4())
+
+    def request(repeated: dict[str, str] | None = None, omit: tuple[str, ...] = ()):
+        token = make_token(user=REQUESTER, session_id=session_id, omit=omit)
+        return stack.call_tool(token, TRANSFER_TOOL, TRANSFER, repeated=repeated)
+
+    calls = {
+        "사용자 없음": request(omit=("sub",)),
+        "에이전트 없음": request(omit=("act",)),
+        # 접수 키(X-Tool-Step-Id)는 하나이고 맞다. 호출의 번호만 둘이다.
+        "번호가 둘": request({"X-Tool-Call-Id": again}),
+    }
+    assert {name: call.is_error for name, call in calls.items()} == dict.fromkeys(calls, True)
+
+    records = {record.trace_id: record for record in stack.audit(session_id, at_least=3)}
+    assert len(records) == 3
+    seen = {
+        "사용자 없음": (None, "expense-agent", calls["사용자 없음"].call_id),
+        "에이전트 없음": (REQUESTER, None, calls["에이전트 없음"].call_id),
+        "번호가 둘": (REQUESTER, "expense-agent", None),
+    }
+    for name, identity in seen.items():
+        record = records[calls[name].trace_id]
+        assert (record.allowed, record.outcome, record.reason) == (False, "not_executed", "MCP")
+        assert record.error == f"{REJECTED} control_denied identity", name
+        assert record.refusal is not None
+        assert (record.refusal.kind, record.refusal.reason) == ("control_denied", "identity")
+        assert (record.user, record.agent, record.call_id) == identity, name
+        assert record.step_id is not None, name
+        assert (record.tool, record.arguments) == (TRANSFER_TOOL, TRANSFER)
+    both = records[calls["번호가 둘"].trace_id].raw["audit.call_id"]
+    assert both == [calls["번호가 둘"].call_id, again]
+    # 접수되지 않았고, 정책에도 원장에도 묻지 않았다.
+    assert stack.transfer_requests() == [] and stack.decisions() == []
+    assert stack.tool_calls().total() == 0
+
+    # 대조군. 같은 세션의 같은 신청이 온전한 신원과 번호 하나로는 접수된다.
+    accepted = request()
+    assert not accepted.is_error, accepted.text
+    [row] = stack.transfer_requests()
+    assert (row["session_id"], row["call_id"]) == (session_id, accepted.call_id)
+    assert stack.tool_calls() == {TRANSFER_TOOL: 1, LOOKUP_TOOL: 1}

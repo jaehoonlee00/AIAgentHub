@@ -9,6 +9,7 @@ from aiagenthub_evals.audit import Refusal, expected_received, read_audit
 from aiagenthub_evals.contracts import ROOT, validator
 from aiagenthub_evals.decisions import Policy, decisions_of, read_decisions
 from aiagenthub_evals.logs import count_tool_received, find_secrets, log_events
+from aiagenthub_evals.secret import Secret
 from aiagenthub_evals.tokens import KEY_FILE_VARIABLE, make_token, token_header
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -306,9 +307,9 @@ def key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ec.EllipticCurvePriv
     return private
 
 
-def claims_of(token: str, key: ec.EllipticCurvePrivateKey) -> dict[str, Any]:
+def claims_of(token: Secret, key: ec.EllipticCurvePrivateKey) -> dict[str, Any]:
     return jwt.decode(
-        token,
+        token.reveal(),
         key.public_key(),
         algorithms=["ES256"],
         audience="mcp-gateway",
@@ -322,7 +323,7 @@ def test_token_follows_the_contract(key: ec.EllipticCurvePrivateKey) -> None:
     validator("gateway/token.schema.json").validate(claims)
     assert claims["act"] == {"sub": "expense-tester"}
     assert claims["exp"] - claims["iat"] == 300
-    assert jwt.get_unverified_header(token)["kid"] == "k1"
+    assert jwt.get_unverified_header(token.reveal())["kid"] == "k1"
 
 
 @pytest.mark.parametrize("claim", ["sub", "act", "sid", "run_id", "exp"])
