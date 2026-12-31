@@ -50,6 +50,7 @@ owns: [infra/, .env.example, contracts/common.md, Makefile, scripts/tests/test_e
 - (T-104의 설계 검토의 추측) Keycloak의 `--hostname`과 `OIDC_ISSUER`에는 호스트 포트가 들어가는데 구성 시험은 포트를 빈 것으로 고른다. 포트를 먼저 정해야 할 수 있다.
 - 손으로 만든 서비스 토큰의 수명은 768시간이었고 서비스는 스스로 늘리지 못한다. 끝나는 때의 절차를 `infra/README.md`에 적는다.
 - 운영 구성(고가용성, 봉인 해제, 백업)은 범위 밖이다(`docs/prd/prd-m3.md` 6절). 개발용 구성이다.
+- 위의 "도구 호출 한 번"은 접수 도구(`request_budget_transfer`)로 한다. 그래야 원장 MCP 서버가 금고의 두 역할을 모두 읽는다(T-104의 보고).
 
 ## 결과
 
