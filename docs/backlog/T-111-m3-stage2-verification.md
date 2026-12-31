@@ -30,6 +30,9 @@ owns: [docs/prd/m3-verification.md, docs/prd/m3-demo.md, evals/]
 
 - 권하는 모델: Opus 5.6, 노력 중간.
 - 받아들인 한계는 판정에서 한계로 적는다(ADR-T104-01, ADR-T104-02의 "받아들인 위험"). 역할을 뺀 뒤 600초까지 옛 권한이 산다. 300초를 넘겨 도는 실행의 신청은 거부된다. 운영자가 재개한 실행이 전용 신청을 잇지 못하는 것은 한계가 아니라 사람이 정한 것이다(ADR-0017).
+- 금고가 내준 비밀번호는 `evals/e2e/vault/conftest.py`의 `Vault.password`, `passwords`가 `Secret`으로 준다. AC-16에 더할 때 쓰려면 함께 쓰는 자리로 옮긴다. 교체하거나 `up.sh --stage2`를 부르면 값이 바뀐다. 바뀌기 전의 값도 찾으려면 그때그때 모은다(T-110).
+- 금고가 없는 동안의 승인은 승인 창구가 신청을 읽는 데서 끝난다. 승인 창구의 기록에 `attempt`가 남지 않고, 책임지는 부서가 없는 사람도 403이 아니라 503 `credentials_unavailable`을 받는다. 계약대로다(`contracts/approvals/README.md`의 3번). 원인은 답의 `code`와 실행 서비스의 로그 `credentials.unavailable`에서 본다(T-110).
+- 시연 절차의 비밀번호 교체는 `infra/tools/vault.sh rotate ledger-writer` 하나다. 서비스를 다시 띄우지 않는다. 로그에 `credentials.connect_failed` 다음 `credentials.read`가 남는 것이 정상이다(T-110).
 
 ## 결과
 
