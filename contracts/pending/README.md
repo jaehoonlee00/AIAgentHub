@@ -7,7 +7,7 @@
 | 여기의 파일 | 옮길 자리 | 함께 바꿀 것 | 견주는 검사 |
 |---|---|---|---|
 | `gateway/reference-config.yaml` | `contracts/gateway/reference-config.yaml` | `services/gateway/`의 두 설정, 설정 검사의 새 항목 둘, 검사 서비스(두 값의 형식을 보고 정책의 물음에 넣기) | `services/gateway/check_config.py` |
-| `policy/result.schema.json` | `contracts/policy/result.schema.json` | `packages/policy/transfer.rego`(답에 `identity_source`를 붙이기)와 그 시험, 승인 창구와 검사 서비스(답의 새 키를 받고 견주기. `contracts/policy/README.md`의 "자료의 방식을 확인하기") | 두 서비스의 `read_result`가 모르는 키가 든 답을 받지 않는다. 셋 가운데 하나만 바뀌면 모든 판정이 `policy_invalid`다. `packages/policy/integration/`의 시험이 진짜 OPA의 답을 이 스키마와 견준다 |
+| `policy/result.schema.json` | `contracts/policy/result.schema.json` | `packages/policy/transfer.rego`(답에 `identity_source`를 붙이기)와 그 시험, 승인 창구와 검사 서비스(답의 새 키를 받고 견주기. `contracts/policy/README.md`의 "자료의 방식을 확인하기") | 두 서비스의 `read_result`가 모르는 키가 든 답을 받지 않는다. 셋 가운데 하나만 바뀌면 모든 판정이 `policy_invalid`다. `packages/policy/integration/`의 시험이 진짜 OPA의 답을 이 스키마와 견준다. `infra/tests/test_compose.py`도 답의 키를 글자까지 견준다 |
 | `approvals/writer.openapi.yaml` | `contracts/approvals/writer.openapi.yaml` | 실행 서비스(503 `credentials_unavailable`과 금고에서 읽기. `contracts/vault/README.md`) | `services/mcp-servers/expense-ledger/tests/test_writer_units.py`(`test_error_codes_match_the_contract`. 코드의 목록이 구현과 같아야 한다) |
 
 `policy/`는 T-120이 더했다. 앞의 둘은 T-104의 것이다.

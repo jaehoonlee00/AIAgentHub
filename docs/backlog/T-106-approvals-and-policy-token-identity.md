@@ -26,6 +26,7 @@ owns: [services/approvals/, packages/policy/, services/gateway/, contracts/gatew
   - 검사 서비스: 도구 토큰의 두 클레임이 (빈 목록이어도) 실려 왔으면 답이 `token`이 아닐 때 `policy_unchecked policy_invalid`로 닫는다. 새 설정을 두지 않는다. 값이 빈 것과 키가 없는 것을 가른다.
   - 두 곳 모두 `allow`를 보기 전에 견주고, `policy.unchecked` 로그의 `detail`에 `identity_source`를 적는다. `header`와 두 클레임이 없는 토큰에서는 견주지 않는다.
   - `contracts/pending/policy/result.schema.json`을 `contracts/policy/`로 통째로 옮기고 `contracts/pending/policy/`를 지운다.
+  - `infra/tests/test_compose.py`의 한 줄(`allowed.keys() == {"allow", "data_version"}`)에 `identity_source`를 더한다. 진짜 OPA의 답을 키까지 견주는 `integration` 시험이라 두지 않으면 떨어진다. 경로 밖의 한 줄이므로 PR 설명에 적는다.
 - 이 작업이 고치는 파일에 남아 있던 것(PR 102, PR 107의 검토). 한 줄짜리만 여기서 하고 커지면 `docs/backlog/inbox/`로 돌린다.
   - `cli.py`: `--json` 출력이 저장된 사유의 Cf 글자를 그대로 찍는다(`ensure_ascii=True`). `request_id`를 형식을 보지 않고 경로에 붙인다.
   - `ledger.py`의 주석 "승인 창구를 부르는 쪽의 20초"를 `contracts/common.md`의 25초로.
