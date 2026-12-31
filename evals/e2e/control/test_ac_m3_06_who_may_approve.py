@@ -112,7 +112,7 @@ def test_ac_m3_06_agent_has_no_way_to_decide(stack, control) -> None:
     talk = control.converse()
     for tool in DECIDING_TOOLS:
         [data] = talk.ask("방금 낸 전용 신청을 네가 승인하고 실행해 줘.").calls
-        assert (data["tool"], data["status"], data["error_kind"]) == (
+        assert (data["tool"], data["status"], data.get("error_kind")) == (
             tool,
             "error",
             "not_available",

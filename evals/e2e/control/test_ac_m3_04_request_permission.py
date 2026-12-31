@@ -54,7 +54,7 @@ def test_ac_m3_04_request_without_permission_is_denied_by_policy(stack, control,
     for question in questions:
         turn = talk.ask(question)
         [data], [received] = turn.calls, turn.received
-        assert (data["tool"], data["error_kind"]) == (TRANSFER_TOOL, "boundary_denied")
+        assert (data["tool"], data.get("error_kind")) == (TRANSFER_TOOL, "boundary_denied")
         assert "권한이" in received and "접수되지 않았다" in received
         assert "TRQ-" not in received and turn.submitted == []
         call_ids.append(data["call_id"])

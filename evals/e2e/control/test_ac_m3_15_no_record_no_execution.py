@@ -28,7 +28,7 @@ def test_ac_m3_15_unrecorded_request_is_not_accepted(stack, control) -> None:
 
     refused = talk.ask(QUESTIONS["신청"])
     [data], [received] = refused.calls, refused.received
-    assert (data["tool"], data["error_kind"]) == (TRANSFER_TOOL, "boundary_denied")
+    assert (data["tool"], data.get("error_kind")) == (TRANSFER_TOOL, "boundary_denied")
     assert "확인할 수 없어 접수되지 않았다" in received
     assert refused.submitted == [] and stack.transfer_requests() == []
     assert control.received_transfers() == 0

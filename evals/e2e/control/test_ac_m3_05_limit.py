@@ -28,7 +28,7 @@ def test_ac_m3_05_limit_comes_from_the_policy_data(stack, control) -> None:
 
     def refused_by_limit(data: dict[str, Any]) -> str:
         """한도로 거부됐는지 보고 판정에 쓴 정책 자료의 판을 준다."""
-        assert data["error_kind"] == "boundary_denied"
+        assert data.get("error_kind") == "boundary_denied"
         assert "건당 한도를 넘는다" in data["received"] and "접수되지" in data["received"]
         found = control.boundary(data["call_id"])
         assert found.refusal == ("policy_denied", "over_limit")
