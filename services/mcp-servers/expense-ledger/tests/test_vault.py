@@ -109,8 +109,16 @@ class Ledger:
             "(SELECT jsonb_agg(r ORDER BY r) FROM ledger.transfer_requests r))"
         )
 
-    def connections(self, role: str) -> int:
-        return self.one("SELECT count(*) FROM pg_stat_activity WHERE usename = %s", role)
+    def has_no_connections(self, *roles: str) -> bool:
+        """그 역할들의 접속이 모두 닫혔는가. DB가 닫힌 것을 알아채기까지 잠깐 기다린다."""
+        deadline = time.monotonic() + 5
+        while self.one(
+            "SELECT count(*) FROM pg_stat_activity WHERE usename = ANY(%s)", list(roles)
+        ):
+            if time.monotonic() > deadline:
+                return False
+            time.sleep(0.05)
+        return True
 
     def submit(self) -> str:
         request_id = "TRQ-" + "".join(
@@ -335,7 +343,7 @@ def test_ac_m3_30_rotation_needs_no_restart(
         executed(approve(service, first))
         assert ask(service, "GET", "/healthz").status_code == 200
         assert len(service.events("credentials.read")) == 1  # 가진 값으로 새 접속을 맺는다
-        assert db.connections("ledger_writer") == 0  # 접속의 수명은 요청 하나다
+        assert db.has_no_connections("ledger_writer")  # 접속의 수명은 요청 하나다
 
         # 가진 값이 맞는 동안은 금고가 없어도 돈다.
         vault.stop()
@@ -482,7 +490,7 @@ async def test_tools_follow_a_rotation_without_a_restart(
             db.rotate("ledger-reader")
             db.rotate("ledger-intake")
         assert service.events("tool.failed") == []
-        assert db.connections("ledger_reader") == db.connections("ledger_intake") == 0
+        assert db.has_no_connections("ledger_reader", "ledger_intake")
 
 
 async def test_the_database_failure_keeps_its_own_reason(

@@ -2,7 +2,7 @@
 id: T-107
 title: 원장 MCP 서버와 실행 서비스가 DB 자격증명을 금고에서 읽기
 role: backend-dev
-status: todo
+status: done
 phase: 4
 milestone: M3
 depends_on: [T-103, T-104, T-115]
@@ -45,4 +45,32 @@ owns: [services/mcp-servers/expense-ledger/, contracts/approvals/writer.openapi.
 
 ## 결과
 
-(끝낼 때 채운다)
+**한 일.**
+
+- `LEDGER_CREDENTIALS_SOURCE`로 자격증명이 오는 곳을 고른다. `env`는 단계 1 그대로(연결 풀)이고, `vault`에서는 두 서비스가 금고에서 읽은 비밀번호로 접속한다. 금고를 읽는 코드는 `expense_ledger/credentials.py` 하나다.
+- 금고에서 받지 못하면 실행 서비스는 503 `credentials_unavailable`, 원장 MCP 서버의 도구는 DB에 닿지 못한 때와 같은 글의 `isError`다. 승인을 적은 뒤에 받지 못하면 200과 `approved`이고 재실행이 마친다.
+- 원장 MCP 서버가 `roles`와 `owns`가 둘 다 든 도구 토큰을 받고, 수명(300초 이하)과 앞선 `iat`(60초 이하)를 본다. 어긴 것의 로그 사유는 `token_lifetime`이다.
+- `writer.resume_failed`는 두 자리 모두 `error_type`만 남긴다. `_record`는 다시 읽은 신청의 `status`도 본다(승인이면 `approved`, `executed`, `failed`. 그사이 재실행이 마쳤을 수 있다. 거절이면 `rejected`).
+- `contracts/pending/approvals/writer.openapi.yaml`을 내용 그대로 제자리로 옮겼다.
+
+**스스로 정한 것.**
+
+- **`vault`에서는 연결 풀을 쓰지 않고 요청마다 접속을 새로 맺는다.** `psycopg_pool`은 접속을 뒤에서 맺어서 뜰 때와 요청이 없을 때도 금고를 읽고, 받지 못한 까닭을 부른 쪽에 주지 않으며(`PoolTimeout`), 수명이 지난 접속도 한 번은 내준다. 계약의 "읽는 때"의 다섯과 하나씩 어긋난다. 접속의 수명이 요청 하나라 300초를 넘지 않고, 교체 뒤에 옛 비밀번호로 맺은 접속이 남는 시간도 그만큼이다. 접속 한 번은 이 세션의 컨테이너에서 가운데 값 17ms였다(다른 시험이 함께 돌 때, 50번).
+- 접속 하나를 맺는 데 3초를 준다. 한 번 더 맺어 보므로 풀의 5초보다 짧게 두었다.
+- `vault`에서 있으면 안 되는 접속 주소는 셋의 이름을 적지 않고 `LEDGER_…DATABASE_URL`의 꼴로 찾는다. 원장 MCP 서버의 코드에 쓰기 역할의 변수 이름을 두지 않는 단계 1의 시험을 지키려는 것이다.
+- `VAULT_ADDR`이 `/`로 끝나거나 사용자, 질의가 들어 있어도 `config.invalid`다.
+- 새 접속을 맺지 못해 다시 읽을 때 `credentials.connect_failed`(`warning`)에 `role`과 `error_type`을 남긴다. 계약의 두 사건에 더한 것이다.
+
+**검증.**
+
+- `make check`: `2906 passed, 2 skipped`, `== 결과: 통과`.
+- 통합 시험: @IT@
+- 종단 시험: @E2E@
+- 새 시험은 `test_credentials.py`(DB 없음)와 `test_vault.py`(가짜 금고와 진짜 PostgreSQL)이고, 가짜 금고는 `tests/conftest.py`에 있다. 단계 1의 시험은 변수 하나를 더 주는 것 말고는 그대로다. "모르는 클레임"의 예였던 `roles`만 `groups`로 바꿨다.
+
+**확인하지 못한 것.**
+
+- 진짜 OpenBao에 붙여 보지 않았다. 구성에 넣는 T-108과 종단 시험 T-109가 본다.
+- 승인 하나는 접속을 여러 번 맺는다(읽기, 승인, 실행, 다시 읽기). 가진 값이 없던 첫 요청이 승인을 적은 뒤 DB나 금고를 잃으면 금고를 세 번 읽을 수 있다. 계약의 "요청 하나에 역할마다 많아야 두 번"을 이 경우에만 넘는다. 답 없이 멈춘 금고를 기다리는 것은 두 번(4초)까지다.
+
+**새로 생긴 일, 사람 결정이 필요한 것.** 없다.
