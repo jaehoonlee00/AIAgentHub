@@ -2,7 +2,7 @@
 id: T-111
 title: M3 단계 2의 통합 검증과 M3의 판정
 role: qa-engineer
-status: todo
+status: done
 phase: 5
 milestone: M3
 depends_on: [T-109, T-110]
@@ -36,4 +36,21 @@ owns: [docs/prd/m3-verification.md, docs/prd/m3-demo.md, evals/]
 
 ## 결과
 
-(끝낼 때 채운다)
+**판정: M3는 끝났다.** 수용 기준 31개가 모두 관찰됐고 실패한 기준은 없다. 근거와 한계는 `docs/prd/m3-verification.md`에 있다.
+
+**한 일**
+
+- 검증 보고에 M3의 판정, 단계 2의 기준별 판정(AC-M3-23~31), 비밀을 찾은 범위, 설계가 확인하지 못했다고 적은 것의 줄마다의 지금 상태, 받아들인 한계를 적었다.
+- AC-16의 시험을 단계 2에서 넓혔다. 로그인 토큰(서명까지)과 거부된 토큰, Keycloak의 클라이언트 비밀, 금고의 토큰, 금고가 내준 비밀번호를 교체 앞뒤 모두 찾는다. AC-M3-29의 시험도 금고가 내려간 동안의 로그와 답에서 찾는다. 일부러 새게 고친 서비스에서 두 시험이 실패하는 것을 보고 되돌렸다.
+- `docs/prd/m3-demo.md`에 9절(단계 2)을 더하고 끝까지 따라 했다. 시연 도구에 `--token-file`(`evals.demo.ask`)과 `--stage2`(`evals.demo.ledger`)를 더했다.
+- AC-M3-28의 시험이 로컬의 비밀 파일을 감싸지 않던 것을 고쳤다(PR 131의 재검토).
+
+**검증** 커밋 `f5b3a21` 하나에서 모두 돌렸고 다시 돌린 시험은 없다. `E2E_STAGE=1` 134개, `E2E_STAGE=2` 144개, 통합 시험 647개, `make check` 3259개가 통과했다. 실제 모델은 부르지 않았다. T-105~T-108이 모델에 가는 글을 바꾸지 않은 것을 diff로 확인했다.
+
+**확정하지 못한 것** T-109의 503 `identity_unavailable`과 T-108의 `test_ac_m2_10` 실패는 다시 나지 않아 원인을 좁히지 못했다.
+
+**확인하지 못한 것** 단계 2에서 실제 모델의 답, Langfuse와 단계 2를 함께 띄운 것, 화면 로그인, 금고의 자동 교체 주기, 운영 모드.
+
+**알릴 것** 단계 2의 DB 볼륨은 만든 사본의 `infra/.local/stage2/`와 짝이다. 다른 사본에서 `make up-stage2`를 부르면 `migrate.failed OperationalError`로 멈춘다.
+
+**새로 생긴 일, 사람 결정이 필요한 것** 없다.
