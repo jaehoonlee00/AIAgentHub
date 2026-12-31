@@ -263,7 +263,9 @@ def test_running_realm_keeps_the_names_and_limits_the_tokens(admin: dict[str, An
     realm = admin["realm"]
     assert realm["registrationAllowed"] is realm["editUsernameAllowed"] is False
     assert realm["resetPasswordAllowed"] is False
-    assert realm["accessTokenLifespan"] <= 300
+    # 300이면 가끔 맞는 토큰이 거부된다. Keycloak은 iat와 exp의 시각을 따로 읽어, 그 사이에 초가
+    # 넘어가면 exp - iat가 설정보다 1 크다. 받는 쪽은 300까지만 받는다.
+    assert realm["accessTokenLifespan"] < 300
     # 막기는 켜 두되 영영 잠그지 않는다. 이름을 아는 사람이 남을 잠글 수 있다.
     assert realm["bruteForceProtected"] is True and realm["permanentLockout"] is False
 

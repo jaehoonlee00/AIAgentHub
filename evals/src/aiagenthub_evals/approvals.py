@@ -1,12 +1,15 @@
 """승인 창구를 승인권자의 신원으로 부르고, 승인 창구의 기록을 읽는다.
 
-약속은 contracts/approvals/에 있다. 단계 1의 신원은 요청에 적는 이름(X-User-Id)이다.
+약속은 contracts/approvals/에 있다. 단계 1의 신원은 요청에 적는 이름(X-User-Id)이고, 단계 2의 신원은
+로그인 토큰이다.
 """
 
 import json
 import subprocess
 import sys
-from collections.abc import Iterable, Mapping
+import tempfile
+from collections.abc import Callable, Generator, Iterable, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -15,7 +18,7 @@ from jsonschema.exceptions import best_match
 
 from aiagenthub_evals.contracts import validator
 from aiagenthub_evals.decisions import Policy
-from aiagenthub_evals.secret import Secret, reveal
+from aiagenthub_evals.secret import Secret, bearer, reveal
 
 PATH = "/v1/transfer-requests"
 # 승인 창구는 실행 서비스를 15초 기다린다. 부르는 쪽은 그보다 길게 기다린다(contracts/common.md).
@@ -62,10 +65,13 @@ class DeskAnswer:
 
 
 class ApprovalDesk:
-    """승인 창구의 클라이언트. 사람은 부를 때마다 이름으로 준다."""
+    """승인 창구의 클라이언트. 사람은 부를 때마다 이름으로 준다.
 
-    def __init__(self, url: str) -> None:
-        self.url = url.rstrip("/")
+    login을 주면 그 사람의 로그인 토큰으로, 주지 않으면 이름(X-User-Id)으로 부른다.
+    """
+
+    def __init__(self, url: str, login: Callable[[str], Secret] | None = None) -> None:
+        self.url, self._login = url.rstrip("/"), login
         self._http = httpx.Client(base_url=self.url, trust_env=False, timeout=TIMEOUT_SECONDS)
 
     def list(self, user: str, status: str | None = None) -> DeskAnswer:
@@ -94,11 +100,16 @@ class ApprovalDesk:
     ) -> DeskAnswer:
         """요청을 그대로 보낸다. 신원 없이, 또는 토큰을 실어 보낼 때 headers를 쓴다.
 
-        토큰은 {"Authorization": bearer(토큰)}으로 준다.
+        토큰은 {"Authorization": bearer(토큰)}으로 준다. user와 함께 주면 headers의 것이 앞선다.
         """
-        sent = {name: reveal(value) for name, value in (headers or {}).items()}
+        identity: dict[str, str | Secret] = {}
         if user is not None:
-            sent["X-User-Id"] = user
+            identity = (
+                {"X-User-Id": user}
+                if self._login is None
+                else {"Authorization": bearer(self._login(user))}
+            )
+        sent = {name: reveal(value) for name, value in {**identity, **(headers or {})}.items()}
         response = self._http.request(method, path, headers=sent, params=params, json=body)
         try:
             return DeskAnswer(response.status_code, response.json())
@@ -112,9 +123,21 @@ class ApprovalDesk:
         as_json을 끄면 사람이 읽는 글로 나온다(AC-M3-16의 "명령 하나").
         """
         command = [sys.executable, "-m", "aiagenthub_approvals.cli", "--url", self.url]
-        command += ["--user", user, *(["--json"] if as_json else []), *arguments]
-        done = subprocess.run(command, capture_output=True, text=True, timeout=60)
+        with self.identity_options(user) as identity:
+            command += [*identity, *(["--json"] if as_json else []), *arguments]
+            done = subprocess.run(command, capture_output=True, text=True, timeout=60)
         return CommandResult(done.returncode, done.stdout, done.stderr)
+
+    @contextmanager
+    def identity_options(self, user: str) -> Generator[tuple[str, str]]:
+        """명령에 신원을 주는 인자. 토큰은 인자에 적지 않고 with 동안만 있는 파일로 준다."""
+        if self._login is None:
+            yield "--user", user
+            return
+        with tempfile.NamedTemporaryFile("w", encoding="ascii") as file:  # 만든 사람만 읽는다
+            file.write(self._login(user).reveal())
+            file.flush()
+            yield "--token-file", file.name
 
 
 @dataclass(frozen=True)

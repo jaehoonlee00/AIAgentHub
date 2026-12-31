@@ -2,7 +2,7 @@
 id: T-109
 title: 단계 2 종단 시험의 기반과 진짜 신원의 시험 (AC-M3-23~27)
 role: qa-engineer
-status: todo
+status: done
 phase: 5
 milestone: M3
 depends_on: [T-108, T-121]
@@ -43,4 +43,22 @@ owns: [evals/src/, evals/tests/, evals/e2e/conftest.py, evals/e2e/identity/, eva
 
 ## 결과
 
-(끝낼 때 채운다)
+**두 구성에서 돌리기**
+
+- `make e2e`가 단계 1의 구성에서 `stage2_only`를 뺀 모두를, 이어서 단계 2의 구성에서 `stage2_only`와 `both_stages`를 돌린다. CI도 이것을 돌린다. `E2E_STAGE=2`이면 `stage1_only`를 뺀 모두가 단계 2의 구성에서 돈다(AC-M3-31의 준비). CI는 이것을 돌리지 않는다. 쓰는 법은 `evals/README.md`의 "두 구성에서 돌리기"에 있다.
+- 시험은 사람의 이름만 준다. 이름을 신원으로 바꾸는 곳은 `Stack._login` 하나다.
+- `aiagenthub_evals.keycloak`의 `Keycloak`이 폼으로 로그인해 토큰을 받고, 사용자의 역할과 부서를 바꾸고 되돌린다. 믿지 말아야 할 토큰(만료, 다른 영역, 내용을 바꾼 것)도 만든다. 실패하는 경우를 `test_secret.py`의 `CASES`에 넣었다. `call_tool`과 `send_arguments`는 감싸지 않은 토큰을 찍지 않고 거부한다.
+- 띄울 때마다 정책 엔진의 `identity_source`가 신원의 방식과 짝인지 단언한다.
+
+**시험**
+
+- `evals/e2e/identity/`에 AC-M3-23~27. 짝이 어긋난 구성이 닫히는 것(재개한 실행의 신청 `policy_unchecked policy_invalid`, 승인 창구의 목록 503 `policy_unavailable`)은 `test_ac_m3_27_session_owner.py`에 있다.
+- AC-06, AC-09, AC-15가 단계 2에서도 돈다. AC-16은 이름의 목록을 구성마다 따로 갖는다.
+
+**찾아서 고친 결함** 맞는 로그인 토큰이 가끔 401 `invalid_token`으로 거부됐다. 단계 2에서 `lead-park`의 토큰 하나가 두 시험을 실패시켰고 승인 창구의 로그는 `claims`였다. Keycloak(26.8.4의 `TokenManager.initToken`)은 `iat`와 `exp`의 시각을 따로 읽어서, 그 사이에 초가 넘어가면 수명이 설정보다 1초 길다. 설정이 300초라 301초가 되고, 받는 쪽은 300초까지만 받는다. 그 토큰은 만료될 때까지 계속 거부된다. 계약과 서비스는 그대로 두고 영역의 수명을 290초로 내렸다(`infra/keycloak/realm.json`). 로그인을 5,200번쯤 되풀이해도 301초의 토큰을 직접 잡지는 못했다. 원인은 로그의 사유, 받는 쪽의 코드, Keycloak의 소스로 좁힌 것이다.
+
+**검증** `make check` 통과. `E2E_STAGE=2`로 140개를 세 구성에 나눠 돌렸고, 실패한 것은 고친 뒤 다시 돌렸다. 시험 기반의 탓은 둘이다. 하나는 아래 "알릴 것"의 것이고, 하나는 `transfer_trail` 명령이 이름만 받던 것이다(`--token-file`을 더했다). 503 `identity_unavailable`이 한 번 났고 다시 돌리자 통과했다. 컴퓨터가 과부하일 때라 Keycloak의 공개 키를 3초 안에 읽지 못한 것으로 보지만 로그가 남지 않아 확정하지 못했다. 두 구성의 `make e2e` 전체는 CI가 돌린다. 실제 모델은 부르지 않았다.
+
+**경로 밖에서 고친 것** `evals/e2e/`의 `base/test_m3_tools.py`, `contract/test_m3_policy.py`, `control/test_ac_m3_04_request_permission.py`, `control/test_ac_m3_06_who_may_approve.py`를 몇 줄씩 고쳤다. 단계 2에서 거부의 사유나 답이 다른 자리다. `evals/README.md`와 `infra/README.md`, T-110, T-111, T-121의 작업 파일도 고쳤다. 위의 결함 때문에 `infra/keycloak/realm.json`과 `infra/tests/test_stage2.py`를 고쳤다.
+
+**알릴 것** `docker compose start 서비스`는 기대는 `migrate`까지 다시 돌린다. 단계 2에서는 DB의 비밀번호가 처음 값으로 돌아가 원장이 멈춘다. 종단 시험의 `swap_addresses`가 이렇게 뒤의 시험을 모두 실패시켜서 `up --no-deps`로 바꿨고 `infra/README.md`에 적었다. `check.yml`의 "서비스 로그" 단계는 이제 종단 시험이 실패하면 `stage2-keycloak`과 `stage2-openbao`의 로그도 공개한다. 비밀은 실행마다 새로 만들고, 그 로그를 뒤지는 AC-16은 단계 2에서 `E2E_STAGE=2`로만 돈다(CI에서는 돌지 않는다). 발급자(`iss`)만 틀린 토큰은 종단에서 만들 수 없어 서비스의 시험만 본다.

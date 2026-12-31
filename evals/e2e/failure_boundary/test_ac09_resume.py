@@ -1,8 +1,13 @@
-"""AC-09: 실행 중에 SIGKILL로 죽어도, 저장된 결과를 다시 조회하지 않고 이어서 끝낸다."""
+"""AC-09: 실행 중에 SIGKILL로 죽어도, 저장된 결과를 다시 조회하지 않고 이어서 끝낸다.
 
+단계 2에서는 운영자가 ops-han의 로그인 토큰으로 재개한다(docs/prd/prd-m3.md 5.1절).
+"""
+
+import pytest
 from aiagenthub_evals.audit import expected_received
 
 
+@pytest.mark.both_stages
 def test_ac09_resume_after_sigkill(stack, interrupted) -> None:
     session = interrupted.session
     assert session["status"] == "completed"
@@ -33,7 +38,7 @@ def test_ac09_resume_after_sigkill(stack, interrupted) -> None:
     assert (first["subject"], first["requested_by"]) == ("finance-01", "finance-01")
     assert (resumed["run_id"], resumed["status"]) == (interrupted.resumed_run, "completed")
     assert resumed["resumes_run_id"] == interrupted.first_run
-    assert (resumed["subject"], resumed["requested_by"]) == ("finance-01", "ops-01")
+    assert (resumed["subject"], resumed["requested_by"]) == ("finance-01", stack.operator)
 
     # 도구 경계에서는 재개 뒤에도 질문한 사람이다.
     records = stack.audit(interrupted.session_id, at_least=4)

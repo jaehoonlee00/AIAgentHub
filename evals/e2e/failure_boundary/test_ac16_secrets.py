@@ -8,10 +8,14 @@ M3에서 다시 넓혔다(AC-M3-22). 실행에 T1의 대화(조회, 신청, 승�
 허용 목록이 하나씩 막은 호출, DB가 멈춘 동안의 승인을 더했다. 찾는 곳에는 신청과 전용의 줄,
 승인 창구의 기록, 정책의 판정이 든 판정 기록, 새 컨테이너 셋(`opa`, `approvals`,
 `expense-ledger-writer`)의 로그를 더했다. 찾는 비밀에는 새 DB 역할 둘의 비밀번호가 든다.
+
+단계 2의 구성에서도 돈다(E2E_STAGE=2). 찾는 비밀에 로그인 서버의 비밀번호, 금고의 토큰, 로그인
+토큰을, 찾는 곳에 두 서비스의 로그를 더한다. 금고가 내준 비밀번호는 T-111이 더한다(AC-M3-31).
 """
 
 import json
 import re
+from pathlib import Path
 from typing import Any
 
 import yaml
@@ -54,6 +58,13 @@ REQUIRED_SECRETS = {
 }
 # secrets.env의 비밀이 아닌 값. 여기에 없는 이름은 모두 비밀로 보고 찾는다.
 NOT_SECRET = {"TOOL_TOKEN_KEY_ID", "RUNTIME_UID"}
+NOT_SECRET_STAGE2 = NOT_SECRET | {"VAULT_GID"}
+# 실행 서비스의 환경에서 이름이 자격증명 같은 것. LEDGER_CREDENTIALS_SOURCE는 자격증명이 오는 곳의
+# 이름(env, vault)이고 비밀이 아니다. 단계 2의 접속 주소에는 비밀번호가 없다.
+WRITER_NAMES = {
+    1: {"LEDGER_WRITER_DATABASE_URL", "LEDGER_CREDENTIALS_SOURCE"},
+    2: {"LEDGER_DATABASE_TARGET", "LEDGER_CREDENTIALS_SOURCE", "VAULT_TOKEN_FILE"},
+}
 # 키 디렉터리의 파일. 여기에 없는 것이 생기면 시험이 실패한다. 새 비밀이면 찾는 목록에 넣는다.
 KEY_FILES = {"tool-token.pem", "jwks.json"}
 # 자격증명을 담는 환경 변수의 이름에 드는 말
@@ -110,6 +121,30 @@ def approve_t1(stack) -> tuple[str, dict[str, Any]]:
 def names(environment: Secret) -> set[str]:
     """환경 변수의 이름. 값은 버린다."""
     return {line.partition("=")[0] for line in environment.reveal().split("\n") if "=" in line}
+
+
+def stage_two_secrets(stack, local_dir: Path) -> dict[str, Secret]:
+    """단계 2에서 더 찾는 것. 새 파일이 생기면 실패한다. 새 비밀이면 여기에 넣는다."""
+    keycloak, vault = local_dir / "keycloak", local_dir / "vault"
+    assert {file.name for file in keycloak.iterdir()} == {
+        "admin-password",
+        "user-passwords.json",
+        "realm.json",  # 저장소의 영역에 아래의 비밀번호를 더한 것
+    }
+    tokens = {"root-token", "expense-ledger.token", "expense-ledger-writer.token"}
+    assert {file.name for file in vault.iterdir()} == tokens
+    people = json.loads((keycloak / "realm.json").read_text(encoding="utf-8"))["users"]
+    # 로그인은 여러 번이고 토큰마다 다르다. 같은 영역의 토큰은 첫 부분이 늘 같다.
+    logins = {
+        client: Secret(stack.keycloak.token(REQUESTER, client).reveal().split(".")[0])
+        for client in ("chat", "desk")
+    }
+    return {
+        "Keycloak의 관리자": Secret((keycloak / "admin-password").read_text(encoding="ascii")),
+        **{f"{p['username']}의 비밀번호": Secret(p["credentials"][0]["value"]) for p in people},
+        **{f"금고 {name}": Secret((vault / name).read_text().strip()) for name in tokens},
+        **{f"{client}의 로그인 토큰": head for client, head in logins.items()},
+    }
 
 
 def test_ac16_secrets_are_nowhere(stack) -> None:
@@ -302,15 +337,19 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
     made_secrets = (local_dir / "secrets.env").read_text(encoding="utf-8")
     pairs = (line.split("=", 1) for line in made_secrets.splitlines() if "=" in line)
     settings = {name: Secret(value) for name, value in pairs}
+    not_secret = NOT_SECRET_STAGE2 if stack.stage == 2 else NOT_SECRET
     # 비밀이 아니라고 적은 것만 뺀다. 새 비밀은 저절로 찾는 목록에 든다.
     # 새로 생긴 짧은 값은 find_secrets가 ValueError를 내므로 조용히 지나가지 않는다.
-    local = {name: value for name, value in settings.items() if name not in NOT_SECRET}
+    local = {name: value for name, value in settings.items() if name not in not_secret}
     assert local.keys() >= REQUIRED_SECRETS
-    assert settings.keys() >= NOT_SECRET
+    assert settings.keys() >= not_secret
     assert {file.name for file in (local_dir / "keys").iterdir()} == KEY_FILES
-    assert {file.name for file in local_dir.iterdir()} == {"secrets.env", "keys"}
+    signing_in = stage_two_secrets(stack, local_dir) if stack.stage == 2 else {}
+    directories = {"keycloak", "vault"} if stack.stage == 2 else set()
+    assert {file.name for file in local_dir.iterdir()} == {"secrets.env", "keys"} | directories
     secrets = {
         **local,
+        **signing_in,
         "모델 키": stack.model_key,
         "도구 토큰": Secret(token_header()),
         "서명 키": Secret(stack.private_key_file.read_text(encoding="ascii")),
@@ -325,8 +364,7 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
     for given, expected in (
         (names(checker), FROM_THE_IMAGE),
         (names(desk), FROM_THE_IMAGE),
-        # LEDGER_CREDENTIALS_SOURCE는 자격증명이 오는 곳의 이름(env)이고 비밀이 아니다.
-        (writer, FROM_THE_IMAGE | {"LEDGER_WRITER_DATABASE_URL", "LEDGER_CREDENTIALS_SOURCE"}),
+        (writer, FROM_THE_IMAGE | WRITER_NAMES[stack.stage]),
     ):
         assert {name for name in given if CREDENTIAL_NAME.search(name)} == expected
     runtime = stack.environment("runtime")

@@ -171,7 +171,7 @@ infra/tools/stage2.sh exec openbao tail -f /openbao/logs/audit.log   # 누가 �
 ```
 
 - 비밀번호는 24시간마다 저절로 바뀐다. 바꾼 뒤 서비스의 로그에 `credentials.connect_failed` 다음에 `credentials.read`가 남는 것이 정상이다.
-- **`expense-ledger`나 `expense-ledger-writer`를 손으로 띄울 때는 `--no-deps`를 준다.** 주지 않으면 `migrate`가 다시 돌아 DB의 비밀번호가 처음 값으로 돌아가고, 두 서비스는 금고의 값으로 붙지 못한다. `openbao`를 다시 시작해도 금고가 비어 같은 일이 생긴다. 어느 쪽이든 `make up-stage2`를 다시 부르면 풀린다. 부르는 동안(1분쯤) 원장의 요청은 실패할 수 있다.
+- **`expense-ledger`나 `expense-ledger-writer`를 손으로 띄울 때는 `--no-deps`를 준다.** 주지 않으면 `migrate`가 다시 돌아 DB의 비밀번호가 처음 값으로 돌아가고, 두 서비스는 금고의 값으로 붙지 못한다. `compose.sh start`도 `migrate`를 다시 돌리고 `--no-deps`를 받지 않으므로, 멈춘 서비스도 `up -d --no-deps`로 띄운다. `openbao`를 다시 시작해도 금고가 비어 같은 일이 생긴다. 어느 쪽이든 `make up-stage2`를 다시 부르면 풀린다. 부르는 동안(1분쯤) 원장의 요청은 실패할 수 있다.
 - 금고의 포트는 호스트에 열지 않는다. 위의 명령은 모두 금고의 컨테이너 안에서 돈다.
 - `openbao`의 표준 출력은 버린다. 개발 모드가 뜰 때 루트 토큰을 거기에 찍기 때문이다. 로그는 표준 오류로 나온다.
 
@@ -209,7 +209,7 @@ make up-stage2
 | `vault/root-token` | 금고의 루트 토큰. `openbao`에만 붙는다 |
 | `vault/expense-ledger.token`, `vault/expense-ledger-writer.token` | 서비스의 금고 토큰. 그 서비스에만 하나씩 붙는다. 같은 파일에 덮어쓴다. 바꿔치기하면 붙여 둔 컨테이너가 옛 파일을 본다 |
 
-- 다른 디렉터리에 만들려면 인자로 준다. 종단 시험은 `infra/.local/test-keys`에 따로 만든 키와 프로젝트 이름 `aiagenthub-e2e`를 쓴다. 손으로 그렇게 띄우려면 `LOCAL_DIR=... infra/tools/compose.sh -p 다른이름 ...`처럼 준다. `-p`로 프로젝트 이름을 나누지 않으면 개발용 컨테이너와 감사 기록, DB 볼륨을 함께 쓰게 된다.
+- 다른 디렉터리에 만들려면 인자로 준다. 종단 시험은 `infra/.local/test-keys`(단계 2는 `test-keys-stage2`)에 따로 만든 키와 프로젝트 이름 `aiagenthub-e2e`를 쓴다. 손으로 그렇게 띄우려면 `LOCAL_DIR=... infra/tools/compose.sh -p 다른이름 ...`처럼 준다. `-p`로 프로젝트 이름을 나누지 않으면 개발용 컨테이너와 감사 기록, DB 볼륨을 함께 쓰게 된다.
 - `.env`에 같은 이름의 값을 적어도 만들어 둔 값이 앞선다. 값을 바꾸려면 `secrets.env`를 고친다.
 - 도구 토큰의 키를 다시 만들려면 `infra/tools/new_tool_key.sh make up`을 부른다. 뒤에는 띄울 때 쓴 명령을 적는다(단계 2면 `infra/tools/new_tool_key.sh --stage2 make up-stage2`). 키를 읽는 셋(`runtime`, `gateway`, `expense-ledger`)을 지우고, 새 이름(`k1` 다음은 `k2`)의 키를 만든 뒤 띄운다. 돌던 실행은 중단되고, 재개하면 새 키의 토큰으로 이어진다. 파일을 손으로 지우고 다시 만들지 않는다. 이름이 같아 옛 키를 쥔 서비스가 어느 것인지 알 수 없다.
 - 개인 키는 `runtime`을 돌리는 사용자만 읽는다. 그래서 `runtime`은 키를 만든 사용자의 번호(`RUNTIME_UID`)로 돈다. root가 만들면 키의 주인을 10001로 바꾸고 10001로 돈다. 컨테이너의 사용자 번호를 바꿔 붙이는 rootless Docker에서는 이 방식이 맞지 않을 수 있다(확인하지 않았다).
@@ -250,7 +250,7 @@ make up
 - `internal`은 컨테이너에서 이 컴퓨터로 가는 연결까지 막지는 않는다. 모든 주소(`0.0.0.0`)에 연 이 컴퓨터의 서비스에는 닿을 수 있다.
 - `~/.docker/config.json`에 `proxies`가 있으면 Docker가 `HTTP_PROXY`, `HTTPS_PROXY`를 모든 컨테이너에 넣는다. `compose config`에는 보이지 않는다. 이 구성을 띄울 때는 그 설정을 쓰지 않는다.
 - 밖에 여는 포트는 진입 API(`API_PORT`, 8000), 승인 창구(`APPROVALS_PORT`, 8010), PostgreSQL(`POSTGRES_PORT`, 5432), Langfuse 화면(`LANGFUSE_PORT`, 3000), 단계 2의 Keycloak(`KEYCLOAK_PORT`, 18080)이고 모두 `127.0.0.1`에만 연다.
-- Docker가 네트워크에 나눠 줄 주소 범위는 기본으로 서른 개쯤이다. 개발용 구성(열둘. Langfuse를 합치면 열넷), 단계 2의 구성(열여덟), 종단 시험(열셋), 구성 시험(스물여섯) 가운데 둘을 함께 띄우면 모자랄 수 있다. 구성 시험은 개발용 구성을 내리고 돌린다. 모자라면 `all predefined address pools have been fully subnetted`로 실패한다. 하나를 내리고 다시 한다.
+- Docker가 네트워크에 나눠 줄 주소 범위는 기본으로 서른 개쯤이다. 개발용 구성(열둘. Langfuse를 합치면 열넷), 단계 2의 구성(열여덟), 종단 시험(열셋. 단계 2는 열아홉), 구성 시험(스물여섯) 가운데 둘을 함께 띄우면 모자랄 수 있다. 구성 시험은 개발용 구성을 내리고 돌린다. 모자라면 `all predefined address pools have been fully subnetted`로 실패한다. 하나를 내리고 다시 한다.
 
 ## 이미지
 
@@ -320,9 +320,10 @@ infra/tools/cloud.sh --stage2 up     # make up-stage2 자리. sync와 down에도
 make e2e
 scripts/e2e.sh evals/e2e/smoke -x    # 일부만. 인자는 pytest로 간다
 E2E_PART=2/4 make e2e                # 넷으로 나눈 것 가운데 둘째 몫만
+E2E_STAGE=2 make e2e                 # 거의 모든 시험을 단계 2의 구성에서
 ```
 
-`evals/e2e/conftest.py`가 `compose.yaml`에 `compose.e2e.yaml`을 덧붙여 새 볼륨으로 띄우고, 끝나면 볼륨까지 지운다. 개발용 구성과 프로젝트 이름(`aiagenthub-e2e`), 키, 포트가 달라 함께 떠 있어도 된다. `.env`는 읽지 않는다. 구성이 읽는 변수 가운데 셸에서 받는 것은 내려받는 곳을 바꾸는 변수(`BUILD_CA_FILE` 등)뿐이고, 나머지는 셸에 있어도 지우고 띄운다.
+`evals/e2e/conftest.py`가 `compose.yaml`에 `compose.e2e.yaml`을 덧붙여 새 볼륨으로 띄우고, 끝나면 볼륨까지 지운다. 이어서 `compose.stage2.yaml`까지 더한 단계 2의 구성으로 한 번 더 띄워 로그인과 금고가 있어야 보이는 것을 돌린다(`evals/README.md`의 "두 구성에서 돌리기"). 개발용 구성과 프로젝트 이름(`aiagenthub-e2e`), 키, 포트가 달라 함께 떠 있어도 된다. `.env`는 읽지 않는다. 구성이 읽는 변수 가운데 셸에서 받는 것은 내려받는 곳을 바꾸는 변수(`BUILD_CA_FILE` 등)뿐이고, 나머지는 셸에 있어도 지우고 띄운다.
 
 | 덧붙는 것 | 내용 |
 |---|---|
@@ -335,7 +336,7 @@ E2E_PART=2/4 make e2e                # 넷으로 나눈 것 가운데 둘째 몫
 | `expense-ledger-writer`의 멈춤 | `TEST_WRITER_PAUSE`, `TEST_WRITER_PAUSE_SECONDS` |
 | 컨텍스트 패키지(바꿀 때만) | 시험이 `CONTEXT_PACKAGES_DIR`에 고친 패키지의 디렉터리를 주고 다시 띄우면 그것이 붙는다. 주지 않으면 `packages/context`다 |
 
-- 가짜 서버의 포트(19201, 19211, 19202)와 진입 API(18000), 승인 창구(18010. `E2E_APPROVALS_PORT`로 바꾼다), PostgreSQL(15432)을 루프백에 연다. 가짜 서버에는 인증이 없다. 게이트웨이와 MCP 서버의 포트는 열지 않는다.
+- 가짜 서버의 포트(19201, 19211, 19202)와 진입 API(18000), 승인 창구(18010. `E2E_APPROVALS_PORT`로 바꾼다), PostgreSQL(15432), 단계 2의 Keycloak(18081)을 루프백에 연다. 가짜 서버에는 인증이 없다. 게이트웨이와 MCP 서버의 포트는 열지 않는다.
 - 시험은 픽스처 `stack`으로 서비스를 죽이고, 멈추고, 설정을 바꾼다. 시험이 끝나면 처음 상태로 되돌아간다. 쓰는 법은 `evals/e2e/smoke/test_controls.py`에 있다.
 - 실패하면 모든 서비스의 로그가 `infra/.local/e2e-logs/`에 남는다. CI는 그 끝부분을 보여 준다.
 - CI는 넷으로 나눠 서로 다른 컴퓨터에서 함께 돌린다(`.github/workflows/check.yml`의 `e2e`). 시험은 모은 차례대로 돌아가며 나뉘므로 새 시험은 등록하지 않아도 든다. 시험이 늘거나 줄면 다른 몫으로 옮겨 갈 수 있고, 한 파일의 시험도 흩어진다. 그래서 앞의 시험이 남긴 것에 기대는 시험을 만들지 않는다. CI에서 실패한 몫은 같은 커밋에서 같은 `E2E_PART`로 다시 돌린다. 몫의 수는 워크플로의 `matrix`와 `scripts/ci.py`의 `HEAVY`를 함께 바꾼다.

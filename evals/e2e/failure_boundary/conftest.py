@@ -40,7 +40,7 @@ def interrupted(stack) -> Interrupted:
     stack.stop_delay()
     stack.start_runtime()
 
-    operator = stack.api("ops-01")
+    operator = stack.api(stack.operator)
     stopped = operator.session(session_id)
     assert stopped["status"] == "interrupted"
     [first] = stopped["runs"]

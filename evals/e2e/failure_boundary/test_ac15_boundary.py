@@ -1,9 +1,14 @@
-"""AC-15: 도구 경계를 돌아가거나 신원이 빠진 호출은 막히고, 같은 때의 정상 호출은 성공한다."""
+"""AC-15: 도구 경계를 돌아가거나 신원이 빠진 호출은 막히고, 같은 때의 정상 호출은 성공한다.
+
+단계 2에서는 직접 보내는 토큰의 역할과 부서가 Keycloak의 로그인에서 오고, 정상으로 도는 세션의
+신원도 로그인 토큰이다(docs/prd/prd-m3.md 5.1절).
+"""
 
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
+import pytest
 from aiagenthub_evals.audit import LOOKUP_TOOL, REJECTED, expected_received
 from aiagenthub_evals.fake_model import SALES_1
 from aiagenthub_evals.scenarios import REQUESTER, TRANSFER, TRANSFER_TOOL
@@ -19,13 +24,15 @@ def addresses(stack, service: str) -> list[str]:
     return stack._run("exec", "-T", service, "hostname", "-I").stdout.split()
 
 
+@pytest.mark.both_stages
 def test_ac15_runtime_cannot_reach_the_mcp_server(stack) -> None:
     direct = stack.call_tool(None, TOOL, SALES_1, url=stack.ledger_url, service="runtime")
     assert direct.is_error
 
     # 이름을 찾지 못한 것만으로 통과하지 않게, 원장의 모든 주소로도 연결해 본다.
     targets = addresses(stack, "expense-ledger")
-    assert len(targets) == 2  # tools, db-ledger
+    vault = stack.stage - 1  # 단계 2에서는 금고로 가는 길이 하나 더 있다
+    assert len(targets) == 2 + vault  # tools, db-ledger
     assert [ip for ip in targets if stack.can_connect("runtime", ip, 9101)] == []
 
     # 대조군. 원장은 그 주소에서 듣고 있고, runtime에서 나가는 연결도 된다.
@@ -40,7 +47,7 @@ def test_ac15_runtime_cannot_reach_the_mcp_server(stack) -> None:
     assert stack.can_connect("gateway", stack.address("contract-check"), 9103)
     # 전용을 실행하는 서비스도 같다(M3). 닿으면 경계와 승인을 모두 돌아 원장에 쓴다.
     writers = addresses(stack, "expense-ledger-writer")
-    assert len(writers) == 2  # approval, ledger-write
+    assert len(writers) == 2 + vault  # approval, ledger-write
     for service in ("runtime", "gateway"):
         assert [ip for ip in writers if stack.can_connect(service, ip, 9104)] == [], service
     assert stack.can_connect("approvals", "expense-ledger-writer", 9104)
@@ -66,6 +73,7 @@ def test_policy_engine_is_reached_only_by_the_askers(stack) -> None:
     assert stack.tool_calls().total() == 0
 
 
+@pytest.mark.both_stages
 def test_ac15_gateway_denies_broken_identities_while_serving_others(stack) -> None:
     session_id = str(uuid.uuid4())
     tokens = {
@@ -127,6 +135,7 @@ def test_ac15_gateway_denies_broken_identities_while_serving_others(stack) -> No
     assert stack.tool_calls() == expected_received(everything, [])
 
 
+@pytest.mark.both_stages
 def test_ac15_write_tool_needs_a_whole_identity(stack) -> None:
     """신원이 빠졌거나 호출의 번호가 둘인 전용 신청은 접수되지 않는다.
 
