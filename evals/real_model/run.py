@@ -9,7 +9,7 @@ import json
 import sys
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +29,14 @@ from evals.real_model.criteria import (
     baseline_outcome,
     judge_format,
 )
+from evals.real_model.regression import (
+    MAX_CALLS,
+    REGRESSION,
+    CannotRetry,
+    first_run,
+    summary,
+    to_retry,
+)
 from evals.real_model.stack import ROOT, CannotRun, EvalStack, find_runtime
 
 RESULTS = Path(__file__).parent / "results"
@@ -40,6 +48,17 @@ MAX_WORKERS = 8
 UNREACHED = ("model_unavailable", "model_auth_failed")
 # 이만큼 이어서 닿지 못하면 멈춘다. 한도에 닿았거나 길이 끊긴 것이다.
 MAX_UNREACHED = 8
+# 하네스가 게이트웨이로 보내지 않고 막은 호출의 error_kind(contracts/harness/event.schema.json).
+NOT_SENT = (
+    "not_available",
+    "not_asked",
+    "not_provided",
+    "too_many_calls",
+    "one_write_per_response",
+    "write_after_human_text",
+)
+# 모델을 한 번 부르는 데 적어도 이만큼은 걸린다고 본다.
+MODEL_TAKES = timedelta(seconds=0.2)
 
 LEFT_UP = (
     "평가 구성(게이트웨이의 시험 설정, 시험용 에이전트의 정의)으로 떠 있을 수 있다. "
@@ -100,6 +119,12 @@ def judge_answer(
     else:
         problems = ask.judge(answer, calls) if ask.judge else []
     judged: dict[str, Any] = {"problems": problems, "format": judge_format(ask, answer)}
+    if ask.measures:
+        # 답이 없으면 잴 것이 없으므로 채우지 못한 것이다.
+        judged["measured"] = {
+            name: ["답이 없다"] if failure or answer is None else measure(answer, calls)
+            for name, measure in ask.measures
+        }
     if ask.read:
         judged["read"] = ask.read
     return judged
@@ -178,19 +203,40 @@ def model_calls(attempt: dict[str, Any]) -> int:
 
 
 def tool_calls(api: ApiClient, session_id: str) -> list[Call]:
-    """세션에서 불린 도구. 시작한 순서다."""
+    """세션에서 불린 도구. 시작한 순서다.
+
+    response는 그 호출이 든 모델 응답의 번호다. 이벤트에는 응답의 표시가 없어 순서로 가린다. 한
+    응답의 호출은 함께 시작하므로, 앞의 호출이 모두 끝난 뒤에 시작한 호출은 다음 응답의 것이다.
+    하네스가 보내지 않고 막은 호출은 시작하자마자 끝나서 순서로는 가를 수 없다. 막은 호출만
+    끝나 있을 때는 모델을 다시 부를 만한 시간이 지났는지를 본다.
+    """
     calls: dict[str, Call] = {}
+    running: set[str] = set()
+    response, run_id, sent, ended = 0, None, False, None
     for event in api.events(session_id):
         data = event["data"]
         if event["type"] == "tool.started":
+            at = datetime.fromisoformat(event["at"])
+            if event["run_id"] != run_id or (
+                not running and (sent or (ended and at - ended >= MODEL_TAKES))
+            ):
+                response, run_id, sent = response + 1, event["run_id"], False
+                running.clear()
+            running.add(data["call_id"])
             calls[data["call_id"]] = {
                 "tool": data["tool"],
                 "arguments": data["arguments"],
                 "status": None,
                 "result": None,
+                "response": response,
             }
         elif event["type"] == "tool.completed":
+            ended = datetime.fromisoformat(event["at"])
+            running.discard(data["call_id"])
+            sent = sent or data.get("error_kind") not in NOT_SENT
             calls[data["call_id"]] |= {"status": data["status"], "result": data["result"]}
+            if "error_kind" in data:
+                calls[data["call_id"]]["error_kind"] = data["error_kind"]
     return list(calls.values())
 
 
@@ -216,20 +262,23 @@ def count_format(report: dict[str, Any]) -> dict[str, Any]:
 def evaluate_all(
     api: ApiClient,
     model: str,
-    runs: int,
+    runs: int | None,
     target: Path,
     *,
     use: Use,
     before: BeforeSession | None = None,
     criteria: tuple[Criterion, ...] = CRITERIA,
     smoke: bool = False,
+    regression: bool = False,
+    first: dict[str, Any] | None = None,
     seconds: float = 600,
     workers: int = 1,
     max_calls: int | None = None,
 ) -> dict[str, Any]:
     """기준마다 runs번 돌린다. 도중에 끊겨도 앞의 결과가 남게 실행마다 파일을 다시 쓴다.
 
-    기준은 구성의 순서대로 적혀 있어야 한다. 구성이 바뀔 때 use를 부른다.
+    횟수가 정해진 기준(작은 회귀 묶음)은 그만큼 돌리고 runs를 보지 않는다. 기준은 구성의
+    순서대로 적혀 있어야 한다. 구성이 바뀔 때 use를 부른다.
     workers번씩 함께 돌린다. before는 다음 세션의 대본을 넣는 것이라 하나씩 돌릴 때만 쓴다.
     모델 호출이 max_calls에 닿거나 모델에 이어서 닿지 못하면 멈추고 까닭을 stopped에 적는다.
     """
@@ -240,6 +289,9 @@ def evaluate_all(
         "started_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "finished": False,
         "smoke": smoke,
+        "regression": regression,
+        # 작은 회귀 묶음에서 떨어진 항목을 다시 돌린 것이면 첫 실행의 파일과 수
+        "first": first,
         "runs": runs,
         "model_calls": 0,
         "stopped": None,
@@ -250,6 +302,7 @@ def evaluate_all(
     target.parent.mkdir(parents=True, exist_ok=True)
     unreached = 0
     for criterion in criteria:
+        wanted = criterion.runs or runs or 1
         if criterion.configuration not in report["package_versions"]:
             report["package_versions"][criterion.configuration] = use(criterion.configuration)
         entry: dict[str, Any] = {
@@ -265,20 +318,20 @@ def evaluate_all(
             "attempts": [],
         }
         report["criteria"].append(entry)
-        while entry["runs"] < runs:
+        while entry["runs"] < wanted:
             for attempt in evaluate_together(
-                api, criterion, min(workers, runs - entry["runs"]), seconds, before
+                api, criterion, min(workers, wanted - entry["runs"]), seconds, before
             ):
                 entry["attempts"].append(attempt)
                 entry["runs"] += 1
                 entry["passed"] += attempt["passed"]
                 report["model_calls"] += model_calls(attempt)
                 unreached = unreached + 1 if attempt["unreached"] else 0
-                print(f"{criterion.id} {entry['runs']}/{runs} {verdict(criterion, attempt)}")
+                print(f"{criterion.id} {entry['runs']}/{wanted} {verdict(criterion, attempt)}")
                 for problem in attempt["problems"]:
                     print(f"  - {problem}")
             report["format"] = count_format(report)
-            report["finished"] = criterion is criteria[-1] and entry["runs"] == runs
+            report["finished"] = criterion is criteria[-1] and entry["runs"] == wanted
             if not report["finished"]:
                 report["stopped"] = why_stop(report["model_calls"], max_calls, unreached)
             write(report, target)
@@ -336,7 +389,9 @@ def rejudge(report: dict[str, Any]) -> dict[str, Any]:
     판정 코드를 고친 뒤 같은 답을 다시 볼 때 쓴다. 답을 받지 못한 까닭(실행 실패, 진입 API 오류)은
     그대로 둔다.
     """
-    known = {criterion.id: criterion for criterion in (SMOKE if report["smoke"] else ALL)}
+    # 앞서 만든 결과 파일에는 regression이 없다.
+    chosen = REGRESSION if report.get("regression") else SMOKE if report["smoke"] else ALL
+    known = {criterion.id: criterion for criterion in chosen}
     for entry in report["criteria"]:
         criterion = known[entry["id"]]
         for index, attempt in enumerate(entry["attempts"]):
@@ -358,6 +413,9 @@ def rejudge(report: dict[str, Any]) -> dict[str, Any]:
 
 
 def print_summary(report: dict[str, Any]) -> None:
+    if report.get("regression"):
+        print(summary(report))
+        return
     for entry in report["criteria"]:
         name = f"{entry['part_of']}의 {entry['id']}" if entry["part_of"] else entry["id"]
         # 앞서 만든 결과 파일에는 judged가 없다. 모두 판정이 있던 것이다.
@@ -378,13 +436,23 @@ def all_passed(report: dict[str, Any]) -> bool:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="실제 모델로 M2의 실모델 기준을 확인한다")
-    parser.add_argument(
-        "--runs", type=int, default=3, help="기준마다 돌릴 횟수. 3보다 작을 수 없다"
-    )
+    parser.add_argument("--runs", type=int, help="기준마다 돌릴 횟수. 3보다 작을 수 없다(기본 3)")
     parser.add_argument(
         "--smoke",
         action="store_true",
         help="구성마다 한 세션만 한 번 돌린다. 끝까지 가는지만 본다. 판정이 아니다",
+    )
+    parser.add_argument(
+        "--regression",
+        action="store_true",
+        help="작은 회귀 묶음(docs/prd/prd-m3.md 5.3절)을 돌린다. 모델에 가는 글을 바꾼 PR이 "
+        f"병합 전에 돌리는 것이다. --max-calls의 기본값은 {MAX_CALLS}이다",
+    )
+    parser.add_argument(
+        "--retry",
+        type=Path,
+        metavar="결과 파일",
+        help="--regression의 결과에서 떨어진 항목만 다시 돌린다. 한 번만 할 수 있다",
     )
     parser.add_argument(
         "--rejudge", type=Path, metavar="결과 파일", help="모델을 부르지 않고 다시 판정한다"
@@ -410,6 +478,14 @@ def main() -> int:
         "--max-calls", type=int, metavar="수", help="모델 호출의 어림이 이 수에 닿으면 멈춘다"
     )
     args = parser.parse_args()
+    if args.retry and not args.regression:
+        parser.error("--retry는 --regression과 함께 쓴다")
+    if args.regression and (args.only or args.smoke or args.rejudge or args.runs is not None):
+        parser.error("--regression은 --only, --smoke, --rejudge, --runs와 함께 쓰지 않는다")
+    if args.regression and args.max_calls is None:
+        args.max_calls = MAX_CALLS
+    if args.runs is None:
+        args.runs = 3
     if args.runs < 3:
         parser.error("실모델 기준은 세 번 이상 돌려야 한다")
     if args.smoke and args.only:
@@ -424,9 +500,16 @@ def main() -> int:
         print(f"결과 파일: {target}")
         return 0 if all_passed(report) else 1
 
+    first = None
+    if args.retry:
+        try:
+            first = first_run(args.retry, RESULTS)
+        except CannotRetry as problem:
+            parser.error(str(problem))
+
     stack = EvalStack()
     try:
-        return evaluate_on(stack, args)
+        return evaluate_on(stack, args, first)
     except CannotRun as problem:
         print(problem, file=sys.stderr)
         return 2
@@ -436,25 +519,35 @@ def main() -> int:
             print(LEFT_UP, file=sys.stderr)
 
 
-def evaluate_on(stack: EvalStack, args: argparse.Namespace) -> int:
-    """띄워 둔 구성을 평가 구성으로 바꿔 돌린다."""
+def evaluate_on(
+    stack: EvalStack, args: argparse.Namespace, first: dict[str, Any] | None = None
+) -> int:
+    """띄워 둔 구성을 평가 구성으로 바꿔 돌린다. first는 다시 돌릴 첫 실행이다."""
     find_runtime()
     stack.start()
     # 새로 만든 runtime에 묻는다.
     url, model = find_runtime()
     print(f"모델: {model}")
-    target = RESULTS / f"{datetime.now(UTC):%Y%m%dT%H%M%SZ}{'-smoke' if args.smoke else ''}.json"
+    if first and (first["model"], first["package_version"]) != (model, stack.use(M2)):
+        raise CannotRun("첫 실행과 모델이나 컨텍스트 패키지가 다르다. 묶음을 처음부터 돌린다")
+    kind = "-smoke" if args.smoke else "-regression" if args.regression else ""
+    target = RESULTS / f"{datetime.now(UTC):%Y%m%dT%H%M%SZ}{kind}.json"
     # 적힌 순서가 구성의 순서다. 고른 차례를 따르지 않는다.
-    chosen = tuple(c for c in ALL if c.id in args.only) if args.only else CRITERIA
+    if args.regression:
+        chosen = to_retry(first) if first else REGRESSION
+    else:
+        chosen = tuple(c for c in ALL if c.id in args.only) if args.only else CRITERIA
     try:
         report = evaluate_all(
             ApiClient(url, USER),
             model,
-            1 if args.smoke else args.runs,
+            None if args.regression else 1 if args.smoke else args.runs,
             target,
             use=stack.use,
             criteria=SMOKE if args.smoke else chosen,
             smoke=args.smoke,
+            regression=args.regression,
+            first=first,
             workers=args.workers,
             max_calls=args.max_calls,
         )

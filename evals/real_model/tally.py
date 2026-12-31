@@ -101,6 +101,8 @@ def main() -> None:
         parser.error(f"T-068 앞에 만든 결과 파일은 읽지 못한다: {', '.join(old)}")
     if any(report["smoke"] for report in reports):
         parser.error("--smoke의 결과는 세션의 수가 달라 세지 않는다")
+    if any(report.get("regression") for report in reports):
+        parser.error("작은 회귀 묶음은 판정이 달라 세지 않는다. 결과를 찍은 요약을 읽는다")
     attempts = tally(reports)
     if args.show:
         for number, attempt in enumerate(attempts[args.show], 1):
