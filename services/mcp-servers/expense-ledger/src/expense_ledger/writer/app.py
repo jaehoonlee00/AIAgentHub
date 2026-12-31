@@ -47,6 +47,10 @@ CODES = {
     "already_decided": (409, "이미 반대로 끝난 신청이다"),
     "internal_error": (500, "서버 안에서 오류가 났다. 결정이었다면 반영됐는지 신청을 읽어 본다"),
     "ledger_unavailable": (503, "DB에서 하지 못했다. 이 요청으로 바뀐 것이 없다"),
+    "credentials_unavailable": (
+        503,
+        "금고에서 DB의 자격증명을 받지 못했다. 이 요청으로 바뀐 것이 없다",
+    ),
 }
 
 
@@ -180,8 +184,9 @@ class Api:
         while not self._stopping.is_set():
             try:
                 await self._transfers.resume()
-            except Exception:
-                logger.exception("writer.resume_failed")
+            except Exception as error:
+                # 접속 실패의 글이 실릴 수 있다. 종류만 남긴다.
+                logger.error("writer.resume_failed", extra={"error_type": type(error).__name__})
             with contextlib.suppress(TimeoutError):
                 async with asyncio.timeout(RESUME_SECONDS):
                     await self._stopping.wait()
@@ -206,6 +211,7 @@ _PROBLEMS: dict[type[Exception], str] = {
     store.AlreadyDecidedError: "already_decided",
     store.SelfDecisionError: "self_approval",
     store.UnavailableError: "ledger_unavailable",
+    store.NoCredentialsError: "credentials_unavailable",
     # 반영됐는지 모른다. "바뀐 것이 없다"는 코드로 답하지 않는다.
     store.UnknownError: "internal_error",
 }

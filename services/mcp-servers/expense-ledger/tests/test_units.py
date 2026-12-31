@@ -17,6 +17,7 @@ PACKAGE = Path(ledger.__file__).parent
 KEY = {"department": "영업1팀", "expense_item": "국내출장비", "quarter": "2026-Q4"}
 URL = "postgresql://ledger_reader:SECRET@db/x"
 BASE = {
+    "LEDGER_CREDENTIALS_SOURCE": "env",
     "LEDGER_DATABASE_URL": URL,
     "LEDGER_INTAKE_DATABASE_URL": "postgresql://ledger_intake:SECRET@db/x",
     "TOOL_TOKEN_JWKS_FILE": "/keys/jwks.json",

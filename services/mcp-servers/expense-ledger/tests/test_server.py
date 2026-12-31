@@ -228,6 +228,7 @@ class Server:
                 cwd=directory,
                 env={
                     "PATH": os.environ["PATH"],
+                    "LEDGER_CREDENTIALS_SOURCE": "env",
                     "LEDGER_DATABASE_URL": database_url,
                     # 고친 주소로 띄우는 시험에서는 접수 역할의 주소도 그 주소다.
                     "LEDGER_INTAKE_DATABASE_URL": getattr(database_url, "intake", database_url),
@@ -1296,7 +1297,11 @@ def rejected_tokens() -> dict[str, str | None]:
         "실행이 없다": sign(claims(run_id=None)),
         "사용자의 꼴이 틀리다": sign(claims(sub="Fin Kim")),
         "세션의 꼴이 틀리다": sign(claims(sid="SESSION")),
-        "모르는 클레임이 있다": sign(claims(roles=["finance_officer"])),
+        "모르는 클레임이 있다": sign(claims(groups=["finance_officer"])),
+        "역할만 있다": sign(claims(roles=["finance_officer"])),
+        "부서만 있다": sign(claims(owns=["영업1팀"])),
+        "수명이 300초를 넘는다": sign(claims(exp=now + 301)),
+        "앞으로 발급된다": sign(claims(iat=now + 120, exp=now + 300)),
         "토큰이 아니다": "SECRET",
     }
 
@@ -1341,6 +1346,7 @@ async def test_ac_m3_04_no_identity_no_request(transfer_url: LedgerUrl, desk: Se
         "token_invalid",
         "token_expired",
         "token_claims",
+        "token_lifetime",
         "step_id",
         "call_id",
     }
@@ -1348,6 +1354,21 @@ async def test_ac_m3_04_no_identity_no_request(transfer_url: LedgerUrl, desk: Se
     output = desk.output.read_text("utf-8")
     for secret in ("SECRET", "fin-kim", "Fin Kim", "SESSION", "eyJ", "finance_officer"):
         assert secret not in output
+
+
+@pytest.mark.parametrize(
+    ("roles", "owns"), [(["finance_officer"], ["영업1팀"]), ([], []), ([], ["영업1팀"])]
+)
+async def test_tokens_with_roles_and_departments_are_taken_but_not_read(
+    transfer_url: LedgerUrl, desk: Server, roles: list[str], owns: list[str]
+) -> None:
+    """단계 2의 도구 토큰. 두 값은 신청 줄에도 로그에도 없다."""
+    token = claims(roles=roles, owns=owns)
+    accepted = await read(desk, TRANSFER, T1, sent(sign(token)))
+    listed = await read(desk, REQUESTS, {}, sent(sign(token)))
+    assert [row["request_id"] for row in listed["requests"]] == [accepted["request_id"]]
+    assert "finance_officer" not in json.dumps(one(transfer_url, ROWS))
+    assert "finance_officer" not in desk.output.read_text("utf-8")
 
 
 async def test_two_step_id_headers_are_refused(transfer_url: LedgerUrl, desk: Server) -> None:

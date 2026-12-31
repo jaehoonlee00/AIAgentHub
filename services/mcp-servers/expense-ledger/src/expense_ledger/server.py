@@ -23,11 +23,11 @@ from mcp.types import (
     TextContent,
 )
 from psycopg import DataError
-from psycopg_pool import AsyncConnectionPool
 
 from expense_ledger import baseline, identity, ledger, metrics, transfers
 from expense_ledger.config import Settings
 from expense_ledger.contract import TOOLS, input_problems, output_fits
+from expense_ledger.credentials import UNAVAILABLE, Connections, CredentialsUnavailableError
 
 logger = logging.getLogger("expense_ledger.server")
 
@@ -42,6 +42,7 @@ READERS = {
     "list_expenses": ledger.expense_list,
     "check_expense_policy": ledger.policy_check,
 }
+UNREAD = "지출 원장을 조회하지 못했다. 자료가 없다는 뜻이 아니다."
 MISSING = "부서, 비목, 분기가 모두 일치하는 예산을 찾지 못했다."
 
 # 신원을 읽는 도구(contracts/tools/README.md의 "신원을 쓰는 도구"). 나머지는 토큰을 보지 않는다.
@@ -90,8 +91,8 @@ class Caller:
 class LedgerTools:
     def __init__(
         self,
-        pool: AsyncConnectionPool,
-        intake_pool: AsyncConnectionPool,
+        pool: Connections,
+        intake_pool: Connections,
         settings: Settings,
         package: Package,
         keys: Mapping[str, ec.EllipticCurvePublicKey],
@@ -146,10 +147,14 @@ class LedgerTools:
             # 패키지의 식 탓이다. 운영자가 알 수 있게 남긴다.
             logger.error("tool.failed", extra={"tool": params.name, "error_type": "NotComputable"})
             return _error("0으로 나누게 되어 값을 낼 수 없다. 0원이라는 뜻이 아니다.")
+        except CredentialsUnavailableError:
+            # 금고의 사정은 로그에만 남긴다. 모델이 받는 글은 DB에 닿지 못한 때와 같다.
+            logger.error("tool.failed", extra={"tool": params.name, "reason": UNAVAILABLE})
+            return _error(UNREAD)
         except Exception:
             # 예외의 글에는 접속 정보나 SQL이 있을 수 있다.
             logger.exception("tool.failed", extra={"tool": params.name})
-            return _error("지출 원장을 조회하지 못했다. 자료가 없다는 뜻이 아니다.")
+            return _error(UNREAD)
         return self._checked(params.name, content)
 
     def _checked(self, tool: str, content: dict[str, Any]) -> CallToolResult:
@@ -211,6 +216,11 @@ class LedgerTools:
         except baseline.NoBaselineError:
             logger.error("tool.failed", extra={"tool": TRANSFER, "error_type": "NoBaseline"})
             return _error(NO_BASELINE)
+        except CredentialsUnavailableError:
+            # 접속을 맺기 전이다. 줄을 넣는 문장은 나가지 않았다.
+            extra = {"tool": TRANSFER, "reason": UNAVAILABLE, "sending": sending}
+            logger.error("tool.failed", extra=extra)
+            return _error(NOT_ACCEPTED)
         except Exception:
             # 줄을 넣는 문장을 보낸 뒤에 끊겼으면 들어갔을 수 있다. 안 됐다고 미루어 답하지 않는다.
             logger.exception("tool.failed", extra={"tool": TRANSFER, "sending": sending})
@@ -283,8 +293,8 @@ def _error(text: str) -> CallToolResult:
 
 
 def create_server(
-    pool: AsyncConnectionPool,
-    intake_pool: AsyncConnectionPool,
+    pool: Connections,
+    intake_pool: Connections,
     settings: Settings,
     package: Package,
     keys: Mapping[str, ec.EllipticCurvePublicKey],
@@ -309,10 +319,10 @@ async def serve(
 ) -> None:
     if settings.delay_tool is not None:
         logger.warning("test_delay.enabled", extra={"tool": settings.delay_tool})
-    # DB를 기다리지 않는다. 닿지 못하는 동안의 호출은 isError로 끝난다.
+    # DB도 금고도 기다리지 않는다. 닿지 못하는 동안의 호출은 isError로 끝난다.
     async with (
-        ledger.open_pool(settings.database_url.get_secret_value()) as pool,
-        transfers.open_pool(settings.intake_database_url.get_secret_value()) as intake_pool,
+        ledger.connections(settings) as pool,
+        transfers.connections(settings) as intake_pool,
     ):
         server = create_server(pool, intake_pool, settings, package, keys)
         app = server.streamable_http_app(stateless_http=True, host=host)

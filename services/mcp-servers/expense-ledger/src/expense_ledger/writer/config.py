@@ -7,11 +7,10 @@ import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from psycopg import ProgrammingError
-from psycopg.conninfo import conninfo_to_dict
 from pydantic import SecretStr
 
-from expense_ledger.config import DEFAULT_PACKAGES_DIR, ConfigError
+from expense_ledger.config import DEFAULT_PACKAGES_DIR, ConfigError, ledger_access
+from expense_ledger.credentials import VaultSettings
 
 # 시험에서만 쓴다. 실행을 이 자리에서 멈춰 둔다(contracts/approvals/README.md의 "실행 서비스").
 PAUSES = ("before_execute", "before_commit", "after_commit")
@@ -21,7 +20,9 @@ MAX_PAUSE_SECONDS = 300
 
 @dataclass(frozen=True)
 class Settings:
-    database_url: SecretStr  # ledger_writer. 읽기도 이 역할로 한다
+    # ledger_writer의 접속 주소. 읽기도 이 역할로 한다. env 방식에만 있다
+    database_url: SecretStr | None
+    vault: VaultSettings | None  # vault 방식에만 있다
     context_packages_dir: str
     context_package: str
     pause: str | None
@@ -29,15 +30,9 @@ class Settings:
 
 
 def load(env: Mapping[str, str]) -> Settings:
-    invalid = []
+    invalid: list[str] = []
 
-    database_url = env.get("LEDGER_WRITER_DATABASE_URL", "")
-    try:
-        conninfo_to_dict(database_url)
-    except (ProgrammingError, ValueError):
-        database_url = ""
-    if not database_url:
-        invalid.append("LEDGER_WRITER_DATABASE_URL")
+    (database_url,), vault = ledger_access(env, ("LEDGER_WRITER_DATABASE_URL",), invalid)
 
     context_packages_dir = env.get("CONTEXT_PACKAGES_DIR") or DEFAULT_PACKAGES_DIR
     context_package = env.get("CONTEXT_PACKAGE", "")
@@ -59,5 +54,5 @@ def load(env: Mapping[str, str]) -> Settings:
     if invalid:
         raise ConfigError(invalid)
     return Settings(
-        SecretStr(database_url), context_packages_dir, context_package, pause, pause_seconds
+        database_url, vault, context_packages_dir, context_package, pause, pause_seconds
     )
