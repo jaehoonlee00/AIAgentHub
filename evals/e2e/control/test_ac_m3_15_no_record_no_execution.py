@@ -48,6 +48,8 @@ def test_ac_m3_15_unrecorded_approval_executes_nothing(stack, control) -> None:
     stack.block_records("approvals")
     refused = stack.desk.approve(APPROVER, request_id)
     assert (refused.status, refused.code) == (503, "record_failed")
+    unrejected = stack.desk.reject(APPROVER, request_id, "기록 없는 거절")
+    assert (unrejected.status, unrejected.code) == (503, "record_failed")
     # 권한이 없는 사람에게도 판정을 알려 주지 않는다. 남지 않는 시도이기 때문이다.
     other = stack.desk.approve(RECEIVING_OWNER, request_id)
     assert (other.status, other.code, other.reason) == (503, "record_failed", None)
@@ -67,7 +69,7 @@ def test_ac_m3_15_unrecorded_approval_executes_nothing(stack, control) -> None:
     assert stack.executions() == stack.executions(request_id) == 1
     assert control.cells() == AFTER_T1
 
-    # 기록이 빠진 데 없이 이어진다. 남지 않은 시도 둘은 어디에도 없다.
+    # 기록이 빠진 데 없이 이어진다. 남지 않은 시도 셋은 어디에도 없다.
     trail = stack.trail(request_id)
     assert trail.problems() == []
     assert [(r.kind, r.user, r.status) for r in trail.approvals] == [

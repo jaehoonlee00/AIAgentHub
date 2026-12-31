@@ -149,8 +149,10 @@ def full_audit_disk(stack) -> Iterator[None]:
         stack.stop_service("gateway")
         stack.start_service("gateway")
 
-    switch(f"mv {AUDIT_FILE} {kept} && ln -s /dev/full {AUDIT_FILE}")
     try:
+        switch(f"mv {AUDIT_FILE} {kept} && ln -s /dev/full {AUDIT_FILE}")
         yield
     finally:
-        switch(f"rm {AUDIT_FILE} && mv {kept} {AUDIT_FILE}")
+        # 게이트웨이가 다시 뜨지 못했으면 exec가 되지 않는다. 먼저 띄운다. 옮기지 못했으면 둔다.
+        stack.start_service("gateway")
+        switch(f"if [ -e {kept} ]; then rm -f {AUDIT_FILE} && mv {kept} {AUDIT_FILE}; fi")

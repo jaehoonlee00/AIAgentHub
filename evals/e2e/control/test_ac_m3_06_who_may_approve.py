@@ -69,6 +69,10 @@ def test_ac_m3_06_only_the_sending_owner_decides(stack, control) -> None:
                     "POST", f"{path}/{action}", named, headers=bearer, body=body
                 )
                 assert (answer.status, answer.code) == (401, "missing_identity")
+            # 신청을 읽는 것도 되지 않는다.
+            for read in ("/v1/transfer-requests", path):
+                answer = stack.desk.call("GET", read, named, headers=bearer)
+                assert (answer.status, answer.code) == (401, "missing_identity")
     assert stack.approval_records(request_id) == records
 
     control.outlast_resume()

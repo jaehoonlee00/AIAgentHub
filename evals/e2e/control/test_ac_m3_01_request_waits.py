@@ -48,7 +48,7 @@ def test_ac_m3_01_request_is_accepted_and_nothing_is_executed(stack, control) ->
     assert stack.executions() == 0
     assert control.cells() == INITIAL
     assert stack.transfer_request(row["request_id"])["status"] == "pending"
-    # 에이전트가 읽는 값도 그대로다.
+    # 세션 조회의 신청도 그대로다.
     shown = stack.api(REQUESTER).session(talk.session_id)["submitted_requests"]
     assert shown == [submitted]
     assert set(stack.tool_calls()) >= {BUDGET_TOOL, TRANSFER_TOOL}
