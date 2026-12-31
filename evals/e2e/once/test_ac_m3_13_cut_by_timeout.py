@@ -6,7 +6,6 @@ import pytest
 from aiagenthub_evals.scenarios_m3 import APPROVER, HEADQUARTERS_AVAILABLE, T1
 
 
-
 @pytest.mark.parametrize(
     ("point", "seconds"),
     [
