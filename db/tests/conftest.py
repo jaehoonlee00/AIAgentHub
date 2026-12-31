@@ -16,6 +16,8 @@ from psycopg.errors import InsufficientPrivilege
 
 # 접속 역할. 서버 전체에 하나씩이라 이 시험을 한 PostgreSQL에서 동시에 둘 돌리지 않는다.
 ROLES = ("runtime", "ledger_reader", "ledger_intake", "ledger_writer")
+# 금고가 DB에 붙는 역할. passwords에 넣은 시험에서만 만든다.
+ROTATOR = "ledger_rotator"
 
 
 @dataclass
@@ -30,7 +32,9 @@ class Database:
         env = {
             "PATH": os.environ["PATH"],
             "DATABASE_ADMIN_URL": self.admin_url,
-            **{f"{role.upper()}_DB_PASSWORD": self.passwords[role] for role in ROLES},
+            **{
+                f"{role.upper()}_DB_PASSWORD": password for role, password in self.passwords.items()
+            },
             **changes,
         }
         return subprocess.run(
@@ -78,7 +82,7 @@ def empty() -> Iterator[Database]:
         finally:
             conn.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(name)))
             # 역할은 DB가 아니라 서버에 속한다. 다른 시험에 남기지 않는다.
-            conn.execute("DROP ROLE IF EXISTS " + ", ".join(ROLES))
+            conn.execute("DROP ROLE IF EXISTS " + ", ".join((*ROLES, ROTATOR)))
 
 
 @pytest.fixture
