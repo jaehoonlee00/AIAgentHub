@@ -104,8 +104,10 @@ class Vault:
         담아 둔 로그인 토큰을 버린다.
         """
         kept = {name: self._stack.logs(name) for name in RECREATED}
-        self._stack._call("up.sh", "--stage2", *FILES)
-        self._stack._old_logs |= kept
+        try:
+            self._stack._call("up.sh", "--stage2", *FILES)
+        finally:
+            self._stack._old_logs |= kept  # 올리지 못했을 때 남기는 서비스 로그에도 들어가게 한다
         self._stack.keycloak._kept.clear()
         self._down = False
 
@@ -151,7 +153,10 @@ class Vault:
         return json.loads(self._stack._run(*command, stdin=dump_json(given)).stdout)
 
     def events(self, service: str, event: str, **fields: Any) -> list[dict[str, Any]]:
-        """서비스의 지금 컨테이너가 남긴 줄. fields의 값이 같은 것만 준다."""
+        """서비스의 지금 컨테이너가 남긴 줄. fields의 값이 같은 것만 준다.
+
+        앞의 시험이 남긴 줄도 들어 있다. 이 시험의 것은 앞서 센 수의 뒤를 본다.
+        """
         lines = log_events(self._stack._container_logs(service), event)
         return [line for line in lines if fields.items() <= line.items()]
 

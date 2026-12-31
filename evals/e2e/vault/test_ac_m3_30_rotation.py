@@ -28,6 +28,7 @@ def test_ac_m3_30_transfer_runs_after_the_writer_password_changes(stack, vault) 
     old = {"ledger-writer": vault.password("ledger-writer")}
     containers, kept = vault.containers(), files(stack)
     refused = len(vault.events(writer, "credentials.connect_failed"))
+    unavailable = len(vault.events(writer, "credentials.unavailable"))
     reads = len(vault.events(writer, "credentials.read", role="ledger_writer"))
 
     vault.rotate("ledger-writer")
@@ -45,7 +46,7 @@ def test_ac_m3_30_transfer_runs_after_the_writer_password_changes(stack, vault) 
     # 옛 비밀번호가 거절되자 금고에서 새 것을 읽었다. 금고의 기록에도 새 비밀번호를 받은 것이 있다.
     assert len(vault.events(writer, "credentials.connect_failed")) > refused
     assert len(vault.events(writer, "credentials.read", role="ledger_writer")) > reads
-    assert vault.events(writer, "credentials.unavailable") == []
+    assert len(vault.events(writer, "credentials.unavailable")) == unavailable
     received = vault.reads(vault.audit())[writer, "ledger-writer"]
     assert received == vault.recorded_as(new["ledger-writer"])
 

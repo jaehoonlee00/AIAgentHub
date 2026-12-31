@@ -20,6 +20,7 @@ from aiagenthub_evals.tokens import make_token
 pytestmark = pytest.mark.stage2_only
 
 AGENT = "expense-agent"
+LEDGER, WRITER = "expense-ledger", "expense-ledger-writer"
 OVER_BALANCE = T1 | LOW_CELL | {"amount": LOW_BALANCE + 1}
 
 
@@ -50,25 +51,39 @@ def test_ac_m3_29_nothing_runs_without_the_vault(stack, vault) -> None:
     )
     attempts = len(stack.approval_records(request_id))
 
+    # 다시 띄워도 같은 컨테이너라 앞의 시험이 남긴 줄이 있다. 금고를 내린 뒤의 것만 본다.
+    watched = [
+        (WRITER, "credentials.unavailable"),
+        (WRITER, "credentials.connect_failed"),
+        (LEDGER, "tool.failed"),
+    ]
+    before = {(service, event): len(vault.events(service, event)) for service, event in watched}
+
+    def since_down(service: str, event: str) -> list[dict[str, Any]]:
+        return vault.events(service, event)[before[service, event] :]
+
     vault.stop()
 
     # 승인해도 실행되지 않는다. 답과 실행 서비스의 로그에 자격증명을 받지 못한 것이 남는다.
-    seen = vault.events("expense-ledger-writer", "credentials.unavailable")
+    # 상태 확인도 같은 줄을 남기므로 늘어난 줄이 모두 승인의 것은 아니다. 승인의 까닭은 code다.
+    seen = since_down(WRITER, "credentials.unavailable")
     answer = stack.desk.approve(APPROVER, request_id)
     assert (answer.status, answer.code) == (503, "credentials_unavailable")
-    lines = vault.events("expense-ledger-writer", "credentials.unavailable")
+    lines = since_down(WRITER, "credentials.unavailable")
     assert len(lines) > len(seen)
     assert {(line["role"], line["reason"]) for line in lines} == {
         ("ledger_writer", "vault_unreachable")
     }
     # 처음 비밀번호로도, 앞서 가졌던 값으로도 물러서지 않는다. 맺어 본 접속이 없다.
-    assert vault.events("expense-ledger-writer", "credentials.connect_failed") == []
+    assert since_down(WRITER, "credentials.connect_failed") == []
 
     # 조회도 되지 않는다. 도구의 답은 까닭을 말하지 않고 로그에만 남는다.
     looked = stack.call_tool(make_token(), BUDGET_TOOL, SALES_1)
     assert looked.is_error and "credentials" not in looked.text
-    failed = vault.events("expense-ledger", "tool.failed", tool=BUDGET_TOOL)
-    assert [line["reason"] for line in failed] == ["credentials_unavailable"]
+    failed = since_down(LEDGER, "tool.failed")
+    assert [(line["tool"], line["reason"]) for line in failed] == [
+        (BUDGET_TOOL, "credentials_unavailable")
+    ]
 
     # 도구 경계에서도 셋이 구별된다. 잔액을 넘는 신청도 위반이 아니라 검사하지 못한 것으로 남는다.
     for given in (T1, OVER_BALANCE):

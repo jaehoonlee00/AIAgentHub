@@ -48,9 +48,10 @@ def places(stack, vault) -> dict[str, str | bytes | Secret]:
         "컨테이너의 설정": container_settings(stack),
         "금고의 감사 기록": vault.audit_text(),
     }
+    # 글로 읽지 않는다. UTF-8이 아닌 파일이면 디코더의 예외가 내용을 pytest의 출력에 찍는다.
     for path in stack.local.rglob("*"):
         if path.is_file():
-            found[f"로컬 {path.relative_to(stack.local)}"] = Secret(path.read_text("utf-8"))
+            found[f"로컬 {path.relative_to(stack.local)}"] = path.read_bytes()
     for service in stack.services():
         if service != "migrate":  # 끝난 컨테이너다. 환경 변수는 컨테이너의 설정에 있다
             found[f"{service} 환경"] = stack.environment(service)
