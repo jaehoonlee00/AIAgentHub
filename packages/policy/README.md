@@ -42,7 +42,7 @@ opa run --server --addr :8181 --authorization=basic --log-format=json --skip-ver
 
 ## 검사
 
-`make check`가 `scripts/check_policy.py`를 부른다. `contracts/policy/README.md`의 "검사" 여섯과, 계약의 예에 든 `data_version`이 이 자료의 판과 같은지를 본다. OPA 실행 파일은 `scripts/fetch-opa.sh`가 `scripts/opa.env`에 고정한 판과 SHA-256으로 받는다. 받지 못하면 검사가 실패한다.
+`make check`가 `scripts/check_policy.py`를 부른다. `contracts/policy/README.md`의 "검사" 일곱과, 계약의 예에 든 `data_version`이 이 자료의 판과 같은지를 본다. OPA 실행 파일은 `scripts/fetch-opa.sh`가 `scripts/opa.env`에 고정한 판과 SHA-256으로 받는다. 받지 못하면 검사가 실패한다.
 
 ```
 opa=$(./scripts/fetch-opa.sh)

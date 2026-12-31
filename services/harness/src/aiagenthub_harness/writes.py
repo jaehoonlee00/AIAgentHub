@@ -45,12 +45,17 @@ _BOUNDARY = {
     "contract_unchecked": _NOT_CHECKED,
     "guardrail check failed": _NOT_CHECKED,
     "control_denied": "이 도구는 쓸 수 없다. 접수되지 않았다.",
+    # 게이트웨이의 글에 든 "retry after"와 남은 수는 주지 않는다. 다시 신청하라는 말로 읽힌다.
+    "rate limit exceeded": (
+        "이 실행에서 낼 수 있는 신청의 수를 넘었다. 이 신청은 접수되지 않았다. "
+        "이 실행에서는 다시 신청하지 않는다."
+    ),
 }
 # 사유는 낱말 전체가 맞을 때만 본다. "policy_denied over_limit_x"는 그 밖의 거부다.
 _WORD = re.compile(
     r"policy_denied(?: (?:not_requester|over_limit)(?![0-9A-Za-z_]))?"
     r"|contract_violation|policy_unchecked|contract_unchecked"
-    r"|guardrail check failed|control_denied"
+    r"|guardrail check failed|control_denied|rate limit exceeded"
 )
 
 

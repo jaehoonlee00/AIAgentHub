@@ -6,7 +6,7 @@ status: todo
 phase: 4
 milestone: M3
 depends_on: [T-103, T-104]
-owns: [services/approvals/, packages/policy/, services/gateway/, contracts/gateway/reference-config.yaml, contracts/pending/]
+owns: [services/approvals/, packages/policy/, services/gateway/, contracts/gateway/reference-config.yaml, contracts/pending/gateway/]
 ---
 
 ## 목표
@@ -16,7 +16,7 @@ owns: [services/approvals/, packages/policy/, services/gateway/, contracts/gatew
 ## 산출물
 
 - 승인 창구: 로그인 토큰의 검증, `oidc`에서는 `X-User-Id`를 읽지 않는다. 정책의 물음에 토큰의 역할과 부서를 넣는다. 도구 토큰은 여전히 받지 않는다.
-- 검사 서비스와 게이트웨이: 도구 토큰의 선택 클레임을 검사 서비스가 받아 정책의 물음(`subject.roles`, `subject.owns`)에 넣는다. 기준 설정을 바꿔야 하면 두 설정과 한 PR에서 바꾼다(`docs/03-workflow.md`의 "계약 먼저").
+- 검사 서비스와 게이트웨이: 도구 토큰의 선택 클레임을 검사 서비스가 받아 정책의 물음(`subject.roles`, `subject.owns`)에 넣는다. 기준 설정을 바꿔야 하면 두 설정과 한 PR에서 바꾼다(`docs/03-workflow.md`의 "계약 먼저"). 지금 `contracts/pending/`은 없다(T-094가 지웠다). T-104가 바뀔 판을 `contracts/pending/gateway/reference-config.yaml`에 두었으면 그것을 `contracts/gateway/reference-config.yaml`로 옮기고 `pending/`을 지운다. 두지 않았으면 `owns`의 `contracts/pending/gateway/`는 쓰이지 않는다.
 - 정책의 자료: 단계 2의 구성이 쓰는 자료(`identity_source: token`, `users`는 비어 있다)를 단계 1의 자료와 따로 둔다. 단계 1의 시험은 그대로 돈다.
 
 ## 완료 기준
