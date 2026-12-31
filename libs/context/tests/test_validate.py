@@ -531,6 +531,10 @@ def test_transfer_words_must_follow_the_schema(doc: Doc, change: Doc, where: str
         "other_words",
         "only_from",
         "only_to",
+        "period_ends",
+        "between",
+        "lookup_ends",
+        "lookup_words",
     ],
 )
 def test_transfer_words_need_every_list(doc: Doc, missing: str) -> None:
@@ -548,6 +552,10 @@ def test_transfer_words_may_leave_joins_and_budget_empty(doc: Doc) -> None:
         "other_words": [],
         "only_from": [],
         "only_to": [],
+        "period_ends": [],
+        "between": [],
+        "lookup_ends": [],
+        "lookup_words": [],
     }
     assert problems(doc) == []
 

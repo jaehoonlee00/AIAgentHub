@@ -217,61 +217,98 @@ def _read(package: Package, message: str, earlier_year: int | None) -> _Read:
     return _Read(axes, stated_year, kept)
 
 
-def _side(package: Package, words: TransferWords, text: str, end: int) -> str | None:
+_AFTER_NAME = re.compile(rf"(\S*)((?: \S+){{0,{_BUDGET_REACH}}})")
+
+
+def _starts(found: Iterable[Mention], kinds: tuple[str, ...] | None) -> dict[int, Mention]:
+    """낱말이 시작하는 자리마다 거기서 시작하는 가장 긴 이름. kinds가 있으면 그 종류만 본다.
+
+    종류는 축의 키(부서, 비목)와 정의의 종류(group, period, metric, …)다.
+    """
+    longest: dict[int, Mention] = {}
+    for one in found:
+        kind = one.dimension if one.ref is None else one.ref.partition(".")[0]
+        if kinds is not None and kind not in kinds:
+            continue
+        if one.start not in longest or one.end > longest[one.start].end:
+            longest[one.start] = one
+    return longest
+
+
+def _number_end(word: str) -> str | None:
+    """숫자로 시작하는 낱말에서 ASCII 숫자와 쉼표를 뗀 나머지. 숫자로 시작하지 않으면 None이다."""
+    rest = word.lstrip("0123456789,")
+    return None if rest == word else rest
+
+
+def _side(
+    package: Package, words: TransferWords, text: str, names: dict[int, Mention], end: int
+) -> str | None:
     """부서의 이름이 끝난 자리(end) 뒤의 말로 그 부서가 어느 쪽인지 가린다. 모르면 None이다.
 
-    이름에 바로 붙은 말이 받는 쪽의 말이면 받는 부서, 보내는 쪽의 말이면 보내는 부서다. 다른
-    말이 붙었으면 가리지 않는다. 붙은 것이 없거나 이어 주는 말뿐이면(문장 부호도 없어야 한다),
-    뒤의 몇 낱말 안에 예산을 이르는 말에 보내는 쪽의 말이 붙은 낱말("예산에서", "비목에서",
-    "국내출장비에서")이 있을 때 보내는 부서다. 떨어진 낱말로는 받는 부서를 가리지 않는다.
+    이름에 바로 붙은 것이 받는 쪽의 말과 글자까지 같으면 받는 부서, 보내는 쪽의 말과 같으면
+    보내는 부서다(문장 부호가 붙어도 가리지 않는다). 붙은 것이 없거나 이어 주는 말뿐이면, 뒤의
+    세 낱말 안에 예산을 이르는 말에 보내는 쪽의 말이 붙은 낱말("예산에서", "비목에서",
+    "국내출장비에서")이 있을 때 보내는 부서다. 그 낱말까지의 사이에는 사이에 와도 되는
+    낱말(between), 비목과 기간의 이름, 연도와 분기만 올 수 있고 문장 부호가 붙으면 안 된다.
+    떨어진 낱말로는 받는 부서를 가리지 않는다. names는 낱말의 자리마다의 비목과 기간의 이름이다.
     """
-    raw, _, rest = text[end:].partition(" ")
-    glued = raw.rstrip(_WORD_END)
+    match = _AFTER_NAME.match(text, end)
+    if match is None:
+        return None
+    glued = match.group(1)
     if glued in words.target:
         return _TRANSFER_TO
     if glued in words.source:
         return _TRANSFER_FROM
-    if raw and raw not in words.joins:
+    if glued and glued not in words.joins:
         return None
-    for word in rest.split(" ")[:_BUDGET_REACH]:
-        word = word.rstrip(_WORD_END)
+    at = match.end(1)
+    for raw in match.group(2).split(" ")[1:]:
+        at += 1  # 낱말 앞의 공백
+        start, at = at, at + len(raw)
+        word = raw.rstrip(_WORD_END)
         for marker in words.source:
             stem = word.removesuffix(marker)
             if stem == word or not stem:
                 continue
             if stem in words.budget or package.resolve_expense_scope(stem) is not None:
                 return _TRANSFER_FROM
+        name = names.get(start)
+        if raw in words.between or _number_end(raw) in words.period_ends:
+            continue
+        if name is not None and raw[name.end - start :] in ("", *words.joins):
+            continue
+        return None
     return None
 
 
-def _all_words_known(words: TransferWords, text: str, found: Iterable[Mention], side: str) -> bool:
-    """메시지의 낱말이 모두 아는 낱말인지. 하나라도 모르면 그 문장은 가리지 않는다.
+def _all_words_known(words: TransferWords, text: str, names: dict[int, Mention], side: str) -> bool:
+    """이번 메시지의 낱말이 모두 아는 낱말이고 금액이 하나는 있는지. 아니면 가리지 않는다.
 
-    아는 낱말은 넷이다. 패키지의 이름(부서에는 가리는 말과 이어 주는 말만, 다른 이름에는 보내는
-    쪽의 말, 이어 주는 말, objects만 붙을 수 있다). 숫자와 쉼표 뒤에 number_ends의 말이 온
-    낱말. 예산을 이르는 말(붙는 말은 다른 이름과 같다). other_words의 낱말과, 가려진 쪽(side)에
-    맞는 only_from이나 only_to의 낱말. 모르는 낱말에는 코드가 읽지 못한 부서("인사팀에서"),
-    방향을 뒤집는 말("받게", "부족하다고"), 부정("가져오지 마")이 있을 수 있다.
+    아는 낱말은 넷이다. 부서, 비목, 기간의 이름으로 시작하는 낱말(부서에는 가리는 말과 이어
+    주는 말만, 다른 이름에는 보내는 쪽의 말, 이어 주는 말, objects만 붙을 수 있다). 숫자와 쉼표
+    뒤에 number_ends(금액)나 period_ends(연도, 분기)의 말이 온 낱말. 예산을 이르는 말(붙는 말은
+    다른 이름과 같다). other_words의 낱말과, 가려진 쪽(side)에 맞는 only_from이나 only_to의 낱말.
+    지표와 말의 이름("부족", "편성")은 아는 낱말이 아니다. 방향을 뒤집는다. 모르는 낱말에는
+    코드가 읽지 못한 부서("인사팀에서"), 뒤집는 말("받게"), 부정("가져오지 마")이 있을 수 있다.
+    names는 낱말의 자리마다의 부서, 비목, 기간의 이름이다.
     """
-    mentioned = list(found)
-    covered = {at for one in mentioned for at in range(one.start, one.end)}
-    department_ends = {one.end for one in mentioned if one.dimension == "department"}
     after_name = ("", *words.joins, *words.source, *words.objects)
     after_department = ("", *words.joins, *words.source, *words.target)
     sided = words.only_source if side == _TRANSFER_FROM else words.only_target
+    amounts = 0
     for match in re.finditer(r"\S+", text):
         word = match.group().rstrip(_WORD_END)
-        if not word:
-            continue
-        length = 0
-        while length < len(word) and match.start() + length in covered:
-            length += 1
-        if length:
-            allowed = after_department if match.start() + length in department_ends else after_name
-            if word[length:] not in allowed:
+        name = names.get(match.start())
+        if name is not None:
+            allowed = after_department if name.dimension == "department" else after_name
+            if word[name.end - match.start() :] not in allowed:
                 return False
-        elif word[0].isdigit():
-            if word.lstrip("0123456789,") not in words.number_ends:
+        elif (end := _number_end(word)) is not None:
+            if end in words.number_ends:
+                amounts += 1
+            elif end not in words.period_ends:
                 return False
         elif word in words.other or word in sided:
             continue
@@ -279,22 +316,31 @@ def _all_words_known(words: TransferWords, text: str, found: Iterable[Mention], 
             word.startswith(noun) and word[len(noun) :] in after_name for noun in words.budget
         ):
             return False
-    return True
+    return amounts > 0
 
 
 def _looked_up(package: Package, words: TransferWords, message: str) -> bool:
-    """앞에서 부서를 말한 메시지가 조회하던 말로 보이는지. 그 부서가 받거나 보내는 쪽의 말 없이
-    나왔고 신청의 말도, 물리거나 고치는 말도 없다."""
+    """앞에서 부서를 말한 메시지가 조회하던 말인지. 낱말이 모두 조회의 낱말이어야 한다.
+
+    조회의 낱말은 셋이다. 패키지의 이름(종류를 가리지 않는다)에 lookup_ends의 말이 붙거나
+    아무것도 붙지 않은 낱말. 연도와 분기(period_ends). lookup_words의 낱말. 금액, 보내거나 받는
+    쪽의 말이 붙은 이름, 그 밖의 낱말이 하나라도 있으면 조회하던 말이 아니다("영업3팀 300,000원
+    끌어와 줘", "영업3팀은 빼고 생각하자"). 신청의 말이나 물리는 말이 있어도 아니다.
+    """
     text = normalize(message)
     if any(word in text for word in (*words.request, *words.negations)):
         return False
-    for one in mentions(package, message):
-        if one.dimension != "department":
+    names = _starts(mentions(package, message), None)
+    after_name = ("", *words.lookup_ends)
+    for match in re.finditer(r"\S+", text):
+        word = match.group().rstrip(_WORD_END)
+        name = names.get(match.start())
+        if name is not None:
+            if word[name.end - match.start() :] not in after_name:
+                return False
+        elif _number_end(word) in words.period_ends or word in words.lookup_words:
             continue
-        glued = text[one.end :].partition(" ")[0].rstrip(_WORD_END)
-        if glued in words.source or glued in words.target:
-            return False
-        if _side(package, words, text, one.end) is not None:
+        else:
             return False
     return True
 
@@ -305,23 +351,23 @@ def _transfer_line(
     found: Iterable[Mention],
     earlier: list[str],
     earlier_messages: list[str],
-    earlier_message: str,
     arguments: TransferArguments | None,
 ) -> str | None:
     """전용 신청의 부서를 적는 줄. 적지 않을 때는 None이다(계약의 "대화의 조회 조건").
 
-    found는 이번 메시지의 이름의 자리, earlier는 이번 메시지 앞까지의 부서 축의 값,
-    earlier_messages는 이번 메시지 앞의 메시지 모두, earlier_message는 그 값을 말한 메시지다.
+    found는 이번 메시지의 이름의 자리, earlier_messages는 이번 메시지 앞의 메시지 모두,
+    earlier는 그 가운데 마지막 메시지에서 읽은 부서 축의 값이다.
 
-    적는 때는 여섯이 모두 맞을 때다. 에이전트에 두 부서를 받는 도구가 있다(arguments). 패키지에
+    적는 때는 일곱이 모두 맞을 때다. 에이전트에 두 부서를 받는 도구가 있다(arguments). 패키지에
     가리는 말이 있고 이번 메시지에 신청의 말이 있으며 물리거나 고치는 말은 없다. 이번 메시지가
-    부서를 하나만 말했다(묶음은 부서가 아니다). 앞의 메시지 어디에도 신청의 말이 없고, 앞에서
-    말한 부서가 하나이며 그것과 다르고, 그 부서를 말한 메시지가 조회하던 말이다. 이름 뒤의 말로
-    어느 쪽인지 가려진다. 이번 메시지의 낱말이 모두 아는 낱말이다. 하나라도 아니면 적지 않고
-    모델에게 맡긴다. 틀린 줄은 모델이 그대로 따르므로, 틀리게 가리기보다 적지 않는 쪽을 고른다.
+    부서를 하나만, 비목을 많아야 하나만 말했다(묶음은 부서가 아니다). 앞의 메시지 어디에도
+    신청의 말이 없다. 바로 앞의 메시지가 조회하던 말이고 거기서 말한 부서가 하나이며 이번
+    부서와 다르다. 이름 뒤의 말로 어느 쪽인지 가려진다. 이번 메시지의 낱말이 모두 아는 낱말이고
+    금액이 있다. 하나라도 아니면 적지 않고 모델에게 맡긴다. 틀린 줄은 모델이 그대로 따르므로,
+    틀리게 가리기보다 적지 않는 쪽을 고른다.
     """
     words = package.transfer_words()
-    if arguments is None or words is None:
+    if arguments is None or words is None or not earlier_messages:
         return None
     text = normalize(message)
     if not any(word in text for word in words.request):
@@ -333,24 +379,33 @@ def _transfer_line(
     departments = package.dimension_values("department")
     mentioned = list(found)
     named: list[Mention] = []
+    expenses: set[str | None] = set()
     for one in mentioned:
         if one.dimension == "department":
             named.append(one)
+        elif one.dimension is not None:
+            expenses.add(one.value)
         elif one.ref is not None and one.ref.startswith("group."):
             if package.definition(one.ref)["dimension"] == "department":
                 return None
-    if len({one.value for one in named}) != 1 or len(earlier) != 1:
+            expenses.add(one.ref)
+    if len({one.value for one in named}) != 1 or len(earlier) != 1 or len(expenses) > 1:
         return None
     if earlier[0] == named[0].value or earlier[0] not in departments:
         return None
-    if not _looked_up(package, words, earlier_message):
+    if not _looked_up(package, words, earlier_messages[-1]):
         return None
+    between = _starts(mentioned, (DIMENSIONS[1], "group", "period"))
     # 같은 부서를 두 번 말했으면 가려진 쪽이 하나일 때만 적는다.
-    sides = {side for one in named if (side := _side(package, words, text, one.end)) is not None}
+    sides = {
+        side for one in named if (side := _side(package, words, text, between, one.end)) is not None
+    }
     if len(sides) != 1:
         return None
     side = sides.pop()
-    if not _all_words_known(words, text, mentioned, side):
+    if not _all_words_known(
+        words, text, _starts(mentioned, (*DIMENSIONS, "group", "period")), side
+    ):
         return None
     return side.format(
         named=named[0].value,
@@ -415,11 +470,9 @@ def conversation_scope(
     latest: dict[str, tuple[int, list[str]]] = {}
     stated_year: int | None = None  # 숫자로 읽은 가장 나중 연도. 셈한 연도는 바탕이 되지 않는다
     year_notes: tuple[_YearNote, ...] = ()  # 지금 연도의 줄을 만든 메시지의 것
-    earlier_departments: list[str] = []  # 이번 메시지 앞까지의 부서 축의 값
-    earlier_message = ""  # 그 값을 말한 메시지
+    earlier_departments: list[str] = []  # 이번 메시지 바로 앞의 메시지에서 읽은 부서 축의 값
     for index, message in enumerate(messages):
-        if index == last and _DEPARTMENT_AXIS in latest:
-            earlier_message = messages[latest[_DEPARTMENT_AXIS][0]]
+        if index == last and latest.get(_DEPARTMENT_AXIS, (None, []))[0] == last - 1:
             earlier_departments = latest[_DEPARTMENT_AXIS][1]
         read = _read(package, message, stated_year)
         for axis, values in read.axes.items():
@@ -443,7 +496,6 @@ def conversation_scope(
         current,
         earlier_departments,
         messages[:last],
-        earlier_message,
         transfer,
     )
     carried = transfer_line is not None or any(index != last for index, _ in latest.values())

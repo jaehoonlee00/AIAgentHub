@@ -103,6 +103,8 @@ class TransferWords:
     예산을 이르는 말, negations는 앞의 말을 물리거나 고치는 말이다. 나머지는 문장에 있어도 되는
     낱말이다. objects는 이름 뒤에 붙어도 되는 말, number_ends는 숫자 뒤에 올 수 있는 말,
     other는 그 밖의 낱말, only_source와 only_target은 한쪽으로 가려졌을 때만 되는 낱말이다.
+    period_ends는 연도와 분기의 숫자 뒤에 오는 말, between은 부서와 그 예산을 이르는 말 사이에
+    와도 되는 낱말, lookup_ends와 lookup_words는 앞의 메시지가 조회하던 말인지 가리는 말이다.
     """
 
     request: tuple[str, ...]
@@ -116,6 +118,10 @@ class TransferWords:
     other: tuple[str, ...]
     only_source: tuple[str, ...]
     only_target: tuple[str, ...]
+    period_ends: tuple[str, ...]
+    between: tuple[str, ...]
+    lookup_ends: tuple[str, ...]
+    lookup_words: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -251,6 +257,10 @@ class Package:
                 other=words("other_words"),
                 only_source=words("only_from"),
                 only_target=words("only_to"),
+                period_ends=words("period_ends"),
+                between=words("between"),
+                lookup_ends=words("lookup_ends"),
+                lookup_words=words("lookup_words"),
             )
         put(self, "_transfer_words", transfer_words)
 
