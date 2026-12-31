@@ -1,0 +1,8 @@
+# 시연에서 실행 서비스를 강제 종료할 틈을 만든다. 원장에 적고 커밋하기 바로 앞에서 60초를 멈춘다.
+# infra/compose.yaml에 덧붙여 expense-ledger-writer만 다시 만든다. 쓰는 법은 docs/prd/m3-demo.md에 있다.
+# 약속은 contracts/approvals/README.md의 "실행 서비스"에 있다.
+services:
+  expense-ledger-writer:
+    environment:
+      TEST_WRITER_PAUSE: before_commit
+      TEST_WRITER_PAUSE_SECONDS: "60"

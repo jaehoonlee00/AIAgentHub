@@ -1,4 +1,4 @@
-"""종단 시험을 여럿으로 나눠 함께 돌릴 때 한 몫을 고른다. CI가 쓴다(E2E_PART=2/3 make e2e)."""
+"""종단 시험을 여럿으로 나눠 함께 돌릴 때 한 몫을 고른다. CI가 쓴다(E2E_PART=2/4 make e2e)."""
 
 import re
 
@@ -10,7 +10,7 @@ def part_of[T](items: list[T], part: str) -> tuple[list[T], list[T]]:
     """
     match = re.fullmatch(r"([1-9]\d*)/([1-9]\d*)", part, re.ASCII)
     if not match or int(match[1]) > int(match[2]):
-        raise ValueError(f"E2E_PART는 '몫/전체'다(예: 2/3). 받은 값: {part!r}")
+        raise ValueError(f"E2E_PART는 '몫/전체'다(예: 2/4). 받은 값: {part!r}")
     number, total = int(match[1]), int(match[2])
     chosen, rest = [], []
     for index, item in enumerate(items):

@@ -1,4 +1,4 @@
-"""시연에서 이벤트와 감사 기록을 읽기 좋게 보여 준다. 쓰는 법은 docs/prd/의 두 시연 절차에 있다."""
+"""시연에서 이벤트와 감사 기록을 읽기 좋게 보여 준다. 쓰는 법은 docs/prd/의 시연 절차에 있다."""
 
 import argparse
 import json
@@ -8,6 +8,9 @@ from typing import Any
 
 from aiagenthub_evals.api_client import ApiClient
 from aiagenthub_evals.audit import AuditRecord, read_audit
+from aiagenthub_evals.scenarios import TRANSFER_TOOL
+from aiagenthub_evals.scenarios_m3 import BUDGET_TOOL, STATUS_TOOL
+from aiagenthub_evals.transfer_trail import visible
 
 
 def event_lines(events: Iterable[dict[str, Any]], until_tool: str | None = None) -> Iterator[str]:
@@ -23,8 +26,42 @@ def detail(event: dict[str, Any]) -> str:
     if event["type"] == "tool.started":
         return f"{data['tool']} {json.dumps(data['arguments'], ensure_ascii=False)}"
     if event["type"] == "tool.completed":
-        return f"{data['tool']} {data['status']}{looked_up(data.get('result'))}"
+        return f"{data['tool']} {data['status']}{outcome(data)}"
     return data.get("text") or data.get("error_code") or data.get("trace_id") or ""
+
+
+def outcome(data: dict[str, Any]) -> str:
+    """도구가 준 것 가운데 시연에서 보는 것. 다른 도구의 결과면 빈 글이다."""
+    result = data.get("result")
+    if data["tool"] in (TRANSFER_TOOL, STATUS_TOOL) and data["status"] != "ok":
+        return f"  {visible(result or '')}"  # 모델이 받은 고정 문구
+    try:
+        content = json.loads(result or "")
+    except ValueError:
+        return ""
+    if data["tool"] == TRANSFER_TOOL:
+        return f"  {transfer_line(content)}"
+    if data["tool"] == STATUS_TOOL:
+        return "  " + ("; ".join(map(transfer_line, content["requests"])) or "신청 없음")
+    if data["tool"] == BUDGET_TOOL and content.get("found"):
+        return (
+            f"  편성 {content['allocated']:,}, 집행 {content['spent']:,},"
+            f" 약정 {content['committed']:,}, 가용 잔액 {content['available']:,}"
+        )
+    return looked_up(result)
+
+
+def transfer_line(request: dict[str, Any]) -> str:
+    """신청 하나를 한 줄로. 접수 도구의 결과에는 applied가 없다."""
+    line = (
+        f"{request['request_id']} {request['status']}"
+        f" {request['from_department']} -> {request['to_department']} {request['amount']:,}원"
+    )
+    if "applied" in request:
+        line += f" 원장에 반영: {request['applied']}"
+    if reason := request.get("rejection_reason") or request.get("failure_reason"):
+        line += f" 사유: {visible(reason)}"
+    return line
 
 
 def looked_up(result: str | None) -> str:

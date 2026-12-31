@@ -85,7 +85,7 @@
 - AC-M3-22의 자동 쪽은 M1과 M2의 자동 기준의 시험 전부다. 표에는 찾는 곳이 넓어지는 AC-16의 파일을 적었다. 이미 있는 파일이라 `evals/tests/test_definitions.py`는 T-100이 이 기준을 빠뜨려도 알리지 못한다(M2의 AC-M2-19와 같다).
 - 도구가 듣는지는 `evals/e2e/base/test_m3_tools.py`가 본다. 첫 시험이 시연의 흐름(조회, T1의 신청, 승인, 결과 질문, 신청 번호로 기록 잇기)이다.
 
-시연에만 쓰는 것(가짜 모델을 띄우는 구성, 도구 지연, 이벤트와 감사 기록 보기)은 `evals/demo/`에 있다. 쓰는 법은 `docs/prd/m1-demo.md`와 `docs/prd/m2-demo.md`에 있다.
+시연에만 쓰는 것(가짜 모델을 띄우는 구성, 도구 지연, 실행 서비스를 커밋 앞에서 멈추기, 이벤트, 감사 기록, 원장 보기)은 `evals/demo/`에 있다. 쓰는 법은 `docs/prd/m1-demo.md`, `docs/prd/m2-demo.md`, `docs/prd/m3-demo.md`에 있다.
 
 기준 하나에 묶이지 않는 시험도 있다. `evals/e2e/context/test_answer_values.py`는 PRD 4.7절의 값을 두 판에서 모두 견준다. `evals/e2e/context/test_not_provided_metric.py`는 물은 지표를 주지 않는 도구의 호출이 게이트웨이에 닿지 않는지 본다(ADR-T079-01).
 
