@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://aiagenthub.invalid/contracts/identity/login-token.schema.json",
   "title": "로그인 토큰의 클레임",
-  "description": "Keycloak이 사람에게 내고 진입 API와 승인 창구가 확인하는 접근 토큰. 서명은 RS256이고 헤더에 kid가 있다. 두 서비스가 읽는 클레임만 적었다. Keycloak이 넣는 그 밖의 클레임(sub, sid, scope, email 등)은 있어도 되고 읽지 않는다. iss의 값, exp가 지났는지, aud와 azp가 받는 서비스의 것인지는 README.md의 '토큰을 확인하는 방법'이 정한다.",
+  "description": "Keycloak이 사람에게 내고 진입 API와 승인 창구가 확인하는 접근 토큰. 서명은 RS256이고 헤더에 kid가 있다. 두 서비스가 읽는 클레임만 적었다. Keycloak이 넣는 그 밖의 클레임(sub, sid, scope, email 등)은 있어도 되고 읽지 않는다. iss의 값, exp가 지났는지, iat가 앞날인지, 수명이 300초 이하인지, aud와 azp가 받는 서비스의 것인지는 README.md의 '토큰을 확인하는 방법'이 정한다.",
   "type": "object",
   "required": ["iss", "aud", "azp", "typ", "preferred_username", "iat", "exp"],
   "properties": {

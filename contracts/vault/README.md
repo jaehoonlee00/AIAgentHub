@@ -25,9 +25,11 @@
 |---|---|---|
 | `VAULT_ADDR` | 원장 MCP 서버, 실행 서비스 | 금고의 주소. 예: `http://openbao:8200`. 끝에 `/`를 붙이지 않는다 |
 | `VAULT_TOKEN_FILE` | 원장 MCP 서버, 실행 서비스 | 그 서비스의 금고 토큰이 든 파일의 경로. 읽기 전용으로 하나씩 붙인다 |
-| `LEDGER_DATABASE_TARGET` | 원장 MCP 서버, 실행 서비스 | 사용자와 비밀번호가 없는 접속 주소. 예: `postgresql://postgres:5432/aiagenthub` |
+| `LEDGER_DATABASE_TARGET` | 원장 MCP 서버, 실행 서비스 | 사용자와 비밀번호가 없는 접속 주소. 예: `postgresql://postgres:5432/aiagenthub`. 둘 수 있는 인자는 아래에 있다 |
 
 - 셋 다 필수다. 없으면 `config.invalid`다. `VAULT_ADDR`이 `http://`나 `https://`로 시작하지 않아도, `LEDGER_DATABASE_TARGET`이 `postgresql://`로 시작하지 않거나 사용자나 비밀번호를 담고 있어도(`@` 앞의 글, `user`와 `password` 인자) `config.invalid`다.
+- **`LEDGER_DATABASE_TARGET`에는 호스트가 있어야 하고(빈 글은 없는 것이다), 둘 수 있는 것은 `host`, `port`, `dbname`, `sslmode`, `sslrootcert` 다섯뿐이다.** 주소의 자리에 적든 `?` 뒤의 인자로 적든 같다. 그 밖의 인자가 하나라도 있으면 `config.invalid`다. 막을 이름이 아니라 둘 이름을 적는다. 비밀이나 다른 접속 설정을 금고 밖에서 들여오는 인자가 여럿이고(`password`, `passfile`, `service`, `sslpassword`, `sslkey`, `scram_client_key`, `oauth_client_secret`) libpq의 판이 오르면 는다. 더 필요한 인자가 생기면 이 목록을 먼저 고친다. 까닭은 `docs/decisions/ADR-T122-02-ledger-target-arguments-are-listed.md`에 있다.
+- **`vault`이면 이름이 `PG`로 시작하는 환경 변수도 있어서는 안 된다.** 하나라도 있으면(빈 글이 아니면) 그 이름의 `config.invalid`다. libpq는 주소에 없는 인자를 환경 변수(`PGSERVICE`, `PGSSLKEY`, `PGOPTIONS` 등)에서 채운다. 그대로 두면 위의 목록을 돌아간다. 서비스는 여기까지 본다. libpq가 실행 사용자의 홈에서 스스로 찾는 파일(`~/.postgresql/`)은 보지 않는다. 이미지에 그런 파일을 넣지 않는다.
 - 시작할 때 `VAULT_TOKEN_FILE`의 파일을 읽을 수 없거나 비어 있으면 `config.invalid`로 뜨지 않는다. 파일이 틀리게 붙은 것은 설정의 잘못이다.
 - **토큰은 금고를 읽을 때마다 파일에서 다시 읽는다.** 메모리에 담아 두지 않는다. 토큰을 바꿔 붙이면 서비스를 다시 띄우지 않아도 다음 읽기부터 새 토큰을 쓴다. 뜬 뒤에 파일을 읽지 못하게 되면 아래 "받지 못한 때"다.
 - 금고의 경로와 역할의 이름은 설정이 아니라 아래 표의 값이다.
@@ -55,8 +57,21 @@
 4. 다시 읽은 값으로도 맺지 못하면 그 요청은 DB에 닿지 못한 것이다. 지금의 답 그대로다(도구는 `isError`, 실행 서비스는 503 `ledger_unavailable`). 다음 요청은 2번부터 다시 한다.
 5. 이미 열린 접속은 비밀번호가 바뀌어도 산다(확인했다). 그래서 **접속 하나를 300초 넘게 쓰지 않는다.** 연결 풀이면 접속의 수명을 300초 이하로 둔다. 금고가 비밀번호를 바꾼 뒤 옛 비밀번호로 맺은 접속이 남는 시간이 이것이다.
 
-- 요청 하나가 금고를 읽는 것은 **역할마다** 많아야 두 번이다(2번과 3번). 접수 도구는 두 역할(`ledger_reader`, `ledger_intake`)을 쓰므로 네 번(8초)까지다. 금고가 내려가 있을 때 읽기마다 2초씩 기다린다. 도구의 15초와 실행 서비스의 제한 안이다(`contracts/common.md`의 "단계 2에서 더하는 것"의 "시간 제한").
+- 요청 하나가 금고를 읽는 것은 **역할마다** 많아야 두 번이다(2번과 3번). 접수 도구는 두 역할(`ledger_reader`, `ledger_intake`)을 쓰므로 네 번(8초)까지다. 두 번을 다 쓴 요청이 어떻게 끝나는지는 아래 "읽는 상한에 닿은 때"에 있다. 금고가 내려가 있을 때 읽기마다 2초씩 기다린다. 도구의 15초와 실행 서비스의 제한 안이다(`contracts/common.md`의 "단계 2에서 더하는 것"의 "시간 제한").
 - **비밀번호를 바꾼 뒤 서비스를 다시 띄우지 않는다**(AC-M3-30). 금고에서 교체하면(`database/rotate-role/<역할>`) 그 뒤의 새 접속은 3번으로 새 값을 읽어 붙는다. 열려 있던 접속으로 가는 요청은 그대로 된다. 교체와 겹친 요청 하나가 실패하는 일은 없어야 한다. 3번이 그 요청 안에서 다시 맺는다.
+
+### 읽는 상한에 닿은 때
+
+상한에 닿을 수 있는 것은 접속을 여러 번 맺는 요청, 곧 실행 서비스의 승인과 거절이다. 앞의 접속에서 두 번을 다 쓴 뒤 새 접속을 맺다가 아래 둘 가운데 하나가 된다. **어느 쪽이든 그 요청은 금고를 더 읽지 않고, 횟수는 요청마다 새로 세므로 다음 요청이 다시 읽는다.**
+
+| 경우 | 끝 | 로그 |
+|---|---|---|
+| 가진 값으로 새 접속을 맺지 못했다 | DB에 닿지 못한 것이다(4번과 같다. `ledger_unavailable`) | `credentials.connect_failed` |
+| 가진 값이 없다. 이 요청의 둘째 읽기가 실패한 뒤에 신청을 다시 보려고 접속을 맺거나, 겹친 다른 요청이 3번으로 값을 버리고 다시 읽는 사이에 걸린 것이다. 뒤의 것이면 금고는 멀쩡하다 | 자격증명을 받지 못한 것이다(`credentials_unavailable`). 답은 아래 "받지 못한 때"의 표 그대로다 | `credentials.unavailable`에 `reason: read_limit` |
+
+**위의 두 코드는 이 요청이 결정을 적기 전에 걸린 때의 것이다.** 둘은 "바뀐 것이 없다"는 뜻이기 때문이다. 결정을 적은 뒤이거나 커밋의 성패를 모르는 채 신청을 다시 읽다가 걸리면 `contracts/approvals/writer.openapi.yaml`이 그때의 답으로 정한 것(200의 지금 신청이나 500 `internal_error`)을 준다. 로그는 같다.
+
+둘째 경우에도 다른 요청의 읽기를 기다리거나 한 번 더 읽지 않는다. 드물고, 어느 답이든 같은 요청을 다시 보내면 된다.
 
 ### 상태 확인
 
@@ -73,11 +88,12 @@
 | 받지 못한 까닭 | `reason` |
 |---|---|
 | 토큰 파일을 읽지 못한다, 비어 있다 | `token_unreadable` |
-| 금고에 연결하지 못했다, 끊겼다, 2초 안에 답이 없다 | `vault_unreachable` |
+| 금고에 연결하지 못했다(주소의 이름을 풀거나 바꾸지 못한 것도 든다), 끊겼다, 2초 안에 답이 없다 | `vault_unreachable` |
 | 403(토큰이 거둬졌다, 끝났다, 그 경로를 읽을 권한이 없다) | `vault_denied` |
 | 그 밖의 상태, JSON이 아닌 답, `data`의 형식이 다르다, `username`이 다르다 | `vault_invalid` |
+| 이 요청이 금고를 읽는 상한에 닿았고 가진 값도 없다(위 "읽는 상한에 닿은 때"). 금고에 묻지 않았다 | `read_limit` |
 
-- 로그는 `credentials.unavailable`(`error`) 한 줄에 `role`(DB의 역할)과 `reason`을 남긴다. 받았을 때는 `credentials.read`(`info`)에 `role`만 남긴다. DB에 새 접속을 맺지 못하면 그때마다 `credentials.connect_failed`(`warning`)에 `role`과 `error_type`(예외의 종류)을 남긴다. 토큰, 비밀번호, 금고의 답은 남기지 않는다.
+- 로그는 `credentials.unavailable`(`error`) 한 줄에 `role`(DB의 역할)과 `reason`을 남긴다. `read_limit`도 같다. 자격증명을 받지 못해 끝난 요청에는 언제나 이 줄이 있다. 받았을 때는 `credentials.read`(`info`)에 `role`만 남긴다. DB에 새 접속을 맺지 못하면 그때마다 `credentials.connect_failed`(`warning`)에 `role`과 `error_type`(예외의 종류)을 남긴다. 토큰, 비밀번호, 금고의 답은 남기지 않는다.
 - **기본 비밀번호나 앞서 가졌던 값으로 물러서지 않는다.** 3번에서 값을 버린 뒤 금고를 읽지 못하면 그 요청은 실패다. 열려 있는 접속은 그대로 쓴다. 그것은 물러서는 것이 아니라 이미 맺은 접속이다.
 
 | 서비스 | 받지 못한 때의 답 |
