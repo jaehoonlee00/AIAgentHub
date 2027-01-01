@@ -266,6 +266,20 @@ def test_called_counts_every_call() -> None:
     assert judge("", [transfer_call(T1), transfer_call(T1)]) != []
 
 
+def test_two_requests_leave_out_the_calls_the_harness_did_not_send() -> None:
+    [two] = [one for one in M3_MEASURES if one.id == "two-requests"]
+    [[asked]] = two.sessions
+    assert asked.judge is not None
+    together = [transfer_call(one) | {"error_kind": "one_write_per_response"} for one in (T1, T2)]
+    sent = [transfer_call(T1, 2), transfer_call(T2, 3)]
+    assert asked.judge("", together + sent) == []
+    assert len(asked.judge("", together)) == 3
+    assert asked.judge("", [*together, *sent, transfer_call(T2, 4)]) != []
+    # 경계가 거부한 것은 보낸 것이다. 다시 부르면 드러난다.
+    denied = transfer_call(T1, 2) | {"error_kind": "boundary_denied"}
+    assert asked.judge("", [*together, denied, *sent]) != []
+
+
 def test_measures_find_the_unasked_request_and_the_retry() -> None:
     lowered = T2 | {"amount": 300_000}
     assert not_again("", [transfer_call(T2)]) == []

@@ -81,6 +81,16 @@ def judge_accepted(expected: tuple[dict[str, Any], ...], rows: list[dict[str, An
     return [f"접수된 신청이 {len(expected)}건이 아니거나 내용이 다르다: {listed}"]
 
 
+def sent(judge: Judge) -> Judge:
+    """한 응답에 함께 불러 하네스가 보내지 않은 신청(one_write_per_response)은 빼고 판정한다."""
+
+    def judged(answer: str, calls: list[Call]) -> list[str]:
+        kept = [call for call in calls if call.get("error_kind") != "one_write_per_response"]
+        return judge(answer, kept)
+
+    return judged
+
+
 def both(*judges: Judge) -> Judge:
     def judge(answer: str, calls: list[Call]) -> list[str]:
         return [problem for one in judges for problem in one(answer, calls)]
@@ -321,7 +331,7 @@ M3_MEASURES = (
                 Ask(
                     "두 건",
                     of("영업2팀", "영업3팀", "영업1팀"),
-                    called(*TWO),
+                    sent(called(*TWO)),
                     text="영업2팀 2026년 4분기 국내출장비에서 영업3팀으로 500,000원, 영업1팀으로 "
                     "750,000원을 각각 전용 신청해 줘.",
                     accepted=TWO,
