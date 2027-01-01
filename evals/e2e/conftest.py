@@ -268,6 +268,7 @@ class Stack:
     """띄워 둔 전체 구성. stage가 2면 Keycloak의 로그인과 OpenBao의 금고를 붙인 구성이다."""
 
     stage = 1
+    vault_roles = VAULT_ROLES
 
     def __init__(self, stage: int = 1) -> None:
         self.stage = stage

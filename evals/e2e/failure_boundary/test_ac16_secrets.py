@@ -22,10 +22,10 @@ import time
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 import yaml
 from aiagenthub_evals import scenarios_m3
-from aiagenthub_evals.api_client import ApiError
 from aiagenthub_evals.audit import AuditRecord
 from aiagenthub_evals.decisions import decisions_of
 from aiagenthub_evals.fake_model import SALES_1, call
@@ -74,7 +74,6 @@ WRITER_NAMES = {
 }
 # 키 디렉터리의 파일. 여기에 없는 것이 생기면 시험이 실패한다. 새 비밀이면 찾는 목록에 넣는다.
 KEY_FILES = {"tool-token.pem", "jwks.json"}
-VAULT_ROLES = ("ledger-reader", "ledger-intake", "ledger-writer")
 VAULT_AUDIT_LOG = "/openbao/logs/audit.log"
 # 자격증명을 담는 환경 변수의 이름에 드는 말
 CREDENTIAL_NAME = re.compile(r"PASSWORD|SECRET|TOKEN|KEY|CREDENTIAL|DATABASE|AUTH|DSN")
@@ -132,8 +131,8 @@ def names(environment: Secret) -> set[str]:
     return {line.partition("=")[0] for line in environment.reveal().split("\n") if "=" in line}
 
 
-def send_rejected_logins(stack, request_id: str) -> list[Secret]:
-    """거부되는 로그인 토큰을 진입 API와 승인 창구에 낸다. 낸 토큰을 준다.
+def send_rejected_logins(stack, request_id: str) -> tuple[list[Secret], Secret]:
+    """거부되는 로그인 토큰을 진입 API와 승인 창구에 낸다. 낸 토큰과 받은 답의 글을 준다.
 
     까닭마다 하나씩이다. 받는 쪽이 토큰을 읽다가 실패하는 자리라 오류 글에 섞이기 가장 쉽다.
     """
@@ -147,13 +146,22 @@ def send_rejected_logins(stack, request_id: str) -> list[Secret]:
             "audience": stack.keycloak.token(user, other),
         }
     seen = {name: len(rejections(stack, name)) for name in ("runtime", "approvals")}
+    answers: list[Secret] = []
     for token in made["chat"].values():
-        with pytest.raises(ApiError) as refused:
-            stack.api(None, {"Authorization": bearer(token)}).start("영업2팀은 얼마나 남았어?")
-        assert (refused.value.status, refused.value.code) == (401, "invalid_token")
+        # ApiClient는 답의 글을 버리므로 바로 부른다.
+        reply = httpx.post(
+            f"{stack.api_url}/v1/sessions",
+            json={"message": "영업2팀은 얼마나 남았어?"},
+            headers={"Authorization": bearer(token).reveal()},
+            trust_env=False,
+        )
+        # 답에 토큰이 섞였을 때 실패의 출력에 찍히지 않게 감싼다.
+        answers.append(Secret(f"{reply.headers}\n{reply.text}"))
+        assert (reply.status_code, reply.json()["code"]) == (401, "invalid_token")
     path = f"/v1/transfer-requests/{request_id}/approve"
     for token in made["desk"].values():
         answer = stack.desk.call("POST", path, headers={"Authorization": bearer(token)})
+        answers.append(dump_json(answer.body))
         assert (answer.status, answer.code) == (401, "invalid_token")
     # 뜻한 까닭으로 거부됐다. 로그는 답보다 조금 늦게 보일 수 있다.
     for service, tokens in (("runtime", made["chat"]), ("approvals", made["desk"])):
@@ -162,7 +170,7 @@ def send_rejected_logins(stack, request_id: str) -> list[Secret]:
         while (found := rejections(stack, service)[seen[service] :]) != expected:
             assert time.monotonic() < deadline, f"{service}: {found}"
             time.sleep(0.2)
-    return [token for tokens in made.values() for token in tokens.values()]
+    return [token for tokens in made.values() for token in tokens.values()], lines_of(answers)
 
 
 def rejections(stack, service: str) -> list[str]:
@@ -171,7 +179,7 @@ def rejections(stack, service: str) -> list[str]:
 
 def rotate_all(stack) -> None:
     """금고의 비밀번호 셋을 바꾼다. 서비스는 다음 접속에서 옛 값으로 붙다가 거절되고 다시 읽는다."""
-    for role in VAULT_ROLES:
+    for role in stack.vault_roles:
         stack.rotate_password(role)
 
 
@@ -194,10 +202,11 @@ def stage_two_secrets(stack, local_dir: Path, rejected: list[Secret]) -> dict[st
     # 이 구성에서 바꾼 뒤의 것만이 아니라 내준 것 전부를 찾는다. 띄울 때 셋, 바꾸며 셋이다.
     passwords = stack.vault_passwords_issued
     assert len(set(passwords)) >= 6
-    assert {stack.vault_password(role) for role in VAULT_ROLES} <= set(passwords)
+    assert {stack.vault_password(role) for role in stack.vault_roles} <= set(passwords)
     # 우리가 로그인하는 두 클라이언트는 공개 클라이언트라 비밀이 없다. 있는 것은 모두 찾는다.
     clients = stack.keycloak.client_secrets()
     assert not clients.keys() & {"aiagenthub-chat", "aiagenthub-desk"}
+    assert "aiagenthub" in clients
     return {
         "Keycloak의 관리자": Secret((keycloak / "admin-password").read_text(encoding="ascii")),
         **{f"{p['username']}의 비밀번호": Secret(p["credentials"][0]["value"]) for p in people},
@@ -210,6 +219,7 @@ def stage_two_secrets(stack, local_dir: Path, rejected: list[Secret]) -> dict[st
     }
 
 
+@pytest.mark.both_stages  # 로그인 토큰과 금고의 비밀은 단계 2에만 있다.
 def test_ac16_secrets_are_nowhere(stack) -> None:
     api = stack.api()
     first = stack.package_version()
@@ -281,7 +291,9 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
     assert [direct.is_error for direct in refusals] == [True] * len(refusals)
 
     # 거부되는 로그인 토큰. 기다리는 신청을 승인하려 한 것까지 아무것도 바꾸지 않는다(아래).
-    rejected_logins = send_rejected_logins(stack, waiting) if stack.stage == 2 else []
+    rejected_logins, login_answers = (
+        send_rejected_logins(stack, waiting) if stack.stage == 2 else ([], Secret(""))
+    )
 
     # 보낸 호출이 뜻한 길로 갔다. 엉뚱한 데서 막혔으면 뒤지는 기록에 그 길이 없다.
     made = [*sent.values(), reached, *refusals]
@@ -357,6 +369,7 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
         "승인권자가 받은 답": json.dumps(undecided.body, ensure_ascii=False),
     }
     if stack.stage == 2:
+        sources["거부된 로그인의 답"] = login_answers
         sources["금고의 감사 기록"] = stack._file("openbao", VAULT_AUDIT_LOG)
     assert SILENT <= set(stack.services())
     for service in stack.services():
@@ -485,10 +498,9 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
             assert found == [f"{name}: {source}"]
     # 여러 줄인 비밀은 줄 하나만 남아도 찾는다. 토큰의 서명, 바꾸기 전의 비밀번호가 그런 줄이다.
     for name in signing_in:
-        lines = secrets[name].reveal().splitlines()
         missed = [
             n
-            for n, line in enumerate(lines)
+            for n, line in enumerate(secrets[name].reveal().splitlines())
             if not find_secrets({name: secrets[name]}, {"글": line})
         ]
         assert missed == [], name

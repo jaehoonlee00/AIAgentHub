@@ -45,7 +45,7 @@ owns: [docs/prd/m3-verification.md, docs/prd/m3-demo.md, evals/]
 - `docs/prd/m3-demo.md`에 9절(단계 2)을 더하고 끝까지 따라 했다. 시연 도구에 `--token-file`(`evals.demo.ask`)과 `--stage2`(`evals.demo.ledger`)를 더했다.
 - AC-M3-28의 시험이 로컬의 비밀 파일을 감싸지 않던 것을 고쳤다(PR 131의 재검토).
 
-**검증** 커밋 `f5b3a21` 하나에서 모두 돌렸고 다시 돌린 시험은 없다. `E2E_STAGE=1` 134개, `E2E_STAGE=2` 144개, 통합 시험 647개, `make check` 3259개가 통과했다. 실제 모델은 부르지 않았다. T-105~T-108이 모델에 가는 글을 바꾸지 않은 것을 diff로 확인했다.
+**검증** 커밋 `f5b3a21` 하나에서 모두 돌렸고 다시 돌린 시험은 없다. `E2E_STAGE=1` 134개, `E2E_STAGE=2` 144개, 통합 시험 647개, `make check` 3259개가 통과했다. 그 뒤 검토의 지적으로 AC-16이 거부된 로그인의 401 답까지 찾게 넓히고(`both_stages`라 CI도 단계 2에서 돌린다) 단계 2에서 AC-16과 AC-M3-29를 다시 돌려 통과했다. 실제 모델은 부르지 않았다. T-105~T-108이 모델에 가는 글을 바꾸지 않은 것을 diff로 확인했다.
 
 **확정하지 못한 것** T-109의 503 `identity_unavailable`과 T-108의 `test_ac_m2_10` 실패는 다시 나지 않아 원인을 좁히지 못했다.
 
