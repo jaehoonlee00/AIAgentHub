@@ -40,6 +40,8 @@
     | `contracts/context/package.schema.json` | `libs/context/`의 `package.schema.json` | `libs/context/tests/test_copies.py` |
     | `contracts/context/bindings.json` | `libs/context/`의 `bindings.json` | `libs/context/tests/test_copies.py` |
 
+    `contracts/approvals/writer.openapi.yaml`은 사본이 없지만 같은 예외다. 실행 서비스의 시험(`services/mcp-servers/expense-ledger/tests/test_writer_units.py`)이 오류 코드와 경로의 목록을 코드와 견준다. 그 목록을 바꾸는 PR은 실행 서비스의 코드와 함께 고친다. 글만 고치는 PR은 먼저 병합해도 된다.
+
   - 위 세 예외(DB의 표 정의, 게이트웨이의 기준 설정, 사본을 견주는 계약 파일)의 파일에 들어갈 내용을 구현보다 먼저 정해 둬야 하면 `contracts/pending/`에 제자리에 놓일 내용 그대로 둔다. 구현하는 PR이 그것을 통째로 제자리로 옮기고 `pending/`에서 지운다. 옮기는 PR은 `contracts/`를 바꾸므로 옮기기만 해도 `architect` 검토를 받는다. 옮기면서 내용을 바꾸면 그 이유도 PR 설명에 적는다. 옮겨지기 전에는 그 계약을 구현하는 서비스가 제자리의 파일을 읽고, 상대편을 흉내 내는 시험은 `pending/`의 파일을 따른다. 파일마다 옮길 자리와 함께 바꿀 것은 `contracts/pending/README.md`에 적는다. 다 옮기면 디렉터리를 지운다. M2와 M3의 것은 모두 옮겨 지금은 디렉터리가 없고, 다시 필요하면 새로 만든다(ADR-T034-05).
 - **경로로 나눈다.** 같은 역할을 여럿 띄울 수 있다(예: `backend-dev` 셋). 각자의 `owns`가 겹치지 않으면 된다.
 - **작게 자른다.** 작업 하나는 PR 하나로 끝나는 크기로 한다. 한 세션이 며칠씩 끌고 가는 작업은 중간에 어긋난 것을 알아채기 어렵다.
@@ -107,6 +109,7 @@
 - 리뷰어는 바뀐 부분(`git diff 앞에서본커밋..새커밋`)만 보아도 된다. 자기 지적이 고쳐졌는지, 고친 것이 새 문제를 만들지 않았는지를 보고, 새 커밋에서 다시 돌려 본다.
 - `main`을 받아 맞춘 커밋이 사이에 있으면 위 diff에 `main`의 변경이 섞인다. 이때는 PR이 고친 파일에서 달라진 것과 충돌을 푼 곳을 본다. 파일은 새 커밋에서 센다: `git diff 앞에서본커밋 새커밋 -- $(git diff --name-only origin/main...새커밋)`.
 - 여러 리뷰어의 지적은 모아서 한 번에 고친다. 재검토에서 나온 제안을 반영하면 그 커밋도 다시 검토받는다. 막지 않는 제안은 반영하지 않고 `docs/backlog/inbox/`에 남겨도 된다.
+- 반영하지 않았고 제안 파일로도 남기지 않은 제안은 병합하는 사람이 PR의 마지막 댓글 하나에 "남은 제안"이라는 제목으로 모은다. 댓글은 커밋을 바꾸지 않아 재검토가 필요 없다. 기획자가 단계가 끝날 때와 회고에서 이 댓글들을 모아 작업으로 만들거나 닫는다.
 
 ### 병합하기 직전에
 
