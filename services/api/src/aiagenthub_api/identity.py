@@ -30,6 +30,7 @@ OPERATOR = "session_operator"
 
 ALGORITHM = "RS256"
 MAX_LIFETIME_SECONDS = 300
+MAX_AHEAD_SECONDS = 60  # 발급한 곳의 시계가 앞선 만큼. exp에는 여유를 두지 않는다
 MAX_ROLES = 8
 MAX_OWNS = 32
 ROLE = r"[a-z][a-z0-9_]{0,39}"
@@ -38,7 +39,7 @@ OWNED = r"(?s:.{1,50})"
 JWT = r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*"
 
 READ_SECONDS: float = 3
-REREAD_SECONDS: float = 60  # 담아 둔 키가 있을 때
+REREAD_SECONDS: float = 60  # 모르는 kid 때문에 다시 읽을 때
 RETRY_SECONDS: float = 5  # 담아 둔 키가 하나도 없을 때
 
 
@@ -116,23 +117,33 @@ class KeySet:
         self._url = url
         self._clock = clock
         self._keys: dict[str, RSAPublicKey] = {}
+        # 읽기 시작한 때. 담아 둔 키가 없어서 한 읽기와 모르는 kid 때문에 다시 읽기를 따로 센다.
         self._read_at: float | None = None
+        self._reread_at: float | None = None
         self._reading = asyncio.Lock()
 
     async def find(self, key_id: str) -> RSAPublicKey | None:
         if key_id not in self._keys:
             async with self._reading:  # 함께 온 요청은 한 번 읽은 것을 나눠 쓴다
-                if key_id not in self._keys and self._may_read():
-                    self._read_at = self._clock()
+                if key_id not in self._keys and self._start_reading():
                     # 읽지 못했으면 담아 둔 것을 그대로 쓴다.
                     self._keys = await _read_keys(self._url) or self._keys
         if not self._keys:
             raise KeysUnavailable
         return self._keys.get(key_id)
 
-    def _may_read(self) -> bool:
-        interval = REREAD_SECONDS if self._keys else RETRY_SECONDS
-        return self._read_at is None or self._clock() - self._read_at >= interval
+    def _start_reading(self) -> bool:
+        """지금 읽어도 되나. 되면 읽기 시작한 때를 적는다. 읽지 못한 읽기도 센다."""
+        now = self._clock()
+        if self._keys:
+            if self._reread_at is not None and now - self._reread_at < REREAD_SECONDS:
+                return False
+            self._reread_at = now
+        else:
+            if self._read_at is not None and now - self._read_at < RETRY_SECONDS:
+                return False
+            self._read_at = now
+        return True
 
 
 async def _read_keys(url: str) -> dict[str, RSAPublicKey]:
@@ -238,7 +249,11 @@ class LoginTokens:
             raise Rejected("claims")
         if time.time() >= expires_at:
             raise Rejected("expired")
-        if expires_at - issued_at > MAX_LIFETIME_SECONDS or claims.get("typ") != "Bearer":
+        if (
+            expires_at - issued_at > MAX_LIFETIME_SECONDS
+            or issued_at - time.time() > MAX_AHEAD_SECONDS
+            or claims.get("typ") != "Bearer"
+        ):
             raise Rejected("claims")
         audience = claims.get("aud")
         audiences = [audience] if isinstance(audience, str) else audience

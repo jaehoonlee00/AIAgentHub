@@ -11,7 +11,7 @@ import json
 import re
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 import httpx2
 
@@ -82,8 +82,22 @@ def describe(request: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+class _Parser(argparse.ArgumentParser):
+    """argparse의 오류의 글은 틀린 인자를 되풀이한다. 거기에 토큰이 있을 수 있어 옮기지 않는다.
+
+    하위 명령의 파서도 이 종류로 만들어진다.
+    """
+
+    def error(self, message: str) -> NoReturn:
+        self.refuse("인자가 틀렸다. 쓰는 법은 --help로 본다")
+
+    def refuse(self, text: str) -> NoReturn:
+        """받은 값이 들지 않은 글로 끝낸다."""
+        super().error(text)
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
+    parser = _Parser(
         prog="aiagenthub_approvals.cli",
         description="승인 창구의 신청을 보고 결정한다",
         # 줄인 이름(--token)으로 토큰을 인자에 적는 일이 없게 한다.
@@ -106,10 +120,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         headers = identity_headers(args.user, args.token_file)
     except ValueError as error:
-        parser.error(str(error))
+        parser.refuse(str(error))
     # 경로에 붙는 값이다. 형식이 다른 글로 다른 경로를 부르지 않는다.
     if args.command != "list" and not REQUEST_ID.fullmatch(args.request_id):
-        parser.error("신청 번호의 형식이 아니다(예: TRQ-7K2M9QXA)")
+        parser.refuse("신청 번호의 형식이 아니다(예: TRQ-7K2M9QXA)")
 
     path = "/v1/transfer-requests"
     method, params, body = "GET", None, None

@@ -15,6 +15,9 @@ from expense_ledger.contract import TOOLS
 from expense_ledger.credentials import VaultSettings
 
 DEFAULT_PACKAGES_DIR = "packages/context"
+# LEDGER_DATABASE_TARGET에 둘 수 있는 인자(contracts/vault/README.md의 "설정"). 막을 이름이 아니라
+# 둘 이름이다. 더 필요하면 계약을 먼저 고친다.
+TARGET_ARGUMENTS = {"host", "port", "dbname", "sslmode", "sslrootcert"}
 
 
 class ConfigError(Exception):
@@ -60,6 +63,8 @@ def ledger_access(
         for name, value in env.items()
         if value and name.startswith("LEDGER_") and name.endswith("DATABASE_URL")
     )
+    # libpq는 주소에 없는 인자를 여기서 채운다. 두면 TARGET_ARGUMENTS를 돌아간다.
+    invalid += sorted(name for name, value in env.items() if value and name.startswith("PG"))
     return absent, _vault(env, invalid)
 
 
@@ -103,7 +108,11 @@ def _is_vault_address(address: str) -> bool:
 
 
 def _is_target(target: str) -> bool:
-    """사용자와 비밀번호가 없는 접속 주소인가. 자리는 `@` 앞과 인자 둘이다."""
+    """호스트가 있고 둘 수 있는 인자만 든 접속 주소인가.
+
+    주소의 자리에 적은 것도 `?` 뒤에 적은 것도 한 사전으로 나온다. 빈 사용자(`@`만 있는 것)는
+    사전에 드러나지 않아 따로 본다.
+    """
     if not target.startswith("postgresql://"):
         return False
     try:
@@ -111,7 +120,9 @@ def _is_target(target: str) -> bool:
         authority = urlsplit(target).netloc
     except (ProgrammingError, ValueError):
         return False
-    return "@" not in authority and not given.keys() & {"user", "password"}
+    # 호스트는 쉼표로 여럿일 수 있다. 하나라도 비면 접속할 곳을 libpq가 정한다.
+    hosts = str(given.get("host") or "").split(",")
+    return "@" not in authority and given.keys() <= TARGET_ARGUMENTS and all(hosts)
 
 
 def load(env: Mapping[str, str]) -> Settings:

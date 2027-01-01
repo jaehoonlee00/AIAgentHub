@@ -97,6 +97,16 @@ def test_oidc_needs_both_addresses(env: dict[str, str]) -> None:
             assert error.value.variables == [name]
 
 
+def test_the_issuer_does_not_end_with_a_slash(env: dict[str, str]) -> None:
+    """그대로 뜨면 모든 토큰이 거부된다. 키의 주소는 견주는 값이 아니라 해당하지 않는다."""
+    for value in (OIDC["OIDC_ISSUER"] + "/", "http://keycloak/"):
+        with pytest.raises(ConfigError) as error:
+            load({**env, **OIDC, "OIDC_ISSUER": value})
+        assert error.value.variables == ["OIDC_ISSUER"]
+    settings = load({**env, **OIDC, "OIDC_JWKS_URL": "http://keycloak/certs/"})
+    assert settings.oidc is not None and settings.oidc.jwks_url == "http://keycloak/certs/"
+
+
 def test_header_mode_does_not_read_the_oidc_variables(env: dict[str, str]) -> None:
     assert load({**env, "OIDC_ISSUER": "틀린 값"}).oidc is None
 
