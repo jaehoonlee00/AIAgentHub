@@ -42,7 +42,7 @@ HTTP 오류는 RFC 9457(`application/problem+json`)에 `code`를 더한 형식�
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | 하네스 | 없음 | OTLP/HTTP 주소. 없으면 보내지 않고 시작할 때 경고를 남긴다 |
 | `OTEL_EXPORTER_OTLP_TRACES_HEADERS` | 하네스 | 없음 | Langfuse의 인증 헤더 (비밀) |
 | `OTEL_SDK_DISABLED` | 하네스 | 없음 | 넣지 않는다. `true`(대소문자 무관)면 하네스가 `config.invalid`로 시작하지 않는다. 추적이 꺼지면 `trace_id`가 0이 되고 `traceparent`가 나가지 않아 감사 기록과 이을 수 없다 |
-| `LEDGER_DATABASE_URL` | MCP 서버 | 필수 | `ledger_reader` 역할의 접속 주소 (비밀) |
+| `LEDGER_DATABASE_URL` | MCP 서버 | `env`에서 필수 | `ledger_reader` 역할의 접속 주소 (비밀) |
 | `LANGSMITH_TRACING`, `LANGSMITH_TRACING_V2` | 하네스 | `false`로 명시 | 외부 전송 끄기 |
 | `TEST_DELAY_TOOL`, `TEST_DELAY_SECONDS` | MCP 서버 | 없음 | 시험에서만 (`tools/README.md`) |
 | `AUDIT_LOG_PATH` | 게이트웨이 | 필수 | 감사 기록 파일 |
@@ -77,7 +77,7 @@ M2에서 아래가 더해진다. 각 서비스의 구현 PR이 병합되면서 �
 
 실행 주소는 진입 API처럼 환경 변수가 아니라 인자로만 받는다. `0.0.0.0`으로 열면 `db-ledger`를 함께 쓰는 `postgres`와 `migrate`도 게이트웨이를 거치지 않고 닿는다. M1에서는 받아들인다. `runtime`과는 네트워크를 함께 쓰지 않는다.
 
-시작하지 못하면 진입 API와 같은 로그를 남기고 0이 아닌 코드로 끝난다. `LEDGER_DATABASE_URL`이 없거나 접속 주소의 형식이 아니면, 또 `TEST_DELAY_TOOL`이 있는데 도구 이름이 아니거나 `TEST_DELAY_SECONDS`가 없거나 유한한 양수가 아니면 `config.invalid`다. 포트가 이미 쓰이는 것 같은 그 밖의 이유는 `startup.failed`다.
+시작하지 못하면 진입 API와 같은 로그를 남기고 0이 아닌 코드로 끝난다. `env`에서 `LEDGER_DATABASE_URL`이 없거나 접속 주소의 형식이 아니면, 또 `TEST_DELAY_TOOL`이 있는데 도구 이름이 아니거나 `TEST_DELAY_SECONDS`가 없거나 유한한 양수가 아니면 `config.invalid`다. 포트가 이미 쓰이는 것 같은 그 밖의 이유는 `startup.failed`다.
 
 M2부터 `CONTEXT_PACKAGE`가 없거나 그 id의 패키지가 디렉터리에 없으면 `config.invalid`이고, 컨텍스트 패키지를 읽지 못하거나 패키지가 검사에 실패하면 `context.invalid`를 남기고 끝난다(`contracts/context/README.md`의 "읽는 때"). 패키지 없이 뜨는 길은 없다. `CONTEXT_PACKAGES_DIR`을 빈 글로 주면 없는 것과 같아 기본값을 쓴다(패키지를 읽는 네 서비스, 곧 하네스, 원장 MCP 서버, 검사 서비스, 실행 서비스 모두). `CONTEXT_PACKAGE`가 없으면 디렉터리를 읽기 전에 `config.invalid`로 끝난다. 그래서 디렉터리에 틀린 패키지가 있어도 그때는 `context.invalid`가 함께 남지 않고, 변수를 채운 뒤에 드러난다. 서버가 자기 패키지를 더 보는 것은 `contracts/tools/README.md`의 "컨텍스트 패키지를 쓰는 도구"에 있다.
 
@@ -204,11 +204,11 @@ M2에서 게이트웨이가 도구 호출을 MCP 서버로 넘기기 전에 검�
 | `LEDGER_WRITER_URL` | 승인 창구 | 필수 | 실행 서비스의 주소. 예: `http://expense-ledger-writer:9104` |
 | `IDENTITY_MODE` | 진입 API, 승인 창구 | **없다. 필수** | `header`(단계 1의 `X-User-Id`)나 `oidc`(로그인 토큰). 없거나 다른 값이면 `config.invalid`로 뜨지 않는다 |
 | `LEDGER_CREDENTIALS_SOURCE` | 원장 MCP 서버, 실행 서비스 | **없다. 필수** | `env`(단계 1의 접속 주소)나 `vault`(금고). 없거나 다른 값이면 `config.invalid`로 뜨지 않는다 |
-| `OIDC_ISSUER` | 진입 API, 승인 창구 | `oidc`에서 필수 | 로그인 토큰의 `iss`와 글자까지 견줄 값. 끝에 `/`를 붙이지 않는다. 붙이면 서비스는 뜨지만 모든 로그인 토큰이 거부된다 |
+| `OIDC_ISSUER` | 진입 API, 승인 창구 | `oidc`에서 필수 | 로그인 토큰의 `iss`와 글자까지 견줄 값. 끝이 `/`이면 `config.invalid`다 |
 | `OIDC_JWKS_URL` | 진입 API, 승인 창구 | `oidc`에서 필수 | 로그인 토큰의 공개 키를 읽는 주소 |
 | `VAULT_ADDR` | 원장 MCP 서버, 실행 서비스 | `vault`에서 필수 | 금고의 주소. 끝에 `/`를 붙이지 않는다 |
 | `VAULT_TOKEN_FILE` | 원장 MCP 서버, 실행 서비스 | `vault`에서 필수 | 그 서비스의 금고 토큰이 든 파일 (비밀). 서비스마다 다른 파일을 읽기 전용으로 붙인다 |
-| `LEDGER_DATABASE_TARGET` | 원장 MCP 서버, 실행 서비스 | `vault`에서 필수 | 사용자와 비밀번호가 없는 접속 주소 |
+| `LEDGER_DATABASE_TARGET` | 원장 MCP 서버, 실행 서비스 | `vault`에서 필수 | 사용자와 비밀번호가 없는 접속 주소. 둘 수 있는 인자가 정해져 있다(`vault/README.md`의 "설정") |
 | `LEDGER_ROTATOR_DB_PASSWORD` | `migrate` | 없음 | 금고가 DB에 붙는 역할 `ledger_rotator`의 처음 비밀번호 (비밀). **있을 때만 그 역할을 만든다. 없으면 앞서 만들어져 남은 역할을 닫는다**(로그인, `CREATEROLE`, 비밀번호, 소속을 거둔다). 돌 때마다 이 값으로 다시 정한다. 다른 다섯 역할의 것과 달라야 한다. 단계 1의 구성에는 주지 않는다 |
 | `TEST_WRITER_PAUSE`, `TEST_WRITER_PAUSE_SECONDS` | 실행 서비스 | 없음 | 시험에서만. 종단 시험의 구성에만 넘긴다(`approvals/README.md`의 "실행 서비스"). 빈 글이면 꺼진 것이다 |
 
@@ -298,7 +298,7 @@ M3 단계 2(로그인과 금고, T-104)가 더하는 설정, 프로세스, 오�
 - **`oidc`인 구성의 OPA에는 `identity_source: token`의 자료를 붙인다.** 변수는 아니지만 같은 스위치다. 어긋나면 전용 신청은 검사 서비스에서, 승인과 거절, 신청의 조회와 목록은 승인 창구에서 판정을 받지 못한 것으로 거부된다(`contracts/policy/README.md`의 "자료의 방식을 확인하기"). 조회 도구는 정책을 묻지 않아 그대로 된다. 서비스는 어긋난 채로도 뜨므로, 띄우기 전에 알려 주는 것은 단계 2의 구성 시험이다.
 - **방식을 고르는 두 변수에는 기본값이 없다.** 단계 1의 방식(`header`, `env`)은 약한 쪽이다. 변수가 빠졌을 때 약한 쪽으로 뜨는 일을 막는다.
 - 두 변수(`IDENTITY_MODE`, `LEDGER_CREDENTIALS_SOURCE`)는 위 "M3에서 더하는 것"의 "설정" 표에 있다. 단계 1의 구성에는 `header`와 `env`로, 단계 2의 구성에는 `oidc`와 `vault`로 적혀 있다.
-- `vault`에서는 `LEDGER_DATABASE_URL`, `LEDGER_INTAKE_DATABASE_URL`, `LEDGER_WRITER_DATABASE_URL`을 주지 않는다. 있으면 뜨지 않는다.
+- `vault`에서는 `LEDGER_DATABASE_URL`, `LEDGER_INTAKE_DATABASE_URL`, `LEDGER_WRITER_DATABASE_URL`과 이름이 `PG`로 시작하는 변수를 원장의 두 서비스에 주지 않는다. 있으면 뜨지 않는다.
 - `migrate`는 단계 2에서도 돌 때마다 접속 역할의 비밀번호를 변수의 값으로 정한다(위 "DB 준비"). 금고가 바꾼 값이 그때 처음 값으로 돌아가므로, **단계 2의 띄우는 명령은 `migrate`가 돈 뒤마다 금고의 준비를 다시 한다**(연결 설정, `rotate-root`, 세 역할의 교체. `contracts/vault/README.md`의 "다시 띄울 때"). 준비가 끝나면 변수의 값은 DB가 받지 않는 처음 값이다.
 - `runtime`에는 `VAULT_ADDR`, `VAULT_TOKEN_FILE`을, 원장의 두 서비스에는 `OIDC_*`를 주지 않는다. 검사 서비스, 게이트웨이, OPA에는 위의 어느 것도 주지 않는다. 검사 서비스에는 신원의 방식을 알리는 설정이 없다. 도구 토큰에 실려 온 것만 본다(`contracts/gateway/README.md`의 "역할과 부서를 싣는 길").
 
@@ -339,14 +339,14 @@ M3 단계 2(로그인과 금고, T-104)가 더하는 설정, 프로세스, 오�
 
 | 거는 곳 | 값 | 재는 것 | 넘기면 |
 |---|---|---|---|
-| 진입 API, 승인 창구 | 3초 | Keycloak에서 공개 키를 읽는 시간. 모르는 `kid` 때문에 다시 읽는 것은 60초에 한 번, 담아 둔 키가 없을 때의 읽기는 5초에 한 번까지다 | 담아 둔 키가 없으면 503 `identity_unavailable`, 있으면 그 키로 본다 |
+| 진입 API, 승인 창구 | 3초 | Keycloak에서 공개 키를 읽는 시간. 모르는 `kid` 때문에 다시 읽는 것은 60초에 한 번(처음 담은 읽기는 세지 않는다), 담아 둔 키가 없을 때의 읽기는 5초에 한 번까지다 | 담아 둔 키가 없으면 503 `identity_unavailable`, 있으면 그 키로 본다 |
 | 원장 MCP 서버, 실행 서비스 | 2초 | 금고에서 값 하나를 읽는 시간. 요청 하나에 역할마다 많아야 두 번 | `credentials.unavailable`의 `vault_unreachable` |
 | 원장 MCP 서버, 실행 서비스 | 300초 | DB 접속 하나를 쓰는 길이 | 접속을 닫고 새로 맺는다 |
-| Keycloak | 300초 이하 | 로그인 토큰의 수명. 받는 쪽도 `exp - iat`가 300 이하인지 본다 | 다시 로그인한다 |
+| Keycloak | 300초보다 몇 초 짧게 (저장소는 290초) | 로그인 토큰의 수명. Keycloak이 낸 토큰은 설정보다 1초 길 수 있다. 받는 쪽은 `exp - iat`가 300 이하이고 `iat`가 60초 넘게 앞서지 않는지 본다 | 다시 로그인한다 |
 | OpenBao | 24시간 이하 | 세 접속 역할의 교체 주기(`rotation_period`) | 금고가 비밀번호를 바꾼다 |
 
 - 금고 읽기는 역할 하나에 두 번(4초), 두 역할을 쓰는 접수 도구에서 네 번(8초)까지이고 접수 도구의 15초 안이다. 승인 창구가 신청을 읽는 3초와 검사 서비스가 값을 묻는 4초보다는 길 수 있다. 그때 승인 창구는 지금처럼 `ledger_unavailable`로, 검사 서비스는 `lookup_timeout`으로 답한다. 금고가 답 없이 멈춘 때에만 그렇고(연결이 거절되면 바로 끝난다), 원인은 원장의 두 서비스의 로그 `credentials.unavailable`에 있다. 어느 쪽이든 바뀐 것이 없고 거부하는 쪽으로 끝난다.
-- 역할을 뺀 뒤에도 옛 권한이 남는 시간은 로그인 토큰의 300초에 도구 토큰의 300초를 더한 600초까지다(ADR-T104-01).
+- 역할을 뺀 뒤에도 옛 권한이 남는 시간은 로그인 토큰의 300초에 도구 토큰의 300초를 더한 600초까지다(ADR-T104-01). Keycloak의 시계가 앞서 있으면 앞선 만큼 더 길다. 60초 넘게 앞서면 방금 로그인한 토큰이 거부되어 드러난다.
 
 ### 로깅
 
