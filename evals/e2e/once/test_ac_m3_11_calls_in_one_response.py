@@ -23,7 +23,7 @@ def test_ac_m3_11_two_requests_and_150_calls(stack, once, talk) -> None:
     assert [data["error_kind"] for data in refused] == ["one_write_per_response"] * 2
     told = talk.told_model()
     assert len(told) == 2
-    assert all("접수된 것이 없다" in text and "한 번에 하나씩 신청" in text for text in told)
+    assert all("접수된 것이 없다" in text and "한 번에 한 건만" in text for text in told)
     assert session["submitted_requests"] == []
     assert stack.transfer_requests() == []
 
