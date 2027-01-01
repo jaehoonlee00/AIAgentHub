@@ -269,7 +269,7 @@ make up-stage2
 infra/tools/stage2.sh -f evals/demo/fake-model.yaml up --detach --wait --build --no-deps fake-model
 ```
 
-`make up-stage2`가 `migrate.failed`로 멈추면 다른 사본에서 띄웠던 단계 2의 DB 볼륨이 남아 있는 것이다. 그 사본에서 띄우거나, 데이터를 버려도 되면 `infra/README.md`의 "예전 볼륨이 있을 때"처럼 볼륨을 지운다.
+`make up-stage2`가 `migrate.failed`로 멈추면 다른 사본에서 띄웠던 단계 2의 DB 볼륨이 남아 있는 것이다. 그 사본에서 띄운다. 단계 2의 세션, 신청, 원장을 버려도 되면 `make down-stage2`, `docker volume rm aiagenthub-stage2_postgres-data`, `make up-stage2`를 차례로 부른다. 단계 1의 볼륨(`aiagenthub_postgres-data`)은 지우지 않는다.
 
 `ask2`와 `desk2`는 첫 인자의 사람으로 로그인해 토큰을 파일에 받고, 그 토큰으로 묻거나 승인한다. 토큰은 5분을 살아서 부를 때마다 새로 받는다. 합성 사용자의 비밀번호는 `make up-stage2`가 만들었고 화면에 나오지 않는다.
 

@@ -154,10 +154,12 @@ def send_rejected_logins(stack, request_id: str) -> tuple[list[Secret], Secret]:
             json={"message": "영업2팀은 얼마나 남았어?"},
             headers={"Authorization": bearer(token).reveal()},
             trust_env=False,
+            timeout=30,
         )
+        # 헤더는 글로 바꾸면 httpx가 Authorization의 값을 가리므로 목록으로 읽는다.
         # 답에 토큰이 섞였을 때 실패의 출력에 찍히지 않게 감싼다.
-        answers.append(Secret(f"{reply.headers}\n{reply.text}"))
-        assert (reply.status_code, reply.json()["code"]) == (401, "invalid_token")
+        answers.append(Secret(f"{reply.headers.multi_items()}\n{reply.text}"))
+        assert (reply.status_code, problem_code(reply)) == (401, "invalid_token")
     path = f"/v1/transfer-requests/{request_id}/approve"
     for token in made["desk"].values():
         answer = stack.desk.call("POST", path, headers={"Authorization": bearer(token)})
@@ -171,6 +173,17 @@ def send_rejected_logins(stack, request_id: str) -> tuple[list[Secret], Secret]:
             assert time.monotonic() < deadline, f"{service}: {found}"
             time.sleep(0.2)
     return [token for tokens in made.values() for token in tokens.values()], lines_of(answers)
+
+
+def problem_code(reply: httpx.Response) -> str | None:
+    """problem의 code. 읽지 못하면 None이다.
+
+    json의 예외는 답의 글을 통째로 찍으므로 내보내지 않는다.
+    """
+    try:
+        return reply.json()["code"]
+    except (ValueError, KeyError, TypeError):
+        return None
 
 
 def rejections(stack, service: str) -> list[str]:
