@@ -6,7 +6,7 @@ status: todo
 phase: 4
 milestone: M4
 depends_on: [T-122]
-owns: [services/api/, services/approvals/, services/mcp-servers/expense-ledger/]
+owns: [services/api/, services/approvals/, services/mcp-servers/expense-ledger/, infra/README.md, infra/compose.stage2.yaml]
 ---
 
 ## 목표
@@ -20,9 +20,11 @@ owns: [services/api/, services/approvals/, services/mcp-servers/expense-ledger/]
   - `OIDC_ISSUER`의 끝이 `/`이면 `config.invalid`. `OIDC_JWKS_URL`은 해당하지 않는다.
   - 모르는 `kid` 때문에 다시 읽기의 60초를 앞의 **다시 읽기**부터 센다. 담아 둔 키가 없어서 한 읽기(5초 간격)는 따로 센다. 승인 창구의 `jwks.py`(`_read_at`, `_reread_at`)와 같은 방식이다. 읽지 못한 다시 읽기도 센다.
 - 원장의 두 서비스, `vault`일 때만(`contracts/vault/README.md`의 "설정"):
-  - `LEDGER_DATABASE_TARGET`의 인자가 `host`, `port`, `dbname`, `sslmode`, `sslrootcert` 밖이거나 `host`가 없으면 `config.invalid`. `conninfo_to_dict`가 주소의 자리와 `?` 뒤의 인자를 한 사전으로 준다. `@`가 든 주소를 막는 지금의 확인은 남긴다(`postgresql://@postgres/x`는 사전에 드러나지 않는다).
+  - `LEDGER_DATABASE_TARGET`의 인자가 `host`, `port`, `dbname`, `sslmode`, `sslrootcert` 밖이거나 `host`가 없거나 비었으면 `config.invalid`. `conninfo_to_dict`가 주소의 자리와 `?` 뒤의 인자를 한 사전으로 준다. `postgresql://h/x?host=`는 `host`가 빈 글로 나오므로 열쇠가 있는지만 보지 않는다. `@`가 든 주소를 막는 지금의 확인은 남긴다(`postgresql://@postgres/x`는 사전에 드러나지 않는다).
   - 이름이 `PG`로 시작하는 빈 글이 아닌 환경 변수가 있으면 그 이름의 `config.invalid`. 원장의 접속 주소가 남았을 때와 같은 자리다. 서비스를 `vault`로 띄우는 시험이 부모의 환경을 물려주면 `PG…`를 빼고 넘긴다.
-- 원장의 두 서비스: `read_limit`으로 끝날 때 `credentials.unavailable`(`error`)에 `role`과 `reason: read_limit`을 남긴다(같은 파일의 "읽는 상한에 닿은 때"). 답은 바꾸지 않는다. 지금은 금고가 멀쩡해도 드물게 로그 없이 503이 난다. `credentials.py`의 `_read`에서 남기지 않는 까닭을 적은 주석도 고친다. 설정을 지나고 읽을 때 `IDNAError`가 나는 주소(`http://%2fxn--a`)를 `vault_unreachable`로 묶는다.
+- 원장의 두 서비스: `read_limit`으로 끝날 때 `credentials.unavailable`(`error`)에 `role`과 `reason: read_limit`을 남긴다(같은 파일의 "읽는 상한에 닿은 때"). 답은 바꾸지 않는다(결정을 적은 뒤와 커밋의 성패를 모를 때의 답이 다른 것도 그대로 둔다). 지금은 금고가 멀쩡해도 드물게 로그 없이 503이 난다. `credentials.py`의 `_read`에서 남기지 않는 까닭을 적은 주석도 고친다. 설정을 지나고 읽을 때 `IDNAError`가 나는 주소(`http://%2fxn--a`)를 `vault_unreachable`로 묶는다.
+- 원장의 두 서비스: `credentials.connect_failed`를 새 접속을 맺지 못할 때마다 남긴다(계약이 이미 그렇게 적었다). 지금은 `credentials.py`의 `_open`에서 다시 읽은 값으로 맺는 둘째 시도가 실패하면 남지 않는다.
+- `infra/README.md`와 `infra/compose.stage2.yaml`의 `OIDC_ISSUER` 설명: "`/`를 붙이면 뜨지만 모든 토큰이 거부된다"를 "뜨지 않는다"로. 글만 고친다.
 - 승인 창구의 명령: `--token 값`을 잘못 쓰면 argparse가 그 값을 표준 오류에 되풀이한다. 고정 문구로 바꾼다.
 - 시험:
   - `services/approvals/`의 302 답에 진짜 키를 주는 `Location`을 달아 리다이렉트를 따라가지 않는 것을 본다.

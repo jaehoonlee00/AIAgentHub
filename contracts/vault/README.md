@@ -28,8 +28,8 @@
 | `LEDGER_DATABASE_TARGET` | 원장 MCP 서버, 실행 서비스 | 사용자와 비밀번호가 없는 접속 주소. 예: `postgresql://postgres:5432/aiagenthub`. 둘 수 있는 인자는 아래에 있다 |
 
 - 셋 다 필수다. 없으면 `config.invalid`다. `VAULT_ADDR`이 `http://`나 `https://`로 시작하지 않아도, `LEDGER_DATABASE_TARGET`이 `postgresql://`로 시작하지 않거나 사용자나 비밀번호를 담고 있어도(`@` 앞의 글, `user`와 `password` 인자) `config.invalid`다.
-- **`LEDGER_DATABASE_TARGET`에는 호스트가 있어야 하고, 둘 수 있는 것은 `host`, `port`, `dbname`, `sslmode`, `sslrootcert` 다섯뿐이다.** 주소의 자리에 적든 `?` 뒤의 인자로 적든 같다. 그 밖의 인자가 하나라도 있으면 `config.invalid`다. 막을 이름이 아니라 둘 이름을 적는다. 비밀이나 다른 접속 설정을 금고 밖에서 들여오는 인자가 여럿이고(`password`, `passfile`, `service`, `sslpassword`, `sslkey`, `scram_client_key`, `oauth_client_secret`) libpq의 판이 오르면 는다. 더 필요한 인자가 생기면 이 목록을 먼저 고친다. 까닭은 `docs/decisions/ADR-T122-02-ledger-target-arguments-are-listed.md`에 있다.
-- **`vault`이면 이름이 `PG`로 시작하는 환경 변수도 있어서는 안 된다.** 하나라도 있으면(빈 글이 아니면) 그 이름의 `config.invalid`다. libpq는 주소에 없는 인자를 환경 변수(`PGSERVICE`, `PGSSLKEY`, `PGOPTIONS` 등)에서 채운다. 그대로 두면 위의 목록을 돌아간다.
+- **`LEDGER_DATABASE_TARGET`에는 호스트가 있어야 하고(빈 글은 없는 것이다), 둘 수 있는 것은 `host`, `port`, `dbname`, `sslmode`, `sslrootcert` 다섯뿐이다.** 주소의 자리에 적든 `?` 뒤의 인자로 적든 같다. 그 밖의 인자가 하나라도 있으면 `config.invalid`다. 막을 이름이 아니라 둘 이름을 적는다. 비밀이나 다른 접속 설정을 금고 밖에서 들여오는 인자가 여럿이고(`password`, `passfile`, `service`, `sslpassword`, `sslkey`, `scram_client_key`, `oauth_client_secret`) libpq의 판이 오르면 는다. 더 필요한 인자가 생기면 이 목록을 먼저 고친다. 까닭은 `docs/decisions/ADR-T122-02-ledger-target-arguments-are-listed.md`에 있다.
+- **`vault`이면 이름이 `PG`로 시작하는 환경 변수도 있어서는 안 된다.** 하나라도 있으면(빈 글이 아니면) 그 이름의 `config.invalid`다. libpq는 주소에 없는 인자를 환경 변수(`PGSERVICE`, `PGSSLKEY`, `PGOPTIONS` 등)에서 채운다. 그대로 두면 위의 목록을 돌아간다. 서비스는 여기까지 본다. libpq가 실행 사용자의 홈에서 스스로 찾는 파일(`~/.postgresql/`)은 보지 않는다. 이미지에 그런 파일을 넣지 않는다.
 - 시작할 때 `VAULT_TOKEN_FILE`의 파일을 읽을 수 없거나 비어 있으면 `config.invalid`로 뜨지 않는다. 파일이 틀리게 붙은 것은 설정의 잘못이다.
 - **토큰은 금고를 읽을 때마다 파일에서 다시 읽는다.** 메모리에 담아 두지 않는다. 토큰을 바꿔 붙이면 서비스를 다시 띄우지 않아도 다음 읽기부터 새 토큰을 쓴다. 뜬 뒤에 파일을 읽지 못하게 되면 아래 "받지 못한 때"다.
 - 금고의 경로와 역할의 이름은 설정이 아니라 아래 표의 값이다.
@@ -69,7 +69,9 @@
 | 가진 값으로 새 접속을 맺지 못했다 | DB에 닿지 못한 것이다(4번과 같다. `ledger_unavailable`) | `credentials.connect_failed` |
 | 가진 값이 없다. 이 요청의 둘째 읽기가 실패한 뒤에 신청을 다시 보려고 접속을 맺거나, 겹친 다른 요청이 3번으로 값을 버리고 다시 읽는 사이에 걸린 것이다. 뒤의 것이면 금고는 멀쩡하다 | 자격증명을 받지 못한 것이다(`credentials_unavailable`). 답은 아래 "받지 못한 때"의 표 그대로다 | `credentials.unavailable`에 `reason: read_limit` |
 
-둘째 경우에도 다른 요청의 읽기를 기다리거나 한 번 더 읽지 않는다. 드물고, 바뀐 것이 없거나 적힌 승인이 남아 있어 같은 요청을 다시 보내면 된다.
+**위의 두 코드는 이 요청이 결정을 적기 전에 걸린 때의 것이다.** 둘은 "바뀐 것이 없다"는 뜻이기 때문이다. 결정을 적은 뒤이거나 커밋의 성패를 모르는 채 신청을 다시 읽다가 걸리면 `contracts/approvals/writer.openapi.yaml`이 그때의 답으로 정한 것(200의 지금 신청이나 500 `internal_error`)을 준다. 로그는 같다.
+
+둘째 경우에도 다른 요청의 읽기를 기다리거나 한 번 더 읽지 않는다. 드물고, 어느 답이든 같은 요청을 다시 보내면 된다.
 
 ### 상태 확인
 
