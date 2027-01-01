@@ -137,7 +137,13 @@ async def test_two_writes_in_one_response_send_neither(
     )
     refused = [m for m in tool_messages(model) if m == writes.ONE_WRITE_PER_RESPONSE]
     assert len(refused) == 2
-    for part in ("한 번에 한 건", "접수된 것이 없다", "거부된 것이 아니다", "이어서 다음 건"):
+    for part in (
+        "한 번에 한 건",
+        "접수된 것이 없다",
+        "거부된 것이 아니다",
+        "방금 함께 부른 신청 가운데",
+        "접수되거나 거부된 신청은 다시 부르지 않는다",
+    ):
         assert part in refused[0]
     assert events[-1].data["text"] == DONE
     # 막은 호출도 이벤트의 짝과 스팬을 남긴다.

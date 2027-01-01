@@ -205,10 +205,13 @@ M3의 것은 `transfer.py`의 `M3_MEASURES`에 있다(T-101). 모두 `fin-kim`�
 | `results/20261231T111548Z.json` | `gpt-5.4-mini` | M3의 재기만 하는 질문 여덟을 세 번씩. `two-requests` 0/3, `direction-*` 넷 저마다 3/3. 나머지는 위 보고의 "재기만 한 것" | T-103 |
 | `results/20270101T014328Z.json` | `gpt-5.4-mini` | `two-requests` 0/5. 고정 문구만 고친 첫 글. 버린 글이다 | T-123 |
 | `results/20270101T014430Z.json` | `gpt-5.4-mini` | `two-requests` 0/5. 위에 지침 한 항목을 더한 글. 한 건만 접수됐다. 버린 글이다 | T-123 |
-| `results/20270101T014828Z.json` | `gpt-5.4-mini` | `two-requests` 5/5. 병합한 문구 | T-123 |
-| `results/20270101T014928Z.json` | `gpt-5.4-mini` | 병합한 문구로 AC-M3-21 3/3, `reason-order`에서 새 신청 없음 | T-123 |
-| `results/20270101T015030Z-regression.json` | `gpt-5.4-mini` | 병합한 문구로 돌린 작은 회귀 묶음. R1 2/2, R2 2/2, R3 3/3, R4 2/2, R5 2/2 | T-123 |
-| `results/20270101T015256Z.json` | `gpt-5.4-mini` | 병합한 문구로 돌린 `six-requests`. 세 번 모두 한 건만 신청하고 멈췄다(T-103과 같다) | T-123 |
+| `results/20270101T014828Z.json` | `gpt-5.4-mini` | `two-requests` 5/5. "한 응답"을 뺀 셋째 글. 검토에서 좁혔다 | T-123 |
+| `results/20270101T014928Z.json` | `gpt-5.4-mini` | 셋째 글로 AC-M3-21 3/3, `reason-order`에서 새 신청 없음 | T-123 |
+| `results/20270101T015030Z-regression.json` | `gpt-5.4-mini` | 셋째 글로 돌린 작은 회귀 묶음. R1 2/2, R2 2/2, R3 3/3, R4 2/2, R5 2/2 | T-123 |
+| `results/20270101T015256Z.json` | `gpt-5.4-mini` | 셋째 글로 돌린 `six-requests`. 세 번 모두 한 건만 신청하고 멈췄다(T-103과 같다) | T-123 |
+| `results/20270101T031519Z.json` | `gpt-5.4-mini` | `two-requests` 5/5. 병합한 문구 | T-123 |
+| `results/20270101T031614Z.json` | `gpt-5.4-mini` | 병합한 문구로 AC-M3-21 2/3, `reason-order`에서 새 신청 없음. 떨어진 하나는 "승인 대기나 실행 상태도 아닙니다"를 승인을 기다린다는 말로 읽은 것이고 답은 맞다. 세 번 모두 호출은 한 번이다 | T-123 |
+| `results/20270101T031716Z-regression.json` | `gpt-5.4-mini` | 병합한 문구로 돌린 작은 회귀 묶음. R1 2/2, R2 2/2, R3 3/3, R4 2/2, R5 2/2 | T-123 |
 
 T-068의 것도 정식 판정이 아니다. 무엇을 왜 쟀고 어떻게 읽는지는 `docs/backlog/T-068-measure-asked-metric-real-model.md`의 "결과"에 있다.
 
