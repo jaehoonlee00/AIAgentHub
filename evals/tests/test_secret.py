@@ -43,7 +43,7 @@ import httpx
 import pytest
 from aiagenthub_evals.api_client import ApiClient
 from aiagenthub_evals.approvals import ApprovalDesk
-from aiagenthub_evals.keycloak import Keycloak, read_claims, with_claims_changed
+from aiagenthub_evals.keycloak import Keycloak, pieces_of, read_claims, with_claims_changed
 from aiagenthub_evals.logs import find_secrets
 from aiagenthub_evals.secret import Secret, bearer, dump_json
 
@@ -155,6 +155,12 @@ CASES = {
         'made.change("fin-kim", roles=())',
         ["def _send(", f"token = {HIDDEN}", "HTTP 403"],
     ),
+    "client_secrets_answer_is_broken": (
+        'made = keycloak(httpx.Response(200, json=[{"secret": PASSWORD.reveal()}]))\n    '
+        "made.foreign_token = lambda: TOKEN\n    made.client_secrets()",
+        ["def client_secrets(", "KeyError"],
+    ),
+    "pieces_of_text": ("pieces_of([TOKEN.reveal()])", ["AttributeError"]),
     "claims_of_a_broken_token": ("read_claims(TOKEN)", [f"token = {HIDDEN}", "JWT가 아니다"]),
     "changing_a_broken_token": (
         'with_claims_changed(TOKEN, sub="x")',

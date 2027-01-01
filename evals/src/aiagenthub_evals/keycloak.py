@@ -8,13 +8,13 @@
 import base64
 import json
 import time
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
 import httpx
 
-from aiagenthub_evals.secret import Secret, bearer, reveal
+from aiagenthub_evals.secret import Secret, bearer, lines_of, reveal
 
 REALM = "aiagenthub"
 ROLES_CLIENT = "aiagenthub"  # 역할만 담는 클라이언트
@@ -36,13 +36,16 @@ class Keycloak:
         self._admin, self._passwords = admin, dict(passwords)
         self._kept: dict[tuple[Client, str], tuple[float, Secret]] = {}
         self._before: dict[str, Person] = {}
+        self.issued: list[Secret] = []  # login()이 받은 토큰 전부. 남은 기록에서 찾을 때 쓴다
 
     # --- 로그인
 
     def login(self, user: str, client: Client = "chat") -> Secret:
         """새로 로그인해 받은 접근 토큰."""
         form = {"client_id": f"aiagenthub-{client}", "username": user}
-        return self._token(REALM, form | {"password": self._passwords[user]})
+        token = self._token(REALM, form | {"password": self._passwords[user]})
+        self.issued.append(token)
+        return token
 
     def token(self, user: str, client: Client = "chat") -> Secret:
         """방금 받은 것이 있으면 그것을, 없으면 새로 로그인한 것을 준다."""
@@ -75,6 +78,11 @@ class Keycloak:
         """
         form = {"client_id": "admin-cli", "username": "admin", "password": self._admin}
         return self._token("master", form)
+
+    def client_secrets(self) -> dict[str, Secret]:
+        """이 영역에서 비밀이 있는 클라이언트와 그 비밀. 공개 클라이언트에는 없다."""
+        clients = self._manage("GET", "/clients")
+        return {c["clientId"]: Secret(c["secret"]) for c in clients if c.get("secret")}
 
     # --- 사용자 자료
 
@@ -180,6 +188,14 @@ def read_claims(token: Secret) -> dict[str, Any]:
     except (IndexError, ValueError):
         pass
     raise ValueError("JWT가 아니다")
+
+
+def pieces_of(tokens: Iterable[Secret]) -> Secret:
+    """토큰마다의 머리, 내용, 서명을 한 줄에 하나씩 적은 글. find_secrets는 줄마다 찾는다.
+
+    토큰을 통째로 찾으면 서명을 떼거나 가운데를 자르고 남긴 기록을 놓친다.
+    """
+    return lines_of(Secret(piece) for token in tokens for piece in token.reveal().split("."))
 
 
 def with_claims_changed(token: Secret, **changes: Any) -> Secret:
