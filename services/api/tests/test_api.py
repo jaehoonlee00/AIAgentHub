@@ -808,6 +808,12 @@ def test_session_belongs_to_the_one_who_made_it(secured: Server) -> None:
     secured.wait_for(session_id, "tool.started", user="lead-choi")
 
     def code(method: str, path: str, user: str, **options: Any) -> tuple[int, str | None]:
+        if path == "/events":
+            # 막혀야 할 스트림이 열리면 끝나지 않는 본문을 기다리게 된다. 상태를 먼저 본다.
+            url = f"/v1/sessions/{session_id}/events"
+            with secured.client.stream(method, url, headers=secured.identify(user)) as opened:
+                if opened.status_code == 200:
+                    return 200, None
         response = secured.call(method, SESSION + path, user=user, session_id=session_id, **options)
         return response.status_code, response.json().get("code")
 

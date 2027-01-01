@@ -154,7 +154,7 @@ services:
   approvals:
     environment: &identity
       IDENTITY_MODE: oidc
-      # 토큰의 iss와 글자까지 견준다. 끝에 /를 붙이면 뜨지만 모든 토큰이 거부된다.
+      # 토큰의 iss와 글자까지 견준다. 끝에 /를 붙이면 뜨지 않는다.
       OIDC_ISSUER: http://127.0.0.1:${KEYCLOAK_PORT:-18080}/realms/aiagenthub
       OIDC_JWKS_URL: http://keycloak:8080/realms/aiagenthub/protocol/openid-connect/certs
     networks: [identity-approval]

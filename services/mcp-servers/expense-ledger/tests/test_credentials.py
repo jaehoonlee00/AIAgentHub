@@ -72,6 +72,28 @@ def test_vault_refuses_any_leftover_database_url(load: Any, env: dict[str, str],
 
 
 @LOADERS
+@pytest.mark.parametrize("name", ["PGSERVICE", "PGSSLKEY", "PGHOST", "PG_ANYTHING"])
+def test_vault_refuses_the_variables_libpq_reads(load: Any, env: dict[str, str], name: str) -> None:
+    with pytest.raises(config.ConfigError) as caught:
+        load({**env, name: "SECRET"})
+    assert caught.value.variables == [name]
+    load({**env, name: "", "MYPG": "x"})
+    # env 방식은 그대로다.
+    load({**COMMON, **dict.fromkeys(URLS, URL), "LEDGER_CREDENTIALS_SOURCE": "env", name: "x"})
+
+
+@LOADERS
+def test_the_target_takes_the_listed_arguments(load: Any, env: dict[str, str]) -> None:
+    for target in (
+        "postgresql://postgres",
+        "postgresql:///x?host=postgres&port=5432",
+        "postgresql://a:5432,b:5433/x",
+        "postgresql://postgres:5432/x?sslmode=verify-full&sslrootcert=/certs/ca.pem",
+    ):
+        assert load({**env, "LEDGER_DATABASE_TARGET": target}).vault.target == target
+
+
+@LOADERS
 def test_env_does_not_read_the_vault_settings(load: Any) -> None:
     broken = {"VAULT_ADDR": "x", "VAULT_TOKEN_FILE": "/nonexistent", "LEDGER_DATABASE_TARGET": "x"}
     given = {**COMMON, **dict.fromkeys(URLS, URL), "LEDGER_CREDENTIALS_SOURCE": "env", **broken}
@@ -111,6 +133,19 @@ def test_env_does_not_read_the_vault_settings(load: Any) -> None:
                 "postgresql://postgres/x?user=ledger_reader",
                 "postgresql://postgres/x?password=SECRET",
                 "postgresql://[::1",
+                # 비밀이나 다른 접속 설정을 들여오는 인자와, 해가 없어도 목록에 없는 인자
+                "postgresql://postgres/x?passfile=/SECRET",
+                "postgresql://postgres/x?service=SECRET",
+                "postgresql://postgres/x?sslpassword=SECRET",
+                "postgresql://postgres/x?sslkey=/SECRET",
+                "postgresql://postgres/x?hostaddr=127.0.0.1",
+                "postgresql://postgres/x?connect_timeout=3",
+                # 호스트가 없거나 비었다.
+                "postgresql://",
+                "postgresql:///x",
+                "postgresql://:5432/x",
+                "postgresql://postgres/x?host=",
+                "postgresql://a,,b/x",
             ],
         ),
     ],
@@ -242,6 +277,19 @@ async def test_unreachable_or_slow_vault(
     assert caught.value.reason == "vault_unreachable"
 
 
+@LOADERS
+async def test_an_address_that_fails_only_when_read_is_unreachable(
+    load: Any, env: dict[str, str], lines: Any
+) -> None:
+    """설정을 지나고 읽을 때 IDNAError가 나는 주소다."""
+    vault = load({**env, "VAULT_ADDR": "http://%2fxn--a"}).vault
+    with pytest.raises(CredentialsUnavailableError) as caught:
+        await credentials.read_password(vault, ledger.READER)
+    assert caught.value.reason == "vault_unreachable"
+    [line] = lines()
+    assert (line["event"], line["reason"]) == ("credentials.unavailable", "vault_unreachable")
+
+
 async def test_the_token_is_read_from_the_file_every_time(
     vault: Any, settings: VaultSettings
 ) -> None:
@@ -333,6 +381,14 @@ async def test_reads_only_when_a_connection_needs_it(
             async with connections.connection():
                 pass
         assert len(vault.reads) == 3
+        # 맺지 못할 때마다 남는다. 다시 읽은 값으로 맺는 둘째 시도도 그렇다.
+        failed = {
+            "event": "credentials.connect_failed",
+            "role": "ledger_reader",
+            "error_type": "OperationalError",
+        }
+        read = {"event": "credentials.read", "role": "ledger_reader"}
+        assert lines() == [read, failed, read, failed, read, failed]
         # 실패한 요청이 자리를 쥐고 있지 않다.
         database.password = "rotated"
         for _ in range(3):
@@ -392,7 +448,7 @@ async def test_one_request_reads_at_most_twice(
             await connect()
         assert len(vault.reads) == 3
 
-        # 금고를 잃어도 두 번까지 묻는다. 셋째부터는 금고의 실패로 남기지 않는다.
+        # 금고를 잃어도 두 번까지 묻는다. 셋째는 묻지 않고 끝나며 그 까닭을 남긴다.
         database.password = "elsewhere"
         vault.raw = (503, {}, b"{}")
         with credentials.one_request():
@@ -400,7 +456,37 @@ async def test_one_request_reads_at_most_twice(
                 with pytest.raises(CredentialsUnavailableError):
                     await connect()
         assert len(vault.reads) == 5
-    assert [line["event"] for line in lines()].count("credentials.unavailable") == 2
+        unavailable = [line for line in lines() if line["event"] == "credentials.unavailable"]
+        assert [line["reason"] for line in unavailable] == ["vault_invalid"] * 2 + ["read_limit"]
+        assert {line["role"] for line in unavailable} == {"ledger_reader"}
+
+        # 센 것은 요청이 끝나면 버린다. 같은 태스크의 뒤의 접속이 앞 요청의 상한에 걸리지 않는다.
+        with pytest.raises(CredentialsUnavailableError) as caught:
+            await connect()
+        assert caught.value.reason == "vault_invalid"
+        assert len(vault.reads) == 6
+
+
+async def test_a_request_caught_while_another_reads_again_leaves_the_reason(
+    vault: Any, settings: VaultSettings, database: _Database, lines: Any
+) -> None:
+    """두 번을 다 쓴 요청이, 겹친 요청이 값을 비운 사이에 접속을 맺는다. 금고는 멀쩡하다."""
+    async with VaultConnections(settings, ledger.READER, _nothing, 2) as connections:
+        with credentials.one_request():
+            async with connections.connection():
+                pass
+            database.password = "rotated"
+            vault.passwords["ledger-reader"] = ("ledger_reader", "rotated")
+            async with connections.connection():
+                pass
+            connections._held = None
+            with pytest.raises(CredentialsUnavailableError) as caught:
+                async with connections.connection():
+                    pass
+    assert caught.value.reason == "read_limit"
+    assert len(vault.reads) == 2
+    expected = {"event": "credentials.unavailable", "role": "ledger_reader"}
+    assert lines()[-1] == expected | {"reason": "read_limit"}
 
 
 async def test_a_connection_that_cannot_be_configured_is_closed(
@@ -568,6 +654,45 @@ async def test_an_approval_reads_the_vault_at_most_twice(
         found = await transfers.approve("TRQ-1", "lead-park", decision_id)
     assert found["status"] == "approved"
     assert len(database.opened) == 2  # 읽기와 승인. 실행과 다시 읽기는 맺지 못했다
+    assert len(vault.reads) == 2
+
+
+async def test_a_rejection_reads_the_vault_at_most_twice(
+    monkeypatch: pytest.MonkeyPatch, vault: Any, settings: VaultSettings, database: _Database
+) -> None:
+    """읽은 뒤와 거절을 커밋할 때 비밀번호가 바뀐다. 다시 읽는 접속이 상한에 닿는다."""
+    row = {"request_id": "TRQ-1", "requested_by": "fin-kim", "status": "pending"}
+
+    def rotate(password: str) -> None:
+        database.password = password
+        vault.passwords["ledger-reader"] = ("ledger_reader", password)
+
+    async def execute(self: _Connection, *_: object) -> _Connection:
+        return self
+
+    async def fetchone(self: _Connection) -> dict[str, Any]:
+        if len(database.opened) == 1:
+            rotate("second")
+        return row
+
+    async def commit(self: _Connection) -> None:
+        rotate("third")
+        raise OperationalError
+
+    async def rollback(self: _Connection) -> None:
+        pass
+
+    monkeypatch.setattr(_Connection, "cursor", lambda self, **_: self, raising=False)
+    for method in (execute, fetchone, commit, rollback):
+        monkeypatch.setattr(_Connection, method.__name__, method, raising=False)
+
+    async with VaultConnections(settings, ledger.READER, _nothing, 1) as connections:
+        transfers = object.__new__(store.Transfers)
+        transfers._pool = connections
+        # 커밋의 성패를 모른다. 다시 읽지 못한 것을 "바뀐 것이 없다"로 답하지 않는다.
+        with pytest.raises(store.UnknownError):
+            await transfers.reject("TRQ-1", "lead-park", uuid.uuid4(), "사유")
+    assert len(database.opened) == 2
     assert len(vault.reads) == 2
 
 

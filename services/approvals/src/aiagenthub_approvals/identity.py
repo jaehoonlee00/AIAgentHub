@@ -32,6 +32,7 @@ CLIENT = "aiagenthub-desk"
 ALGORITHM = "RS256"
 TYPE = "Bearer"
 MAX_LIFETIME_SECONDS = 300
+MAX_AHEAD_SECONDS = 60  # 발급한 곳의 시계가 앞선 만큼. exp에는 여유를 두지 않는다
 _ROLE = re.compile(r"[a-z][a-z0-9_]{0,39}")
 MAX_ROLES, MAX_OWNS, MAX_DEPARTMENT_CHARS = 8, 32, 50
 # 어느 확인에서 걸렸는지는 로그에만 남긴다.
@@ -146,7 +147,11 @@ class LoginIdentity:
             raise _Rejected("claims")
         if time.time() >= expires:  # 여유 시간을 두지 않는다
             raise _Rejected("expired")
-        if expires - issued > MAX_LIFETIME_SECONDS or not _same(claims.get("typ"), TYPE):
+        if (
+            expires - issued > MAX_LIFETIME_SECONDS
+            or issued - time.time() > MAX_AHEAD_SECONDS
+            or not _same(claims.get("typ"), TYPE)
+        ):
             raise _Rejected("claims")
         audience = claims.get("aud")
         audiences = audience if isinstance(audience, list) else [audience]

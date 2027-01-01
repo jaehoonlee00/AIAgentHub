@@ -31,6 +31,8 @@ type Answer = tuple[int, Any] | object | None
 class _Server:
     """스레드에서 도는 HTTP 서버. handle이 (상태, 본문)이나 CLOSE를 돌려준다."""
 
+    location = "/"  # 302로 답할 때 가리키는 자리
+
     def __init__(self) -> None:
         fake = self
 
@@ -51,6 +53,8 @@ class _Server:
                 kind = "application/json" if status == 200 else "application/problem+json"
                 self.send_header("Content-Type", kind)
                 self.send_header("Content-Length", str(len(payload)))
+                if status == 302:
+                    self.send_header("Location", fake.location)
                 self.end_headers()
                 self.wfile.write(payload)
 
@@ -256,10 +260,16 @@ class FakeWriter(_Server):
 
 ISSUER = "http://127.0.0.1:18080/realms/aiagenthub"
 CERTS = "/realms/aiagenthub/protocol/openid-connect/certs"
+MOVED_CERTS = "/moved/certs"
 
 
 class FakeKeycloak(_Server):
-    """공개 키를 내준다. published에 든 이름의 키만 답에 싣는다. script로 답을 바꾼다."""
+    """공개 키를 내준다. published에 든 이름의 키만 답에 싣는다. script로 답을 바꾼다.
+
+    302의 Location이 가리키는 자리는 언제나 진짜 키를 준다. 따라간 쪽은 키를 얻는다.
+    """
+
+    location = MOVED_CERTS
 
     def __init__(self) -> None:
         super().__init__()
@@ -281,9 +291,9 @@ class FakeKeycloak(_Server):
         return public | {"kid": name, "use": "sig", "alg": "RS256"}
 
     def handle(self, method: str, path: str, body: Any) -> Answer:
-        assert (method, path) == ("GET", CERTS)
+        assert method == "GET" and path in (CERTS, MOVED_CERTS)
         self.reads += 1
-        if self.script is not None:
+        if path == CERTS and self.script is not None:
             return self.script()
         return 200, {"keys": [self.jwk(name) for name in self.published]}
 

@@ -246,6 +246,20 @@ async def test_wrong_token(
     assert found == ("invalid_token", ("identity.rejected", reason))
 
 
+async def test_issued_at_may_be_ahead_by_a_minute(
+    tokens: LoginTokens, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """60초는 받고 61초는 거부한다. 수명은 둘 다 상한 안이다. 경계를 보려고 시계를 세운다."""
+    at = now()
+    monkeypatch.setattr(identity.time, "time", lambda: float(at))
+    for lifetime in (300, 100):
+        near = sign(claims(iat=at + 60, exp=at + 60 + lifetime))
+        assert (await tokens.caller(bearer(near))).name == "fin-kim"
+        far = sign(claims(iat=at + 61, exp=at + 61 + lifetime))
+        found = await refusal(tokens, bearer(far), caplog)
+        assert found == ("invalid_token", ("identity.rejected", "claims"))
+
+
 async def test_public_key_used_as_a_secret(
     tokens: LoginTokens, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -303,16 +317,28 @@ async def test_unknown_key_is_read_again_once_a_minute(keycloak: Keycloak) -> No
     clock = Clock()
     keys = KeySet(keycloak.url, clock)
     assert await keys.find("s1") is not None
+    # 처음 읽은 직후라도 모르는 kid에는 바로 한 번 다시 읽는다. 그다음은 60초 뒤다.
+    for _ in range(3):
+        assert await keys.find("s2") is None
+    assert len(keycloak.reads) == 2
     clock.now += 59.9
     assert await keys.find("s2") is None
-    assert len(keycloak.reads) == 1
+    assert len(keycloak.reads) == 2
     clock.now += 0.1
     # 함께 온 요청들도 한 번만 읽는다. 그사이 서명 키가 바뀌었다.
     keycloak.body = {"keys": [jwk(OTHER, "s2")]}
     found = await asyncio.gather(*(keys.find("s2") for _ in range(10)))
     assert all(key is not None for key in found)
-    assert len(keycloak.reads) == 2
+    assert len(keycloak.reads) == 3
     assert await keys.find("s1") is None  # 다시 읽은 답에 없는 키는 버린다
+    assert len(keycloak.reads) == 3
+
+
+async def test_a_key_replaced_right_after_the_first_read_is_found(keycloak: Keycloak) -> None:
+    keys = KeySet(keycloak.url, Clock())
+    await keys.find("s1")
+    keycloak.body = {"keys": [jwk(OTHER, "s2")]}
+    assert await keys.find("s2") is not None
     assert len(keycloak.reads) == 2
 
 
@@ -321,9 +347,13 @@ async def test_kept_keys_outlive_keycloak(keycloak: Keycloak) -> None:
     keys = KeySet(keycloak.url, clock)
     await keys.find("s1")
     keycloak.status = 500
-    clock.now += 60
     assert await keys.find("s2") is None  # 확인하지 못한 것이 아니라 모르는 키다
     assert await keys.find("s1") is not None
+    assert len(keycloak.reads) == 2
+    # 읽지 못한 다시 읽기도 센다.
+    keycloak.status = 200
+    clock.now += 59.9
+    assert await keys.find("s2") is None
     assert len(keycloak.reads) == 2
 
 

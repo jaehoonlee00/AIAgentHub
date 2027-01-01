@@ -65,7 +65,9 @@ def load(env: Mapping[str, str]) -> Settings:
     oidc = None
     if mode == "oidc":
         oidc = Oidc(env.get("OIDC_ISSUER", ""), env.get("OIDC_JWKS_URL", ""))
-        if not _is_http_url(oidc.issuer):
+        # 토큰의 iss와 글자까지 견줄 값이다. Keycloak의 iss는 빗금으로 끝나지 않으므로, 그대로 뜨면
+        # 모든 토큰이 거부된다. 떼어 내고 쓰지 않는다.
+        if not _is_http_url(oidc.issuer) or oidc.issuer.endswith("/"):
             invalid.append("OIDC_ISSUER")
         if not _is_http_url(oidc.jwks_url):
             invalid.append("OIDC_JWKS_URL")

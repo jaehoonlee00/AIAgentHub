@@ -12,7 +12,7 @@ from typing import Any
 
 import httpx
 import pytest
-from aiagenthub_approvals import jwks
+from aiagenthub_approvals import identity, jwks
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from jsonschema import Draft202012Validator
 
@@ -257,6 +257,23 @@ async def test_a_token_that_fails_any_check_is_refused_first(
     assert (opa.asked, writer.calls, desk.records()) == ([], [], [])
 
 
+async def test_issued_at_may_be_ahead_by_a_minute(
+    desk: Desk,
+    keycloak: FakeKeycloak,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """60초는 받고 61초는 거부한다. 수명은 둘 다 상한 안이다. 경계를 보려고 시계를 세운다."""
+    now = int(time.time())
+    monkeypatch.setattr(identity.time, "time", lambda: float(now))
+    for lifetime in (300, 100):
+        near = keycloak.token(iat=now + 60, exp=now + 60 + lifetime)
+        assert (await send(desk, near)).status_code == 200
+        far = keycloak.token(iat=now + 61, exp=now + 61 + lifetime)
+        assert refusal(await send(desk, far)) == (401, "invalid_token", None)
+    assert reasons(caplog) == ["claims"] * 2
+
+
 async def test_null_claims_are_not_empty_lists(desk: Desk, keycloak: FakeKeycloak) -> None:
     for claim in ("aiagenthub_roles", "aiagenthub_owns"):
         token = keycloak.sign(keycloak.claims() | {claim: None})
@@ -360,7 +377,7 @@ async def test_without_any_key_the_answer_is_unavailable(
         (200, []),
         (200, {"keys": []}),
         (200, {"keys": [keycloak.jwk("encryption"), {"kty": "RSA", "use": "sig", "kid": "bad"}]}),
-        (302, {"keys": [keycloak.jwk("current")]}),
+        (302, {"keys": [keycloak.jwk("current")]}),  # 진짜 키가 있는 자리를 가리킨다
     ]
     token = keycloak.token()
     for count, answer in enumerate(answers, start=1):

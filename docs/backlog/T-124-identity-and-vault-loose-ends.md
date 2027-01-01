@@ -2,7 +2,7 @@
 id: T-124
 title: 신원과 금고를 읽는 코드의 남은 빈틈 메우기
 role: backend-dev
-status: todo
+status: done
 phase: 4
 milestone: M4
 depends_on: [T-122]
@@ -45,4 +45,21 @@ owns: [services/api/, services/approvals/, services/mcp-servers/expense-ledger/,
 
 ## 결과
 
-(끝낼 때 채운다)
+산출물의 항목을 모두 넣었다. 계약은 고치지 않았다.
+
+| 항목 | 한 것 | 지키는 시험 |
+|---|---|---|
+| 미래의 `iat` | 두 서비스가 60초 넘게 앞선 토큰을 `claims`로 거부한다 | 시계를 세우고 60초와 61초를 본다(`test_issued_at_may_be_ahead_by_a_minute`, 두 서비스) |
+| `/`로 끝나는 `OIDC_ISSUER` | 진입 API도 뜨지 않는다 | `test_the_issuer_does_not_end_with_a_slash` |
+| 모르는 `kid`의 첫 다시 읽기 | 진입 API도 승인 창구처럼 두 읽기를 따로 센다 | `test_unknown_key_is_read_again_once_a_minute` 등 셋 |
+| `LEDGER_DATABASE_TARGET` | 다섯 인자만 받고 호스트를 요구한다 | `test_invalid_vault_settings`, `test_the_target_takes_the_listed_arguments` |
+| `PG…` 환경 변수 | `vault`이면 그 이름의 `config.invalid` | `test_vault_refuses_the_variables_libpq_reads` |
+| 로그 둘 | `read_limit`과 둘째 `credentials.connect_failed`를 남긴다 | `test_one_request_reads_at_most_twice`, `test_reads_only_when_a_connection_needs_it` 등 |
+| `IDNAError` | `vault_unreachable`로 묶는다 | `test_an_address_that_fails_only_when_read_is_unreachable` |
+| 승인 창구의 명령 | argparse의 오류를 모두 고정 문구로 바꿨다. 쓰는 법(usage)은 그대로 나온다 | `test_the_command_sends_nothing_it_should_not` |
+
+- 시험만 더한 넷(302의 `Location`, 거절의 `one_request`와 횟수의 되돌림, 이벤트의 소유자 확인, 기준 지표의 조항 둘)도 넣었다.
+- 고친 줄을 하나씩 되돌리거나 약하게 한 20가지를 시험이 모두 잡았다. 이벤트의 소유자 확인을 빼면 이제 멈추지 않고 몇 초 안에 실패한다. 조항이 둘인 시험은 서비스가 뜨는 것이 실패의 모습이라 30초 제한으로 실패한다.
+- 호스트를 쉼표로 여럿 적은 주소는 받되 하나라도 비면(`a,,b`) 막는다. 계약의 "빈 글은 없는 것이다"를 하나하나에 적용했다.
+- `vault`로 띄우는 시험은 부모의 환경을 물려주지 않아 `PG…`를 뺄 것이 없었다.
+- 종단 시험은 CI가 본다.

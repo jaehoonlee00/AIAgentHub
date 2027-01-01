@@ -1,5 +1,6 @@
 """DB 없이 실행 서비스의 설정, 시작 실패, 잠금의 키, 답의 모양을 확인한다."""
 
+import copy
 import json
 import os
 import shutil
@@ -135,19 +136,27 @@ def test_does_not_start_with_a_broken_package(tmp_path: Path) -> None:
     assert [line["event"] for line in lines] == ["context.invalid"]
 
 
-def test_does_not_start_without_a_baseline_clause(tmp_path: Path) -> None:
-    """실행할 때 다시 볼 기준 지표가 계약에 없으면 잔액을 보지 않고 실행하게 된다. 뜨지 않는다."""
+@pytest.mark.parametrize("count", [0, 2])
+def test_does_not_start_without_one_baseline_clause(tmp_path: Path, count: int) -> None:
+    """실행할 때 다시 볼 기준 지표가 계약에 없으면 잔액을 보지 않고 실행하게 된다. 뜨지 않는다.
 
-    def drop(document: dict[str, Any]) -> None:
+    둘이면 어느 것을 볼지 정할 수 없다. 아무거나 골라 쓰지 않는다.
+    """
+
+    def change(document: dict[str, Any]) -> None:
         for contract in document["contracts"].values():
-            contract["clauses"] = [
-                clause for clause in contract["clauses"] if clause["check"] != "metric_at_least"
-            ]
+            clauses = contract["clauses"]
+            [found] = [clause for clause in clauses if clause["check"] == "metric_at_least"]
+            clauses.remove(found)
+            for number in range(count):
+                # 같은 것을 두 번 넣으면 YAML의 별칭이 되고 패키지의 검사가 먼저 막는다.
+                clauses.append(copy.deepcopy(found) | {"key": f"{found['key']}_{number}"})
 
-    packages = _copied_package(tmp_path, drop)
+    packages = _copied_package(tmp_path, change)
     code, lines = _start(tmp_path, CONTEXT_PACKAGES_DIR=str(packages))
     assert code == 1
-    assert [line["event"] for line in lines if line["level"] == "error"] == ["context.invalid"]
+    # 패키지로는 맞아서 읽혔다. 막은 것은 기준 지표의 수다.
+    assert [line["event"] for line in lines] == ["context.loaded", "context.invalid"]
 
 
 def test_lock_key_is_stable() -> None:

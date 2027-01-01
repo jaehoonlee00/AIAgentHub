@@ -479,6 +479,11 @@ def test_the_command_fails_plainly_when_the_desk_is_down() -> None:
         pytest.param(["list"], id="신원이 없다"),
         pytest.param(["--user", "a", "--token-file", "{good}", "list"], id="둘 다"),
         pytest.param(["--token", "SECRET.a.b", "list"], id="토큰을 인자에 적었다"),
+        pytest.param(["--token=SECRET.a.b", "list"], id="토큰을 등호로 적었다"),
+        pytest.param(["--user", "a", "--token", "SECRET", "list"], id="신원 뒤의 토큰"),
+        pytest.param(["--user", "a", "list", "--token", "SECRET"], id="명령 뒤의 토큰"),
+        pytest.param(["--user", "a", "list", "--status", "SECRET"], id="없는 상태"),
+        pytest.param(["--user", "a", "--json=SECRET", "list"], id="값을 받지 않는 인자"),
         pytest.param(["--token-file", "{none}", "list"], id="없는 파일"),
         pytest.param(["--token-file", "{folder}", "list"], id="디렉터리"),
         pytest.param(["--token-file", "{empty}", "list"], id="빈 파일"),
@@ -516,8 +521,8 @@ def test_the_command_sends_nothing_it_should_not(
     assert ended.value.code == 2
     captured = capsys.readouterr()
     assert captured.out == ""
-    if "--token" not in arguments:
-        assert "SECRET" not in captured.err and "hidden" not in captured.err
+    assert captured.err
+    assert "SECRET" not in captured.err and "hidden" not in captured.err
 
 
 def test_json_output_spells_out_every_invisible_character(

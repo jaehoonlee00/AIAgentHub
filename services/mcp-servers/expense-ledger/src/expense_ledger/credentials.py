@@ -91,11 +91,15 @@ async def read_password(vault: VaultSettings, role: Role) -> SecretStr:
     try:
         password = await _ask(vault, role)
     except CredentialsUnavailableError as error:
-        extra = {"role": role.username, "reason": error.reason}
-        logger.error("credentials.unavailable", extra=extra)
+        _log_unavailable(role, error)
         raise
     logger.info("credentials.read", extra={"role": role.username})
     return password
+
+
+def _log_unavailable(role: Role, error: CredentialsUnavailableError) -> None:
+    extra = {"role": role.username, "reason": error.reason}
+    logger.error("credentials.unavailable", extra=extra)
 
 
 async def _ask(vault: VaultSettings, role: Role) -> SecretStr:
@@ -109,7 +113,8 @@ async def _ask(vault: VaultSettings, role: Role) -> SecretStr:
             ) as client,
         ):
             response = await client.get(f"{vault.address}/v1/{role.path}", headers=headers)
-    except (httpx2.HTTPError, OSError, TimeoutError):
+    except (httpx2.HTTPError, httpx2.InvalidURL, OSError, TimeoutError, ValueError):
+        # 설정을 지난 주소도 이름을 바꾸다 실패할 수 있다(IDNAError는 ValueError다).
         raise CredentialsUnavailableError("vault_unreachable") from None
     if response.status_code == 403:
         raise CredentialsUnavailableError("vault_denied")
@@ -167,10 +172,8 @@ class VaultConnections:
         password = self._held or await self._read()
         try:
             return await self._connect(password)
-        except Exception as error:
+        except Exception:
             # 까닭을 가리지 않는다. psycopg는 틀린 비밀번호에 sqlstate를 주지 않는다.
-            extra = {"role": self._role.username, "error_type": type(error).__name__}
-            logger.warning("credentials.connect_failed", extra=extra)
             if self._read_out():
                 raise  # 이 요청은 이미 다시 읽어 보았다. 다음 요청이 다시 읽는다
         # 예외 밖에서 다시 한다. 앞의 접속 실패가 뒤의 예외에 딸려 가지 않게 한다.
@@ -183,8 +186,11 @@ class VaultConnections:
     async def _read(self) -> SecretStr:
         self._held = None  # 받지 못하면 앞서 가졌던 값으로 물러서지 않는다
         if self._read_out():
-            # 가진 값도 없다. 금고의 답이 아니므로 credentials.unavailable을 남기지 않는다.
-            raise CredentialsUnavailableError("read_limit")
+            # 가진 값도 없다. 금고에 묻지 않았지만, 자격증명을 받지 못해 끝난 요청에는 언제나
+            # credentials.unavailable이 있어야 한다. 금고가 멀쩡해도 여기에 올 수 있다.
+            error = CredentialsUnavailableError("read_limit")
+            _log_unavailable(self._role, error)
+            raise error
         reads = _reads.get()
         if reads is not None:
             reads[self._role.username] = reads.get(self._role.username, 0) + 1
@@ -193,6 +199,15 @@ class VaultConnections:
         return password
 
     async def _connect(self, password: SecretStr) -> AsyncConnection:
+        """새 접속 하나. 맺지 못할 때마다 종류만 남긴다."""
+        try:
+            return await self._new_connection(password)
+        except Exception as error:
+            extra = {"role": self._role.username, "error_type": type(error).__name__}
+            logger.warning("credentials.connect_failed", extra=extra)
+            raise
+
+    async def _new_connection(self, password: SecretStr) -> AsyncConnection:
         async with asyncio.timeout(CONNECT_SECONDS):
             # 비밀번호를 주소의 글에 끼워 넣지 않는다.
             conn = await AsyncConnection.connect(
