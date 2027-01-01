@@ -2,11 +2,11 @@
 id: T-122
 title: 단계 2의 계약의 글을 도는 것에 맞추기
 role: architect
-status: todo
+status: done
 phase: 4
 milestone: M4
 depends_on: [T-112]
-owns: [contracts/identity/, contracts/vault/, contracts/common.md, docs/architecture/m3.md, docs/backlog/T-124-identity-and-vault-loose-ends.md]
+owns: [contracts/identity/, contracts/vault/, contracts/common.md, docs/architecture/m3.md, docs/decisions/, docs/backlog/T-124-identity-and-vault-loose-ends.md]
 ---
 
 ## 목표
@@ -35,4 +35,17 @@ owns: [contracts/identity/, contracts/vault/, contracts/common.md, docs/architec
 
 ## 결과
 
-(끝낼 때 채운다)
+계약의 빈칸을 채우고 지난 일이 된 글을 고쳤다. 코드는 바꾸지 않았다. 정한 것과 까닭은 ADR-T122-01(로그인 토큰)과 ADR-T122-02(접속 인자)에 있다.
+
+| 항목 | 정한 것 | 구현 |
+|---|---|---|
+| 접근 토큰의 수명 | 300초보다 몇 초 짧게(저장소는 290초) | 이미 그렇다(T-109) |
+| 미래의 `iat` | 지금보다 60초 넘게 앞서면 거부한다. 도구 토큰과 같다 | T-124. 두 서비스 |
+| 모르는 `kid`의 첫 다시 읽기 | 바로 한다. 60초는 앞의 다시 읽기부터 센다 | T-124. 진입 API만. 승인 창구는 이미 그렇다 |
+| 끝이 `/`인 `OIDC_ISSUER` | `config.invalid` | T-124. 진입 API만. 승인 창구는 이미 막고 있었다 |
+| `LEDGER_DATABASE_TARGET`의 인자 | 둘 수 있는 다섯을 적고 그 밖을 막는다. 호스트는 필수다. `PG…` 환경 변수도 막는다 | T-124 |
+| 금고를 읽는 상한 | 더 읽지 않고 끝나고 다음 요청이 다시 읽는다. 가진 값이 없으면 `credentials_unavailable`과 `reason: read_limit`의 로그 | 답은 이미 그렇다. 로그는 T-124 |
+
+- `sslpassword`, `passfile`, `service` 셋만 막지 않은 까닭: libpq 18의 인자 목록을 뽑아 보니 `sslkey`, `scram_client_key`, `oauth_client_secret`도 같은 일을 한다. `PGSERVICE` 환경 변수로도 같은 것이 들어오는 것을 돌려 확인했다.
+- `docs/architecture/m3.md`에서 지운 제안 파일을 가리키던 곳을 마저 고쳤다(T-103의 것은 T-123으로, T-083의 셋은 결과나 지난 일로).
+- `docs/decisions/`를 `owns`에 더했다. 결정을 ADR로 남기는 자리이고 함께 도는 작업과 겹치지 않는다.
