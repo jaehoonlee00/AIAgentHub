@@ -136,7 +136,15 @@ async def test_two_writes_in_one_response_send_neither(
         [(TRANSFER, "one_write_per_response")] * 2 + [(QUERY, None)], key=str
     )
     refused = [m for m in tool_messages(model) if m == writes.ONE_WRITE_PER_RESPONSE]
-    assert len(refused) == 2 and "한 번에 하나" in refused[0] and "접수된 것이 없다" in refused[0]
+    assert len(refused) == 2
+    for part in (
+        "한 번에 한 건",
+        "접수된 것이 없다",
+        "거부된 것이 아니다",
+        "방금 함께 부른 신청 가운데",
+        "접수되거나 거부된 신청은 다시 부르지 않는다",
+    ):
+        assert part in refused[0]
     assert events[-1].data["text"] == DONE
     # 막은 호출도 이벤트의 짝과 스팬을 남긴다.
     assert [event.type for event in events].count("tool.started") == 3
@@ -386,7 +394,13 @@ async def test_unchecked_call_from_the_gateway_becomes_a_fixed_phrase(
 
 
 @pytest.mark.parametrize(
-    "text", ["secret-detail", "policy_denied over_limit", "contract_violation x@y"]
+    "text",
+    [
+        "secret-detail",
+        "policy_denied over_limit",
+        "contract_violation x@y",
+        "rate limit exceeded (retry after 3599s; limit 5, remaining 0)",
+    ],
 )
 async def test_other_rpc_errors_are_not_denials(
     env: dict, writer: str, model: Any, gateway: Any, ask: Ask, text: str
