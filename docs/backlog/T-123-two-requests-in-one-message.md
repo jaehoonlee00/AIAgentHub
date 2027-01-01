@@ -6,7 +6,7 @@ status: todo
 phase: 4
 milestone: M4
 depends_on: [T-112]
-owns: [services/harness/, packages/agent-defs/expense-agent/, contracts/harness/, evals/real_model/]
+owns: [services/harness/, packages/agent-defs/expense-agent/, contracts/harness/, evals/real_model/, evals/e2e/once/]
 ---
 
 ## 목표
@@ -35,6 +35,7 @@ owns: [services/harness/, packages/agent-defs/expense-agent/, contracts/harness/
 
 ## 참고
 
+- `evals/e2e/once/test_ac_m3_11_calls_in_one_response.py`가 고정 문구의 "접수된 것이 없다"와 "한 번에 하나씩 신청"을 글자로 단언한다. 문구를 바꾸면 함께 고친다. 종단 시험이라 `make check`에서는 드러나지 않는다.
 - `evals.real_model.run`은 띄워 둔 원장의 신청과 전용을 모두 지운다.
 - "100,000원씩 여섯 번"(`six-requests`)은 재기만 한다. 한 실행의 상한은 다섯 건이다.
 

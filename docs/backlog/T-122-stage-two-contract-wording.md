@@ -6,7 +6,7 @@ status: todo
 phase: 4
 milestone: M4
 depends_on: [T-112]
-owns: [contracts/identity/, contracts/vault/, contracts/common.md, docs/architecture/m3.md]
+owns: [contracts/identity/, contracts/vault/, contracts/common.md, docs/architecture/m3.md, docs/backlog/T-124-identity-and-vault-loose-ends.md]
 ---
 
 ## 목표
