@@ -2,7 +2,7 @@
 id: T-142
 title: 브라우저 종단 시험의 기반
 role: qa-engineer
-status: todo
+status: doing
 phase: 5
 milestone: M4
 depends_on: [T-134, T-137, T-141]
