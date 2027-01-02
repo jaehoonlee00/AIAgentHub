@@ -353,3 +353,38 @@ M3 단계 2(로그인과 금고, T-104)가 더하는 설정, 프로세스, 오�
 - 더해지는 사건: `identity.rejected`(`warning`, `reason`), `identity.unavailable`(`error`), `credentials.read`(`info`, `role`), `credentials.unavailable`(`error`, `role`, `reason`), `credentials.connect_failed`(`warning`, `role`, `error_type`. 새 접속을 맺지 못할 때마다 한 줄. 비밀번호를 교체한 뒤에는 이 줄 다음에 `credentials.read`가 오는 것이 정상이다).
 - **로그인 토큰, 금고의 토큰, 금고에서 읽은 비밀번호는 어느 로그에도 넣지 않는다.** 로그인 토큰의 클레임 값과 금고의 답도 넣지 않는다.
 - Keycloak과 OpenBao의 로그는 그 형식 그대로 둔다.
+
+## M4에서 더하는 것
+
+운영 콘솔(T-128)이 더하는 것이다. 단계 2의 구성(`infra/compose.stage2.yaml`)에만 붙는다. 단계 1의 구성은 그대로다. 자세한 약속은 `contracts/console/README.md`에 있고 여기는 요약이다. 둘이 다르면 그쪽이 맞다. 아직 구현되지 않았다.
+
+설정은 `contracts/console/README.md`의 "설정"에 있다. 구성에 넣는 작업이 위의 표로 옮긴다.
+
+### 프로세스와 네트워크
+
+| 프로세스 | 실행 | 포트 | 붙는 네트워크 | 호스트에 여는 포트 |
+|---|---|---|---|---|
+| 콘솔의 서버(`console`) | `python -m aiagenthub_console` | 8020 | `console-hop`, `console-approval`, `identity-console`, `console-port` | 루프백의 8020(`CONSOLE_PORT`로 바꾼다) |
+| 중계(`api-hop`) | `python -m aiagenthub_console.hop` | 8000 | `console-hop`, `console-api` | 없다 |
+| 진입 API(`runtime`) | 그대로 | 그대로 | 그대로에 `console-api`를 더한다 | 그대로 |
+| 승인 창구 | 그대로 | 그대로 | 그대로에 `console-approval`을 더한다 | 그대로 |
+| Keycloak | 그대로 | 그대로 | 그대로에 `identity-console`을 더한다 | 그대로 |
+
+- `console-port`를 뺀 넷은 `internal`이다. `console-port`는 `approvals-port`처럼 포트를 루프백에 열려고만 두고 콘솔만 붙으며 바깥과 연결을 맺지 못하게 한다.
+- **`runtime`과 콘솔이 함께 붙는 네트워크는 없다.** 콘솔은 승인 창구로 가는 길을 갖고 있어서, 에이전트의 프로세스가 콘솔에 닿으면 단계 1부터 지킨 "에이전트 쪽에서 승인으로 가는 길이 없다"가 한 겹 얇아진다. `console-api`에는 `runtime`과 `api-hop`만, `console-hop`에는 콘솔과 `api-hop`만, `console-approval`에는 콘솔과 승인 창구만, `identity-console`에는 콘솔과 Keycloak만 붙는다. 구성 시험이 넷의 구성원을 이 표와 견주고, `runtime`의 컨테이너에서 `console`의 이름과 주소에 닿지 않는 것을 본다.
+- 콘솔과 `api-hop`에는 비밀, 볼륨, DB의 주소, 모델 키를 주지 않는다. 읽기 전용 파일 시스템이고 권한을 모두 뗀다(다른 서비스와 같다).
+- 콘솔은 사람이 `http://localhost:8020`으로 연다. Keycloak, Langfuse, 두 서비스의 주소는 지금처럼 `127.0.0.1`이다. 쿠키가 포트를 가리지 않아서 이름을 나눈다(ADR-T128-02).
+
+### 오류 코드
+
+| code | 상태 | 쓰는 곳 | 뜻 |
+|---|---|---|---|
+| `login_required` | 401 | 콘솔의 서버 | 콘솔의 세션이 없거나 로그인이 끝났다. 아무것도 넘기지 않았다 |
+| `page_outdated` | 403 | 콘솔의 서버 | 이 페이지를 연 뒤에 다시 로그인했거나 사람이 바뀌었다. 아무것도 넘기지 않았다 |
+| `not_from_console` | 403 | 콘솔의 서버 | 콘솔의 페이지가 보낸 요청이 아니다. 아무것도 넘기지 않았다 |
+| `service_unreachable` | 503 | 콘솔의 서버 | 서비스에 연결하지 못했거나 조회의 답을 받지 못했다. 바뀐 것이 없다 |
+| `result_unknown` | 504 | 콘솔의 서버 | 바꾸는 요청을 넘긴 뒤 답을 받지 못했다. **반영됐을 수 있다** |
+
+### 시간 제한
+
+사람의 요청은 안쪽이 먼저 끝난다: 승인 창구의 일(길게 20초 안팎) < 콘솔이 기다리는 30초. 나머지는 `contracts/console/README.md`의 "넘기기"에 있다. 처리 기록의 조회는 실행 서비스 3초, 정책 1초, 기록 읽기 5초를 차례로 쓴다.

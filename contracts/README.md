@@ -27,6 +27,7 @@
 | `policy/` | 정책의 물음과 판정, 자료, 통제 선언 (M3부터) | `packages/policy/` → OPA → `services/gateway/contract-check/`, `services/approvals/` |
 | `approvals/` | 승인 창구의 API와 기록, 전용의 실행 서비스 (M3부터) | `services/approvals/`, `services/mcp-servers/expense-ledger/` → 승인권자, `evals/` |
 | `identity/` | 사람의 신원. 로그인 토큰을 확인하는 방법, 역할과 부서, 세션의 소유자 (M3 단계 2부터) | Keycloak(`infra/`) → `services/api/`, `services/approvals/` |
+| `console/` | 콘솔의 서버가 브라우저에 여는 길, 로그인과 쿠키, 상태마다 화면이 보일 글 (M4부터) | `apps/console/server/` → `apps/console/web/`, `evals/` |
 | `vault/` | 금고에서 읽는 원장의 자격증명 (M3 단계 2부터) | OpenBao(`infra/`) → `services/mcp-servers/expense-ledger/` |
 
-전체 그림과 수용 기준 대응표는 `docs/architecture/m1.md`, `docs/architecture/m2.md`, `docs/architecture/m3.md`에 있다.
+전체 그림과 수용 기준 대응표는 `docs/architecture/m1.md`, `docs/architecture/m2.md`, `docs/architecture/m3.md`, `docs/architecture/m4.md`에 있다.
