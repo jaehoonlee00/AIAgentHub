@@ -2,7 +2,7 @@
 id: T-127
 title: M4 기술 검증, 화면을 붙일 자리
 role: architect
-status: todo
+status: done
 phase: 2
 milestone: M4
 depends_on: [T-112]
@@ -41,4 +41,14 @@ owns: [docs/spikes/, docs/01-architecture-baseline.md]
 
 ## 결과
 
-(끝낼 때 적는다)
+2027-01-02에 끝냈다. 결과는 `docs/spikes/console-check.md`, 버릴 코드는 `docs/spikes/console-min/`에 있다.
+
+- **한 일.** 단계 2의 종단 시험 구성(가짜 모델)에 버릴 화면의 서버를 붙이고 진짜 브라우저로 로그인, 질문, 이벤트, 승인, 로그아웃을 돌렸다. 토큰을 서버에 두는 방식과 브라우저에 두는 방식을 견줬다.
+- **되는 것.** 한 번 로그인해 대상이 다른 토큰 둘을 받는 것, 수명이 지나도 이어지는 것, 다른 페이지가 시킨 승인을 막는 것, 이벤트가 모이지 않고 끊긴 뒤 이어지는 것, `runtime`에서 화면의 서버와 승인 창구에 닿지 않게 하는 것.
+- **권하는 것.** 토큰은 화면의 서버에 두고, `runtime`과의 사이에 중계를 둔다. 재료는 React, Vite, TypeScript, Biome, Vitest이고 브라우저 시험은 파이썬의 Playwright다. 정하는 것은 T-128이다.
+- **그대로는 안 되는 것.** 기록 파일 셋을 한 사용자로 읽지 못한다(감사 기록의 주인이 다르다). 신청한 사람과 운영자가 신청을 읽는 길과 정책의 규칙이 없다. 세션의 목록이 없다.
+- **비밀번호 방식을 끄면** `infra/tools/login.py`와 `evals/src/aiagenthub_evals/keycloak.py`가 멈춘다. 브라우저 없는 인가 코드로 바꿀 수 있는 것을 확인했다.
+- **라이선스.** 허용 목록 밖의 것이 없어 사람에게 묻지 않았다.
+- **기준 구조.** 다른 점이 없어 `docs/01-architecture-baseline.md`를 고치지 않았다.
+- **확인하지 못한 것.** GitHub CI에서 `npm` 패키지와 브라우저를 받는 것과 걸리는 시간(CI를 고치는 것은 경로 밖이다), TLS를 붙인 배치, Chromium 밖의 브라우저. 나머지는 문서의 마지막 표에 있다.
+- 시연의 범위는 T-126의 카드에서 정해진 것을 조정자에게 받아 맞췄다. 확정된 글은 T-126의 PR에 있다.
