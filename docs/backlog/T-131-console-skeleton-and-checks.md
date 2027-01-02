@@ -2,7 +2,7 @@
 id: T-131
 title: 콘솔의 뼈대와 검사, CI의 Node와 브라우저
 role: platform-dev
-status: todo
+status: doing
 phase: 4
 milestone: M4
 depends_on: [T-129]
