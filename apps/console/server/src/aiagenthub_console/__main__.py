@@ -1,9 +1,13 @@
 import argparse
+import asyncio
+import logging
+import os
 import sys
 
-import uvicorn
+from . import config, logs
+from .server import serve
 
-from .app import create_app
+logger = logging.getLogger("aiagenthub_console")
 
 
 def main() -> int:
@@ -11,16 +15,19 @@ def main() -> int:
     parser.add_argument("--host", default="127.0.0.1", help="컨테이너 안에서만 0.0.0.0으로 바꾼다")
     parser.add_argument("--port", type=int, default=8020)
     args = parser.parse_args()
-    # 접근 로그에는 /callback의 인가 코드가 남는다. 켜지 않는다(contracts/console/README.md).
-    # 앞에 프록시를 두지 않는다. 요청이 적어 온 X-Forwarded-*를 믿지 않는다.
-    uvicorn.run(
-        create_app(),
-        host=args.host,
-        port=args.port,
-        access_log=False,
-        proxy_headers=False,
-        server_header=False,
-    )
+
+    logs.setup("console")
+    try:
+        settings = config.load(os.environ)
+    except config.ConfigError as error:
+        for variable in error.variables:
+            logger.error("config.invalid", extra={"variable": variable})
+        return 1
+    try:
+        asyncio.run(serve(settings, args.host, args.port))
+    except (Exception, SystemExit):  # SystemExit의 글도 찍히지 않게 한다
+        logger.exception("startup.failed")
+        return 1
     return 0
 
 

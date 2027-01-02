@@ -23,6 +23,7 @@ paths:
       security: []
       responses:
         '200': { $ref: '#/components/responses/Screen' }
+        '400': { $ref: '#/components/responses/WrongHost' }
   /sessions/{session_id}:
     parameters:
       - $ref: '#/components/parameters/SessionId'
@@ -32,6 +33,7 @@ paths:
       security: []
       responses:
         '200': { $ref: '#/components/responses/Screen' }
+        '400': { $ref: '#/components/responses/WrongHost' }
         '404': { $ref: '#/components/responses/NoScreen' }
   /approvals:
     get:
@@ -40,6 +42,7 @@ paths:
       security: []
       responses:
         '200': { $ref: '#/components/responses/Screen' }
+        '400': { $ref: '#/components/responses/WrongHost' }
   /approvals/{request_id}:
     parameters:
       - $ref: '#/components/parameters/RequestId'
@@ -49,6 +52,7 @@ paths:
       security: []
       responses:
         '200': { $ref: '#/components/responses/Screen' }
+        '400': { $ref: '#/components/responses/WrongHost' }
         '404': { $ref: '#/components/responses/NoScreen' }
   /transfers/{request_id}:
     parameters:
@@ -59,6 +63,7 @@ paths:
       security: []
       responses:
         '200': { $ref: '#/components/responses/Screen' }
+        '400': { $ref: '#/components/responses/WrongHost' }
         '404': { $ref: '#/components/responses/NoScreen' }
   /assets/{name}:
     parameters:
@@ -73,6 +78,7 @@ paths:
       responses:
         '200':
           description: '파일. `Cache-Control: public, max-age=31536000, immutable`'
+        '400': { $ref: '#/components/responses/WrongHost' }
         '404': { $ref: '#/components/responses/Problem' }
   /healthz:
     get:
@@ -94,7 +100,7 @@ paths:
           schema: { type: string, maxLength: 200 }
       responses:
         '303': { $ref: '#/components/responses/ToKeycloak' }
-        '503': { $ref: '#/components/responses/Problem' }
+        '400': { $ref: '#/components/responses/WrongHost' }
   /callback:
     get:
       operationId: callback
@@ -109,8 +115,11 @@ paths:
         '303':
           description: 둘째 클라이언트의 로그인이나, 로그인을 시작할 때 정한 화면으로
         '400':
-          description: 시작한 적 없는 로그인이다. 다시 로그인하는 링크가 든 고정 화면
-          content: { text/html: { schema: { type: string } } }
+          description: 시작한 적 없는 로그인이다. 다시 로그인하는 링크가 든 고정 화면. `Host`가 틀린 것이면 `invalid_request`다
+          content:
+            text/html: { schema: { type: string } }
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
         '401':
           description: Keycloak이 거절했거나 두 토큰의 사람이 다르다. 같은 꼴의 고정 화면
           content: { text/html: { schema: { type: string } } }
@@ -137,6 +146,7 @@ paths:
                     enum: [ended, unknown]
                     description: |
                       unknown이면 Keycloak의 로그인을 끊었는지 모른다. 화면은 이 브라우저에서 다시 로그인하면 비밀번호 없이 들어갈 수 있다고 알린다.
+        '400': { $ref: '#/components/responses/WrongHost' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
   /me:
@@ -164,6 +174,7 @@ paths:
                     minLength: 32
                     maxLength: 128
                     description: 로그인마다 새로 만든 값. 페이지의 메모리에만 두고 `X-Console`로 보낸다.
+        '400': { $ref: '#/components/responses/WrongHost' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '503': { $ref: '#/components/responses/Problem' }
@@ -302,6 +313,11 @@ components:
     NoScreen:
       description: 번호의 꼴이 틀렸다. 처음으로 가는 링크가 든 고정 화면
       content: { text/html: { schema: { type: string } } }
+    WrongHost:
+      description: '`Host`가 `CONSOLE_ORIGIN`의 것이 아니다. `invalid_request`'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
     Relayed:
       description: 넘겨받은 서비스의 답 그대로. 콘솔의 서버가 스스로 낸 오류는 아래 Problem이다.
       content:
@@ -325,7 +341,7 @@ components:
           description: |
             콘솔의 서버가 내는 코드는 아래뿐이다. 넘겨받은 서비스의 코드는 그 서비스의 계약에 있다.
             login_required 401, not_from_console 403, page_outdated 403, invalid_request 400, not_found 404, method_not_allowed 405,
-            identity_unavailable 503(Keycloak에 닿지 못했다. 아무것도 넘기지 않았다), service_unreachable 503(서비스에 연결하지 못했거나 조회의 답을 받지 못했다. 바뀐 것이 없다),
-            result_unknown 504(넘긴 뒤 답을 받지 못했다. 반영됐을 수 있다), internal_error 500.
+            identity_unavailable 503(Keycloak에서 쓸 수 있는 답을 받지 못했고 쓸 토큰이 없다. 아무것도 넘기지 않았다), service_unreachable 503(서비스에 연결하지 못했거나 조회의 답을 받지 못했다. 바뀐 것이 없다),
+            result_unknown 504(넘긴 뒤 답을 받지 못했거나, 답이 오기 전에 세션이 끝났다. 반영됐을 수 있다), internal_error 500.
           examples: [login_required]
         detail: { type: string }

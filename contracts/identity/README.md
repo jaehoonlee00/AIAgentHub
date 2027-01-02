@@ -128,7 +128,7 @@
 - **접근 토큰의 수명(`accessTokenLifespan`)을 300초보다 몇 초 짧게 둔다**(저장소는 290초). Keycloak은 `iat`와 `exp`의 시각을 따로 읽어 토큰의 수명이 설정보다 1초 길 수 있다(T-109). 300초로 두면 맞는 토큰이 가끔 거부되고, 더 길게 두면 두 서비스가 모든 토큰을 거부한다(5번). 역할을 빼거나, 계정을 끄거나 지우거나, 로그아웃한 뒤에도 옛 토큰이 그동안 산다(ADR-T104-01의 "받아들인 위험").
 - 위의 영역 설정(이름 고치기와 가입 끔, 두 클라이언트의 `fullScopeAllowed` 끔, 서비스 계정 없음, 접근 토큰의 수명, 추측 방어)은 신원의 뿌리다. 띄운 영역에서 읽어 구성 시험이 본다(T-108).
 - 서비스 계정(`client_credentials`)을 켠 클라이언트를 이 영역에 두지 않는다. 두더라도 위 두 클라이언트는 아니어야 한다. 서비스 계정의 이름(`service-account-…`)은 식별자의 형식에 맞는다. `azp`의 확인이 막지만 둘 까닭이 없다.
-- 비밀번호 방식(`directAccessGrantsEnabled`)은 화면 없이 토큰을 받는 시험과 승인권자의 명령을 위해 M3의 구성에서 켰다. **M4에서 끈다**(아래 "화면의 로그인"). 켜 둔 동안에는 Keycloak에 닿는 쪽(`runtime` 포함)이 토큰 발급 주소에 비밀번호를 거듭 넣어 볼 수 있으므로 **영역의 추측 방어(`bruteForceProtected`)를 켠다.** 기본은 꺼져 있다.
+- 비밀번호 방식(`directAccessGrantsEnabled`)은 이 영역의 모든 클라이언트에서 끈다(아래 "화면의 로그인"). 켜면 Keycloak에 닿는 쪽(`runtime` 포함)이 토큰 발급 주소에 비밀번호를 거듭 넣어 볼 수 있다. 꺼도 로그인 화면으로 넣어 보는 길은 남으므로 **영역의 추측 방어(`bruteForceProtected`)를 켠다.** 기본은 꺼져 있다.
 - 사용자를 지웠다 같은 이름으로 다시 만들면 같은 사람으로 읽힌다. 앞사람의 세션과 신청이 뒷사람의 것이 된다. 이름을 다시 쓰지 않는다.
 - 합성 사용자의 비밀번호와 관리자 비밀번호는 로컬에서 만들고 커밋하지 않는다.
 
@@ -145,7 +145,7 @@
 |---|---|
 | `aiagenthub-chat`, `aiagenthub-desk`의 `standardFlowEnabled` | `true` |
 | 두 클라이언트의 `pkce.code.challenge.method` | `S256`. PKCE 없는 요청을 Keycloak이 거절한다 |
-| 두 클라이언트의 `redirectUris` | 콘솔의 `/callback` 하나(`http://localhost:8020/callback`). `*`를 쓰지 않는다. 포트를 바꾸면 이 값도 구성이 함께 바꾼다 |
+| 두 클라이언트의 `redirectUris` | 콘솔의 `/callback` 하나(`http://localhost:8020/callback`). `*`를 쓰지 않는다. 포트는 구성의 `CONSOLE_PORT`에서 온다. 영역의 파일에는 `${CONSOLE_PORT}`로 적고, Keycloak이 뜰 때 컨테이너의 환경 변수로 바꿔 읽는다. 로그인하는 명령과 시험도 같은 값을 받는다 |
 | 두 클라이언트의 `webOrigins` | 빈 목록. 브라우저의 스크립트는 Keycloak을 부르지 않는다 |
 | 두 클라이언트의 `publicClient` | `true` 그대로. 비밀을 두지 않는다 |
 | 두 클라이언트와 영역의 `admin-cli`의 `directAccessGrantsEnabled` | `false` |
@@ -158,6 +158,6 @@
 - `security-admin-console`은 이 영역에서 쓰지 않으므로 끈다(`enabled: false`). 관리 화면은 `master` 영역의 것이다. `account-console`은 둔다. 영역 파일에 적으면 Keycloak 26.8.4가 `Duplicate resource error`로 뜨지 않는다(확인했다). 비밀번호 방식은 처음부터 꺼져 있고, 그 토큰은 `azp`와 `aud`가 달라 두 서비스가 받지 않는다.
 - 위 표의 값으로 띄운 영역에서 확인했다(T-128, Keycloak 26.8.4). 세 클라이언트의 비밀번호 방식은 `unauthorized_client`다. PKCE가 없으면 로그인 화면 대신 `invalid_request`로 돌아온다. 포트나 호스트나 뒤의 경로가 다른 `redirect_uri`는 400이다. 두 클라이언트의 코드를 잇달아 받은 토큰의 `sid`가 같고, 갱신이 되고, 로그아웃(204)한 뒤에는 갱신이 `invalid_grant`, `prompt=none`이 `login_required`다.
 - 위 값은 띄운 영역에서 읽어 구성 시험이 본다. 세 클라이언트의 비밀번호 방식이 거부되는 것(`unauthorized_client`)은 진짜 요청으로 본다. `master` 영역의 관리자 로그인은 남는다. 영역을 준비하는 도구와 시험이 쓴다.
-- **브라우저 없이 토큰을 받는 길은 인가 코드 방식 하나로 바꾼다.** `infra/tools/login.py`(사람의 명령)와 `evals/src/aiagenthub_evals/keycloak.py`(시험)가 로그인 화면의 폼을 채워 코드를 받고 토큰으로 바꾼다. `docs/spikes/console-min/checks.py`의 `by_code`가 확인한 길이다. 돌아올 주소는 콘솔의 `/callback`이고, 그 주소를 열지 않고 답의 `Location`에서 코드를 읽는다. 콘솔이 떠 있지 않아도 된다. 시험의 뜻과 단언은 바뀌지 않는다.
-- 끄는 것과 두 곳을 고치는 것은 **한 PR이다.** 나누면 그 사이에 시험이 모두 실패하거나, 끄는 일이 남는다.
+- **브라우저 없이 토큰을 받는 길도 인가 코드 방식 하나다.** `infra/tools/login.py`(사람의 명령)와 `evals/src/aiagenthub_evals/keycloak.py`(시험)가 로그인 화면의 폼을 채워 코드를 받고 토큰으로 바꾼다. `docs/spikes/console-min/checks.py`의 `by_code`가 확인한 길이다. 돌아올 주소는 콘솔의 `/callback`이고, 그 주소를 열지 않고 답의 `Location`에서 코드를 읽는다. 콘솔이 떠 있지 않아도 된다.
+- 비밀번호 방식에 기대는 명령이나 시험을 새로 만들지 않는다. 영역의 설정과 위의 두 곳은 짝이라, 로그인의 방식을 바꾸려면 **한 PR에서** 함께 고친다.
 - 로그아웃한 뒤에도 이미 나간 접근 토큰은 수명(290초)까지 맞는 토큰이다. 콘솔은 로그아웃하면 그 토큰을 버리므로 콘솔을 거쳐서는 쓰이지 않는다. 그 앞에 시작한 실행은 계속 돌고, 그 토큰의 역할로 도구를 부른다(위의 600초 안이다. ADR-T104-01).
