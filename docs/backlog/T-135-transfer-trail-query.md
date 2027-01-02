@@ -16,6 +16,7 @@ owns: [services/approvals/]
 ## 산출물
 
 - 조회. 차례(인증, 형식, 신청 읽기, 정책의 `view`, 기록 셋 읽기)와 잇는 규칙은 계약대로다.
+- 의존성을 더하지 않는다. `uv.lock`은 함께 돌 수 있는 T-131의 것이다. 기록의 줄은 지금의 `ledger.py`처럼 pydantic으로 보고, 그것이 계약의 스키마와 맞는지는 시험이 견준다.
 - 변수 `TRAIL_AUDIT_LOG_PATH`, `TRAIL_DECISION_LOG_PATH`. 없어도 뜨고 승인과 거절은 그대로 된다.
 - **실행 서비스의 답에 선택 항목 `finished_at`이 와도 받는다.** 지금은 모르는 항목이 든 답을 거부한다. 이것이 병합된 뒤에야 T-140이 싣는다. 없는 답도 그대로 받는다.
 - PR 137의 남은 제안: `services/approvals/`의 `identity.py`에서 `iat`를 견주는 식(T-134와 같다).

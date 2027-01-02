@@ -31,6 +31,7 @@ owns: [apps/console/, pyproject.toml, uv.lock, scripts/, .github/, Makefile, inf
 
 ## 참고
 
+- 채우는 기준: AC-M4-21(화면의 재료를 모두 안에서 준다).
 - 콘솔의 이미지(`infra/images/console.Dockerfile`)는 T-141이 만든다.
 - 클라우드 세션에서는 `npm` 저장소가 열려 있고 `cdn.playwright.dev`는 403이다(T-127). 브라우저를 받는 것은 CI에서만 확인된다.
 - `typescript-eslint`는 TypeScript 7과 함께 설치되지 않는다. 린트는 Biome이다.

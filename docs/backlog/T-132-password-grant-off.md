@@ -6,7 +6,7 @@ status: todo
 phase: 4
 milestone: M4
 depends_on: [T-129]
-owns: [infra/keycloak/, infra/tools/, infra/tests/, infra/compose.stage2.yaml, infra/README.md, evals/src/aiagenthub_evals/keycloak.py, evals/tests/, evals/README.md, evals/e2e/conftest.py, evals/e2e/identity/]
+owns: [infra/keycloak/, infra/tools/, infra/tests/, infra/compose.stage2.yaml, infra/README.md, evals/src/aiagenthub_evals/keycloak.py, evals/tests/, evals/README.md, evals/e2e/conftest.py, evals/e2e/identity/, .env.example, contracts/identity/README.md]
 ---
 
 ## 목표
@@ -17,7 +17,8 @@ owns: [infra/keycloak/, infra/tools/, infra/tests/, infra/compose.stage2.yaml, i
 
 - `infra/keycloak/realm.json`: 계약의 표에 있는 값 전부. `security-admin-console`은 끄고 `account-console`은 파일에 적지 않는다(적으면 뜨지 않는다).
 - `infra/tools/login.py`와 `evals/src/aiagenthub_evals/keycloak.py`: 인가 코드와 PKCE로 토큰을 받는다. 밑그림은 `docs/spikes/console-min/checks.py`의 `by_code`다. 명령의 인자와 출력, 도우미의 함수는 그대로다.
-- 돌아올 주소의 포트를 한 곳에서 받게 한다. 구성이 콘솔의 포트를 바꾸면 영역, 명령, 시험이 함께 바뀌어야 한다(T-141과 종단 시험의 구성이 쓴다).
+- 돌아올 주소의 포트를 한 곳에서 받게 한다. 구성이 콘솔의 포트를 바꾸면 영역, 명령, 시험이 함께 바뀌어야 한다(T-141과 종단 시험의 구성이 쓴다). 구성의 파일이 새 변수를 읽으면 `.env.example`에도 그 이름이 있어야 한다.
+- `contracts/identity/README.md`에서 비밀번호 방식을 "M4에서 끈다", "켜 둔 동안에는"이라고 적은 곳을 지금의 일로 고친다.
 - 구성 시험: 띄운 영역에서 계약의 표의 값을 읽어 견준다. 세 클라이언트의 비밀번호 방식이 `unauthorized_client`로 거절되는 것을 진짜 요청으로 본다.
 
 ## 완료 기준
@@ -26,7 +27,7 @@ owns: [infra/keycloak/, infra/tools/, infra/tests/, infra/compose.stage2.yaml, i
 - 시험의 단언과 뜻이 바뀌지 않았다. 바뀐 시험마다 까닭을 PR에 적는다.
 - 비밀번호, 코드, 토큰이 실패한 시험의 출력과 로그에 남지 않는다(`aiagenthub_evals.secret`).
 - `make check`, `make check-integration`, `make e2e`가 통과한다. 신원을 바꾸므로 `E2E_STAGE=2 make e2e`도 한 번 돌린다(47분쯤. CI는 돌리지 않는다).
-- `security-reviewer`와 `code-reviewer` 검토를 받았다.
+- `security-reviewer`, `architect`(`contracts/`), `code-reviewer` 검토를 받았다.
 
 ## 참고
 
