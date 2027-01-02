@@ -226,10 +226,24 @@ describe("결정", () => {
     ["self_approval", "자기가 낸 신청입니다"],
     ["not_permitted", "결정할 권한이 없습니다"],
   ])("403 %s", (reason, text) => {
-    const html = draw(run(...sent, answered(problem(403, "not_permitted", reason))));
+    const late = run(...sent, answered(problem(403, "not_permitted", reason)));
+    expect(late.doing).toBe("read");
+    const html = draw(step(late, read(ok(PENDING))));
     for (const each of ["결정이 거부됨", text, "신청이 바뀌지 않았습니다", "승인 대기"])
       expect(html).toContain(each);
     expect(html).not.toContain("거절됨");
+  });
+
+  test.each([
+    [404, "request_not_found"],
+    [403, "not_permitted"],
+  ])("결정하다 볼 수 없게 됐으면 다시 읽어 내용을 지운다: %s", (status, code) => {
+    const late = run(...sent, answered(problem(status, code)));
+    expect(late.doing).toBe("read");
+    const html = draw(step(late, read(problem(status, code))));
+    expect(html).toContain("그런 신청이 없거나 볼 수 없습니다");
+    expect(html).not.toMatch(/fin-kim|500,000|승인 대기/);
+    expect(buttons(html)).toEqual(["없음", "없음"]);
   });
 
   test("이미 결정됐으면 다시 읽고, 읽은 상태를 함께 보인다", () => {
@@ -294,7 +308,10 @@ describe("결과를 모르는 결정", () => {
   test("읽는 중이거나 읽지 못했으면 여전히 잠근다", () => {
     const reading = run(...lost, again);
     const failed = step(reading, read(problem(503, "ledger_unavailable")));
-    for (const desk of [reading, failed, step(failed, again)]) {
+    // 읽어서 아직 승인 대기인 것을 본 뒤에도 늦게 반영됐을 수 있다.
+    const later = run(...lost, again, read(ok(PENDING)), again);
+    const laterFailed = step(later, read(problem(503, "ledger_unavailable")));
+    for (const desk of [reading, failed, step(failed, again), later, laterFailed]) {
       const html = draw(desk);
       expect(html).toContain("결과를 모름");
       expect(html).not.toMatch(/승인 대기|바뀐 것은 없습니다/);
@@ -314,6 +331,15 @@ describe("결과를 모르는 결정", () => {
     expect(html).toContain("승인 대기");
     expect(html).toContain("늦게 반영될 수 있습니다");
     expect(buttons(html)).toEqual(["열림", "열림"]);
-    expect(step(desk, approve).unknown).toBeNull();
+    // 다시 보낸 것이 되지 않아도 앞의 것은 여전히 모른다.
+    const refused = run(
+      ...lost,
+      again,
+      read(ok(PENDING)),
+      approve,
+      answered(problem(503, "record_failed")),
+    );
+    expect(draw(refused)).toContain("늦게 반영될 수 있습니다");
+    expect(step(step(desk, approve), answered(ok(decided("executed")))).unknown).toBeNull();
   });
 });

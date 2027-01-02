@@ -46,7 +46,7 @@ export function step(desk: Desk, now: Step): Desk {
   switch (now.type) {
     case "start":
       if (now.doing === "read") return { ...desk, doing: "read", notice: null };
-      return { ...desk, doing: now.doing, unknown: null, notice: null };
+      return { ...desk, doing: now.doing, notice: null };
     case "misfit":
       return { ...desk, notice: decisionProblem(MISFIT) };
     case "read": {
@@ -60,17 +60,17 @@ export function step(desk: Desk, now: Step): Desk {
     case "decided": {
       const { answer } = now;
       if (answer.kind === "ok")
-        return { ...desk, doing: null, problem: null, request: answer.body };
+        return { ...desk, doing: null, problem: null, request: answer.body, unknown: null };
       if (answer.kind === "unknown") return { ...desk, doing: null, unknown: "unread" };
-      // 먼저 받아들여진 결정이 있으면 쥔 신청이 낡았다. 바로 다시 읽는다.
       const doing = mustReadAfter(answer) ? "read" : null;
       return { ...desk, doing, notice: decisionProblem(answer) };
     }
   }
 }
 
+/** 쥔 신청이 낡았거나(409) 더는 볼 수 없을 수 있다(403, 404). 결정의 답을 받고 바로 다시 읽는다. */
 export function mustReadAfter(answer: Settled): boolean {
-  return answer.kind === "problem" && answer.code === "already_decided";
+  return answer.kind === "problem" && [403, 404, 409].includes(answer.status);
 }
 
 /** 아직 결정되지 않은 신청인지. 기록이 어긋난 것은 아니다. */
@@ -114,9 +114,10 @@ export function nowStates(desk: Desk): State[] {
   const { request, problem, doing, unknown } = desk;
   if (doing === "approve" || doing === "reject") return [SENDING];
   const states: State[] = [];
-  if (unknown === "unread") states.push(DECISION_UNKNOWN);
+  if (unknown === "unread" || (unknown && (doing === "read" || problem)))
+    states.push(DECISION_UNKNOWN);
   if (doing === "read") return [...states, READING];
-  if (problem && unknown === "unread" && problem.status >= 500) return [...states, NOT_READ];
+  if (problem && unknown && problem.status >= 500) return [...states, NOT_READ];
   if (problem) return [...states, readProblem(problem, "request")];
   if (unknown === "unread" || !request) return states;
   states.push(requestState(request));
