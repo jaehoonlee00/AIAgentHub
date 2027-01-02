@@ -22,6 +22,25 @@ if [ "${1:-}" = --stage2 ]; then
 fi
 config=/etc/agentgateway/config.yaml
 
+# 볼륨은 프로젝트 이름으로만 나뉜다. 단계 2를 단계 1의 이름으로 띄우면 확인하지 않은 이름의 세션과 신청이 든 DB를
+# 이어 써서, 같은 이름으로 로그인한 사람이 그것의 주인이 된다(contracts/identity/README.md의 "방식"). 이름은 -p,
+# COMPOSE_PROJECT_NAME, .env 어디서나 올 수 있어 Compose가 정한 것을 본다. 아무것도 만들거나 지우기 전에 한다.
+# 구성에는 비밀이 들어 있다. 이름만 꺼내고 나머지는 버린다.
+if [ -n "$stage2" ]; then
+  name=$("$compose" "$@" config | sed -n 's/^name: //p')
+  case "$name" in
+    "")
+      echo "구성을 읽지 못해 띄우지 않는다. 비밀이 없으면 make up-stage2로 부른다." >&2
+      exit 1
+      ;;
+    aiagenthub)
+      echo "단계 2를 단계 1의 프로젝트 이름(aiagenthub)으로 띄우지 않는다. 단계 1의 DB를 이어 쓰게 된다." >&2
+      echo "-p와 COMPOSE_PROJECT_NAME(셸과 .env)을 빼거나 다른 이름을 준다." >&2
+      exit 1
+      ;;
+  esac
+fi
+
 "$compose" "$@" build
 
 # gateway를 먼저 멈춘다. 옛 규칙의 gateway가 새 규칙의 contract-check에 묻는 순간을 만들지 않으려는 것이다.
@@ -30,7 +49,8 @@ config=/etc/agentgateway/config.yaml
 # keycloak도 영역의 파일을 뜰 때 한 번 읽는다. openbao는 새로 만들어 빈 금고에서 준비를 시작한다. 쌓인 토큰이 남지 않는다.
 # 새 keycloak은 서명 키도 새것이다. runtime과 approvals는 키를 담아 두고 모르는 키는 60초에 한 번만 다시 읽어서,
 # 그대로 두면 띄운 뒤에도 맞는 로그인이 401로 거부될 수 있다(contracts/identity/README.md). 함께 새로 만든다.
-"$compose" "$@" rm --stop --force gateway contract-check opa ${stage2:+keycloak openbao runtime approvals}
+# 콘솔이 메모리에 든 로그인도 옛 keycloak의 것이라 함께 비운다. 콘솔은 넘긴 승인의 답을 기다린 뒤에 멈춘다.
+"$compose" "$@" rm --stop --force gateway contract-check opa ${stage2:+keycloak openbao runtime approvals console}
 
 # 단계 2에서는 원장의 두 서비스를 맨 뒤에 띄운다. migrate가 돌 때마다 원장의 DB 비밀번호를 처음 값으로 되돌리므로,
 # 그 뒤에 금고가 바꾸고 토큰을 써 둔 다음이라야 두 서비스가 붙는다. --no-deps가 없으면 migrate가 또 돈다.
@@ -59,7 +79,7 @@ if ! start "$@"; then
   started=
   echo "띄우지 못했다. 아래는 로그의 끝부분이다. config.invalid가 있으면 그 variable이 없거나 틀린 변수다." >&2
   "$compose" "$@" logs --tail 20 migrate expense-ledger expense-ledger-writer opa contract-check gateway approvals runtime \
-    ${stage2:+keycloak openbao} >&2 || true
+    ${stage2:+keycloak openbao console api-hop} >&2 || true
 fi
 
 # 둘을 만드는 사이에 파일이 바꿔치기되면 서로 다른 파일을 붙들고 뜬다. 두 컨테이너가 보는 파일의 내용을 견준다.

@@ -23,7 +23,9 @@ for word in "$@"; do
   esac
 done
 case " $FAIL " in *" $command "*) exit 1 ;; esac
-if [ "$command" = config ]; then
+if [ "$*" = "-p name config" ]; then
+  printf 'networks:\n  name: other\nname: %s\nservices: {}\n' "$NAME"
+elif [ "$command" = config ]; then
   printf '%s\n' expense-ledger expense-ledger-writer keycloak migrate openbao postgres runtime
 fi
 if [ "$command" = exec ]; then
@@ -63,7 +65,7 @@ def up(
     calls = tools / "calls"
     calls.write_text("", encoding="utf-8")
     settings = {"FAIL": "", "SEEN_BY_CHECK": "same", "SEEN_BY_GATEWAY": "same"}
-    settings |= {"LEDGER": "new", "WRITER": "new", "AFTER": "new"} | env
+    settings |= {"LEDGER": "new", "WRITER": "new", "AFTER": "new", "NAME": "name"} | env
     result = subprocess.run(
         [tools / "up.sh", *options, "-p", "name"],
         env=os.environ | settings | {"CALLS": str(calls)},
@@ -92,10 +94,12 @@ def test_stage2_prepares_the_vault_before_the_ledger_services(stage2: Path) -> N
     result, calls = up(stage2, "--stage2")
     assert result.returncode == 0, result.stderr
     # migrate가 돈 뒤에 금고를 준비하고, 그다음의 두 서비스가 migrate를 다시 돌리지 않는다.
-    assert calls[:7] == [
+    assert calls[:8] == [
+        "-p name config",
         "-p name build",
         "-p name stop gateway",
-        "-p name rm --stop --force gateway contract-check opa keycloak openbao runtime approvals",
+        "-p name rm --stop --force gateway contract-check opa keycloak openbao runtime approvals"
+        " console",
         "-p name config --services",
         "-p name up --detach --wait keycloak openbao postgres runtime",
         "vault prepare -p name",
@@ -104,7 +108,7 @@ def test_stage2_prepares_the_vault_before_the_ledger_services(stage2: Path) -> N
     ]
 
 
-@pytest.mark.parametrize("failing", ["config", "up", "vault"])
+@pytest.mark.parametrize("failing", ["up", "vault"])
 def test_stage2_does_not_start_the_ledger_services_on_an_unprepared_vault(
     stage2: Path, failing: str
 ) -> None:
@@ -112,8 +116,21 @@ def test_stage2_does_not_start_the_ledger_services_on_an_unprepared_vault(
     assert result.returncode == 1
     assert "띄우지 못했다" in result.stderr
     assert not [call for call in calls if "--no-deps" in call]
-    assert f"{LOGS} keycloak openbao" in calls
+    assert f"{LOGS} keycloak openbao console api-hop" in calls
     assert ("금고를 준비하지 못했다" in result.stderr) == (failing == "vault")
+
+
+@pytest.mark.parametrize(
+    ("given", "said"),
+    [({"NAME": "aiagenthub"}, "단계 1의 프로젝트 이름"), ({"FAIL": "config"}, "구성을 읽지 못해")],
+)
+def test_stage2_does_not_touch_anything_under_the_name_of_stage1(
+    stage2: Path, given: dict[str, str], said: str
+) -> None:
+    """이름이 같으면 볼륨이 같다. 이름을 모를 때도 띄우지 않는다."""
+    result, calls = up(stage2, "--stage2", **given)
+    assert result.returncode == 1 and said in result.stderr
+    assert calls == ["-p name config"]
 
 
 def test_pair_is_removed_before_anything_is_started(tools: Path) -> None:

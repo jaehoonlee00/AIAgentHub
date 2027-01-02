@@ -17,7 +17,9 @@ FROM binary-$TARGETARCH AS binary
 FROM $GATEWAY_BASE_IMAGE
 COPY --from=binary /agentgateway /usr/local/bin/agentgateway
 # 빈 볼륨을 붙이면 Docker가 이 디렉터리의 소유자를 볼륨에 옮긴다. 그래서 게이트웨이가 감사 기록을 쓸 수 있다.
-RUN install -d -m 700 -o 10002 -g 10002 /var/log/agentgateway
+# 10004는 감사 기록을 읽는 그룹이다. 단계 2의 승인 창구만 받는다(contracts/approvals/README.md의 "기록 파일을 읽는 권한").
+# 게이트웨이는 이 그룹이 아니고 주인으로 쓴다. 다른 사용자에게는 열지 않는다.
+RUN install -d -m 750 -o 10002 -g 10004 /var/log/agentgateway
 WORKDIR /etc/agentgateway
 USER 10002:10002
 ENTRYPOINT ["/etc/agentgateway/entrypoint.sh"]

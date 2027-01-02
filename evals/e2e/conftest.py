@@ -88,7 +88,8 @@ POLICY_DATA_FILE = "aiagenthub/org/data.json"
 API_PORT, POSTGRES_PORT, MODEL_PORT, MODEL_2_PORT, OTLP_PORT = 18000, 15432, 19201, 19211, 19202
 APPROVALS_PORT = 18010
 KEYCLOAK_PORT = 18081  # 토큰의 발급자에 들어간다
-CONSOLE_PORT = 18020  # 로그인한 뒤 돌아올 주소에 들어간다. 영역과 로그인하는 도우미가 함께 쓴다
+# 단계 2의 콘솔을 여는 포트. 로그인한 뒤 돌아올 주소에 들어가 영역과 로그인하는 도우미도 함께 쓴다.
+CONSOLE_PORT = 18020
 # 시험에만 쓰는 이름. 영역에는 정책이 아는 사람과 ops-han만 있어 단계 2에서는 띄우기 전에 더한다.
 TEST_PEOPLE: dict[str, list[str]] = {
     "finance-01": [],
@@ -120,6 +121,8 @@ DOWNLOADS = {
     "OPA_DOWNLOAD_BASE",
     "KEYCLOAK_IMAGE",
     "OPENBAO_IMAGE",
+    "NODE_IMAGE",
+    "NPM_REGISTRY_URL",
     "BUILD_CA_FILE",
 }
 
@@ -337,6 +340,7 @@ class Stack:
         self.model_url, self.model_2_url = MODEL_URL, MODEL_2_URL
         self.gateway_url, self.ledger_url = GATEWAY_URL, LEDGER_URL
         self.api_url = f"http://127.0.0.1:{API_PORT}"  # 이 컴퓨터에서 본 진입 API
+        self.console_url = f"http://localhost:{CONSOLE_PORT}"  # 단계 2에만 떠 있다
 
         self.model = FakeModel(f"http://127.0.0.1:{MODEL_PORT}")
         self.model_2 = FakeModel(f"http://127.0.0.1:{MODEL_2_PORT}")

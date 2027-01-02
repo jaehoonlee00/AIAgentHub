@@ -14,6 +14,10 @@ M3에서 다시 넓혔다(AC-M3-22). 실행에 T1의 대화(조회, 신청, 승�
 길을 더한다. 찾는 비밀에 로그인 서버의 비밀번호와 클라이언트 비밀, 금고의 토큰, 금고가 내준
 비밀번호(바꾸기 전과 뒤), 이 구성에서 받은 모든 로그인 토큰의 머리와 내용과 서명을, 찾는 곳에 두
 서비스의 로그와 금고의 감사 기록을 더한다.
+
+M4에서 콘솔의 두 컨테이너(`console`, `api-hop`)의 환경과 로그를 더했다. 실행에는 콘솔에 낸 맞지 않는
+코드와 쿠키를 더하고, 찾는 비밀에 그 값들을 더한다. 로그인을 끝까지 하는 길의 로그는 구성 시험
+(infra/tests/test_stage2.py)이 본다.
 """
 
 import json
@@ -21,6 +25,7 @@ import re
 import time
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -53,6 +58,9 @@ DEFINED = "defined-marker-4be81d07"
 REJECTED = "rejected-marker-91c2f6d8"
 # 로그를 남기지 않는 시험용 컨테이너. 다른 서비스의 로그가 비어 있으면 find_secrets가 오류를 낸다.
 SILENT = {"fake-model", "fake-model-2", "fake-otlp", "boundary-client"}
+
+# 단계 2에만 있는 콘솔의 두 컨테이너
+CONSOLE = {"console", "api-hop"}
 
 # secrets.env에 반드시 있어야 하는 비밀. 찾는 목록은 파일에서 얻으므로 이보다 많을 수 있다.
 REQUIRED_SECRETS = {
@@ -173,6 +181,30 @@ def send_rejected_logins(stack, request_id: str) -> tuple[list[Secret], Secret]:
             assert time.monotonic() < deadline, f"{service}: {found}"
             time.sleep(0.2)
     return [token for tokens in made.values() for token in tokens.values()], lines_of(answers)
+
+
+def send_to_the_console(stack) -> dict[str, Secret]:
+    """콘솔에 모르는 코드, state, 쿠키, 확인값을 낸다. 거부되는 자리에서 로그에 섞이기 쉽다."""
+    kinds = ("code", "state", "login", "session", "page_key")
+    made = {name: Secret(f"console-{name}-{uuid4().hex}") for name in kinds}
+    given = {name: value.reveal() for name, value in made.items()}
+    back = f"/callback?code={given['code']}&state={given['state']}"
+    session = {"Cookie": f"console_session={given['session']}", "X-Console": given["page_key"]}
+    # 경로마다 거부하는 코드가 다르다(contracts/console/README.md의 "요청을 받아들이는 규칙").
+    for path, headers, expected in (
+        (back, {"Cookie": f"console_login={given['login']}"}, 400),
+        ("/api/v1/sessions", session, 401),
+        ("/desk/v1/transfer-requests", session, 401),
+    ):
+        reply = httpx.get(
+            f"{stack.console_url}{path}",
+            headers=headers,
+            trust_env=False,
+            timeout=30,
+        )
+        assert reply.status_code == expected
+    assert log_events(stack.logs("console"), "login.refused")
+    return {f"콘솔에 낸 {name}": value for name, value in made.items()}
 
 
 def problem_code(reply: httpx.Response) -> str | None:
@@ -307,6 +339,7 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
     rejected_logins, login_answers = (
         send_rejected_logins(stack, waiting) if stack.stage == 2 else ([], Secret(""))
     )
+    to_console = send_to_the_console(stack) if stack.stage == 2 else {}
 
     # 보낸 호출이 뜻한 길로 갔다. 엉뚱한 데서 막혔으면 뒤지는 기록에 그 길이 없다.
     made = [*sent.values(), reached, *refusals]
@@ -384,12 +417,15 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
     if stack.stage == 2:
         sources["거부된 로그인의 답"] = login_answers
         sources["금고의 감사 기록"] = stack._file("openbao", VAULT_AUDIT_LOG)
+        for service in CONSOLE:
+            sources[f"{service} 환경"] = stack.environment(service)
     assert SILENT <= set(stack.services())
     for service in stack.services():
         log = stack.logs(service)
         if service not in SILENT or log.strip():
             sources[f"{service} 로그"] = log
     added = {"contract-check", "opa", "approvals", "expense-ledger-writer"}
+    added |= CONSOLE if stack.stage == 2 else set()
     searched = set(sources)
     assert {f"{service} 로그" for service in added} <= searched
 
@@ -451,6 +487,7 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
     secrets = {
         **local,
         **signing_in,
+        **to_console,
         "모델 키": stack.model_key,
         "도구 토큰": Secret(token_header()),
         "서명 키": Secret(stack.private_key_file.read_text(encoding="ascii")),
@@ -461,11 +498,14 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
     # 검사 서비스에는 자격증명이 없다. 환경의 값은 위에서 뒤졌고, 여기서는 이름과 붙인 파일을 본다.
     # 대조군. 같은 방법이 자격증명을 가진 runtime에서는 찾아낸다.
     # 승인 창구도 같다. 실행 서비스가 가진 자격증명은 쓰기 역할의 접속 주소 하나다.
+    # 콘솔의 두 컨테이너에는 아무것도 없다.
     writer = names(stack.environment("expense-ledger-writer"))
+    console = CONSOLE if stack.stage == 2 else set()
     for given, expected in (
         (names(checker), FROM_THE_IMAGE),
         (names(desk), FROM_THE_IMAGE),
         (writer, FROM_THE_IMAGE | WRITER_NAMES[stack.stage]),
+        *((names(stack.environment(name)), FROM_THE_IMAGE) for name in sorted(console)),
     ):
         assert {name for name in given if CREDENTIAL_NAME.search(name)} == expected
     runtime = stack.environment("runtime")
@@ -477,8 +517,9 @@ def test_ac16_secrets_are_nowhere(stack) -> None:
     key_file = "test -e /run/secrets/tool-token.pem && echo yes || echo no"
     assert {
         service: stack._run("exec", "-T", service, "sh", "-c", key_file).stdout.strip()
-        for service in ("runtime", "contract-check", "approvals", "expense-ledger-writer")
+        for service in ("runtime", "contract-check", "approvals", "expense-ledger-writer", *console)
     } == {
+        **dict.fromkeys(console, "no"),
         "runtime": "yes",
         "contract-check": "no",
         "approvals": "no",

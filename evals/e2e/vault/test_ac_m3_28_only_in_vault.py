@@ -108,6 +108,11 @@ def test_ac_m3_28_password_is_only_in_the_vault(stack, vault) -> None:
     sources = places(stack, vault)
     assert {"로컬 secrets.env", "expense-ledger 환경", "expense-ledger-writer 환경"} <= set(sources)
     assert {"저장소 infra/compose.stage2.yaml", "저장소 .env.example"} <= set(sources)
+    # 콘솔(M4)의 두 컨테이너도 뒤진다.
+    seen = {
+        f"{service} {place}" for service in ("console", "api-hop") for place in ("환경", "로그")
+    }
+    assert seen <= set(sources)
     found = find_secrets(current, sources)
     assert found == []
 

@@ -104,19 +104,21 @@ infra/tools/compose.sh exec approvals tail -f /var/log/approvals/approvals.jsonl
 `compose.stage2.yaml`이 `compose.yaml` 위에 Keycloak(로그인 서버)과 OpenBao(금고)를 더하고 방식을 바꾼다. 로그인한 사람만 묻고 신청하고 승인하며, 원장의 DB 비밀번호는 금고만 안다. 단계 1의 구성(`make up`)은 시험과 시연에 그대로 쓴다. 까닭은 ADR-T108-01에 있다.
 
 ```
-make up-stage2      # 띄운다. 다시 부르면 Keycloak과 금고, 로그인을 확인하는 두 서비스를 새로 만들고 금고를 다시 준비한다
+make up-stage2      # 띄운다. 다시 부르면 Keycloak과 금고, 로그인을 확인하는 두 서비스, 콘솔을 새로 만들고 금고를 다시 준비한다
 make down-stage2    # 내린다. 볼륨은 남는다
 infra/tools/stage2.sh logs openbao    # 다른 Compose 명령. compose.sh와 쓰는 법이 같다
 make reset-ledger COMPOSE=./infra/tools/stage2.sh
 ```
 
-프로젝트 이름(`aiagenthub-stage2`), 볼륨, 비밀의 디렉터리(`infra/.local/stage2/`)가 단계 1과 다르다. 단계 1의 DB에는 확인하지 않은 이름의 세션과 신청이 있어서 이어 쓰지 않는다. 볼륨은 프로젝트 이름으로만 나뉘므로 단계 2를 띄울 때 `COMPOSE_PROJECT_NAME`이나 `-p`로 단계 1의 이름(`aiagenthub`)을 주지 않는다. 호스트의 포트는 같으므로 둘을 함께 띄우려면 한쪽의 포트를 바꾼다.
+프로젝트 이름(`aiagenthub-stage2`), 볼륨, 비밀의 디렉터리(`infra/.local/stage2/`)가 단계 1과 다르다. 단계 1의 DB에는 확인하지 않은 이름의 세션과 신청이 있어서 이어 쓰지 않는다. 볼륨은 프로젝트 이름으로만 나뉘므로 `up.sh --stage2`는 `COMPOSE_PROJECT_NAME`이나 `-p`로 온 이름이 단계 1의 것(`aiagenthub`)이면 아무것도 건드리지 않고 멈춘다. `stage2.sh`로 다른 명령을 부를 때는 보지 않는다. 호스트의 포트는 같으므로 둘을 함께 띄우려면 한쪽의 포트를 바꾼다.
 
 ```mermaid
 flowchart LR
-  person["사람"] -->|"로그인 (루프백 18080)"| keycloak
-  person -->|"aiagenthub-api 토큰"| runtime
-  person -->|"aiagenthub-approvals 토큰"| approvals
+  person["사람의 브라우저"] -->|"localhost:8020"| console
+  person -->|"로그인 (127.0.0.1:18080)"| keycloak
+  console -->|"질문, console-hop"| hop["api-hop"] -->|"console-api"| runtime
+  console -->|"승인과 처리 기록, console-approval"| approvals
+  console -->|"토큰 받기, identity-console"| keycloak
   runtime -->|"공개 키, identity-api"| keycloak
   approvals -->|"공개 키, identity-approval"| keycloak
   runtime -->|"도구 토큰(역할, 부서)"| gateway --> ledger["expense-ledger"]
@@ -137,13 +139,40 @@ flowchart LR
 | `identity-api` | `keycloak`, `runtime` | 없음 |
 | `identity-approval` | `keycloak`, `approvals` | 없음 |
 | `identity-port` | `keycloak` | 루프백 포트만(`KEYCLOAK_PORT`, 18080) |
+| `identity-console` | `keycloak`, `console` | 없음 |
+| `console-hop` | `console`, `api-hop` | 없음 |
+| `console-api` | `api-hop`, `runtime` | 없음 |
+| `console-approval` | `console`, `approvals` | 없음 |
+| `console-port` | `console` | 루프백 포트만(`CONSOLE_PORT`, 8020) |
 | `vault-ledger` | `openbao`, `expense-ledger` | 없음 |
 | `vault-writer` | `openbao`, `expense-ledger-writer` | 없음 |
 | `vault-db` | `openbao`, `postgres` | 없음 |
 
-### 로그인해서 묻고 승인하기
+`runtime`과 `console`이 함께 붙는 네트워크는 없다. 콘솔은 승인 창구로 가는 길이라, 에이전트 쪽에서 닿지 않게 중계 `api-hop`을 사이에 둔다(`docs/architecture/m4.md` 1절).
 
-명령으로 로그인한다. `login.py`는 Keycloak의 로그인 화면의 폼을 브라우저 없이 채우고 인가 코드로 토큰을 받는다. 비밀번호를 토큰 발급 주소에 바로 넣는 방식은 꺼져 있다(ADR-T128-06). 합성 사용자의 비밀번호는 `make up-stage2`가 만들어 `infra/.local/stage2/keycloak/user-passwords.json`에 둔다.
+### 콘솔에서 묻고 승인하기
+
+`make up-stage2`가 끝나면 브라우저에서 `http://localhost:8020`을 연다. 처음 열면 로그인 화면(`http://127.0.0.1:18080`)으로 간다. 합성 사용자의 비밀번호는 `make up-stage2`가 만들어 `infra/.local/stage2/keycloak/user-passwords.json`에 둔다. 묻고 신청하는 사람은 `fin-kim`, 승인하는 사람은 `lead-park`다. 두 사람을 함께 보려면 브라우저의 프로필을 나눈다.
+
+- **콘솔만 `localhost`로 열고 다른 것은 `127.0.0.1`로 연다.** 쿠키는 포트를 가리지 않아서, 콘솔을 `127.0.0.1`에 두면 그 주소의 다른 포트에 뜬 것에도 콘솔의 쿠키가 실린다(ADR-T128-02). `http://127.0.0.1:8020`으로 열면 400이다.
+- 로그인은 콘솔의 메모리에만 있다. 콘솔을 다시 띄우면 모두 다시 로그인한다.
+- 콘솔이 내려가도 나머지는 그대로 돈다. 아래의 명령으로 묻고 승인할 수 있다. 콘솔을 멈추면 넘긴 승인의 답을 35초까지 기다린 뒤에 끝난다.
+- 콘솔과 `api-hop`에는 비밀도 볼륨도 없다. 이미지(`aiagenthub-console:local`)는 둘이 함께 쓰고, 화면을 만들 때만 Node를 쓴다.
+- 처리 기록의 판정과 도구 호출은 `approvals`가 `gateway`와 `contract-check`의 기록 볼륨을 읽기 전용으로 붙여 읽는다. 읽지 못하면 그 단계만 "찾지 못함"이고 로그에 `trail.unreadable`이 남는다. 승인과 거절은 그대로 된다.
+
+### 감사 기록의 볼륨을 옮기기
+
+감사 기록의 디렉터리는 읽는 그룹(`10004`)에 열려 있고(`750`), 그 그룹은 단계 2의 `approvals`에만 있다. 이미지의 권한은 빈 볼륨을 처음 붙일 때만 볼륨으로 옮겨진다. T-141 전에 `make up-stage2`로 만든 볼륨은 주인만 읽게(`700`) 남아 있어 처리 기록의 도구 호출이 "찾지 못함"으로 나온다. 한 번만 부른다. 기록은 그대로 남고 아무것도 다시 띄우지 않는다.
+
+```
+infra/tools/stage2.sh run --rm --no-deps --user 10002:10004 --entrypoint sh gateway -c 'chgrp 10004 /var/log/agentgateway && chmod 750 /var/log/agentgateway'
+```
+
+단계 1의 볼륨은 옮기지 않아도 된다. 읽는 쪽이 없다. 새로 만든 볼륨에 불러도 달라지는 것이 없다.
+
+### 명령으로 로그인해서 묻고 승인하기
+
+콘솔 없이 명령으로도 된다. `login.py`는 Keycloak의 로그인 화면의 폼을 브라우저 없이 채우고 인가 코드로 토큰을 받는다. 비밀번호를 토큰 발급 주소에 바로 넣는 방식은 꺼져 있다(ADR-T128-06). 비밀번호는 위의 파일에서 읽는다.
 
 ```
 python3 infra/tools/login.py chat fin-kim /tmp/fin-kim.token
@@ -159,7 +188,7 @@ uv run python -m aiagenthub_approvals.cli --token-file /tmp/lead-park.token list
 - 틀린 비밀번호를 거듭 넣으면 그 계정이 잠시 잠긴다. 시간이 지나면 풀린다.
 - Keycloak의 이벤트 기록(로그인 성공, 관리 화면의 변경)은 켜지 않았다. 로그에는 실패한 로그인만 남는다. PoC에서 생략한 것이다. 도구 호출과 승인의 기록은 단계 1과 같이 남는다.
 - `KEYCLOAK_PORT`는 토큰의 발급자에 들어간다. 바꾸면 `make up-stage2`를 다시 부른다. `login.py`도 셸의 이 변수를 읽는다. `.env`에만 적었으면 `--url http://127.0.0.1:포트`를 준다. 발급자의 끝에 `/`를 붙이면 진입 API와 승인 창구가 뜨지 않는다.
-- `CONSOLE_PORT`(8020)는 로그인한 뒤 돌아올 주소(`http://localhost:8020/callback`)의 포트다. Keycloak은 글자까지 같은 주소만 받는다. 바꾸면 `make up-stage2`를 다시 부른다. `login.py`도 셸의 이 변수를 읽는다. `.env`에만 적었으면 `CONSOLE_PORT=포트 python3 infra/tools/login.py …`로 부른다. 그 주소에 아무것도 떠 있지 않아도 로그인된다. 콘솔은 아직 이 구성에 없다(T-141).
+- `CONSOLE_PORT`(8020)는 콘솔을 여는 포트이고 로그인한 뒤 돌아올 주소(`http://localhost:8020/callback`)의 포트다. 80은 쓸 수 없다. Keycloak은 글자까지 같은 주소만 받는다. 바꾸면 `make up-stage2`를 다시 부른다. `login.py`도 셸의 이 변수를 읽는다. `.env`에만 적었으면 `CONSOLE_PORT=포트 python3 infra/tools/login.py …`로 부른다. 명령은 그 주소를 열지 않으므로 콘솔이 내려가 있어도 로그인된다.
 
 ### 금고
 
@@ -244,14 +273,14 @@ make up
 | `postgres-port` | `postgres` | 루프백 포트만 |
 | `approvals-port` | `approvals` | 루프백 포트만 |
 
-단계 2의 구성이 더하는 여섯은 위 "단계 2: 로그인과 금고"에 있다. Langfuse를 합치면 `langfuse-backend`와 `langfuse-ui`가 더해진다(`infra/langfuse/README.md`).
+단계 2의 구성이 더하는 열하나는 위 "단계 2: 로그인과 금고"에 있다. Langfuse를 합치면 `langfuse-backend`와 `langfuse-ui`가 더해진다(`infra/langfuse/README.md`).
 
 - 정책 엔진으로 가는 네트워크는 둘이다. 하나로 두면 `contract-check`에서 `approvals`에 닿아, 검사 서비스를 장악한 쪽이 책임자의 이름을 적어 승인할 수 있다(ADR-T095-01).
 - `internal` 네트워크에만 붙은 컨테이너는 포트를 열 수 없어 `postgres-port`와 `approvals-port`를 따로 두었다. 하나를 함께 쓰면 승인 창구가 PostgreSQL에 닿는다. 주소 변환을 꺼서 바깥과 연결을 맺지 못하지만 완전한 차단은 아니다. 응답이 필요 없는 패킷과 이 컴퓨터로 가는 연결은 막지 않는다. 이름 풀이도 남는다. 이런 네트워크의 컨테이너는 Docker의 DNS로 바깥 이름을 풀 수 있어, 승인 창구가 장악되면 이름 풀이에 실어 적은 양의 자료를 내보낼 수 있다. 승인 창구에 비밀이 없고 `postgres-port`도 같은 방식이라 막지 않았다. 폐쇄망 검증에서 다시 본다.
 - `internal`은 컨테이너에서 이 컴퓨터로 가는 연결까지 막지는 않는다. 모든 주소(`0.0.0.0`)에 연 이 컴퓨터의 서비스에는 닿을 수 있다.
 - `~/.docker/config.json`에 `proxies`가 있으면 Docker가 `HTTP_PROXY`, `HTTPS_PROXY`를 모든 컨테이너에 넣는다. `compose config`에는 보이지 않는다. 이 구성을 띄울 때는 그 설정을 쓰지 않는다.
-- 밖에 여는 포트는 진입 API(`API_PORT`, 8000), 승인 창구(`APPROVALS_PORT`, 8010), PostgreSQL(`POSTGRES_PORT`, 5432), Langfuse 화면(`LANGFUSE_PORT`, 3000), 단계 2의 Keycloak(`KEYCLOAK_PORT`, 18080)이고 모두 `127.0.0.1`에만 연다.
-- Docker가 네트워크에 나눠 줄 주소 범위는 기본으로 서른 개쯤이다. 개발용 구성(열둘. Langfuse를 합치면 열넷), 단계 2의 구성(열여덟), 종단 시험(열셋. 단계 2는 열아홉), 구성 시험(스물여섯) 가운데 둘을 함께 띄우면 모자랄 수 있다. 구성 시험은 개발용 구성을 내리고 돌린다. 모자라면 `all predefined address pools have been fully subnetted`로 실패한다. 하나를 내리고 다시 한다.
+- 밖에 여는 포트는 진입 API(`API_PORT`, 8000), 승인 창구(`APPROVALS_PORT`, 8010), PostgreSQL(`POSTGRES_PORT`, 5432), Langfuse 화면(`LANGFUSE_PORT`, 3000), 단계 2의 Keycloak(`KEYCLOAK_PORT`, 18080)과 콘솔(`CONSOLE_PORT`, 8020)이고 모두 `127.0.0.1`에만 연다.
+- Docker가 네트워크에 나눠 줄 주소 범위는 기본으로 서른 개쯤이다. 개발용 구성(열둘. Langfuse를 합치면 열넷), 단계 2의 구성(스물셋), 종단 시험(열셋. 단계 2는 스물넷), 구성 시험(스물여섯) 가운데 둘을 함께 띄우면 모자랄 수 있다. 구성 시험은 개발용 구성을 내리고 돌린다. 모자라면 `all predefined address pools have been fully subnetted`로 실패한다. 하나를 내리고 다시 한다.
 
 ## 이미지
 
@@ -261,6 +290,7 @@ make up
 | `aiagenthub-gateway:local` | `gateway` | `images/gateway.Dockerfile` |
 | `aiagenthub-opa:local` | `opa` | `images/opa.Dockerfile` |
 | `keycloak/keycloak:26.8.4`, `openbao/openbao:2.7.4` | 단계 2의 `keycloak`, `openbao` | 공식 이미지 그대로(ADR-0016). Docker Hub에서 받는다 |
+| `aiagenthub-console:local` | 단계 2의 `console`, `api-hop` | `images/console.Dockerfile`. 콘솔의 서버(파이썬)와, Node로 만든 화면의 파일. Node는 만들 때만 쓴다 |
 | `aiagenthub-python-test:local` | 종단 시험의 가짜 서버 | `images/python.Dockerfile`의 단계 `test` |
 
 시험용 이미지는 첫 이미지에 `evals` 패키지를 더한 것이다. `make up`은 만들지 않는다.
@@ -272,9 +302,9 @@ make up
 
 라벨에는 프로젝트 이름도 들어간다. 종단 시험이나 구성 시험은 같은 태그에 라벨이 다른 이미지를 만들지만, 그 뒤에 `make up`을 부르면 빌드 캐시에서 앞의 것과 같은 ID로 돌아온다(캐시를 지웠으면 다시 만들어진다).
 
-내려받는 일은 이미지를 만들 때 끝나고 띄운 뒤에는 없다. 파이썬 패키지는 `uv.lock`의 해시로, agentgateway는 `scripts/agentgateway.env`의 SHA-256으로, OPA는 `scripts/opa.env`의 SHA-256으로 확인한다(값은 `compose.yaml`에 옮겨 적었고 같은지는 `tests/test_compose.py`가 본다). 바탕 이미지(파이썬, 데비안, PostgreSQL)는 태그만, 이미지를 만들 때 쓰는 `uv`는 버전만 고정했다. 같은 태그의 내용이 바뀌면 알아채지 못한다. PoC라서 생략한 것이다.
+내려받는 일은 이미지를 만들 때 끝나고 띄운 뒤에는 없다. 파이썬 패키지는 `uv.lock`의 해시로, agentgateway는 `scripts/agentgateway.env`의 SHA-256으로, OPA는 `scripts/opa.env`의 SHA-256으로, 화면을 만드는 npm 꾸러미는 `apps/console/web/package-lock.json`의 해시로 확인한다(OPA의 값은 `compose.yaml`에 옮겨 적었고 같은지는 `tests/test_compose.py`가 본다). 바탕 이미지(파이썬, Node, 데비안, PostgreSQL)는 태그만, 이미지를 만들 때 쓰는 `uv`는 버전만 고정했다. 같은 태그의 내용이 바뀌면 알아채지 못한다. PoC라서 생략한 것이다.
 
-폐쇄망에서는 `.env`의 `PYTHON_IMAGE`, `GATEWAY_BASE_IMAGE`, `OPA_BASE_IMAGE`, `POSTGRES_IMAGE`, `KEYCLOAK_IMAGE`, `OPENBAO_IMAGE`, `PACKAGE_INDEX_URL`, `AGENTGATEWAY_DOWNLOAD_BASE`, `OPA_DOWNLOAD_BASE`를 내부 주소로 바꾼다. `OPA_DOWNLOAD_BASE`에는 `v<버전>/opa_linux_<amd64|arm64>_static`을 주는 주소를 적는다(`scripts/fetch-opa.sh`가 읽는 것과 같은 변수다). 내부 저장소가 사설 인증서를 쓰면 `BUILD_CA_FILE`에 인증서 묶음의 경로를 준다. 패키지를 받을 때만 쓰고 이미지에 남지 않는다. Docker가 저장소 밖의 파일이라 읽기를 거부하면(`additional privileges requested`) `infra/.local/`에 복사해 그 경로를 준다. 이미지와 agentgateway는 Docker 데몬이 받으므로 데몬이 그 인증서를 믿어야 한다.
+폐쇄망에서는 `.env`의 `PYTHON_IMAGE`, `GATEWAY_BASE_IMAGE`, `OPA_BASE_IMAGE`, `POSTGRES_IMAGE`, `KEYCLOAK_IMAGE`, `OPENBAO_IMAGE`, `NODE_IMAGE`, `PACKAGE_INDEX_URL`, `NPM_REGISTRY_URL`, `AGENTGATEWAY_DOWNLOAD_BASE`, `OPA_DOWNLOAD_BASE`를 내부 주소로 바꾼다. `OPA_DOWNLOAD_BASE`에는 `v<버전>/opa_linux_<amd64|arm64>_static`을 주는 주소를 적는다(`scripts/fetch-opa.sh`가 읽는 것과 같은 변수다). 내부 저장소가 사설 인증서를 쓰면 `BUILD_CA_FILE`에 인증서 묶음의 경로를 준다. 패키지를 받을 때만 쓰고 이미지에 남지 않는다. Docker가 저장소 밖의 파일이라 읽기를 거부하면(`additional privileges requested`) `infra/.local/`에 복사해 그 경로를 준다. 이미지와 agentgateway는 Docker 데몬이 받으므로 데몬이 그 인증서를 믿어야 한다.
 
 클라우드 세션에서는 root로 `dockerd`를 먼저 띄우고 `BUILD_CA_FILE=/root/.ccr/ca-bundle.crt`를 준다. `make check-integration`에도 필요하다. 띄울 때는 아래 "클라우드 세션에서"의 명령이 이 값을 대신 준다.
 
@@ -337,7 +367,7 @@ E2E_STAGE=2 make e2e                 # 거의 모든 시험을 단계 2의 구�
 | `expense-ledger-writer`의 멈춤 | `TEST_WRITER_PAUSE`, `TEST_WRITER_PAUSE_SECONDS` |
 | 컨텍스트 패키지(바꿀 때만) | 시험이 `CONTEXT_PACKAGES_DIR`에 고친 패키지의 디렉터리를 주고 다시 띄우면 그것이 붙는다. 주지 않으면 `packages/context`다 |
 
-- 가짜 서버의 포트(19201, 19211, 19202)와 진입 API(18000), 승인 창구(18010. `E2E_APPROVALS_PORT`로 바꾼다), PostgreSQL(15432), 단계 2의 Keycloak(18081)을 루프백에 연다. 가짜 서버에는 인증이 없다. 게이트웨이와 MCP 서버의 포트는 열지 않는다.
+- 가짜 서버의 포트(19201, 19211, 19202)와 진입 API(18000), 승인 창구(18010. `E2E_APPROVALS_PORT`로 바꾼다), PostgreSQL(15432), 단계 2의 Keycloak(18081)과 콘솔(18020)을 루프백에 연다. 가짜 서버에는 인증이 없다. 게이트웨이와 MCP 서버의 포트는 열지 않는다.
 - 시험은 픽스처 `stack`으로 서비스를 죽이고, 멈추고, 설정을 바꾼다. 시험이 끝나면 처음 상태로 되돌아간다. 쓰는 법은 `evals/e2e/smoke/test_controls.py`에 있다.
 - 실패하면 모든 서비스의 로그가 `infra/.local/e2e-logs/`에 남는다. CI는 그 끝부분을 보여 준다.
 - CI는 넷으로 나눠 서로 다른 컴퓨터에서 함께 돌린다(`.github/workflows/check.yml`의 `e2e`). 시험은 모은 차례대로 돌아가며 나뉘므로 새 시험은 등록하지 않아도 든다. 시험이 늘거나 줄면 다른 몫으로 옮겨 갈 수 있고, 한 파일의 시험도 흩어진다. 그래서 앞의 시험이 남긴 것에 기대는 시험을 만들지 않는다. CI에서 실패한 몫은 같은 커밋에서 같은 `E2E_PART`로 다시 돌린다. 몫의 수는 워크플로의 `matrix`와 `scripts/ci.py`의 `HEAVY`를 함께 바꾼다.
