@@ -135,7 +135,7 @@
 | `E2E_STAGE=1 make e2e`, `E2E_STAGE=2-own make e2e` | `make e2e`의 앞이나 뒤만 |
 
 - 시험에 붙이는 표시(`pytest.mark`)는 셋이다. `stage1_only`는 단계 2에서 뜻이 없는 것(남의 세션에 이어 묻기), `stage2_only`는 단계 2에서만 볼 수 있는 것, `both_stages`는 단계 2에서 뜻을 지켜 바뀌는 기준(AC-06, AC-09, AC-15)과 단계 2에서 찾을 것이 늘어나는 AC-16이다. 표시가 없으면 CI에서는 단계 1에서만 돈다.
-- **시험은 사람의 이름만 준다.** `stack.api(이름)`, `stack.desk.approve(이름, 번호)`, `make_token(user=이름)`이 구성에 맞는 신원을 얻는다. 얻는 곳은 `Stack._login` 하나다. 로그인 토큰은 60초 동안만 다시 쓴다.
+- **시험은 사람의 이름만 준다.** `stack.api(이름)`, `stack.desk.approve(이름, 번호)`, `make_token(user=이름)`이 구성에 맞는 신원을 얻는다. 얻는 곳은 `Stack._login` 하나다. 로그인 토큰은 60초 동안만 다시 쓴다. 로그인은 `keycloak`의 도우미가 로그인 화면의 폼을 채워 인가 코드로 한다. 돌아올 주소의 포트는 `evals/e2e/conftest.py`의 `CONSOLE_PORT` 하나에서 영역과 도우미로 함께 간다.
 - 직접 보내는 도구 토큰(`make_token`)은 단계 2에서도 시험 키로 서명한다. 게이트웨이는 진입 API가 낸 것만 받고 로그인 토큰은 받지 않기 때문이다. 역할과 부서만 로그인 토큰에서 옮긴다. 진입 API가 옮기는 것까지 보려면 대화로 신청한다.
 - `finance-01`, `ops-01`처럼 시험에만 쓰는 이름은 띄우기 전에 시험용 영역에 더한다(`evals/e2e/conftest.py`의 `TEST_PEOPLE`). 새 이름을 쓰면 여기에 넣는다. 저장소의 영역(`infra/keycloak/realm.json`)에는 없다.
 - 두 구성에서 답이 다른 것은 `stack`에 물어 견준다. `stack.operator`(재개하는 운영자), `stack.reason_for_unknown(사유)`(정책이 모르는 사람의 거부), `stack.no_identity`(승인 창구에 도구 토큰을 냈을 때)다.

@@ -58,11 +58,36 @@ TOKEN, KEY, PASSWORD = (Secret(os.environ.pop(name)) for name in ("TOKEN", "KEY"
 
 def keycloak(answer=None):
     # 답이 정해진 로그인 서버. 주지 않으면 떠 있지 않다.
-    made = Keycloak("http://127.0.0.1:9", PASSWORD, {{"fin-kim": PASSWORD}})
+    made = Keycloak("http://127.0.0.1:9", PASSWORD, {{"fin-kim": PASSWORD}}, 8020)
     if answer is not None:
-        reply = httpx.MockTransport(lambda request: answer)
+        reply = httpx.MockTransport(answer if callable(answer) else lambda request: answer)
         made._http = httpx.Client(base_url="http://keycloak", transport=reply)
     return made
+
+
+def signing_in(form=None, token=None):
+    # 로그인 화면까지는 맞게 답하고, 폼과 토큰의 답은 받은 것으로 갈음하는 서버.
+    # 쿠키와 코드도 비밀이다.
+    def answer(request):
+        if request.url.path.endswith("/auth"):
+            page = '<form id="kc-form-login" action="http://other.example/form?session_code=1">'
+            cookie = {{"Set-Cookie": f"AUTH={{TOKEN.reveal()}};Version=1;Secure"}}
+            signing_in.state = request.url.params["state"]
+            return httpx.Response(200, text=page, headers=cookie)
+        # 비밀번호는 화면이 적은 호스트로 나가지 않는다.
+        assert request.url.host == "keycloak"
+        if request.url.path == "/form":
+            if form is not None:
+                return form()
+            back = f"http://localhost:8020/callback?code={{KEY.reveal()}}&state={{signing_in.state}}"
+            return httpx.Response(302, headers={{"Location": back}})
+        return token()
+
+    return keycloak(answer)
+
+
+def down():
+    raise httpx.ConnectError(PASSWORD.reveal())
 
 
 def stack(mode):
@@ -131,24 +156,56 @@ CASES = {
         'stack("empty").send_arguments(TOKEN.reveal(), "get_budget_status", "{}")',
         ["TypeError", "감싸지 않았다"],
     ),
-    # 로그인. 비밀번호는 폼에, 토큰은 답에 있다.
+    # 로그인. 비밀번호는 폼에, 쿠키와 코드는 사이의 답에, 토큰은 마지막 답에 있다.
     "login_server_is_down": (
         'keycloak().login("fin-kim")',
-        ["def _send(", f"'password': {HIDDEN}", "ConnectError"],
+        ["def _browse(", "ConnectError"],
+    ),
+    "login_screen_has_no_form": (
+        'keycloak(httpx.Response(200, text=TOKEN.reveal())).login("fin-kim")',
+        ["def _code(", f"password = {HIDDEN}", f"verifier = {HIDDEN}", "폼이 없다"],
+    ),
+    "login_form_is_not_answered": (
+        'signing_in(form=down).login("fin-kim")',
+        [
+            "def _browse(",
+            f"'password': {HIDDEN}",
+            f"cookies = {{'AUTH': {HIDDEN}}}",
+            f"address = {HIDDEN}",
+            "ConnectError",
+        ],
     ),
     "login_is_refused": (
-        'answer = httpx.Response(401, json={"error": PASSWORD.reveal()})\n    '
-        'keycloak(answer).login("fin-kim")',
-        ["def _send(", "HTTP 401"],
+        "page = httpx.Response(200, text=PASSWORD.reveal())\n    "
+        'signing_in(form=lambda: page).login("fin-kim")',
+        ["def _browse(", f"'password': {HIDDEN}", "302로 답하지 않았다: HTTP 200"],
+    ),
+    "login_returns_to_another_address": (
+        'there = {"Location": f"http://localhost:9/callback?code={KEY.reveal()}"}\n    '
+        "moved = httpx.Response(302, headers=there)\n    "
+        'signing_in(form=lambda: moved).login("fin-kim")',
+        ["def _code(", f"password = {HIDDEN}", "코드가 오지 않았다"],
+    ),
+    "code_is_refused": (
+        'answer = httpx.Response(400, json={"error": KEY.reveal()})\n    '
+        'signing_in(token=lambda: answer).login("fin-kim")',
+        ["def _send(", f"'code': {HIDDEN}", "HTTP 400"],
     ),
     "login_answer_is_not_json": (
-        'keycloak(httpx.Response(200, text=TOKEN.reveal())).login("fin-kim")',
+        "answer = httpx.Response(200, text=TOKEN.reveal())\n    "
+        'signing_in(token=lambda: answer).login("fin-kim")',
         ["def _send(", "JSONDecodeError"],
     ),
     "login_answer_has_no_token": (
         'answer = httpx.Response(200, json={"id_token": TOKEN.reveal()})\n    '
-        'keycloak(answer).login("fin-kim")',
+        'signing_in(token=lambda: answer).login("fin-kim")',
         ["def _token(", "KeyError"],
+    ),
+    # 관리자의 로그인은 비밀번호 방식이다.
+    "admin_login_is_refused": (
+        'answer = httpx.Response(401, json={"error": PASSWORD.reveal()})\n    '
+        "keycloak(answer).foreign_token()",
+        ["def _send(", f"'password': {HIDDEN}", "HTTP 401"],
     ),
     "managing_is_refused": (
         "made = keycloak(httpx.Response(403))\n    made.foreign_token = lambda: TOKEN\n    "

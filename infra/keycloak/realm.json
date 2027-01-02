@@ -5,6 +5,9 @@
   "editUsernameAllowed": false,
   "resetPasswordAllowed": false,
   "accessTokenLifespan": 290,
+  "ssoSessionIdleTimeout": 1800,
+  "ssoSessionMaxLifespan": 36000,
+  "revokeRefreshToken": false,
   "bruteForceProtected": true,
   "permanentLockout": false,
   "roles": {
@@ -29,13 +32,16 @@
     },
     {
       "clientId": "aiagenthub-chat",
-      "description": "진입 API에 질문하는 사람이 로그인한다. 화면이 없어 비밀번호 방식만 연다",
+      "description": "진입 API에 질문하는 사람이 로그인한다. 로그인 화면과 인가 코드로만 받는다",
       "publicClient": true,
-      "standardFlowEnabled": false,
+      "standardFlowEnabled": true,
       "implicitFlowEnabled": false,
-      "directAccessGrantsEnabled": true,
+      "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
       "fullScopeAllowed": false,
+      "redirectUris": ["http://localhost:${CONSOLE_PORT}/callback"],
+      "webOrigins": [],
+      "attributes": { "pkce.code.challenge.method": "S256" },
       "protocolMappers": [
         {
           "name": "audience",
@@ -79,13 +85,16 @@
     },
     {
       "clientId": "aiagenthub-desk",
-      "description": "승인 창구를 쓰는 사람이 로그인한다. 화면이 없어 비밀번호 방식만 연다",
+      "description": "승인 창구를 쓰는 사람이 로그인한다. 로그인 화면과 인가 코드로만 받는다",
       "publicClient": true,
-      "standardFlowEnabled": false,
+      "standardFlowEnabled": true,
       "implicitFlowEnabled": false,
-      "directAccessGrantsEnabled": true,
+      "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
       "fullScopeAllowed": false,
+      "redirectUris": ["http://localhost:${CONSOLE_PORT}/callback"],
+      "webOrigins": [],
+      "attributes": { "pkce.code.challenge.method": "S256" },
       "protocolMappers": [
         {
           "name": "audience",
@@ -126,6 +135,27 @@
           }
         }
       ]
+    },
+    {
+      "clientId": "admin-cli",
+      "description": "Keycloak이 영역마다 만든다. 적지 않으면 비밀번호 방식이 켜진 채로 생긴다",
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false
+    },
+    {
+      "clientId": "security-admin-console",
+      "description": "Keycloak이 영역마다 만든다. 관리 화면은 master 영역의 것을 쓴다",
+      "enabled": false,
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false
     }
   ],
   "clientScopeMappings": {

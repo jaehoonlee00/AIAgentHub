@@ -21,6 +21,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from aiagenthub_evals import scenarios_m3
 from aiagenthub_evals.scenarios_m3 import APPROVER, QUESTIONS, RECEIVING_OWNER, T1
@@ -88,6 +89,8 @@ class Stack:
             "MODEL_NAME": "fake",
             "MODEL_API_KEY": "model-key-for-test",
             "KEYCLOAK_PORT": self.keycloak.rsplit(":", 1)[1],
+            # 로그인한 뒤 돌아올 주소의 포트. 기본값이 아닌 것을 주고, 아무것도 띄우지 않는다.
+            "CONSOLE_PORT": str(free_port()),
         }
         self.env |= dict.fromkeys(("POSTGRES_PORT", "API_PORT", "APPROVALS_PORT"), "0")
 
@@ -259,7 +262,9 @@ def admin(stack: Stack) -> dict[str, Any]:
     return {"realm": read(""), **{name.split("?")[0]: read(f"/{name}") for name in names}}
 
 
-def test_running_realm_keeps_the_names_and_limits_the_tokens(admin: dict[str, Any]) -> None:
+def test_running_realm_keeps_the_names_and_limits_the_tokens(
+    stack: Stack, admin: dict[str, Any]
+) -> None:
     realm = admin["realm"]
     assert realm["registrationAllowed"] is realm["editUsernameAllowed"] is False
     assert realm["resetPasswordAllowed"] is False
@@ -273,7 +278,23 @@ def test_running_realm_keeps_the_names_and_limits_the_tokens(admin: dict[str, An
     assert {"aiagenthub-chat", "aiagenthub-desk"} <= clients.keys()
     for name in ("aiagenthub", "aiagenthub-chat", "aiagenthub-desk"):
         assert clients[name]["fullScopeAllowed"] is False, name
+    # 로그인은 콘솔의 주소로 돌아오는 인가 코드와 PKCE뿐이다(contracts/identity/README.md의 표).
+    callback = f"http://localhost:{stack.env['CONSOLE_PORT']}/callback"
+    for name in ("aiagenthub-chat", "aiagenthub-desk"):
+        client = clients[name]
+        assert client["enabled"] is client["publicClient"] is client["standardFlowEnabled"] is True
+        assert client["redirectUris"] == [callback] and client["webOrigins"] == [], name
+        assert client["attributes"]["pkce.code.challenge.method"] == "S256", name
+    for name in ("aiagenthub", "admin-cli"):
         assert clients[name]["standardFlowEnabled"] is False, name
+    # Keycloak이 스스로 만드는 것까지 어느 클라이언트에도 비밀번호 방식이 없다.
+    for client in clients.values():
+        assert client["directAccessGrantsEnabled"] is False, client["clientId"]
+        assert client["implicitFlowEnabled"] is False, client["clientId"]
+    # 관리 화면은 master 영역의 것을 쓴다.
+    assert clients["security-admin-console"]["enabled"] is False
+    assert (realm["ssoSessionIdleTimeout"], realm["ssoSessionMaxLifespan"]) == (1800, 36000)
+    assert realm["revokeRefreshToken"] is False
     # 토큰의 수명을 클라이언트가 늘리지 않는다.
     for client in clients.values():
         assert not client.get("serviceAccountsEnabled"), client["clientId"]
@@ -283,6 +304,58 @@ def test_running_realm_keeps_the_names_and_limits_the_tokens(admin: dict[str, An
     profile = {item["name"]: item for item in admin["users/profile"]["attributes"]}
     assert profile["owns"]["permissions"]["edit"] == ["admin"]
     assert profile["username"]["permissions"]["edit"] == ["admin"]
+
+
+@pytest.mark.parametrize("client", ["aiagenthub-chat", "aiagenthub-desk", "admin-cli"])
+def test_password_alone_does_not_get_a_token(stack: Stack, client: str) -> None:
+    """맞는 비밀번호를 토큰 발급 주소에 바로 넣어도 거절된다."""
+    passwords = json.loads((stack.local / "keycloak/user-passwords.json").read_bytes())
+    form = f"grant_type=password&client_id={client}&username={REQUESTER}&password="
+    url = f"{stack.keycloak}/realms/aiagenthub/protocol/openid-connect/token"
+    # 답은 단언에 넣지 않는다. 방식이 켜져 있으면 토큰이 들어 있다.
+    status, answer = http("POST", url, body=Secret(form + passwords[REQUESTER]))
+    error = answer.get("error")
+    assert (status, error) == (400, "unauthorized_client")
+
+
+def test_login_screen_needs_pkce_and_the_exact_address(stack: Stack) -> None:
+    callback = f"http://localhost:{stack.env['CONSOLE_PORT']}/callback"
+    url = f"{stack.keycloak}/realms/aiagenthub/protocol/openid-connect/auth"
+    pkce = {"code_challenge": "x" * 43, "code_challenge_method": "S256"}
+
+    def ask(client: str, back: str, more: dict[str, str]) -> tuple[int, str]:
+        query = {"response_type": "code", "scope": "openid", "client_id": client}
+        query |= {"redirect_uri": back}
+        answer = httpx.get(url, params=query | more, trust_env=False)
+        return answer.status_code, answer.headers.get("location", "")
+
+    for client in ("aiagenthub-chat", "aiagenthub-desk"):
+        assert ask(client, callback, pkce) == (200, "")
+        status, location = ask(client, callback, {})
+        assert status == 302 and location.startswith(f"{callback}?error=invalid_request"), location
+        for back in (
+            "http://localhost:9/callback",
+            callback.replace("localhost", "127.0.0.1"),
+            f"{callback}/more",
+        ):
+            assert ask(client, back, pkce) == (400, ""), back
+
+
+def test_login_command_says_only_why_it_failed(stack: Stack, tmp_path: Path) -> None:
+    """틀린 비밀번호와 다른 포트. 토큰 파일을 만들지 않고 비밀번호와 Keycloak의 답을 내지 않는다."""
+    wrong = f"wrong-{secrets.token_hex(12)}"
+    (tmp_path / "keycloak").mkdir()
+    (tmp_path / "keycloak/user-passwords.json").write_text(json.dumps({"staff-jung": wrong}))
+    file = tmp_path / "token"
+    command = [sys.executable, str(TOOLS / "login.py"), "chat", "staff-jung", str(file)]
+    command += ["--url", stack.keycloak, "--local-dir", str(tmp_path)]
+    result = stack.call(*command)
+    assert (result.returncode, result.stdout) == (1, "")
+    assert result.stderr == "로그인하지 못했다(HTTP 200)\n"
+    result = stack.call("env", "CONSOLE_PORT=9", *command)
+    assert (result.returncode, result.stdout) == (1, "")
+    assert result.stderr.startswith("로그인 화면을 받지 못했다(HTTP 400)")
+    assert len(result.stderr.splitlines()) == 1 and not file.exists()
 
 
 def test_realm_has_the_people_of_the_stage1_policy(stack: Stack, admin: dict[str, Any]) -> None:
