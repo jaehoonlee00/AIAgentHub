@@ -110,7 +110,7 @@ infra/tools/stage2.sh logs openbao    # 다른 Compose 명령. compose.sh와 쓰
 make reset-ledger COMPOSE=./infra/tools/stage2.sh
 ```
 
-프로젝트 이름(`aiagenthub-stage2`), 볼륨, 비밀의 디렉터리(`infra/.local/stage2/`)가 단계 1과 다르다. 단계 1의 DB에는 확인하지 않은 이름의 세션과 신청이 있어서 이어 쓰지 않는다. 볼륨은 프로젝트 이름으로만 나뉘므로 `up.sh --stage2`는 `COMPOSE_PROJECT_NAME`이나 `-p`로 온 이름이 단계 1의 것(`aiagenthub`)이면 아무것도 건드리지 않고 멈춘다. `stage2.sh`로 다른 명령을 부를 때는 보지 않는다. 호스트의 포트는 같으므로 둘을 함께 띄우려면 한쪽의 포트를 바꾼다.
+프로젝트 이름(`aiagenthub-stage2`), 볼륨, 비밀의 디렉터리(`infra/.local/stage2/`)가 단계 1과 다르다. 단계 1의 DB에는 확인하지 않은 이름의 세션과 신청이 있어서 이어 쓰지 않는다. 볼륨은 프로젝트 이름으로만 나뉘므로 `up.sh --stage2`는 `COMPOSE_PROJECT_NAME`이나 `-p`로 온 이름이 단계 1의 것(`aiagenthub`)이면 아무것도 건드리지 않고 멈춘다. `.env`에는 `COMPOSE_PROJECT_NAME`을 두지 않는다. 두 단계가 함께 읽어 이름이 같아지고, `aiagenthub`가 아닌 이름은 거절에도 걸리지 않는다. 다른 이름은 `-p`로 준다. `stage2.sh`로 다른 명령을 부를 때는 보지 않는다. 호스트의 포트는 같으므로 둘을 함께 띄우려면 한쪽의 포트를 바꾼다.
 
 ```mermaid
 flowchart LR
@@ -276,7 +276,7 @@ make up
 단계 2의 구성이 더하는 열하나는 위 "단계 2: 로그인과 금고"에 있다. Langfuse를 합치면 `langfuse-backend`와 `langfuse-ui`가 더해진다(`infra/langfuse/README.md`).
 
 - 정책 엔진으로 가는 네트워크는 둘이다. 하나로 두면 `contract-check`에서 `approvals`에 닿아, 검사 서비스를 장악한 쪽이 책임자의 이름을 적어 승인할 수 있다(ADR-T095-01).
-- `internal` 네트워크에만 붙은 컨테이너는 포트를 열 수 없어 `postgres-port`와 `approvals-port`를 따로 두었다. 하나를 함께 쓰면 승인 창구가 PostgreSQL에 닿는다. 주소 변환을 꺼서 바깥과 연결을 맺지 못하지만 완전한 차단은 아니다. 응답이 필요 없는 패킷과 이 컴퓨터로 가는 연결은 막지 않는다. 이름 풀이도 남는다. 이런 네트워크의 컨테이너는 Docker의 DNS로 바깥 이름을 풀 수 있어, 승인 창구가 장악되면 이름 풀이에 실어 적은 양의 자료를 내보낼 수 있다. 승인 창구에 비밀이 없고 `postgres-port`도 같은 방식이라 막지 않았다. 폐쇄망 검증에서 다시 본다.
+- `internal` 네트워크에만 붙은 컨테이너는 포트를 열 수 없어 `postgres-port`와 `approvals-port`를 따로 두었다. 하나를 함께 쓰면 승인 창구가 PostgreSQL에 닿는다. 주소 변환을 꺼서 바깥과 연결을 맺지 못하지만 완전한 차단은 아니다. 응답이 필요 없는 패킷과 이 컴퓨터로 가는 연결은 막지 않는다. 이름 풀이도 남는다. 이런 네트워크의 컨테이너는 Docker의 DNS로 바깥 이름을 풀 수 있어, 승인 창구가 장악되면 이름 풀이에 실어 적은 양의 자료를 내보낼 수 있다. 승인 창구에 비밀이 없고 `postgres-port`도 같은 방식이라 막지 않았다. `console-port`도 같은 방식인데, 콘솔의 메모리에는 로그인한 사람들의 토큰이 있어 콘솔이 장악되면 그것도 이 길로 나갈 수 있다. 콘솔이 장악되는 위험은 ADR-T128-01이 받아들였다. 폐쇄망 검증에서 다시 본다.
 - `internal`은 컨테이너에서 이 컴퓨터로 가는 연결까지 막지는 않는다. 모든 주소(`0.0.0.0`)에 연 이 컴퓨터의 서비스에는 닿을 수 있다.
 - `~/.docker/config.json`에 `proxies`가 있으면 Docker가 `HTTP_PROXY`, `HTTPS_PROXY`를 모든 컨테이너에 넣는다. `compose config`에는 보이지 않는다. 이 구성을 띄울 때는 그 설정을 쓰지 않는다.
 - 밖에 여는 포트는 진입 API(`API_PORT`, 8000), 승인 창구(`APPROVALS_PORT`, 8010), PostgreSQL(`POSTGRES_PORT`, 5432), Langfuse 화면(`LANGFUSE_PORT`, 3000), 단계 2의 Keycloak(`KEYCLOAK_PORT`, 18080)과 콘솔(`CONSOLE_PORT`, 8020)이고 모두 `127.0.0.1`에만 연다.
@@ -304,7 +304,7 @@ make up
 
 내려받는 일은 이미지를 만들 때 끝나고 띄운 뒤에는 없다. 파이썬 패키지는 `uv.lock`의 해시로, agentgateway는 `scripts/agentgateway.env`의 SHA-256으로, OPA는 `scripts/opa.env`의 SHA-256으로, 화면을 만드는 npm 꾸러미는 `apps/console/web/package-lock.json`의 해시로 확인한다(OPA의 값은 `compose.yaml`에 옮겨 적었고 같은지는 `tests/test_compose.py`가 본다). 바탕 이미지(파이썬, Node, 데비안, PostgreSQL)는 태그만, 이미지를 만들 때 쓰는 `uv`는 버전만 고정했다. 같은 태그의 내용이 바뀌면 알아채지 못한다. PoC라서 생략한 것이다.
 
-폐쇄망에서는 `.env`의 `PYTHON_IMAGE`, `GATEWAY_BASE_IMAGE`, `OPA_BASE_IMAGE`, `POSTGRES_IMAGE`, `KEYCLOAK_IMAGE`, `OPENBAO_IMAGE`, `NODE_IMAGE`, `PACKAGE_INDEX_URL`, `NPM_REGISTRY_URL`, `AGENTGATEWAY_DOWNLOAD_BASE`, `OPA_DOWNLOAD_BASE`를 내부 주소로 바꾼다. `OPA_DOWNLOAD_BASE`에는 `v<버전>/opa_linux_<amd64|arm64>_static`을 주는 주소를 적는다(`scripts/fetch-opa.sh`가 읽는 것과 같은 변수다). 내부 저장소가 사설 인증서를 쓰면 `BUILD_CA_FILE`에 인증서 묶음의 경로를 준다. 패키지를 받을 때만 쓰고 이미지에 남지 않는다. Docker가 저장소 밖의 파일이라 읽기를 거부하면(`additional privileges requested`) `infra/.local/`에 복사해 그 경로를 준다. 이미지와 agentgateway는 Docker 데몬이 받으므로 데몬이 그 인증서를 믿어야 한다.
+폐쇄망에서는 `.env`의 `PYTHON_IMAGE`, `GATEWAY_BASE_IMAGE`, `OPA_BASE_IMAGE`, `POSTGRES_IMAGE`, `KEYCLOAK_IMAGE`, `OPENBAO_IMAGE`, `NODE_IMAGE`, `PACKAGE_INDEX_URL`, `NPM_REGISTRY_URL`, `AGENTGATEWAY_DOWNLOAD_BASE`, `OPA_DOWNLOAD_BASE`를 내부 주소로 바꾼다. `OPA_DOWNLOAD_BASE`에는 `v<버전>/opa_linux_<amd64|arm64>_static`을 주는 주소를 적는다(`scripts/fetch-opa.sh`가 읽는 것과 같은 변수다). 주소에 사용자 이름과 비밀번호를 적지 않는다. 이미지를 만든 기록에 남는다. 내부 저장소가 사설 인증서를 쓰면 `BUILD_CA_FILE`에 인증서 묶음의 경로를 준다. 패키지를 받을 때만 쓰고 이미지에 남지 않는다. Docker가 저장소 밖의 파일이라 읽기를 거부하면(`additional privileges requested`) `infra/.local/`에 복사해 그 경로를 준다. 이미지와 agentgateway는 Docker 데몬이 받으므로 데몬이 그 인증서를 믿어야 한다.
 
 클라우드 세션에서는 root로 `dockerd`를 먼저 띄우고 `BUILD_CA_FILE=/root/.ccr/ca-bundle.crt`를 준다. `make check-integration`에도 필요하다. 띄울 때는 아래 "클라우드 세션에서"의 명령이 이 값을 대신 준다.
 

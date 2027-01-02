@@ -35,7 +35,7 @@ if [ -n "$stage2" ]; then
       ;;
     aiagenthub)
       echo "단계 2를 단계 1의 프로젝트 이름(aiagenthub)으로 띄우지 않는다. 단계 1의 DB를 이어 쓰게 된다." >&2
-      echo "-p와 COMPOSE_PROJECT_NAME(셸과 .env)을 빼거나 다른 이름을 준다." >&2
+      echo "COMPOSE_PROJECT_NAME을 셸과 .env에서 뺀다. .env는 두 단계가 함께 읽는다. 다른 이름은 -p로 준다." >&2
       exit 1
       ;;
   esac
