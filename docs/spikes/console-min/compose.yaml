@@ -1,0 +1,66 @@
+# 버릴 구성. 단계 2의 종단 시험 구성에 덧붙인다(설명은 docs/spikes/console-check.md).
+# 브라우저 -> console -> api-hop -> runtime
+#                    -> approvals, keycloak
+x-python: &python
+  image: aiagenthub-python:local
+  pull_policy: never
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  volumes:
+    - { type: bind, source: docs/spikes/console-min, target: /spike, read_only: true }
+
+services:
+  console: &console
+    <<: *python
+    command: [python, /spike/server.py]
+    environment: &settings
+      CONSOLE_ORIGIN: http://127.0.0.1:18020
+      OIDC_ISSUER: http://127.0.0.1:${KEYCLOAK_PORT:-18080}/realms/aiagenthub
+      OIDC_BACKCHANNEL: http://keycloak:8080/realms/aiagenthub
+      API_URL: http://api-hop:8000
+      DESK_URL: http://approvals:8010
+    networks: [console-hop, console-desk, console-identity, console-port]
+    ports: ["127.0.0.1:18020:8020"]
+
+  # runtime과 네트워크를 함께 쓰는 것은 이 중계뿐이다. runtime만 부르므로 여기에 닿아도 얻는 것이 없다.
+  api-hop:
+    <<: *python
+    command: [python, /spike/hop.py, "8000", runtime, "8000"]
+    networks: [console-hop, console-api]
+
+  # 견줄 것. 중계 없이 runtime의 네트워크에 바로 붙인 콘솔이다.
+  console-flat:
+    <<: *console
+    environment:
+      <<: *settings
+      API_URL: http://runtime:8000
+    networks: [console-api, console-desk, console-identity]
+    ports: !reset []
+
+  # 견줄 것. nginx의 기본값과 모으기를 끈 것
+  nginx:
+    image: nginx:1.30-alpine
+    depends_on: [api-hop]
+    restart: on-failure
+    volumes:
+      - { type: bind, source: docs/spikes/console-min/nginx.conf, target: /etc/nginx/nginx.conf, read_only: true }
+    networks: [console-hop, console-port]
+    ports: ["127.0.0.1:18021:8021", "127.0.0.1:18022:8022"]
+
+  runtime:
+    networks: [console-api]
+  approvals:
+    networks: [console-desk]
+  keycloak:
+    networks: [console-identity]
+
+networks:
+  console-api: { internal: true }
+  console-hop: { internal: true }
+  console-desk: { internal: true }
+  console-identity: { internal: true }
+  console-port:
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
