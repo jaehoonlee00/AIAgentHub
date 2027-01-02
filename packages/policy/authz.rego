@@ -1,5 +1,5 @@
 # OPA의 API 가운데 열어 둘 것. opa run --authorization=basic일 때 요청마다 묻는다.
-# 판정을 묻는 세 경로와 GET /health만 받는다. 약속은 contracts/policy/README.md의 "OPA를 띄우는 방법"에 있다.
+# 판정을 묻는 네 경로와 GET /health만 받는다. 약속은 contracts/policy/README.md의 "OPA를 띄우는 방법"에 있다.
 package system.authz
 
 default allow := false
@@ -12,6 +12,7 @@ allow if {
 		["v1", "data", "aiagenthub", "transfer", "request"],
 		["v1", "data", "aiagenthub", "transfer", "decide"],
 		["v1", "data", "aiagenthub", "transfer", "list"],
+		["v1", "data", "aiagenthub", "transfer", "view"],
 	}
 	no_params
 }

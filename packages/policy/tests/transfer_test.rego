@@ -321,6 +321,105 @@ test_list_returns_every_department_in_order if {
 	result.departments == ["영업2팀", "영업3팀"]
 }
 
+# --- 처리 기록의 조회. 신청한 사람, 보내는 부서의 책임자, 운영자(ADR-0019)
+
+view_input(id, requested_by, from_department) := {
+	"rule": "view",
+	"subject": {"id": id},
+	"request": {
+		"request_id": "TRQ-7K2M9QXA",
+		"requested_by": requested_by,
+		"from_department": from_department,
+	},
+}
+
+missing_view(id) := {"rule": "view", "subject": {"id": id}, "request": null}
+
+ask_view(question) := answer if {
+	answer := transfer.view with input as question
+}
+
+# 모든 사람과 모든 부서. 신청한 사람과 보내는 부서의 책임자 말고는 아무도 보지 못한다.
+test_view_allowed_only_for_the_requester_and_the_owner if {
+	every department, owner in owner_of {
+		every requested_by in requesters {
+			every id in everyone {
+				result := transfer.view with input as view_input(id, requested_by, department)
+				result == expected_view(id, {requested_by, owner})
+			}
+		}
+	}
+}
+
+expected_view(id, related) := allowed if id in related
+
+expected_view(id, related) := denied("not_related") if not id in related
+
+# 받는 부서의 책임자도 관계없는 사람이다. 물음에 받는 부서를 넣어도 읽지 않는다.
+test_view_denied_for_the_owner_of_the_receiving_department if {
+	question := json.patch(view_input("lead-yoon", "fin-kim", "영업2팀"), [{"op": "add", "path": "/request/to_department", "value": "영업3팀"}])
+	ask_view(question) == denied("not_related")
+}
+
+# 없는 번호의 답은 볼 수 없는 번호의 답과 같다.
+test_view_of_a_missing_request_is_denied_like_an_unrelated_one if {
+	every id in everyone {
+		ask_view(missing_view(id)) == denied("not_related")
+	}
+	ask_view(missing_view("staff-jung")) == ask_view(view_input("staff-jung", "fin-kim", "영업2팀"))
+}
+
+# 단계 1에서는 자료에 없는 이름이 자기 신청이라고 해도, 운영자라고 해도 보지 못한다.
+test_view_from_a_name_the_policy_does_not_know_is_denied if {
+	ask_view(view_input("ops-han", "ops-han", "영업2팀")) == denied("not_permitted")
+	ask_view(missing_view("ops-han")) == denied("not_permitted")
+	forged := {"id": "ops-han", "roles": ["session_operator"], "owns": ["영업2팀"]}
+	ask_view(object.union(view_input("ops-han", "fin-kim", "영업2팀"), {"subject": forged})) == denied("not_permitted")
+}
+
+test_view_ignores_roles_and_owns_in_the_input_with_policy_data if {
+	forged := {"id": "staff-jung", "roles": ["session_operator"], "owns": ["영업2팀"]}
+	ask_view(object.union(view_input("staff-jung", "fin-kim", "영업2팀"), {"subject": forged})) == denied("not_related")
+}
+
+test_view_asked_with_another_rule_is_denied if {
+	every rule in {"request", "decide", "list", null} {
+		every id in {"fin-kim", "lead-park", "staff-jung"} {
+			ask_view(object.union(view_input(id, "fin-kim", "영업2팀"), {"rule": rule})) == denied("not_permitted")
+			ask_view(object.union(missing_view(id), {"rule": rule})) == denied("not_permitted")
+		}
+	}
+	ask_view(json.remove(view_input("fin-kim", "fin-kim", "영업2팀"), ["/rule"])) == denied("not_permitted")
+	ask_list(view_input("lead-park", "fin-kim", "영업2팀")) == denied("not_permitted")
+	ask_decide(view_input("lead-park", "fin-kim", "영업2팀")) == denied("not_permitted")
+	ask_request(view_input("fin-kim", "fin-kim", "영업2팀")) == denied("not_permitted")
+}
+
+# 모든 조건을 채운 사람으로 물어, 거부가 물음의 모양 때문임을 본다.
+view_malformed_requests := [
+	{},
+	[],
+	"TRQ-7K2M9QXA",
+	true,
+	{"from_department": "영업2팀"},
+	{"requested_by": "lead-park"},
+	{"requested_by": "", "from_department": "영업2팀"},
+	{"requested_by": null, "from_department": "영업2팀"},
+	{"requested_by": ["lead-park"], "from_department": "영업2팀"},
+	{"requested_by": "lead-park", "from_department": ""},
+	{"requested_by": "lead-park", "from_department": null},
+	{"requested_by": "lead-park", "from_department": ["영업2팀"]},
+]
+
+test_view_with_missing_or_malformed_parts_is_denied if {
+	ask_view(view_input("lead-park", "lead-park", "영업2팀")) == allowed
+	every request in view_malformed_requests {
+		ask_view({"rule": "view", "subject": {"id": "lead-park"}, "request": request}) == denied("not_permitted")
+	}
+	ask_view({"rule": "view", "subject": {"id": "lead-park"}}) == denied("not_permitted")
+	ask_view({"rule": "view", "request": null}) == denied("not_permitted")
+}
+
 # --- 단계 2. 역할과 부서를 물음에서 읽는다. 단계 2의 자료(data-token/)와 같은 값이다(integration/이 견준다).
 
 token_org := {"identity_source": "token", "transfer": {"per_request_limit": 3000000}, "users": {}}
@@ -508,6 +607,115 @@ test_data_without_an_identity_source_gives_the_bare_default if {
 	decide == bare
 	list := transfer.list with input as list_input("lead-park") with data.aiagenthub.org as unknown
 	list == bare
+}
+
+# --- 단계 2의 처리 기록 조회. 신원은 모두 물음에서 온다.
+
+token_view(who, request) := answer if {
+	question := {"rule": "view", "subject": who, "request": request}
+	answer := transfer.view with input as question with data.aiagenthub.org as token_org
+}
+
+token_allowed := {"allow": true, "data_version": token_version, "identity_source": "token"}
+
+token_denied(reason) := {"allow": false, "reason": reason, "data_version": token_version, "identity_source": "token"}
+
+viewed_request := {"request_id": "TRQ-7K2M9QXA", "requested_by": "fin-kim", "from_department": "영업2팀"}
+
+# AC-M4-09의 여섯 사람.
+test_token_view_for_the_three_who_may_and_the_three_who_may_not if {
+	every who in [
+		subject("fin-kim", ["finance_officer"], []),
+		subject("lead-park", [], ["영업2팀"]),
+		subject("ops-han", ["session_operator"], []),
+	] {
+		token_view(who, viewed_request) == token_allowed
+	}
+	every who in [
+		subject("lead-yoon", [], ["영업3팀"]),
+		subject("lead-choi", ["finance_officer"], ["영업1팀"]),
+		subject("staff-jung", [], []),
+		{"id": "staff-jung"},
+	] {
+		token_view(who, viewed_request) == token_denied("not_related")
+	}
+}
+
+# 역할이 실리지 않아도 자기 신청은 본다.
+test_token_view_of_ones_own_request_needs_no_role if {
+	token_view({"id": "fin-kim"}, viewed_request) == token_allowed
+}
+
+# 없는 번호는 운영자에게도 거부다.
+test_token_view_of_a_missing_request_is_denied_for_everyone if {
+	every who in [
+		subject("fin-kim", ["finance_officer"], []),
+		subject("lead-park", [], ["영업2팀"]),
+		subject("ops-han", ["session_operator"], []),
+		subject("staff-jung", [], []),
+	] {
+		token_view(who, null) == token_denied("not_related")
+	}
+}
+
+test_token_view_compares_names_and_roles_exactly if {
+	every who in [
+		subject("FIN-KIM", [], []),
+		subject("fin-kim ", [], []),
+		subject("fin", [], []),
+		subject("x", ["operator"], []),
+		subject("x", ["SESSION_OPERATOR"], []),
+		subject("x", ["영업2팀"], ["session_operator"]),
+		subject("x", [], ["영업2"]),
+	] {
+		token_view(who, viewed_request) == token_denied("not_related")
+	}
+}
+
+test_token_view_with_malformed_parts_is_denied_even_for_an_operator if {
+	all := subject("lead-park", ["session_operator"], ["영업2팀", "", null])
+	every request in view_malformed_requests {
+		token_view(all, request) == token_denied("not_permitted")
+	}
+}
+
+# 이름이 없으면 없는 값끼리 견주지 않고, 운영자여도 거부다.
+test_token_view_without_a_name_is_denied if {
+	every id in ["", null, 7, ["fin-kim"]] {
+		who := subject(id, ["session_operator"], ["영업2팀"])
+		every request in [viewed_request, object.union(viewed_request, {"requested_by": id}), null] {
+			token_view(who, request) == token_denied("not_permitted")
+		}
+	}
+	token_view({"roles": ["session_operator"], "owns": ["영업2팀"]}, viewed_request) == token_denied("not_permitted")
+}
+
+# 역할과 부서 가운데 하나라도 목록이 아니면 다른 조건이 맞아도 거부다.
+test_token_view_with_malformed_roles_or_owns_is_denied if {
+	every bad in ["session_operator", null, {"session_operator": true}, 7] {
+		token_view(subject("fin-kim", bad, ["영업2팀"]), viewed_request) == token_denied("not_permitted")
+		token_view(subject("fin-kim", ["session_operator"], bad), viewed_request) == token_denied("not_permitted")
+	}
+}
+
+# 다른 방식의 자료, 섞인 자료, 깨진 자료로는 아무도 보지 못한다.
+test_view_with_mixed_or_broken_data_is_denied if {
+	who := subject("fin-kim", ["session_operator"], ["영업2팀"])
+	question := {"rule": "view", "subject": who, "request": viewed_request}
+	every document in [
+		object.union(org, {"identity_source": "token"}),
+		object.union(org, {"identity_source": "header"}),
+		json.patch(org, [{"op": "replace", "path": "/users", "value": {}}]),
+		{"identity_source": "policy_data"},
+		null, {}, [], "org",
+	] {
+		result := transfer.view with input as question with data.aiagenthub.org as document
+		result.allow == false
+		result.reason == "not_permitted"
+	}
+	unknown := json.remove(org, ["/identity_source"])
+	bare := transfer.view with input as question with data.aiagenthub.org as unknown
+	bare == {"allow": false, "reason": "not_permitted"}
 }
 
 # --- 자료가 깨졌을 때. 자료가 아예 없을 때(판이 없는 기본값)는 integration/의 시험이 진짜 OPA로 본다.
