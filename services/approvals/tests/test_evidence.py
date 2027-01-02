@@ -139,9 +139,13 @@ def test_a_tool_call_is_read_as_the_contract_says() -> None:
 
     # 신원이 빠져도 되는 줄에서는 스키마가 call_id의 형식을 보지 않는다. 코드는 언제나 본다.
     def call_id(line: Any) -> bool:
-        return bool(re.fullmatch(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", line["audit.call_id"]))
+        return bool(
+            re.fullmatch(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", line["audit.call_id"])
+        )
 
-    optional = {(): ["audit.is_error", "audit.step_id", "error", "reason", "http.version"]}
+    optional: dict[tuple[Any, ...], list[str]] = {
+        (): ["audit.is_error", "audit.step_id", "error", "reason", "http.version"]
+    }
     passed = {key: value for key, value in example.items() if key not in ("error", "reason")}
     for base in (example, passed):
         taken, refused = compare(
