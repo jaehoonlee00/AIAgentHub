@@ -20,9 +20,10 @@
         "over_limit",
         "not_budget_owner",
         "self_approval",
+        "not_related",
         "not_permitted"
       ],
-      "description": "allow가 false일 때만 있다. not_requester: 신청할 수 있는 역할이 아니다. over_limit: 건당 한도를 넘었다. not_budget_owner: 보내는 부서의 예산 책임자가 아니다(목록에서는 책임지는 부서가 없다). self_approval: 자기가 낸 신청이다. not_permitted: 그 밖의 모든 것(정책에 없는 것은 거부)"
+      "description": "allow가 false일 때만 있다. not_requester: 신청할 수 있는 역할이 아니다. over_limit: 건당 한도를 넘었다. not_budget_owner: 보내는 부서의 예산 책임자가 아니다(목록에서는 책임지는 부서가 없다). self_approval: 자기가 낸 신청이다. not_related: 처리 기록을 볼 사람이 아니거나 그런 신청이 없다(view. M4부터). not_permitted: 그 밖의 모든 것(정책에 없는 것은 거부)"
     },
     "departments": {
       "type": "array",

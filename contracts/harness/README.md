@@ -176,6 +176,22 @@ M3에서 시연 에이전트가 전용 신청(`request_budget_transfer`)을 부�
 | `control_denied` | 이 도구는 쓸 수 없다. 접수되지 않았다 |
 | `rate limit exceeded` | 이 실행에서 낼 수 있는 신청의 수를 넘었다. 접수되지 않았다. 이 실행에서는 다시 신청하지 않는다 |
 
+**이벤트의 `denial`** (M4부터. ADR-T128-05). `boundary_denied`의 `tool.completed`에 위 표의 어느 줄이었는지를 이름으로 싣는다. 화면이 고정 문구를 읽어 까닭을 짐작하지 않게 하려는 것이다.
+
+| 낱말 | `denial` |
+|---|---|
+| `policy_denied not_requester` | `not_requester` |
+| `policy_denied over_limit` | `over_limit` |
+| `policy_denied`(그 밖) | `policy_denied` |
+| `contract_violation` | `contract_violation` |
+| `policy_unchecked`, `contract_unchecked`, `guardrail check failed` | `unchecked` |
+| `control_denied` | `not_allowed` |
+| `rate limit exceeded` | `rate_limited` |
+
+- 이벤트에만 싣는다. **모델에게 주는 글은 한 글자도 바꾸지 않는다.** 스팬에도 더하지 않는다.
+- 세션의 이벤트를 읽는 사람은 지금도 `result`의 문구로 같은 것을 안다. 새로 드러나는 것이 없다.
+- M3에서 저장된 이벤트에는 없다. 읽는 쪽은 없으면 까닭을 모르는 거부로 본다.
+
 - 문구는 하네스의 코드에 둔다. 사용자 이름, 부서 이름, 금액, 한도의 값을 넣지 않는다.
 - 모두 "접수되지 않았다"를 담는다. 모델이 거부된 신청을 접수됐다고 답하지 않게 하려는 것이다(AC-M3-04, AC-M3-21).
 - **게이트웨이를 거친 글이 오는 꼴**(T-088이 agentgateway 1.8.1에 하네스를 붙여 확인했다. `services/harness/tests/test_gateway.py`). 검사 서비스가 답한 거부는 도구의 오류 결과(`isError`)로, **앞에 붙는 글 없이** `reason` 그대로 온다. `mcp: mcpGuardrails rejected: `는 감사 기록에만 붙는다. `guardrail check failed`는 `isError`가 아니라 JSON-RPC 오류(`-32603`)의 글로 온다. 하네스는 `isError`의 글에서는 표의 낱말을 모두, 글의 어디에 있어도 찾는다. JSON-RPC 오류의 글에서는 `guardrail check failed` 하나만 찾는다. 그 자리로 오는 것이 확인된 낱말이 그것뿐이고, 다른 JSON-RPC 오류는 쓰기 호출이 닿은 뒤에 난 것일 수 있어 "접수되지 않았다"고 말할 수 없다(그런 것은 4번의 문구를 받는다). JSON-RPC 오류의 글은 낱말을 찾는 데만 쓰고 모델에게 주지 않는다("하네스가 지킬 것" 6번). `guardrail check failed`에서 "접수되지 않았다"가 참인 것은 검사가 요청에만 걸리기 때문이다(기준 설정의 `tools/call: request`). 응답에 검사를 거는 변경은 이 표를 함께 본다.

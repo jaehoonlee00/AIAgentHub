@@ -1,0 +1,331 @@
+openapi: 3.1.0
+info:
+  title: AIAgentHub 콘솔의 서버
+  version: 0.1.0
+  description: |
+    콘솔의 화면과 브라우저에 여는 길이다(M4부터). 사람을 로그인시키고, 정해진 요청만 진입 API와 승인 창구로 넘긴다.
+
+    - 권한을 판정하지 않는다. 판정은 넘겨받은 서비스가 로그인 토큰으로 한다.
+    - 토큰은 이 서버의 메모리에만 있다. 답에 싣지 않는다.
+    - 여기 적힌 경로와 메서드만 받는다. 나머지는 404 `not_found`나 405다. 넘길 곳의 주소를 요청에서 만들지 않는다.
+    - `/api`와 `/desk` 아래의 답은 넘겨받은 서비스의 상태, 본문, `Content-Type` 그대로다. 본문의 형식은 `contracts/api/openapi.yaml`과 `contracts/approvals/openapi.yaml`에 있다.
+    - 지킬 것은 README.md에 있다.
+servers:
+  - url: http://localhost:8020
+security:
+  - SessionCookie: []
+    PageKey: []
+paths:
+  /:
+    get:
+      operationId: screenHome
+      summary: 화면의 빈 문서. 로그인하지 않아도 같다
+      security: []
+      responses:
+        '200': { $ref: '#/components/responses/Screen' }
+  /sessions/{session_id}:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+    get:
+      operationId: screenSession
+      summary: 화면의 빈 문서. 로그인하지 않아도 같다
+      security: []
+      responses:
+        '200': { $ref: '#/components/responses/Screen' }
+        '404': { $ref: '#/components/responses/NoScreen' }
+  /approvals:
+    get:
+      operationId: screenApprovals
+      summary: 화면의 빈 문서. 로그인하지 않아도 같다
+      security: []
+      responses:
+        '200': { $ref: '#/components/responses/Screen' }
+  /approvals/{request_id}:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      operationId: screenApproval
+      summary: 화면의 빈 문서. 로그인하지 않아도 같다
+      security: []
+      responses:
+        '200': { $ref: '#/components/responses/Screen' }
+        '404': { $ref: '#/components/responses/NoScreen' }
+  /transfers/{request_id}:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      operationId: screenTransfer
+      summary: 화면의 빈 문서. 로그인하지 않아도 같다
+      security: []
+      responses:
+        '200': { $ref: '#/components/responses/Screen' }
+        '404': { $ref: '#/components/responses/NoScreen' }
+  /assets/{name}:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        schema: { type: string, pattern: '^[A-Za-z0-9._-]+$', maxLength: 200 }
+    get:
+      operationId: asset
+      summary: 화면의 스크립트, 모양, 글꼴, 그림. 서버가 뜰 때 읽은 목록에서만 준다
+      security: []
+      responses:
+        '200':
+          description: '파일. `Cache-Control: public, max-age=31536000, immutable`'
+        '404': { $ref: '#/components/responses/Problem' }
+  /healthz:
+    get:
+      operationId: health
+      summary: 서버가 떠 있는지. Keycloak이나 두 서비스에 닿는지는 보지 않는다
+      security: []
+      responses:
+        '200': { description: 떠 있다 }
+  /login:
+    get:
+      operationId: login
+      summary: 로그인을 시작한다
+      security: []
+      parameters:
+        - name: next
+          in: query
+          required: false
+          description: 로그인한 뒤 열 화면의 경로. README.md의 "화면의 주소"에 맞는 것만 쓴다. 아니면 `/`로 간다.
+          schema: { type: string, maxLength: 200 }
+      responses:
+        '303': { $ref: '#/components/responses/ToKeycloak' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /callback:
+    get:
+      operationId: callback
+      summary: Keycloak이 돌려보내는 자리. 첫째 코드를 받으면 둘째 클라이언트의 로그인으로, 둘째까지 받으면 화면으로 보낸다
+      description: 실패하면 세션을 만들지 않고 이유를 적은 화면을 준다. 코드와 state는 답에도 로그에도 싣지 않는다.
+      security: []
+      parameters:
+        - { name: state, in: query, required: false, schema: { type: string, maxLength: 200 } }
+        - { name: code, in: query, required: false, schema: { type: string, maxLength: 2000 } }
+        - { name: error, in: query, required: false, schema: { type: string, maxLength: 200 } }
+      responses:
+        '303':
+          description: 둘째 클라이언트의 로그인이나, 로그인을 시작할 때 정한 화면으로
+        '400':
+          description: 시작한 적 없는 로그인이다. 다시 로그인하는 링크가 든 고정 화면
+          content: { text/html: { schema: { type: string } } }
+        '401':
+          description: Keycloak이 거절했거나 두 토큰의 사람이 다르다. 같은 꼴의 고정 화면
+          content: { text/html: { schema: { type: string } } }
+        '503':
+          description: Keycloak에서 토큰을 받지 못했다. 같은 꼴의 고정 화면
+          content: { text/html: { schema: { type: string } } }
+  /logout:
+    post:
+      operationId: logout
+      summary: 로그아웃한다
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+      responses:
+        '200':
+          description: 콘솔의 세션은 끝났다
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [keycloak]
+                properties:
+                  keycloak:
+                    enum: [ended, unknown]
+                    description: |
+                      unknown이면 Keycloak의 로그인을 끊었는지 모른다. 화면은 이 브라우저에서 다시 로그인하면 비밀번호 없이 들어갈 수 있다고 알린다.
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /me:
+    get:
+      operationId: me
+      summary: 지금 로그인한 사람과, 이 페이지가 쓸 확인값
+      description: |
+        쿠키만으로 답하는 단 하나의 조회다. `Sec-Fetch-Site`가 있는데 `same-origin`이 아니면 403 `not_from_console`이다.
+        역할은 주지 않는다. 화면은 무엇이 되는지를 두 서비스의 답에서 안다.
+      security:
+        - SessionCookie: []
+      responses:
+        '200':
+          description: 로그인한 사람
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [user, page_key]
+                properties:
+                  user: { $ref: '../api/openapi.yaml#/components/schemas/Identifier' }
+                  page_key:
+                    type: string
+                    minLength: 32
+                    maxLength: 128
+                    description: 로그인마다 새로 만든 값. 페이지의 메모리에만 두고 `X-Console`로 보낸다.
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /api/v1/sessions:
+    get:
+      operationId: relayListSessions
+      summary: 진입 API의 listSessions
+      responses:
+        default: { $ref: '#/components/responses/Relayed' }
+    post:
+      operationId: relayCreateSession
+      summary: 진입 API의 createSession
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+      responses:
+        default: { $ref: '#/components/responses/Relayed' }
+  /api/v1/sessions/{session_id}:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+    get:
+      operationId: relayGetSession
+      summary: 진입 API의 getSession
+      responses:
+        default: { $ref: '#/components/responses/Relayed' }
+  /api/v1/sessions/{session_id}/messages:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+      - $ref: '#/components/parameters/Origin'
+    post:
+      operationId: relaySendMessage
+      summary: 진입 API의 sendMessage
+      responses:
+        default: { $ref: '#/components/responses/Relayed' }
+  /api/v1/sessions/{session_id}/resume:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+      - $ref: '#/components/parameters/Origin'
+    post:
+      operationId: relayResumeSession
+      summary: 진입 API의 resumeSession
+      responses:
+        default: { $ref: '#/components/responses/Relayed' }
+  /api/v1/sessions/{session_id}/events:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+      - name: Last-Event-ID
+        in: header
+        required: false
+        schema: { type: integer, minimum: 0 }
+    get:
+      operationId: relayStreamEvents
+      summary: 진입 API의 streamEvents. 받은 조각을 모으지 않고 바로 넘긴다
+      responses:
+        default: { $ref: '#/components/responses/Relayed' }
+  /desk/v1/transfer-requests:
+    get:
+      operationId: relayListTransferRequests
+      summary: 승인 창구의 listTransferRequests
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: 넘기는 단 하나의 질의 인자다.
+          schema: { $ref: '../approvals/openapi.yaml#/components/schemas/Status' }
+      responses:
+        default: { $ref: '#/components/responses/Relayed' }
+  /desk/v1/transfer-requests/{request_id}:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      operationId: relayGetTransferRequest
+      summary: 승인 창구의 getTransferRequest
+      responses:
+        default: { $ref: '#/components/responses/Relayed' }
+  /desk/v1/transfer-requests/{request_id}/trail:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      operationId: relayGetTransferRequestTrail
+      summary: 승인 창구의 getTransferRequestTrail
+      responses:
+        default: { $ref: '#/components/responses/Relayed' }
+  /desk/v1/transfer-requests/{request_id}/approve:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/Origin'
+    post:
+      operationId: relayApproveTransferRequest
+      summary: 승인 창구의 approveTransferRequest
+      responses:
+        default: { $ref: '#/components/responses/Relayed' }
+  /desk/v1/transfer-requests/{request_id}/reject:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/Origin'
+    post:
+      operationId: relayRejectTransferRequest
+      summary: 승인 창구의 rejectTransferRequest
+      responses:
+        default: { $ref: '#/components/responses/Relayed' }
+components:
+  securitySchemes:
+    SessionCookie:
+      type: apiKey
+      in: cookie
+      name: console_session
+      description: 불투명한 값. `HttpOnly`, `SameSite=Lax`, `Path=/`이고 `Domain`과 수명을 적지 않는다.
+    PageKey:
+      type: apiKey
+      in: header
+      name: X-Console
+      description: '`/me`가 준 `page_key`. 조회에도 싣는다. 틀리면 403 `page_outdated`다.'
+  parameters:
+    SessionId:
+      name: session_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    RequestId:
+      name: request_id
+      in: path
+      required: true
+      schema: { $ref: '../approvals/openapi.yaml#/components/schemas/RequestId' }
+    Origin:
+      name: Origin
+      in: header
+      required: true
+      description: '`CONSOLE_ORIGIN`과 글자까지 같아야 한다. 없거나 다르면 403 `not_from_console`이다.'
+      schema: { type: string }
+  responses:
+    ToKeycloak:
+      description: Keycloak의 로그인 화면으로 보낸다. `console_login` 쿠키를 심는다
+    Screen:
+      description: 화면의 `index.html`. 사람이나 번호에 따라 달라지지 않는다. `no-store`
+      content: { text/html: { schema: { type: string } } }
+    NoScreen:
+      description: 번호의 꼴이 틀렸다. 처음으로 가는 링크가 든 고정 화면
+      content: { text/html: { schema: { type: string } } }
+    Relayed:
+      description: 넘겨받은 서비스의 답 그대로. 콘솔의 서버가 스스로 낸 오류는 아래 Problem이다.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Problem:
+      description: 콘솔의 서버가 낸 오류(RFC 9457). 형식은 contracts/common.md와 같다.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+  schemas:
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        code:
+          type: string
+          description: |
+            콘솔의 서버가 내는 코드는 아래뿐이다. 넘겨받은 서비스의 코드는 그 서비스의 계약에 있다.
+            login_required 401, not_from_console 403, page_outdated 403, invalid_request 400, not_found 404, method_not_allowed 405,
+            identity_unavailable 503(Keycloak에 닿지 못했다. 아무것도 넘기지 않았다), service_unreachable 503(서비스에 연결하지 못했거나 조회의 답을 받지 못했다. 바뀐 것이 없다),
+            result_unknown 504(넘긴 뒤 답을 받지 못했다. 반영됐을 수 있다), internal_error 500.
+          examples: [login_required]
+        detail: { type: string }

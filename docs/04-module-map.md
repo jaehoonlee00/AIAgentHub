@@ -2,11 +2,12 @@
 
 경로별로 무엇을 두고 어느 역할이 맡는지 정한다. 병렬 작업의 충돌을 막는 기준이다.
 
-T-004에서 확정했다. 이 뒤로는 ADR과 함께만 바꾼다. 디렉터리는 해당 작업이 시작될 때 만든다. 모듈들이 만나는 방식은 `docs/architecture/m1.md`, `docs/architecture/m2.md`, `docs/architecture/m3.md`에 있다. M2에서 더한 줄의 이유는 `docs/decisions/ADR-T034-06-module-map-m2.md`에, M3에서 더하고 고친 줄의 이유는 `docs/decisions/ADR-T083-04-approval-desk-and-writer.md`에 있다.
+T-004에서 확정했다. 이 뒤로는 ADR과 함께만 바꾼다. 디렉터리는 해당 작업이 시작될 때 만든다. 모듈들이 만나는 방식은 `docs/architecture/m1.md`, `docs/architecture/m2.md`, `docs/architecture/m3.md`, `docs/architecture/m4.md`에 있다. M2에서 더한 줄의 이유는 `docs/decisions/ADR-T034-06-module-map-m2.md`에, M3에서 더하고 고친 줄의 이유는 `docs/decisions/ADR-T083-04-approval-desk-and-writer.md`에, M4에서 나눈 `apps/console/`의 이유는 `docs/decisions/ADR-T128-01-console-server-holds-tokens.md`에 있다.
 
 | 경로 | 내용 | 기준 구조의 자리 | 기본 담당 역할 |
 |---|---|---|---|
-| `apps/console/` | 운영 콘솔, 채팅 화면 | L6 업무 앱 | `frontend-dev` |
+| `apps/console/web/` | 콘솔의 화면(M4부터). 로그인, 대화, 승인함, 처리 기록. 브라우저에서 돈다 | L6 업무 앱 | `frontend-dev` |
+| `apps/console/server/` | 콘솔의 서버(M4부터). 사람을 로그인시키고, 토큰을 쥐고, 정해진 요청만 두 서비스로 넘긴다. 권한을 판정하지 않는다. 네트워크를 가르는 TCP 중계(`api-hop`)도 같은 묶음의 다른 실행 파일이다. 고치는 PR은 `security-reviewer` 검토를 받는다 | L6 업무 앱 | `backend-dev` |
 | `services/api/` | 진입 API. 세션, 스트리밍, 재개, 도구 토큰 서명. 하네스와 한 프로세스로 돈다(ADR-T004-01) | L3 진입 API | `backend-dev` |
 | `services/harness/` | 하네스 설정, 모델별 프로필, 트레이스 전송, 컨텍스트 컴파일러(M2부터. 정의를 모델 호출에 붙이는 미들웨어) | L4 하네스 | `backend-dev` |
 | `services/gateway/` | agentgateway의 설정(운영, 시험)과 설정 검사, 감사 기록. 승인은 여기가 아니라 `services/approvals/`가 맡는다(M3부터). 자격증명 주입은 아직 없음 | L2 도구 경계 | `backend-dev` |

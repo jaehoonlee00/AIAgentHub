@@ -9,7 +9,7 @@ info:
     - 사람의 신원을 얻는 방식은 둘이고 설정 `IDENTITY_MODE`가 고른다(`contracts/identity/README.md`). 한 프로세스는 하나만 받는다.
       - `header`(단계 1): `X-User-Id`다. 진입 API와 같은 시험용 신원이고 인증이 아니다. 그래서 호스트의 루프백에만 연다. `Authorization`이 실린 요청은 401 `missing_identity`다.
       - `oidc`(단계 2. T-106이 구현한다): Keycloak이 낸 로그인 토큰(`Authorization: Bearer`)만 받고 `X-User-Id`를 읽지 않는다. 토큰이 없거나 확인에 실패하면 401 `invalid_token`이고, 공개 키를 읽지 못해 확인하지 못하면 503 `identity_unavailable`이다. `missing_identity`는 내지 않는다. 토큰의 대상(`aud`)에 `aiagenthub-approvals`가 들어 있고 `azp`가 `aiagenthub-desk`여야 한다. **진입 API에 낸 토큰은 받지 않는다.**
-    - `Host` 헤더를 보지 않는다. `oidc`에서는 요청마다 토큰이 있어야 하고, 다른 사이트의 페이지가 브라우저를 시켜 보내는 요청에는 토큰이 실리지 않는다. 쿠키로 신원을 받지 않는 한 이것으로 막힌다. `header`에서는 루프백에 닿는 누구나 아무 이름으로 부를 수 있다는 단계 1의 한계 안에 있다.
+    - `Host` 헤더를 보지 않는다. `oidc`에서는 요청마다 토큰이 있어야 하고, 다른 사이트의 페이지가 브라우저를 시켜 보내는 요청에는 토큰이 실리지 않는다. 쿠키로 신원을 받지 않는 한 이것으로 막힌다. 콘솔(M4)은 쿠키를 쓰지만 이 서비스는 여전히 토큰만 받으므로 그대로 선다. 다른 사이트가 시킨 요청을 막는 일은 쿠키를 받는 콘솔의 서버가 한다(`contracts/console/README.md`). `header`에서는 루프백에 닿는 누구나 아무 이름으로 부를 수 있다는 단계 1의 한계 안에 있다.
     - 누가 보고 결정해도 되는지는 이 서비스의 코드가 아니라 정책(`contracts/policy/README.md`)이 정한다. 판정을 받지 못하면 거부한다.
     - 보여 주는 값은 모두 저장된 신청에서 읽는다. 요청의 본문에서 받는 것은 거절 사유뿐이다.
     - 승인은 같은 요청 안에서 실행까지 간다. 답의 `status`가 결과다.
@@ -68,6 +68,30 @@ paths:
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/transfer-requests/{request_id}/trail:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/UserId'
+    get:
+      operationId: getTransferRequestTrail
+      summary: 신청 하나의 처리 기록
+      description: |
+        M4부터(ADR-T128-03). 신청 한 건이 판정, 접수, 도구 호출, 결정, 실행을 거친 기록을 잇는다. 신청의 지금 상태도 이것으로 읽는다.
+        신청한 사람, 보내는 부서의 예산 책임자, 운영자만 본다(ADR-0019). 셋에게 내용은 같다.
+        **볼 수 없는 사람에게는 없는 번호와 똑같이 404 `request_not_found`다.** 403은 내지 않는다.
+        볼 수 있는지 가리지 못하면(정책이나 실행 서비스가 답하지 못함) 503이고 아무것도 싣지 않는다.
+        기록을 읽지 못하거나 찾지 못한 단계는 200의 그 단계에 `not_found`로 적는다.
+        읽는 순서와 잇는 규칙은 README.md의 "처리 기록의 조회"에 있다.
+      responses:
+        '200':
+          description: 처리 기록
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Trail' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
         '503': { $ref: '#/components/responses/Problem' }
   /v1/transfer-requests/{request_id}/approve:
@@ -252,9 +276,117 @@ components:
           type: [string, 'null']
           enum: [insufficient_balance, null]
           description: 실행 실패의 사유. insufficient_balance는 실행할 때 보내는 칸의 값이 금액보다 작았다는 것이다.
+        finished_at:
+          type: [string, 'null']
+          format: date-time
+          description: |
+            M4부터(ADR-T128-03). 실행이 끝난 때(실행됨이나 실행 실패). 신청 줄의 `finished_at`이다. 그 밖의 상태면 null이다.
+            실행됨이면 전용 줄의 `executed_at`과 같은 값이다(한 트랜잭션의 `now()`).
+            실행 서비스가 아직 싣지 않는 동안에는 항목이 없다. 받는 쪽은 없어도 형식에 맞는 답으로 본다.
         applied:
           type: boolean
           description: 원장에 반영됐는지. 전용의 표에 이 신청의 줄이 있는지로 읽는다. 상태의 글자에서 미루어 적지 않는다.
+    Trail:
+      type: object
+      additionalProperties: false
+      required: [request, judgement, tool_call, decision, execution]
+      description: 다섯 단계 가운데 접수(2단계)는 `request`다. 시각은 `requested_at`이다.
+      properties:
+        request: { $ref: '#/components/schemas/TransferRequest' }
+        judgement:
+          description: 1단계. 검사 서비스의 판정 기록에서 온다.
+          oneOf:
+            - { $ref: '#/components/schemas/NotFound' }
+            - type: object
+              additionalProperties: false
+              required: [state, at, outcome, policy, clauses, contract_package, contract_version]
+              properties:
+                state: { const: found }
+                at: { type: string, format: date-time }
+                outcome: { enum: [pass, violation, unchecked, denied] }
+                policy:
+                  type: object
+                  additionalProperties: false
+                  required: [outcome, reason, data_version]
+                  properties:
+                    outcome: { enum: [allow, deny, unchecked] }
+                    reason: { type: [string, 'null'], maxLength: 64 }
+                    data_version: { type: [string, 'null'], pattern: '^[0-9a-f]{64}$' }
+                clauses:
+                  type: array
+                  maxItems: 50
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [ref, result, observed]
+                    properties:
+                      ref: { type: string, maxLength: 120 }
+                      result: { enum: [pass, violated, unchecked] }
+                      observed:
+                        type: [integer, 'null']
+                        description: 판정할 때 원장에서 읽은 값(원). 값을 읽는 조항이 아니면 null
+                contract_package: { type: string, maxLength: 200 }
+                contract_version: { type: string, pattern: '^[0-9a-f]{64}$' }
+        tool_call:
+          description: 3단계. 게이트웨이의 감사 기록에서 온다.
+          oneOf:
+            - { $ref: '#/components/schemas/NotFound' }
+            - type: object
+              additionalProperties: false
+              required: [state, at, allowed, outcome]
+              properties:
+                state: { const: found }
+                at: { type: string, format: date-time }
+                allowed: { type: boolean, description: 도구 경계를 지났는지 }
+                outcome:
+                  enum: [success, failure, not_executed, unknown]
+                  description: '`contracts/gateway/README.md`의 "감사 기록"의 읽기 표. unknown은 답을 받기 전에 부른 쪽이 끊은 것이다'
+        decision:
+          type: object
+          additionalProperties: false
+          required: [state, attempts]
+          description: |
+            4단계. `state`는 받아들인 결정의 것이다. `found`: 승인 창구의 기록에서 찾았다. `not_yet`: 신청이 `pending`이다.
+            `not_found`: 신청 줄에는 결정이 있는데 기록에서 찾지 못했다, 또는 기록을 읽지 못했다(이때는 `pending`이어도 `not_found`다.
+            거부된 시도가 있었는지 모르기 때문이다). 받아들인 결정의 사람, 시각, 사유는 `request`에 있다.
+          properties:
+            state: { enum: [found, not_yet, not_found] }
+            attempts:
+              type: array
+              maxItems: 200
+              description: 거부된 것까지 시각의 순서로. 200건을 넘으면 받아들인 결정과 최근 것을 남긴다.
+              items:
+                type: object
+                additionalProperties: false
+                required: [at, user, action, policy_outcome, policy_reason, accepted, result]
+                properties:
+                  at: { type: string, format: date-time }
+                  user: { $ref: '#/components/schemas/Identifier' }
+                  action: { enum: [approve, reject] }
+                  policy_outcome: { enum: [allow, deny, unchecked] }
+                  policy_reason: { type: [string, 'null'], maxLength: 64 }
+                  accepted: { type: boolean, description: 신청 줄의 decision_id와 같은 결정인지 }
+                  result:
+                    description: '`result` 줄의 status. 줄이 없으면 null. 이미 반대로 끝난 신청이었으면 conflict다'
+                    enum: [pending, approved, rejected, executed, failed, unknown, conflict, null]
+        execution:
+          type: object
+          additionalProperties: false
+          required: [state, at]
+          description: |
+            5단계. 신청 줄에서 온다. 반영됐는지와 실패의 사유는 `request`의 `applied`, `failure_reason`이다.
+            `executed`, `failed`: 끝났다. `at`은 `finished_at`이고, 실행 서비스가 싣지 않았으면 null이다(화면은 시각을 "찾지 못함"으로 적는다).
+            `waiting`: 승인됐고 실행을 기다린다. `not_yet`: 아직 결정되지 않았다. `never`: 거절되어 실행되지 않는다. 뒤의 셋은 `at`이 null이다.
+          properties:
+            state: { enum: [executed, failed, waiting, not_yet, never] }
+            at: { type: [string, 'null'], format: date-time }
+    NotFound:
+      type: object
+      additionalProperties: false
+      required: [state]
+      description: 기록을 읽지 못했거나, 이 신청의 줄을 하나로 찾지 못했다.
+      properties:
+        state: { const: not_found }
     Problem:
       type: object
       required: [type, title, status, code]

@@ -24,7 +24,12 @@ from referencing.exceptions import NoSuchResource, Unresolvable
 from referencing.jsonschema import DRAFT202012
 
 FORMATS = Draft202012Validator.FORMAT_CHECKER
-OPENAPI = ("api/openapi.yaml", "approvals/openapi.yaml", "approvals/writer.openapi.yaml")
+OPENAPI = (
+    "api/openapi.yaml",
+    "approvals/openapi.yaml",
+    "approvals/writer.openapi.yaml",
+    "console/openapi.yaml",
+)
 TOOL_REQUIRED = {"name", "description", "inputSchema", "outputSchema", "annotations"}
 
 
