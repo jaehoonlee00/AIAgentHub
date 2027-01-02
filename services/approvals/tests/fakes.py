@@ -24,6 +24,7 @@ from jwt.algorithms import RSAAlgorithm
 
 ROOT = Path(__file__).resolve().parents[3]
 DATA_VERSION = "ab" * 32
+FINISHED_AT = "2026-12-30T02:00:00.5Z"
 CLOSE = object()  # 답하지 않고 연결을 끊는다
 type Answer = tuple[int, Any] | object | None
 
@@ -81,7 +82,7 @@ class _Server:
 
 
 class FakeOpa(_Server):
-    """정해진 자료로 decide와 list에 답한다. script로 답을 바꾼다.
+    """정해진 자료로 decide, list, view에 답한다. script로 답을 바꾼다.
 
     owns는 사람마다 책임지는 부서다. 없는 이름은 not_permitted다(ADR-T087-01).
     """
@@ -110,7 +111,7 @@ class FakeOpa(_Server):
         rule = path.rsplit("/", 1)[-1]
         question = body.get("input") if isinstance(body, dict) else None
         expected = f"/v1/data/aiagenthub/transfer/{rule}"
-        if method != "POST" or path != expected or rule not in ("decide", "list"):
+        if method != "POST" or path != expected or rule not in ("decide", "list", "view"):
             self.broken.append(f"{method} {path}")
             return 401, {}
         if not isinstance(question, dict) or not self._input.is_valid(question):
@@ -142,6 +143,14 @@ class FakeOpa(_Server):
                 return deny("not_budget_owner")
             return {"allow": True, "departments": owns, **stamp}
         stored = question["request"]
+        if rule == "view":
+            # 단계 1의 자료에는 운영자가 없다. 토큰의 역할로만 온다.
+            operator = self.source == "token" and "session_operator" in question["subject"]["roles"]
+            if stored is None or not (
+                operator or stored["requested_by"] == user or stored["from_department"] in owns
+            ):
+                return deny("not_related")
+            return {"allow": True, **stamp}
         if stored["transfer"]["from_department"] not in owns:
             return deny("not_budget_owner")
         if stored["requested_by"] == user:
@@ -254,6 +263,7 @@ class FakeWriter(_Server):
                 "status": self.outcome,
                 "applied": not failed,
                 "failure_reason": "insufficient_balance" if failed else None,
+                "finished_at": FINISHED_AT,
             }
         return 200, request
 

@@ -34,7 +34,7 @@ MAX_LISTED = 200
 
 Status = Literal["pending", "approved", "rejected", "executed", "failed"]
 REQUEST_ID = re.compile(r"TRQ-[0-9A-HJKMNP-TV-Z]{8}")
-_IDENTIFIER = r"^[a-z0-9][a-z0-9._-]{0,63}$"
+IDENTIFIER = r"^[a-z0-9][a-z0-9._-]{0,63}$"
 # 실행 서비스의 오류 코드와 그 상태. 짝이 맞지 않는 답은 답으로 치지 않는다.
 _REFUSALS = {
     "invalid_request": 400,
@@ -63,7 +63,7 @@ class Refused(Exception):
         self.code = code
 
 
-def _uuid(value: str) -> str:
+def uuid_text(value: str) -> str:
     if str(UUID(value)) != value.lower():
         raise ValueError("UUID의 형식이 아니다")
     return value
@@ -84,8 +84,8 @@ def _check(passes: Any) -> Any:
     return AfterValidator(validator)
 
 
-_Identifier = Annotated[str, StringConstraints(pattern=_IDENTIFIER)]
-_Uuid = Annotated[str, AfterValidator(_uuid)]
+_Identifier = Annotated[str, StringConstraints(pattern=IDENTIFIER)]
+_Uuid = Annotated[str, AfterValidator(uuid_text)]
 _Moment = Annotated[str, AfterValidator(_moment)]
 # 승인권자가 보고 결정하는 글이다. 보이지 않는 글자가 든 값은 보여 주지 않는다.
 _Name = Annotated[str, StringConstraints(min_length=1, max_length=50), _check(is_visible)]
@@ -118,6 +118,8 @@ class TransferRequest(BaseModel):
     rejection_reason: Annotated[str, _check(is_stored_reason)] | None
     failure_reason: Literal["insufficient_balance"] | None
     applied: bool
+    # 실행이 끝난 때. 실행 서비스가 아직 싣지 않으면 항목이 없다(ADR-T128-03).
+    finished_at: _Moment | None = None
 
 
 @dataclass(frozen=True)

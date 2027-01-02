@@ -31,6 +31,9 @@ class Settings:
     writer_url: str
     approval_log: Path
     oidc: Oidc | None  # IDENTITY_MODE가 header면 None이다
+    # 처리 기록의 조회가 읽을 파일. 없어도 뜨고, 그 단계만 찾지 못함이 된다.
+    audit_log: Path | None = None
+    decision_log: Path | None = None
 
 
 def _base_url(value: str) -> str | None:
@@ -47,6 +50,12 @@ def _base_url(value: str) -> str | None:
     if "@" in parts.netloc or parts.query or parts.fragment or "?" in value or "#" in value:
         return None
     return value.rstrip("/")
+
+
+def _optional_path(env: Mapping[str, str], variable: str) -> Path | None:
+    """읽을 수 있는지는 시작할 때 보지 않는다. 읽는 쪽의 고장이 승인을 막지 않게 한다."""
+    value = env.get(variable, "")
+    return Path(value) if value else None
 
 
 def load(env: Mapping[str, str]) -> Settings:
@@ -74,4 +83,11 @@ def load(env: Mapping[str, str]) -> Settings:
         invalid.append("IDENTITY_MODE")
     if policy_url is None or writer_url is None or invalid:
         raise ConfigError(invalid)
-    return Settings(policy_url, writer_url, Path(approval_log), oidc)
+    return Settings(
+        policy_url,
+        writer_url,
+        Path(approval_log),
+        oidc,
+        audit_log=_optional_path(env, "TRAIL_AUDIT_LOG_PATH"),
+        decision_log=_optional_path(env, "TRAIL_DECISION_LOG_PATH"),
+    )

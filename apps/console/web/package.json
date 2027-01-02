@@ -6,12 +6,12 @@
     "node": ">=22.12 <23"
   },
   "scripts": {
-    "dev": "vite",
     "types": "tsc -p tsconfig.json && tsc -p tsconfig.node.json",
     "lint": "biome ci --colors=off --error-on-warnings .",
     "format": "biome check --write .",
     "test": "vitest run",
-    "build": "vite build"
+    "build": "vite build",
+    "fake": "node fake/server.mjs"
   },
   "dependencies": {
     "react": "19.3.1",

@@ -18,6 +18,7 @@ from aiagenthub_approvals import cli
 
 from .conftest import closed_port
 from .fakes import DATA_VERSION, ISSUER, FakeKeycloak, FakeOpa, FakeWriter
+from .test_trail import audit_line, decision_line, write
 
 LEVELS = {"debug", "info", "warning", "error"}
 REASON = "이번 분기에는 어렵다"
@@ -379,6 +380,49 @@ def test_a_running_approval_is_finished_before_the_desk_stops(
 
 
 # 명령
+
+
+def test_the_two_trail_logs_are_optional(
+    launch: Callable[..., Process], writer: FakeWriter, tmp_path: Path
+) -> None:
+    """주지 않아도, 없는 자리를 주어도 뜨고 승인된다. 그 단계만 찾지 못함이다."""
+    stored = writer.add()
+    path = f"/v1/transfer-requests/{stored['request_id']}"
+    none = tmp_path / "none" / "log"
+    given = {"TRAIL_AUDIT_LOG_PATH": str(none), "TRAIL_DECISION_LOG_PATH": str(none)}
+    empty = dict.fromkeys(given, "")
+    for env, unreadable in (({}, 0), (empty, 0), (given, 2)):
+        process = launch(**env).wait_started()
+        assert process.call("POST", f"{path}/approve").json()["status"] == "executed"
+        shown = process.call("GET", f"{path}/trail").json()
+        assert [shown[x]["state"] for x in ("judgement", "tool_call")] == ["not_found"] * 2
+        assert shown["decision"]["state"] == "found"
+        process.stop()
+        assert process.events().count("trail.unreadable") == unreadable
+
+
+def test_the_trail_reads_the_files_it_was_given(
+    launch: Callable[..., Process], writer: FakeWriter, tmp_path: Path
+) -> None:
+    """두 변수가 뒤바뀌지 않는다. 서버를 거친 404의 헤더도 날짜 말고는 같다."""
+    stored = writer.add()
+    audit, decisions = tmp_path / "audit.log", tmp_path / "decisions.jsonl"
+    write(audit, audit_line(stored))
+    write(decisions, decision_line(stored))
+    process = launch(
+        TRAIL_AUDIT_LOG_PATH=str(audit), TRAIL_DECISION_LOG_PATH=str(decisions)
+    ).wait_started()
+    path = f"/v1/transfer-requests/{stored['request_id']}/trail"
+    shown = process.call("GET", path).json()
+    assert [shown[x]["state"] for x in ("judgement", "tool_call")] == ["found"] * 2
+    answers = [
+        process.call("GET", x, user="lead-yoon")
+        for x in (path, "/v1/transfer-requests/TRQ-ZZZZZZZZ/trail")
+    ]
+    assert answers[0].status_code == 404 and answers[0].content == answers[1].content
+    hidden, missing = ({**x.headers, "date": ""} for x in answers)
+    assert hidden == missing
+    process.stop()
 
 
 def run_cli(

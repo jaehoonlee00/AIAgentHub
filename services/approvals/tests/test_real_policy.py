@@ -1,6 +1,7 @@
 """받은 OPA 실행 파일과 진짜 정책(packages/policy/)을 승인 창구에 붙여 본다.
 
 사용자 일곱과 정책에 없는 이름의 decide와 list가 docs/prd/prd-m3.md 4.3절과 같은지 확인한다.
+view는 ADR-0019의 세 사람에게만 열리는지 본다.
 실행 서비스는 가짜다. make check-integration이 OPA_BIN을 넘겨준다.
 """
 
@@ -235,3 +236,58 @@ async def test_a_login_with_the_policy_data_is_closed(
         path = f"{LIST}/{stored['request_id']}/approve"
         assert refusal(await by_token(desk, token, "POST", path)) == closed
         assert writer.decisions == []
+
+
+# 처리 기록(view)
+
+
+async def test_only_the_requester_and_the_owner_see_the_trail(
+    desk: Desk, writer: FakeWriter
+) -> None:
+    """단계 1의 자료에는 운영자가 없다. 신청한 사람과 보내는 부서의 책임자만 본다."""
+    stored = writer.add()
+    missing = await desk.trail("TRQ-ZZZZZZZZ", "fin-kim")
+    for user in USERS:
+        response = await desk.trail(stored["request_id"], user)
+        if user in ("fin-kim", "lead-park"):
+            assert response.json()["request"] == stored
+        else:
+            assert (response.status_code, response.content) == (404, missing.content)
+
+
+async def test_the_login_decides_who_sees_the_trail(
+    token_opa_url: str, writer: FakeWriter, keycloak: FakeKeycloak, tmp_path: Path
+) -> None:
+    """AC-M4-09의 여섯 사람. 운영자는 토큰의 역할로 온다."""
+    seen = {"fin-kim", "lead-park", "ops-han"}
+    people: dict[str, dict[str, Any]] = {
+        "fin-kim": {"aiagenthub_roles": ["finance_officer"], "aiagenthub_owns": None},
+        "lead-park": {"aiagenthub_owns": ["영업2팀"]},
+        "ops-han": {"aiagenthub_roles": ["session_operator"], "aiagenthub_owns": None},
+        "lead-yoon": {"aiagenthub_owns": ["영업3팀"]},
+        "lead-choi": {"aiagenthub_owns": ["영업1팀"]},
+        "staff-jung": {"aiagenthub_owns": None},
+    }
+    log = tmp_path / "records" / "approvals.jsonl"
+    async for desk in open_desk(token_opa_url, writer.url, log, keycloak.certs):
+        path = f"{LIST}/{writer.add()['request_id']}/trail"
+        for user, claims in people.items():
+            token = keycloak.token(user, **claims)
+            missing = await by_token(desk, token, "GET", f"{LIST}/TRQ-ZZZZZZZZ/trail")
+            assert refusal(missing) == (404, "request_not_found", None)
+            response = await by_token(desk, token, "GET", path)
+            assert response.status_code == (200 if user in seen else 404)
+            if user not in seen:
+                assert response.content == missing.content
+
+
+async def test_the_trail_is_closed_to_a_login_with_the_policy_data(
+    opa_url: str, writer: FakeWriter, keycloak: FakeKeycloak, tmp_path: Path
+) -> None:
+    log = tmp_path / "records" / "approvals.jsonl"
+    async for desk in open_desk(opa_url, writer.url, log, keycloak.certs):
+        for request_id in (writer.add()["request_id"], "TRQ-ZZZZZZZZ"):
+            answer = await by_token(
+                desk, keycloak.token("lead-park"), "GET", f"{LIST}/{request_id}/trail"
+            )
+            assert refusal(answer) == (503, "policy_unavailable", None)
