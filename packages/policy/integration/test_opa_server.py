@@ -1,6 +1,6 @@
 """받은 OPA 실행 파일로 정책을 contracts/policy/README.md의 방법대로 띄워 본다.
 
-판정을 묻는 세 경로와 GET /health만 200이고, 자료와 정책을 읽거나 고치는 요청은 401인지 확인한다.
+판정을 묻는 네 경로와 GET /health만 200이고, 자료와 정책을 읽거나 고치는 요청은 401인지 확인한다.
 make check-integration이 OPA_BIN을 넘겨준다.
 """
 
@@ -27,7 +27,8 @@ CONTRACT = ROOT / "contracts/policy"
 PINNED = ROOT / "scripts/opa.env"
 # README의 "OPA를 띄우는 방법"이 정한 것. 정책 디렉터리 전체가 아니라 이 셋만 읽힌다.
 POLICY_PATHS = ("transfer.rego", "authz.rego", "data")
-RULES = ("request", "decide", "list")
+RULES = ("request", "decide", "list", "view")
+VIEWED = {"request_id": "TRQ-7K2M9QXA", "requested_by": "fin-kim", "from_department": "영업2팀"}
 START_SECONDS = 20
 
 
@@ -133,6 +134,17 @@ def examples() -> list[Any]:
     return schema["examples"]
 
 
+def view(person: str, viewed: Any) -> dict[str, Any]:
+    return {"rule": "view", "subject": {"id": person}, "request": viewed}
+
+
+@pytest.mark.parametrize("viewed", [VIEWED, None], ids=["request", "missing"])
+def test_view_questions_match_the_contract(viewed: Any) -> None:
+    """아래 시험이 보내는 물음이 계약의 형식이다. 계약의 예에는 view가 없다."""
+    schema = json.loads((CONTRACT / "input.schema.json").read_text(encoding="utf-8"))
+    Draft202012Validator(schema).validate(view("fin-kim", viewed))
+
+
 def test_binary_is_the_pinned_version() -> None:
     settings = dict(
         line.split("=", 1)
@@ -191,6 +203,25 @@ def test_denials_follow_the_contract(opa: Opa, result_validator: Validator) -> N
         assert (result["allow"], result["reason"]) == (False, reason), question
 
 
+def test_view_follows_the_contract(opa: Opa, org: Any, result_validator: Validator) -> None:
+    """처리 기록은 신청한 사람과 보내는 부서의 책임자가 본다. 단계 1의 자료에는 운영자가 없다."""
+    asked: list[tuple[str, Any, str | None]] = [
+        ("fin-kim", VIEWED, None),
+        ("lead-park", VIEWED, None),
+        ("lead-yoon", VIEWED, "not_related"),
+        ("staff-jung", VIEWED, "not_related"),
+        ("fin-kim", None, "not_related"),
+        ("ops-han", VIEWED, "not_permitted"),
+        ("fin-kim", {**VIEWED, "from_department": ""}, "not_permitted"),
+    ]
+    for person, viewed, reason in asked:
+        result = opa.ask("view", view(person, viewed))
+        result_validator.validate(result)
+        assert (result["allow"], result.get("reason")) == (reason is None, reason), person
+        assert result["data_version"] == data_version(org)
+        assert result["identity_source"] == "policy_data"
+
+
 def test_forged_roles_in_the_question_are_not_read(opa: Opa) -> None:
     request = examples()[0]
     forged = {"id": "staff-jung", "roles": ["finance_officer"], "owns": ["영업2팀"]}
@@ -221,6 +252,9 @@ CLOSED = [
     ("POST", "/v1/data/aiagenthub/transfer/roles", {"input": {"subject": {"id": "fin-kim"}}}),
     ("POST", "/v1/data/aiagenthub/transfer/data_version", {"input": {}}),
     ("POST", "/v1/data/aiagenthub/transfer/request/allow", {"input": {}}),
+    ("POST", "/v1/data/aiagenthub/transfer/view/allow", {"input": {}}),
+    ("POST", "/v1/data/aiagenthub/transfer/viewed", {"input": {"request": VIEWED}}),
+    ("GET", "/v1/data/aiagenthub/transfer/view", None),
     ("POST", "/v1/data/system", {"input": {}}),
     ("POST", "/v1/data/system/authz/allow", {"input": {}}),
     ("POST", "/v0/data/aiagenthub/transfer/request", {}),
@@ -249,6 +283,7 @@ CLOSED = [
     ("POST", "/v1/data/aiagenthub/transfer/request?explain=full", {"input": {}}),
     ("POST", "/v1/data/aiagenthub/transfer/request?metrics=true", {"input": {}}),
     ("POST", "/v1/data/aiagenthub/transfer/list?pretty=true", {"input": {}}),
+    ("POST", "/v1/data/aiagenthub/transfer/view?explain=full", {"input": {}}),
     ("GET", "/health?bundles=true", None),
 ]
 
@@ -297,7 +332,7 @@ def test_without_data_the_answer_has_no_version(
     for name in ("transfer.rego", "authz.rego"):
         (tmp_path / name).symlink_to(POLICY / name)
     for opa in start(tmp_path, ("transfer.rego", "authz.rego")):
-        for question in examples():
+        for question in [*examples(), view("fin-kim", VIEWED)]:
             result = opa.ask(question["rule"], question)
             assert result == {"allow": False, "reason": "not_permitted"}
             assert not result_validator.is_valid(result)
@@ -310,6 +345,9 @@ def test_the_token_data_judges_by_what_the_question_carries(result_validator: Va
     officer = {"id": "new-person", "roles": ["finance_officer"], "owns": []}
     owner = {"id": "new-person", "roles": [], "owns": ["영업2팀"]}
     known = {"id": "fin-kim"}  # policy_data의 자료에는 재무 담당자로 있다
+    operator = {"id": "new-person", "roles": ["session_operator"], "owns": []}
+    seen = view("new-person", VIEWED)
+    missing = view("new-person", None)
     over = {**request, "arguments": {**request["arguments"], "amount": 3000001}}
     asked: list[tuple[str, Any, Any, str | None]] = [
         ("request", request, officer, None),
@@ -321,6 +359,12 @@ def test_the_token_data_judges_by_what_the_question_carries(result_validator: Va
         ("decide", decide, {"id": "lead-park"}, "not_budget_owner"),
         ("list", listing, owner, None),
         ("list", listing, {"id": "lead-park"}, "not_budget_owner"),
+        ("view", seen, known, None),
+        ("view", seen, owner, None),
+        ("view", seen, operator, None),
+        ("view", seen, officer, "not_related"),
+        ("view", missing, operator, "not_related"),
+        ("view", missing, owner, "not_related"),
     ]
     for opa in start(POLICY, ("transfer.rego", "authz.rego", "data-token")):
         for rule, question, subject, reason in asked:

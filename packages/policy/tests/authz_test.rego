@@ -7,9 +7,10 @@ open := {
 	["v1", "data", "aiagenthub", "transfer", "request"],
 	["v1", "data", "aiagenthub", "transfer", "decide"],
 	["v1", "data", "aiagenthub", "transfer", "list"],
+	["v1", "data", "aiagenthub", "transfer", "view"],
 }
 
-test_the_three_rules_and_health_are_open if {
+test_the_four_rules_and_health_are_open if {
 	every path in open {
 		authz.allow with input as {"method": "POST", "path": path, "params": {}}
 	}
@@ -41,6 +42,9 @@ test_other_paths_are_closed if {
 		["v1", "data", "aiagenthub", "transfer", "roles"],
 		["v1", "data", "aiagenthub", "transfer", "request", ""],
 		["v1", "data", "aiagenthub", "transfer", "request", "allow"],
+		["v1", "data", "aiagenthub", "transfer", "view", "allow"],
+		["v1", "data", "aiagenthub", "transfer", "viewed"],
+		["v1", "data", "aiagenthub", "transfer", "view_verdict"],
 		["v1", "data", "system"],
 		["v1", "data", "system", "authz", "allow"],
 		["v0", "data", "aiagenthub", "transfer", "request"],
