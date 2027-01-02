@@ -34,7 +34,7 @@ PERSON = "header .person bdi"  # 로그인한 사람의 이름이 보이는 자�
 # 글 안의 질의 인자. 주소 전체가 아니어도(/callback?code=…) 잡는다.
 QUERY = re.compile(r"\?[\w.%~+-]+=[^\s\"'<>`]*")
 # 로그인하는 동안 주소의 질의에 실리는 것 가운데 비밀인 것
-SECRET_QUERY = {"code", "state", "session_code", "session_state", "code_challenge"}
+SECRET_QUERY = {"code", "state", "session_code", "session_state", "client_data"}
 # 화면에 보이는 글. 적는 칸의 값도 보인다. 비밀번호 칸은 점으로 그려진다.
 SHOWN_TEXT = """() => [
   document.documentElement?.innerText ?? "",
