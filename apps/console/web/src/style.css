@@ -1,10 +1,193 @@
+:root {
+  color-scheme: light;
+  --line: #d0d5dd;
+  --soft: #f5f6f8;
+}
+
 body {
   margin: 0;
+  color: #1a1d23;
+  background: #fff;
   font-family: system-ui, sans-serif;
+  line-height: 1.5;
+}
+
+header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid var(--line);
+}
+
+header nav,
+.person {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
 }
 
 main {
   max-width: 60rem;
   margin: 0 auto;
   padding: 1rem;
+}
+
+h1 {
+  font-size: 1.4rem;
+}
+
+h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+h3 {
+  margin: 0.5rem 0 0;
+  font-size: 0.9rem;
+}
+
+button,
+textarea {
+  font: inherit;
+}
+
+dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 1rem;
+}
+
+form {
+  display: block;
+  margin: 1rem 0;
+}
+
+label {
+  display: block;
+  font-weight: 600;
+}
+
+textarea {
+  box-sizing: border-box;
+  width: 100%;
+}
+
+article {
+  margin: 1rem 0;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.untrusted {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.untrusted.block {
+  display: block;
+}
+
+.question,
+.answer,
+.call {
+  margin: 0.75rem 0;
+}
+
+.question {
+  padding: 0.5rem 0.75rem;
+  background: var(--soft);
+}
+
+.call {
+  padding-left: 0.75rem;
+  border-left: 3px solid var(--line);
+}
+
+.call .block {
+  padding: 0.5rem;
+  background: var(--soft);
+  font-family: ui-monospace, monospace;
+  font-size: 0.85rem;
+}
+
+summary {
+  cursor: pointer;
+}
+
+.state {
+  display: inline-block;
+  padding: 0 0.5rem;
+  border: 1px solid currentcolor;
+  border-radius: 4px;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.good {
+  color: #12683a;
+}
+
+.busy {
+  color: #1d4f9e;
+}
+
+.waiting,
+.unsure {
+  color: #85500a;
+}
+
+.blocked,
+.error {
+  color: #a3261d;
+}
+
+.unsure {
+  border-style: dashed;
+}
+
+.notice {
+  margin: 0.5rem 0;
+}
+
+.notice p,
+.card dl {
+  margin: 0.25rem 0;
+  color: #1a1d23;
+}
+
+.card {
+  margin: 0.5rem 0;
+  padding: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+dt {
+  font-weight: 600;
+}
+
+dd {
+  margin: 0;
+}
+
+.sessions {
+  padding: 0;
+  list-style: none;
+}
+
+.sessions li {
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.when,
+.why {
+  color: #565d6b;
+  font-size: 0.875rem;
+}
+
+.sessions .when {
+  display: block;
 }
