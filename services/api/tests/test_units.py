@@ -15,7 +15,7 @@ from uuid import uuid4
 import jwt
 import pytest
 from aiagenthub_api import logs
-from aiagenthub_api.app import submitted_requests
+from aiagenthub_api.app import session_title, submitted_requests
 from aiagenthub_api.config import ConfigError, Oidc, load
 from aiagenthub_api.identity import Caller
 from aiagenthub_api.runner import Runner
@@ -330,3 +330,22 @@ def test_a_malformed_event_does_not_break_the_session_view(data: dict[str, objec
     good = completed({"request_id": "TRQ-000001", "status": "pending"})
     found = submitted_requests([{"run_id": uuid4(), "data": data}, good])
     assert [item["request_id"] for item in found] == ["TRQ-000001"]
+
+
+@pytest.mark.parametrize(
+    ("message", "title"),
+    [
+        ("예산이 왜 초과됐어?", "예산이 왜 초과됐어?"),
+        ("  앞뒤\r\n\t 줄바꿈\u2028과\u3000\xa0빈칸 \n", "앞뒤 줄바꿈 과 빈칸"),
+        ("제어\x00\x07\x1b[31m\x7f\x85\x9f문자", "제어 [31m 문자"),
+        (" \n\x07\u2029", ""),
+        ("가" * 81, "가" * 80),
+        # 코드 포인트로 센다.
+        ("😀" * 81, "😀" * 80),
+        # 자르기 전에 빈칸을 줄이고, 자른 자리에 남은 빈칸은 뗀다.
+        ("\n" * 200 + "가" * 79 + "   나", "가" * 79),
+        ("<b>굵게</b>", "<b>굵게</b>"),
+    ],
+)
+def test_title_comes_from_the_first_question(message: str, title: str) -> None:
+    assert session_title(message) == title

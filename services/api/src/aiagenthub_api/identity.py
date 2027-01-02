@@ -58,11 +58,14 @@ class Caller:
     name: str
     login: Login | None = field(default=None, repr=False)
 
+    @property
+    def is_operator(self) -> bool:
+        """운영자인가. header 방식은 역할을 모르므로 언제나 아니다."""
+        return self.login is not None and OPERATOR in self.login.grants.roles
+
     def can_see(self, owner: str) -> bool:
         """조회, 이벤트, 재개를 할 수 있나."""
-        return self.can_write(owner) or (
-            self.login is not None and OPERATOR in self.login.grants.roles
-        )
+        return self.can_write(owner) or self.is_operator
 
     def can_write(self, owner: str) -> bool:
         """후속 질문을 보낼 수 있나."""
@@ -251,7 +254,8 @@ class LoginTokens:
             raise Rejected("expired")
         if (
             expires_at - issued_at > MAX_LIFETIME_SECONDS
-            or issued_at - time.time() > MAX_AHEAD_SECONDS
+            # 빼지 않고 견준다. 아주 큰 정수를 실수로 바꾸면 넘친다.
+            or issued_at > time.time() + MAX_AHEAD_SECONDS
             or claims.get("typ") != "Bearer"
         ):
             raise Rejected("claims")

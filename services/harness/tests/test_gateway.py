@@ -276,6 +276,7 @@ async def test_request_over_the_gateway_limit_becomes_a_fixed_phrase(
     completed = [event.data for event in events if event.type == "tool.completed"]
     kinds = [data.get("error_kind") for data in completed]
     assert kinds == [None] * TRANSFERS_PER_RUN + ["boundary_denied"]
+    assert completed[-1]["denial"] == "rate_limited"
     refused = completed[-1]["result"]
     assert "신청의 수를 넘었다" in refused and "접수되지 않았다" in refused
     # MCP 서버에는 다섯만 닿았고 검사 서비스에도 다섯만 물었다. 수를 세는 것이 검사보다 먼저다.

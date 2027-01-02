@@ -2,7 +2,7 @@
 id: T-141
 title: 콘솔을 구성에 넣기
 role: platform-dev
-status: todo
+status: done
 phase: 4
 milestone: M4
 depends_on: [T-132, T-135, T-136]
@@ -40,4 +40,14 @@ owns: [infra/, .env.example, Makefile, contracts/common.md, contracts/console/RE
 
 ## 결과
 
-(끝낼 때 적는다)
+`make up-stage2` 하나로 콘솔까지 뜨고 `http://localhost:8020`에서 로그인해 묻고 승인한다. 여는 법은 `infra/README.md`의 "콘솔에서 묻고 승인하기"에 있다.
+
+- **이미지.** `infra/images/console.Dockerfile`. Node는 화면을 만드는 단계에만 있고 도는 이미지는 파이썬이다. 실려 나가는 꾸러미의 고지문은 `assets/licenses-*.txt`로 함께 들어간다. `console`과 `api-hop`이 함께 쓴다. `NPM_REGISTRY_URL`에 경로가 있는 주소를 주면 꾸러미를 모두 그 주소에서 찾는 것을 가짜 저장소로 확인했다.
+- **읽는 그룹은 `10004`다.** 어느 이미지의 사용자나 그룹도 아닌 번호이고 구성 시험이 본다. 계약과 ADR-T128-03을 함께 고쳤다.
+- **이미 있는 볼륨.** T-141 전에 `make up-stage2`로 만든 감사 기록의 볼륨은 `infra/README.md`의 "감사 기록의 볼륨을 옮기기"의 명령을 한 번 부른다. 부르지 않으면 처리 기록의 도구 호출만 "찾지 못함"이다. 시험이 옛 권한으로 되돌린 볼륨에서 그 명령을 그대로 부른다.
+- **`up.sh --stage2`는 단계 1의 프로젝트 이름을 거절한다.** 이름이 `-p`, 셸, `.env` 어디서 왔든 Compose가 정한 이름을 보고, 아무것도 만들거나 지우기 전에 멈춘다. `stage2.sh`로 부르는 다른 명령은 보지 않는다.
+- **`up.sh --stage2`는 콘솔도 새로 만든다.** Keycloak이 새것이라 콘솔의 메모리에 있던 로그인은 쓸 수 없다.
+- **`api-hop`의 상태 확인은 포트에 연결하지 않고 듣고 있는지만 본다.** 연결하면 그때마다 `runtime`까지 이어지고, `runtime`이 내려가 있는 동안 2초마다 경고가 남았다.
+- **단계 1은 그대로다.** `infra/compose.yaml`을 고치지 않았다. 게이트웨이의 이미지가 새로 만드는 볼륨의 권한만 `700`에서 `750`(그룹 `10004`)으로 바뀐다. 단계 1에는 그 그룹을 가진 컨테이너가 없다.
+- **T-142에게.** 종단 시험의 콘솔은 `stack.console_url`(`http://localhost:18020`)이다. 시험이 콘솔을 멈추고 되돌리는 것(`RESTORED`)은 넣지 않았다. 브라우저 없이 콘솔에 로그인하는 도우미는 `infra/tests/test_stage2.py`의 `Console`에 있다. `console`과 `api-hop`은 단계 2에만 있어 `infra/compose.e2e.yaml`에 적으면 단계 1의 구성이 깨진다.
+- 처리 기록의 실행 시각은 비어 있다. T-140이 채운다. 화면은 만들 때의 `apps/console/web/`의 것이다.

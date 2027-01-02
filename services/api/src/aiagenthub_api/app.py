@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import re
 from collections.abc import AsyncIterator, Iterable, Mapping
 from typing import Annotated, Any
 from uuid import UUID
@@ -25,6 +26,9 @@ from aiagenthub_api.store import Run, Store
 logger = logging.getLogger("aiagenthub_api.app")
 
 KEEP_ALIVE_SECONDS: float = 15
+TITLE_LENGTH = 80
+# 이어진 빈칸, 줄바꿈, 제어 문자(C0, DEL, C1). 대화의 이름에서 빈칸 하나가 된다.
+BLANKS = re.compile(r"[\s\x00-\x1f\x7f-\x9f]+")
 FIELDS = {"message", "agent_id", "session_id", "Last-Event-ID"}
 
 
@@ -88,6 +92,14 @@ def create_app(
         if not harness.has_agent(agent_id):
             raise Problem("agent_not_found")
         return accept(await store.create_session(agent_id, user.name, body.message), user)
+
+    @app.get("/v1/sessions")
+    async def list_sessions(user: User) -> dict[str, Any]:
+        own, others = await store.sessions(user)
+        listed = {"own": [_session_summary(session) for session in own]}
+        if others is not None:
+            listed["others"] = [_session_summary(session) for session in others]
+        return listed
 
     @app.get("/v1/sessions/{session_id}")
     async def get_session(user: User, session_id: UUID) -> dict[str, Any]:
@@ -195,6 +207,22 @@ def submitted_requests(completed: Iterable[Mapping[str, Any]]) -> list[dict[str,
             },
         )
     return list(found.values())
+
+
+def session_title(message: str) -> str:
+    """첫 질문으로 만든 대화의 이름. 저장하지 않는다. 사람이 쓴 글이라 화면은 글자로만 그린다."""
+    return BLANKS.sub(" ", message).strip()[:TITLE_LENGTH].rstrip()
+
+
+def _session_summary(session: DictRow) -> dict[str, Any]:
+    return {
+        "session_id": str(session["session_id"]),
+        "title": session_title(session["first_message"]),
+        "created_by": session["created_by"],
+        "status": session["status"],
+        "created_at": utc(session["created_at"]),
+        "last_run_at": utc(session["last_run_at"]),
+    }
 
 
 def _session_view(

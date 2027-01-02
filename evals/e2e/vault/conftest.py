@@ -32,6 +32,7 @@ RECREATED = (
     "openbao",
     "runtime",
     "approvals",
+    "console",
     LEDGER,
     WRITER,
 )
