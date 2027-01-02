@@ -7,6 +7,7 @@ members = [
     "aiagenthub",
     "aiagenthub-api",
     "aiagenthub-approvals",
+    "aiagenthub-console",
     "aiagenthub-context",
     "aiagenthub-contract-check",
     "aiagenthub-db",
@@ -105,6 +106,23 @@ requires-dist = [
     { name = "httpx2", specifier = "==2.18.4" },
     { name = "pydantic", specifier = "==2.14.4" },
     { name = "pyjwt", extras = ["crypto"], specifier = "==2.15.1" },
+    { name = "uvicorn", specifier = "==0.58.0" },
+]
+
+[[package]]
+name = "aiagenthub-console"
+version = "0.0.0"
+source = { editable = "apps/console/server" }
+dependencies = [
+    { name = "httpx" },
+    { name = "starlette" },
+    { name = "uvicorn" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "httpx", specifier = "==0.29.0" },
+    { name = "starlette", specifier = "==1.11.2" },
     { name = "uvicorn", specifier = "==0.58.0" },
 ]
 

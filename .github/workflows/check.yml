@@ -30,6 +30,11 @@ jobs:
       - name: 검사 범위
         id: scope
         run: python3 scripts/ci.py scope >> "$GITHUB_OUTPUT"
+      # 콘솔의 화면을 검사하는 데 쓴다.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: apps/console/web/.node-version
+          package-manager-cache: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.11.32"
@@ -78,6 +83,11 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.11.32"
+      # evals/e2e/browser/가 띄운다. 판은 uv.lock의 playwright가 정한다.
+      - name: 시험용 브라우저
+        run: |
+          uv sync --locked --all-packages --quiet
+          uv run --no-sync playwright install --only-shell chromium
       - name: make e2e
         run: make e2e
         env:
