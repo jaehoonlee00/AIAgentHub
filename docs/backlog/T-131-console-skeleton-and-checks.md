@@ -2,7 +2,7 @@
 id: T-131
 title: 콘솔의 뼈대와 검사, CI의 Node와 브라우저
 role: platform-dev
-status: todo
+status: done
 phase: 4
 milestone: M4
 depends_on: [T-129]
@@ -38,4 +38,12 @@ owns: [apps/console/, pyproject.toml, uv.lock, scripts/, .github/, Makefile, inf
 
 ## 결과
 
-(끝낼 때 적는다)
+- **CI에서 된다.** 실행기(ubuntu-26.04)에서 `npm ci` 2.8초, 시험용 Chromium(headless shell 161) 받기 4.2초, 띄워 한 쪽 열기 1.0초였다(PR 144의 첫 커밋, 확인용 워크플로. 지웠다).
+- `apps/console/server/`는 `/healthz`만 답하는 `aiagenthub_console`이고, `apps/console/web/`는 빈 화면 하나와 시험 하나다. 만든 파일을 계약의 CSP를 붙여 브라우저로 열어 보았고 막힌 것이 없었다.
+- `make check`가 `scripts/check-console-web.sh`를 부른다. 라이선스를 내려받기 전에 보고, `npm ci`, 형 검사, 린트, 단위 시험, 만들기, 만든 파일의 꼴의 차례다. 세션에서 4초쯤이다. 사본에서 형이 틀린 코드, 깨진 시험, 허용 목록 밖의 라이선스, `dangerouslySetInnerHTML`을 각각 넣어 `make check`가 실패하는 것을 보았다(파이썬 쪽 검사는 건너뛰게 했다).
+- 허용 목록의 원본은 `docs/02-decision-policy.md`다. 검사에 든 목록이 그 글과 다르면 시험이 실패한다. 라이선스의 값은 잠금 파일에 적힌 것이고 꾸러미 안의 글과 견주지 않는다.
+- Node는 22면 된다. CI의 판은 `apps/console/web/.node-version`(22.24.0)이다.
+- 더해지는 시간: `check-basic`에 Node 준비까지 10초 안쪽, 종단 시험의 몫마다 브라우저를 받는 4초쯤(첫 커밋에서 잰 것으로 어림). `check-basic`은 앞의 두 PR에서 221초와 250초라 제한 10분에 여유가 있다. 병합하는 커밋의 시간은 PR 144의 댓글에 있다.
+- 화면에 실려 나가는 꾸러미(React 등 셋)의 고지문을 `assets/licenses-해시.txt`로 함께 낸다. 콘솔의 서버(T-136)가 `.txt`도 준다.
+- 브라우저 시험은 아직 구성을 쓰지 않고 콘솔의 서버를 프로세스로 띄워 연다. T-142가 바꾼다.
+- 파이썬 이미지 두 단계가 그대로 만들어진다.
