@@ -271,7 +271,9 @@ async def test_issued_at_may_be_ahead_by_a_minute(
         assert (await send(desk, near)).status_code == 200
         far = keycloak.token(iat=now + 61, exp=now + 61 + lifetime)
         assert refusal(await send(desk, far)) == (401, "invalid_token", None)
-    assert reasons(caplog) == ["claims"] * 2
+    huge = keycloak.token(iat=10**400, exp=10**400)  # 실수로 바꾸지 못하는 정수다
+    assert refusal(await send(desk, huge)) == (401, "invalid_token", None)
+    assert reasons(caplog) == ["claims"] * 3
 
 
 async def test_null_claims_are_not_empty_lists(desk: Desk, keycloak: FakeKeycloak) -> None:

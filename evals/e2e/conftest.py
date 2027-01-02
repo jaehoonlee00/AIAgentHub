@@ -88,6 +88,7 @@ POLICY_DATA_FILE = "aiagenthub/org/data.json"
 API_PORT, POSTGRES_PORT, MODEL_PORT, MODEL_2_PORT, OTLP_PORT = 18000, 15432, 19201, 19211, 19202
 APPROVALS_PORT = 18010
 KEYCLOAK_PORT = 18081  # 토큰의 발급자에 들어간다
+CONSOLE_PORT = 18020  # 로그인한 뒤 돌아올 주소에 들어간다. 영역과 로그인하는 도우미가 함께 쓴다
 # 시험에만 쓰는 이름. 영역에는 정책이 아는 사람과 ops-han만 있어 단계 2에서는 띄우기 전에 더한다.
 TEST_PEOPLE: dict[str, list[str]] = {
     "finance-01": [],
@@ -302,6 +303,7 @@ class Stack:
             "ENV_FILE": "",
             "LOCAL_DIR": str(self.local),
             "KEYCLOAK_PORT": str(KEYCLOAK_PORT),
+            "CONSOLE_PORT": str(CONSOLE_PORT),
             "API_PORT": str(API_PORT),
             "POSTGRES_PORT": str(POSTGRES_PORT),
             "E2E_FAKE_MODEL_PORT": str(MODEL_PORT),
@@ -1005,7 +1007,7 @@ class Stack:
             realm["users"].append(person | {"clientRoles": {"aiagenthub": roles}})
         path.write_text(dump_json(realm).reveal(), encoding="utf-8")  # 주인과 권한은 그대로다
         admin = Secret((directory / "admin-password").read_text(encoding="ascii"))
-        return Keycloak(f"http://127.0.0.1:{KEYCLOAK_PORT}", admin, passwords)
+        return Keycloak(f"http://127.0.0.1:{KEYCLOAK_PORT}", admin, passwords, CONSOLE_PORT)
 
     def _defaults_of(self, service: str) -> dict[str, str | Secret]:
         prefix = CONFIGURED[service]

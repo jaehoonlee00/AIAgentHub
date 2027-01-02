@@ -143,7 +143,7 @@ flowchart LR
 
 ### 로그인해서 묻고 승인하기
 
-화면이 없어서 명령으로 로그인한다. 합성 사용자의 비밀번호는 `make up-stage2`가 만들어 `infra/.local/stage2/keycloak/user-passwords.json`에 둔다.
+명령으로 로그인한다. `login.py`는 Keycloak의 로그인 화면의 폼을 브라우저 없이 채우고 인가 코드로 토큰을 받는다. 비밀번호를 토큰 발급 주소에 바로 넣는 방식은 꺼져 있다(ADR-T128-06). 합성 사용자의 비밀번호는 `make up-stage2`가 만들어 `infra/.local/stage2/keycloak/user-passwords.json`에 둔다.
 
 ```
 python3 infra/tools/login.py chat fin-kim /tmp/fin-kim.token
@@ -155,10 +155,11 @@ uv run python -m aiagenthub_approvals.cli --token-file /tmp/lead-park.token list
 ```
 
 - 토큰은 5분 산다. 끝나면 다시 로그인한다. `chat`의 토큰은 진입 API만, `desk`의 토큰은 승인 창구만 받는다. `X-User-Id`만 적은 요청은 401이다.
-- 사용자, 역할, 부서는 `infra/keycloak/realm.json`에, 사용자 프로필은 `user-profile.json`에 있다. 고치고 `make up-stage2`를 다시 부르면 쓰인다. **Keycloak의 자료는 컨테이너 안에만 있다.** 관리 화면에서 고친 것은 다음에 띄울 때 사라진다. 관리자는 `admin`이고 비밀번호는 `infra/.local/stage2/keycloak/admin-password`다.
+- 사용자, 역할, 부서는 `infra/keycloak/realm.json`에, 사용자 프로필은 `user-profile.json`에 있다. 고치고 `make up-stage2`를 다시 부르면 쓰인다. 영역의 파일에 적은 `${CONSOLE_PORT}`는 Keycloak이 뜰 때 컨테이너의 환경 변수로 바꿔 읽는다. **Keycloak의 자료는 컨테이너 안에만 있다.** 관리 화면에서 고친 것은 다음에 띄울 때 사라진다. 관리자는 `admin`이고 비밀번호는 `infra/.local/stage2/keycloak/admin-password`다.
 - 틀린 비밀번호를 거듭 넣으면 그 계정이 잠시 잠긴다. 시간이 지나면 풀린다.
 - Keycloak의 이벤트 기록(로그인 성공, 관리 화면의 변경)은 켜지 않았다. 로그에는 실패한 로그인만 남는다. PoC에서 생략한 것이다. 도구 호출과 승인의 기록은 단계 1과 같이 남는다.
 - `KEYCLOAK_PORT`는 토큰의 발급자에 들어간다. 바꾸면 `make up-stage2`를 다시 부른다. `login.py`도 셸의 이 변수를 읽는다. `.env`에만 적었으면 `--url http://127.0.0.1:포트`를 준다. 발급자의 끝에 `/`를 붙이면 진입 API와 승인 창구가 뜨지 않는다.
+- `CONSOLE_PORT`(8020)는 로그인한 뒤 돌아올 주소(`http://localhost:8020/callback`)의 포트다. Keycloak은 글자까지 같은 주소만 받는다. 바꾸면 `make up-stage2`를 다시 부른다. `login.py`도 셸의 이 변수를 읽는다. `.env`에만 적었으면 `CONSOLE_PORT=포트 python3 infra/tools/login.py …`로 부른다. 그 주소에 아무것도 떠 있지 않아도 로그인된다. 콘솔은 아직 이 구성에 없다(T-141).
 
 ### 금고
 

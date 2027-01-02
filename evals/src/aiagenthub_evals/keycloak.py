@@ -1,16 +1,22 @@
 """단계 2의 로그인 서버(Keycloak)를 시험에서 다룬다. 로그인하고, 사용자의 역할과 부서를 바꾼다.
 
 약속은 contracts/identity/README.md에 있다. 토큰과 비밀번호는 받은 자리에서 Secret으로 감싼다
-(aiagenthub_evals.secret). 토큰 요청은 JSON이 아니라 폼이다. 본문으로만 보내고 주소에 싣지
-않는다. 실패하면 상태만 알린다. HTTP 클라이언트의 프레임은 꺼낸 값을 들고 있어서 예외를 잇지 않는다.
+(aiagenthub_evals.secret). 로그인은 브라우저 없이 로그인 화면의 폼을 채워 인가 코드로 한다. 그
+사이의 쿠키, 코드, 확인값도 감싼다. 쿠키가 있으면 비밀번호 없이 토큰이 나온다. 실패하면
+상태만 알린다. HTTP 클라이언트의 프레임은 꺼낸 값을 들고 있어서 예외를 잇지 않는다.
 """
 
 import base64
+import hashlib
+import html
 import json
+import re
+import secrets
 import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 
@@ -31,8 +37,16 @@ class Person:
 
 
 class Keycloak:
-    def __init__(self, url: str, admin: Secret, passwords: Mapping[str, Secret]) -> None:
+    """console_port는 로그인한 뒤 돌아올 주소의 포트다. 영역을 띄울 때의 CONSOLE_PORT와 같아야 한다.
+
+    그 주소를 열지 않고 답의 Location에서 코드를 읽는다. 콘솔이 떠 있지 않아도 된다.
+    """
+
+    def __init__(
+        self, url: str, admin: Secret, passwords: Mapping[str, Secret], console_port: int
+    ) -> None:
         self._http = httpx.Client(base_url=url, trust_env=False, timeout=30)
+        self._callback = f"http://localhost:{console_port}/callback"
         self._admin, self._passwords = admin, dict(passwords)
         self._kept: dict[tuple[Client, str], tuple[float, Secret]] = {}
         self._before: dict[str, Person] = {}
@@ -42,8 +56,11 @@ class Keycloak:
 
     def login(self, user: str, client: Client = "chat") -> Secret:
         """새로 로그인해 받은 접근 토큰."""
-        form = {"client_id": f"aiagenthub-{client}", "username": user}
-        token = self._token(REALM, form | {"password": self._passwords[user]})
+        verifier = Secret(secrets.token_urlsafe(48))
+        code = self._code(f"aiagenthub-{client}", user, self._passwords[user], verifier)
+        form = {"grant_type": "authorization_code", "client_id": f"aiagenthub-{client}"}
+        form |= {"redirect_uri": self._callback}
+        token = self._token(REALM, form | {"code": code, "code_verifier": verifier})
         self.issued.append(token)
         return token
 
@@ -76,8 +93,8 @@ class Keycloak:
 
         관리자의 진짜 토큰이다(수명 1분). 띄워 둔 시험 구성 밖으로 보내지 않는다.
         """
-        form = {"client_id": "admin-cli", "username": "admin", "password": self._admin}
-        return self._token("master", form)
+        form = {"grant_type": "password", "client_id": "admin-cli", "username": "admin"}
+        return self._token("master", form | {"password": self._admin})
 
     def client_secrets(self) -> dict[str, Secret]:
         """이 영역에서 비밀이 있는 클라이언트와 그 비밀. 공개 클라이언트에는 없다."""
@@ -146,12 +163,64 @@ class Keycloak:
         token = self.foreign_token()
         return self._send(method, f"/admin/realms/{REALM}{path}", token=token, body=body)
 
-    def _token(self, realm: str, form: Mapping[str, str | Secret]) -> Secret:
-        answer = self._send(
-            "POST",
-            f"/realms/{realm}/protocol/openid-connect/token",
-            form={"grant_type": "password", **form},
+    def _code(self, client_id: str, user: str, password: Secret, verifier: Secret) -> Secret:
+        """로그인 화면에 비밀번호를 넣어 받은 인가 코드."""
+        digest = hashlib.sha256(verifier.reveal().encode()).digest()
+        state, cookies = secrets.token_urlsafe(24), dict[str, Secret]()
+        query = {"client_id": client_id, "redirect_uri": self._callback, "state": state}
+        query |= {"response_type": "code", "scope": "openid", "code_challenge_method": "S256"}
+        query |= {"code_challenge": base64.urlsafe_b64encode(digest).rstrip(b"=").decode()}
+        start = f"/realms/{REALM}/protocol/openid-connect/auth?{httpx.QueryParams(query)}"
+        page, _ = self._browse("GET", Secret(start), cookies, 200)
+        found = re.search(r'<form id="kc-form-login"[^>]*action="([^"]+)"', page.reveal())
+        if not found:
+            raise RuntimeError("Keycloak의 답에 로그인 화면의 폼이 없다")
+        # 비밀번호는 화면이 적은 곳이 아니라 처음 부른 서버로만 보낸다.
+        action = urlsplit(html.unescape(found[1]))
+        form = {"username": user, "password": password}
+        # 틀린 비밀번호와 잠긴 계정에는 로그인 화면이 200으로 다시 온다.
+        address = Secret(f"{action.path}?{action.query}")
+        _, location = self._browse("POST", address, cookies, 302, form)
+        given = parse_qs(urlsplit(location.reveal()).query)
+        back = location.reveal().startswith(f"{self._callback}?")
+        if not back or given.get("state") != [state] or len(given.get("code", [])) != 1:
+            raise RuntimeError("로그인한 뒤 돌아올 주소에 코드가 오지 않았다")
+        return Secret(given["code"][0])
+
+    def _browse(
+        self,
+        method: str,
+        address: Secret,
+        cookies: dict[str, Secret],
+        expected: int,
+        form: Mapping[str, str | Secret] | None = None,
+    ) -> tuple[Secret, Secret]:
+        """로그인 화면의 요청 하나. 답의 본문과 Location을 주고, 받은 쿠키를 cookies에 더한다.
+
+        Keycloak의 쿠키에는 Secure와 Version=1이 붙는다. 브라우저는 평문 HTTP의 127.0.0.1에도 싣지만
+        httpx의 쿠키 상자로는 400이 난다. 이름과 값만 손으로 잇는다.
+        """
+        sent = "; ".join(f"{name}={value.reveal()}" for name, value in cookies.items())
+        headers = {"Cookie": sent} if sent else {}
+        data = None if form is None else {name: reveal(value) for name, value in form.items()}
+        problem = ""
+        try:
+            response = self._http.request(method, address.reveal(), headers=headers, data=data)
+            for line in response.headers.get_list("set-cookie"):
+                name, _, value = line.split(";")[0].partition("=")
+                cookies[name] = Secret(value)
+            if response.status_code == expected:
+                return Secret(response.text), Secret(response.headers.get("location", ""))
+            problem = f"HTTP {response.status_code}"
+        except (httpx.HTTPError, ValueError) as error:
+            problem = type(error).__name__
+        # Keycloak의 답, 보낸 폼, 쿠키를 옮기지 않는다.
+        raise RuntimeError(
+            f"Keycloak의 로그인 화면이 {method}에 {expected}로 답하지 않았다: {problem}"
         )
+
+    def _token(self, realm: str, form: Mapping[str, str | Secret]) -> Secret:
+        answer = self._send("POST", f"/realms/{realm}/protocol/openid-connect/token", form=form)
         # 이 답은 토큰이 든 보통 값이다. 다른 함수에 넘기지 않고 바로 감싼다.
         return Secret(answer["access_token"])
 

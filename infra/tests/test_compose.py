@@ -126,6 +126,7 @@ class Project:
         self.env |= {"LOCAL_DIR": str(local), "MODEL_API_KEY": MODEL_KEY}
         self.env |= dict.fromkeys(("POSTGRES_PORT", "API_PORT", "APPROVALS_PORT"), "0")
         self.env |= {"LANGFUSE_PORT": "0", "E2E_APPROVALS_PORT": "0", "KEYCLOAK_PORT": "18081"}
+        self.env |= {"CONSOLE_PORT": "18021"}
         # 개발용 .env의 값이 섞이지 않게 한다. 여기에는 부르지 않는 주소를 준다.
         self.env |= {"ENV_FILE": "", "MODEL_BASE_URL": "http://127.0.0.1:9/v1", "MODEL_NAME": "m"}
         self.env |= {"LANGFUSE_LOCAL_DIR": str(local / "langfuse")}
@@ -463,6 +464,23 @@ def test_issuer_is_the_address_people_log_in_at(project: Project) -> None:
         environment = services[name]["environment"]
         assert environment["OIDC_ISSUER"] == f"{address}/realms/aiagenthub"
         assert environment["OIDC_JWKS_URL"].startswith("http://keycloak:8080/realms/aiagenthub/")
+
+
+def test_logins_return_to_the_port_of_the_console(project: Project) -> None:
+    """돌아올 주소의 포트는 구성의 변수 하나에서 온다. 영역의 파일에는 포트를 적지 않는다."""
+    keycloak = project.config("stage2")["services"]["keycloak"]
+    assert keycloak["environment"]["CONSOLE_PORT"] == "18021"
+    default = project.compose(
+        *project.options["stage2"], "config", "--format", "json", CONSOLE_PORT=""
+    )
+    assert default.returncode == 0, default.stderr[-3000:]
+    services = json.loads(default.stdout)["services"]
+    assert services["keycloak"]["environment"]["CONSOLE_PORT"] == "8020"
+    realm = json.loads((ROOT / "infra/keycloak/realm.json").read_text(encoding="utf-8"))
+    places = {client["clientId"]: client.get("redirectUris") for client in realm["clients"]}
+    assert {name: place for name, place in places.items() if place} == dict.fromkeys(
+        ("aiagenthub-chat", "aiagenthub-desk"), ["http://localhost:${CONSOLE_PORT}/callback"]
+    )
 
 
 def test_shared_image_is_built_by_one_service(config: dict[str, Any]) -> None:
