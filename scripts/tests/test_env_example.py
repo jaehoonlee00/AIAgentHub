@@ -18,7 +18,7 @@ def test_every_variable_in_the_contract_is_listed() -> None:
     contract = (ROOT / "contracts/common.md").read_text(encoding="utf-8")
     # 변수의 표는 마일스톤마다 하나씩 있다. 첫 표만 읽으면 뒤에 더한 변수의 빠짐을 놓친다.
     tables = [part.split("\n\n")[0] for part in contract.split("| 변수 | 쓰는 곳 |")[1:]]
-    assert len(tables) == 3
+    assert len(tables) == 4
     names = {
         name
         for table in tables
@@ -28,6 +28,7 @@ def test_every_variable_in_the_contract_is_listed() -> None:
     assert {"CONTEXT_PACKAGES_DIR", "CONTRACT_LOOKUP_URL", "LEDGER_WRITER_DB_PASSWORD"} <= names
     assert {"IDENTITY_MODE", "LEDGER_CREDENTIALS_SOURCE"} <= names
     assert {"OIDC_ISSUER", "VAULT_TOKEN_FILE", "LEDGER_ROTATOR_DB_PASSWORD"} <= names
+    assert {"CONSOLE_ORIGIN", "TRAIL_AUDIT_LOG_PATH"} <= names
     assert len(names) > 20
     assert names <= SETTINGS.keys() | COMMENTED.keys()
 
