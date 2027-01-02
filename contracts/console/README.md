@@ -28,38 +28,49 @@
 
 - 콘솔의 서버는 비밀을 설정으로 받지 않는다. 두 클라이언트가 공개 클라이언트라 클라이언트 비밀이 없다.
 - 서버를 다시 띄우면 세션이 모두 사라진다. 사람은 Keycloak의 로그인이 살아 있으면 비밀번호 없이 다시 들어온다. 프로세스는 하나다.
-- 화면은 대화, 신청, 기록의 내용을 브라우저의 저장소에 두지 않는다. 모든 답에 `Cache-Control: no-store`를 붙인다(해시가 이름에 든 정적 파일만 예외다).
+- 화면은 대화, 신청, 기록의 내용을 브라우저의 저장소에 두지 않는다. 모든 답에 `Cache-Control: no-store`를 붙인다(`/assets`만 예외다. 아래 "화면의 파일").
 
 ## 로그인
 
 1. `GET /login`은 `console_login` 값, `state`, PKCE의 verifier를 새로 만들고 `aiagenthub-chat`의 인가 주소로 보낸다. 지금의 세션은 아직 건드리지 않는다.
 2. `GET /callback`은 `state`를 한 번만 쓴다. 모르는 값, 10분이 지난 값, `console_login` 쿠키와 짝이 아닌 값이면 400이고 토큰을 받으러 가지 않는다. 남의 로그인으로 들어가게 하는 것을 이 짝이 막는다.
-3. 첫째 토큰을 받으면 같은 `console_login`으로 `aiagenthub-desk`의 로그인을 `prompt=none`으로 잇는다. 사람에게 다시 묻지 않는다.
-4. **두 접근 토큰의 `preferred_username`과 `sid`가 모두 같아야 한다.** 다르거나 없으면 둘 다 로그아웃하고 버리고 401이다. `azp`와 `aud`도 `contracts/identity/README.md`의 표와 같은지 본다. 이 확인은 잘못 이은 것을 찾으려는 것이고, 권한의 확인은 두 서비스가 한다.
-5. **세션 값과 확인값을 새로 만들어** `console_session`을 심는다. 로그인 앞에 있던 값을 이어 쓰지 않는다. 요청에 실려 온 앞 세션과, 같은 `sid`의 다른 세션을 끊는다(아래 "끊는다").
+3. 첫째 토큰을 받으면 **요청에 실려 온 앞 세션을 먼저 끊고**(아래 "끊는다"), 같은 `console_login`으로 `aiagenthub-desk`의 로그인을 `prompt=none`으로 잇는다. 사람에게 다시 묻지 않는다.
+4. **두 접근 토큰의 `preferred_username`과 `sid`가 모두 같아야 한다.** 다르거나 없으면 401이다. `azp`와 `aud`도 `contracts/identity/README.md`의 표와 같은지 본다. 이 확인은 잘못 이은 것을 찾으려는 것이고, 권한의 확인은 두 서비스가 한다.
+5. **세션 값과 확인값을 새로 만들어** `console_session`을 심는다. 로그인 앞에 있던 값을 이어 쓰지 않는다. 같은 `sid`의 다른 세션을 끊는다.
 6. 303으로 `next`의 화면으로 보낸다. 인가 코드가 든 주소는 브라우저의 기록에 남지 않는다.
 
+- **첫째 토큰을 받은 뒤 어디서든 실패하면**(둘째가 거절됨, 이름이나 `sid`가 다름, Keycloak이 답하지 않음) 받은 토큰을 모두 Keycloak에서 로그아웃하고 버린다. 로그아웃이 실패해도 세션은 만들지 않는다. 앞 세션은 3번에서 이미 끊겼으므로, 새 사람이 비밀번호를 넣은 뒤 `/`를 열어도 앞사람의 화면이 나오지 않는다.
+- `/login`은 다른 페이지가 열게 할 수 있다. Keycloak의 로그인이 살아 있으면 묻지 않고 세션이 새로 나고, 열린 탭은 `page_outdated`가 된다. 사람은 바뀌지 않고 승인도 나가지 않아 불편으로 받아들인다.
 - 화면의 이름은 `/me`의 `user`이고 진입 API에 낸 토큰의 `preferred_username`이다. 4번 때문에 대화의 사람, 승인의 사람과 같다.
 - `next`는 아래 "화면의 주소"의 꼴에 값 전체가 맞을 때만 쓴다. `//`나 `\`, 다른 출처는 맞지 않는다.
 - 로그인을 시작한 것(1번)은 1,000개, 세션은 500개까지 둔다. 넘으면 가장 오래된 것을 버린다.
 
 ## 요청을 받아들이는 규칙
 
-차례로 본다. 걸리면 아무것도 넘기지 않는다.
+차례로 본다. 걸리면 아무것도 넘기지 않는다. **로그인 없이 답하는 것은 `/healthz`, `/login`, `/callback`, 화면의 주소 다섯, `/assets`뿐이다**(`openapi.yaml`의 `security: []`).
 
-| 순서 | 보는 것 | 걸리면 |
-|---|---|---|
-| 1 | `Host`가 `CONSOLE_ORIGIN`의 호스트와 포트와 글자까지 같다. 모든 경로에서 본다(`/healthz`만 예외) | 400 `invalid_request` |
-| 2 | 경로와 메서드가 `openapi.yaml`에 있고 번호의 형식이 맞다 | 404, 405, 400 |
-| 3 | 바꾸는 요청(`POST`)이면 `Origin`이 하나이고 `CONSOLE_ORIGIN`과 글자까지 같다. `null`도 거부한다 | 403 `not_from_console` |
-| 4 | `Sec-Fetch-Site`가 있으면 `same-origin`이다(`/api`, `/desk`, `/me`, `/logout`) | 403 `not_from_console` |
-| 5 | `console_session`이 정확히 하나이고 아는 세션이다. 같은 이름이 둘 이상이면 고르지 않는다 | 401 `login_required` |
-| 6 | `X-Console`이 그 세션의 확인값과 같다(`/me`는 예외). 비교는 시간이 일정한 것으로 한다 | 403 `page_outdated` |
-| 7 | 접근 토큰이 살아 있다(아래 "갱신") | 401 `login_required`, 503 `identity_unavailable` |
+| 순서 | 거는 경로 | 보는 것 | 걸리면 |
+|---|---|---|---|
+| 1 | `/healthz`를 뺀 모두 | `Host`가 `CONSOLE_ORIGIN`의 호스트와 포트와 글자까지 같다 | 400 `invalid_request` |
+| 2 | 모두 | 경로와 메서드가 `openapi.yaml`에 있고 번호의 형식이 맞다 | 경로 404, 메서드 405, `/api`와 `/desk`의 번호 400, 화면의 주소의 번호 404 |
+| 3 | 바꾸는 요청(`POST`) | `Origin`이 하나이고 `CONSOLE_ORIGIN`과 글자까지 같다. `null`도 거부한다 | 403 `not_from_console` |
+| 4 | `/api`, `/desk`, `/me`, `/logout` | `Sec-Fetch-Site`가 있으면 `same-origin`이다 | 403 `not_from_console` |
+| 5 | `/api`, `/desk`, `/me`, `/logout` | `console_session`이 정확히 하나이고 아는 세션이다. 같은 이름이 둘 이상이면 고르지 않는다 | 401 `login_required` |
+| 6 | `/api`, `/desk`, `/logout` | `X-Console`이 그 세션의 확인값과 같다. 비교는 시간이 일정한 것으로 한다 | 403 `page_outdated` |
+| 7 | `/api`, `/desk`, `/me` | 접근 토큰이 살아 있다(아래 "갱신") | 401 `login_required`, 503 `identity_unavailable` |
 
 - **6번을 조회에도 건다.** 다른 탭에서 사람이 바뀌면 쿠키는 새 사람의 것이 되지만 앞 탭의 확인값은 그대로다. 앞 탭은 승인도 조회도 하지 못하고 `page_outdated`를 받아 내용을 지운다.
 - `GET`으로 바뀌는 것은 없다. `/login`과 `/callback`은 로그인만 한다.
+- 번호는 값 전체를 견준다. `session_id`는 소문자와 하이픈의 꼴(`[0-9a-f]{8}-[0-9a-f]{4}-…`)의 UUID, `request_id`는 `contracts/approvals/openapi.yaml`의 `RequestId`다. 라이브러리의 UUID 해석(`urn:uuid:`와 중괄호도 받는다)이나 끝의 줄바꿈을 받는 `$`에 기대지 않는다(파이썬이면 `fullmatch`).
+- **7번에서 기다린 뒤, 넘기기 직전에 세션이 아직 살아 있는지 다시 본다.** 기다리는 사이 로그아웃되거나 사람이 바뀌었으면 401 `login_required`이고 넘기지 않는다. 끝난 세션의 갱신 결과는 버린다. 갱신하는 사이에 로그아웃됐으면 새로 받은 갱신 토큰도 Keycloak에서 로그아웃한다.
 - CORS 헤더를 내지 않는다. `OPTIONS`는 405다.
+
+### 화면의 파일
+
+- 화면의 빌드(`apps/console/web/`)는 디렉터리 하나를 낸다. `index.html`과 `assets/`뿐이고 `assets/`는 한 층이다. `assets/`의 파일은 이름에 내용의 해시가 들어 있고 `[A-Za-z0-9._-]+`에 맞는다. `index.html`에는 인라인 스크립트와 모양이 없고 `/assets/…`만 부른다.
+- 서버는 뜰 때 `CONSOLE_WEB_DIR`의 그 파일들을 메모리에 읽고 그 목록에서만 준다. 요청의 경로로 파일을 찾지 않는다. 디렉터리나 `index.html`이 없으면 `config.invalid`로 뜨지 않는다.
+- 화면의 주소 다섯은 모두 `index.html`(200, `text/html; charset=utf-8`, `no-store`)이다. 번호의 꼴이 틀린 주소는 404이고 `/callback`의 실패와 같은 꼴의 고정 화면이다. 그 번호의 대화나 신청이 있는지는 보지 않는다.
+- `/assets/{이름}`은 `Cache-Control: public, max-age=31536000, immutable`이다. 목록에 없으면 404 `not_found`다.
 
 모든 답에 붙인다.
 
@@ -93,10 +104,12 @@
 
 - 토큰의 `exp`까지 30초가 안 남았으면 넘기기 전에 갱신한다.
 - **실행을 시작하는 요청(`createSession`, `sendMessage`, `resumeSession`)은 240초가 안 남았으면 갱신한다.** 진입 API는 그 요청의 토큰이 끝나면 역할을 싣지 않고, 그 뒤의 전용 신청은 정책이 거부한다(`contracts/gateway/README.md`). 새 토큰으로 시작하면 그 한계까지의 시간이 가장 길다. Keycloak에 닿지 못해 갱신하지 못했는데 토큰이 아직 살아 있으면 그것으로 보낸다.
-- 클라이언트마다 한 번에 하나만 갱신한다. 함께 온 요청은 그 결과를 쓴다.
-- Keycloak이 갱신을 거절하면(`invalid_grant`) 그 로그인은 끝난 것이다. 세션을 끊고 401 `login_required`다. 요청은 넘기지 않는다. 답을 받지 못한 것은 끝난 것이 아니다. 503 `identity_unavailable`이고 세션은 둔다.
+- **어느 쪽을 갱신하든 두 클라이언트의 토큰을 함께 갱신한다.** 갱신 토큰은 클라이언트마다 따로 늙는다. 쓰는 쪽만 갱신하면 30분 넘게 대화만 한 사람이 승인함을 여는 순간 그쪽의 갱신이 거절된다(Keycloak 26.8.4로 확인했다).
+- 세션마다 한 번에 하나만 갱신한다. 함께 온 요청은 그 결과를 쓴다.
+- 이 요청에 쓸 쪽은 갱신됐는데 다른 쪽이 답을 받지 못했으면 이 요청은 그대로 넘기고, 다른 쪽은 옛 토큰을 두고 다음 요청에서 다시 갱신한다(30초에 한 번까지).
+- Keycloak이 어느 쪽의 갱신이든 거절하면(`invalid_grant`) 그 로그인은 끝난 것이다. 세션을 끊고 401 `login_required`다. 요청은 넘기지 않는다. 답을 받지 못한 것은 끝난 것이 아니다. 503 `identity_unavailable`이고 세션은 둔다.
 - 새로 받은 토큰의 사람과 `sid`가 앞의 것과 다르면 세션을 끊는다.
-- 화면이 열린 채 아무 요청이 없으면 갱신하지 않는다. 그래서 30분을 쉬면 Keycloak의 로그인이 끝나고 다시 로그인한다. 길어야 10시간이다(`contracts/identity/README.md`의 "화면의 로그인"). 콘솔의 세션도 10시간이 지나면 끊는다.
+- 화면이 열린 채 아무 요청이 없으면 갱신하지 않는다. 그래서 마지막 갱신에서 30분이 지나면 다시 로그인한다. 갱신은 접근 토큰이 끝날 때쯤에야 하므로 사람이 쉰 시간으로는 25분에서 30분이다. 길어야 10시간이다(`contracts/identity/README.md`의 "화면의 로그인"). 콘솔의 세션도 10시간이 지나면 끊는다.
 
 ## 로그아웃
 
@@ -208,6 +221,7 @@
 | 결정의 403 `self_approval` | 결정이 거부됨 | 자기가 낸 신청이다. 위와 같다 |
 | 결정의 403, 그 밖 | 결정이 거부됨 | 결정할 권한이 없다. 위와 같다 |
 | 409 `already_decided` | 이미 결정됨 | 먼저 받아들여진 결정이 있다. 신청을 다시 읽어 지금의 상태를 함께 보인다 |
+| 500 `internal_error`(결정) | 결과를 모름 | 아래 `execution_unknown`과 같다 |
 | 400(거절 사유) | 고칠 것 | 사유는 1자 이상 200자 이하의 한 줄이다. 보내기 전에 화면도 같은 것을 본다 |
 | 503 `record_failed`, `policy_unavailable`, `ledger_unavailable`, `credentials_unavailable`, `identity_unavailable`, `service_unreachable` | 오류 | 되지 않았고 바뀐 것이 없다. 잠시 뒤 다시 할 수 있다 |
 | 503 `execution_unknown`, 504 `result_unknown`, 브라우저에서 끊긴 `POST` | 결과를 모름 | 반영됐을 수 있다. 다시 보내지 말고 지금의 상태를 읽는다. 읽는 단추를 준다 |
@@ -215,7 +229,22 @@
 | 404(세션) | 없음 | "그런 대화가 없거나 볼 수 없다" |
 
 - 승인과 거절의 단추는 누르면 답이 올 때까지 잠근다. 두 번 나가도 서비스가 한 번만 실행하므로 이것은 통제가 아니라 편의다.
+- **서비스가 준 401(`invalid_token` 등)은 어느 화면에서든 `login_required`와 같이 다룬다.** 내용을 지우고 다시 로그인하라고 한다. 바꾸는 요청이었으면 받아들여지지 않았다.
 - 질문의 `result_unknown`은 대화를 다시 읽어 실행이 생겼는지로 푼다. 새 대화면 목록을 다시 읽는다.
+
+### 질문과 재개
+
+| 값 | 글 |
+|---|---|
+| 409 `run_in_progress` | 이 대화는 이미 답하는 중이다. 보낸 질문은 받아들여지지 않았다. 대화를 다시 읽어 지금의 상태를 보인다 |
+| 409 `resume_required` | 먼저 재개해야 한다. 질문은 받아들여지지 않았다. 재개 단추를 보인다 |
+| 409 `nothing_to_resume` | 이어서 할 것이 없다. 대화를 다시 읽는다 |
+| 400 | 질문은 1자 이상 8,000자 이하다. 보내기 전에 화면도 같은 것을 본다 |
+| 403 | 이 대화에 할 수 없는 일이다. 받아들여지지 않았다 |
+| 503 | 되지 않았고 시작된 실행이 없다. 잠시 뒤 다시 할 수 있다 |
+| 500 `internal_error` | 시작됐는지 모른다. 대화를 다시 읽는다 |
+
+세션의 `created_by`가 `/me`의 `user`와 다르면 질문 칸을 두지 않는다. 서비스도 403으로 막는다.
 
 ### 처리 기록
 
@@ -242,9 +271,10 @@
 | `OIDC_BACKCHANNEL_URL` | 콘솔의 서버 | 필수 | 콘솔의 서버가 부르는 Keycloak의 주소. 예: `http://keycloak:8080/realms/aiagenthub` |
 | `CONSOLE_API_URL` | 콘솔의 서버 | 필수 | `api-hop`의 주소. 예: `http://api-hop:8000` |
 | `CONSOLE_APPROVALS_URL` | 콘솔의 서버 | 필수 | 승인 창구의 주소. 예: `http://approvals:8010` |
+| `CONSOLE_WEB_DIR` | 콘솔의 서버 | `/app/console-web` | 화면의 빌드가 든 디렉터리. 이미지가 그 자리에 둔다 |
 | `TRAIL_AUDIT_LOG_PATH`, `TRAIL_DECISION_LOG_PATH` | 승인 창구 | 없음 | 처리 기록이 읽을 파일(`contracts/approvals/README.md`) |
 
-- 다섯 주소에는 비밀이 없다. 필수인 것이 없거나 형식이 틀리면 `config.invalid`로 뜨지 않는다. Keycloak이나 두 서비스에 닿지 못하는 것은 시작 실패가 아니다.
+- 설정에는 비밀이 없다. 필수인 것이 없거나 형식이 틀리면 `config.invalid`로 뜨지 않는다. Keycloak이나 두 서비스에 닿지 못하는 것은 시작 실패가 아니다.
 - 로그의 `service`는 `console`이다. 사건은 `login.completed`(`info`), `login.refused`(`warning`, `reason`), `session.ended`(`info`, `reason`), `relay.refused`(`warning`, `reason`), `relay.failed`(`warning`, `upstream`, `error_type`), `keycloak.failed`(`warning`, `step`)다. **토큰, 코드, `state`, 쿠키, 확인값, 주소의 질의 인자, 본문, 사람의 이름을 넣지 않는다.** 접근 로그를 켜면 `/callback`의 코드가 남으므로 서버의 접근 로그(uvicorn의 `access_log`)를 끈다.
 
 ## `api-hop`
