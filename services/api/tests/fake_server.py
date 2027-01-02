@@ -54,6 +54,14 @@ class FakeHarness:
                 {**failed, "status": "error", "error_kind": "call_failed", "result": result},
             )
 
+        if action == "deny":  # 경계가 거부한 호출. 까닭의 이름이 없으면 M3에서 저장된 꼴이다
+            denied = {"call_id": str(uuid4()), "tool": "request_budget_transfer"}
+            yield HarnessEvent("tool.started", {**denied, "arguments": {}})
+            denied |= {"status": "error", "error_kind": "boundary_denied", "result": "거부됐다."}
+            yield HarnessEvent(
+                "tool.completed", denied | ({"denial": argument} if argument else {})
+            )
+
         call = {"call_id": str(uuid4()), "tool": "get_budget_status"}
         yield HarnessEvent(
             "tool.started", {**call, "arguments": {"department": "영업1팀", "limit": float("nan")}}

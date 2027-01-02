@@ -20,6 +20,26 @@ from aiagenthub_api.problems import Problem
 type Connection = AsyncConnection[DictRow]
 type Pool = AsyncConnectionPool[Connection]
 
+LISTED = 50  # 목록 하나의 상한(contracts/api/openapi.yaml의 SessionList)
+
+# 세션마다 가장 최근 실행의 상태와 첫 질문을 붙인다.
+# 세션은 첫 실행과 한 트랜잭션으로 만들어져 실행이 없는 세션은 없다.
+_LIST = """
+SELECT s.session_id, s.created_by, s.created_at, latest.status, latest.started_at AS last_run_at,
+  (SELECT r.message FROM app.runs r WHERE r.session_id = s.session_id
+   ORDER BY r.started_at LIMIT 1) AS first_message
+FROM app.sessions s CROSS JOIN LATERAL
+  (SELECT r.status, r.started_at FROM app.runs r WHERE r.session_id = s.session_id
+   ORDER BY r.started_at DESC LIMIT 1) latest
+"""
+_NEWEST_FIRST = " ORDER BY latest.started_at DESC, s.session_id LIMIT %s"
+_OWN = _LIST + "WHERE s.created_by = %s" + _NEWEST_FIRST
+_OTHERS = (
+    _LIST
+    + "WHERE s.created_by <> %s AND latest.status IN ('interrupted', 'failed')"
+    + _NEWEST_FIRST
+)
+
 
 @dataclass(frozen=True)
 class Run:
@@ -120,6 +140,18 @@ class Store:
             for session_id, run_id in leftovers:
                 await _finish(conn, session_id, run_id, "interrupted", None)
         return leftovers
+
+    async def sessions(self, caller: Caller) -> tuple[list[DictRow], list[DictRow] | None]:
+        """자기가 만든 세션과, 운영자면 남의 중단되거나 실패한 세션. 운영자가 아니면 None이다.
+
+        둘을 한 시점에서 읽는다. 누구의 것인지는 확인된 신원에서만 온다(ADR-T128-04).
+        """
+        async with self._pool.connection() as conn:
+            await conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            own = await (await conn.execute(_OWN, (caller.name, LISTED))).fetchall()
+            if not caller.is_operator:
+                return own, None
+            return own, await (await conn.execute(_OTHERS, (caller.name, LISTED))).fetchall()
 
     async def session(
         self, session_id: UUID, caller: Caller

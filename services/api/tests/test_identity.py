@@ -190,6 +190,8 @@ WRONG: dict[str, tuple[Callable[[], str], str]] = {
     "exp가 실수": (lambda: sign(claims(exp=now() + 200.5)), "claims"),
     "exp가 참": (lambda: sign(claims(exp=True)), "claims"),
     "수명이 301초": (lambda: sign(claims(iat=now(), exp=now() + 301)), "claims"),
+    # 실수로 바꿀 수 없는 큰 정수도 오류가 아니라 거부다.
+    "iat가 아주 큼": (lambda: sign(claims(iat=10**400, exp=10**400 + 300)), "claims"),
     "ID 토큰": (lambda: sign(claims(typ="ID")), "claims"),
     "갱신 토큰": (lambda: sign(claims(typ="Refresh")), "claims"),
     "typ 없음": (lambda: sign(claims(typ=...)), "claims"),
@@ -451,3 +453,6 @@ def test_who_may_touch_a_session() -> None:
         (Caller("b"), True, True),  # header 방식은 M1 그대로다
     ):
         assert (who.can_see("a"), who.can_write("a")) == (see, write)
+    assert caller("b", "session_operator").is_operator
+    # header 방식은 남의 세션을 보지만 역할을 모르므로 운영자가 아니다. 목록에 남의 것이 없다.
+    assert not any(who.is_operator for who in (caller("b", "finance_officer"), Caller("b")))

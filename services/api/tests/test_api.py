@@ -40,6 +40,7 @@ ROOT = Path(__file__).resolve().parents[3]
 OPENAPI = yaml.safe_load((ROOT / "contracts/api/openapi.yaml").read_text("utf-8"))
 EVENT = json.loads((ROOT / "contracts/harness/event.schema.json").read_text("utf-8"))
 TOKEN = json.loads((ROOT / "contracts/gateway/token.schema.json").read_text("utf-8"))
+SESSIONS = "/v1/sessions"
 SESSION = "/v1/sessions/{session_id}"
 FULL_RUN = [
     "message.user",
@@ -337,6 +338,52 @@ def test_session_lists_the_requests_it_submitted(server: Server) -> None:
     assert [r["request_id"] for r in server.session(other)["submitted_requests"]] == ["TRQ-000009"]
 
 
+def test_denial_is_kept_and_old_events_without_it_are_read(server: Server) -> None:
+    """거부의 까닭은 이벤트에 그대로 남는다. 없는 옛 이벤트도 스트림과 조회로 읽힌다."""
+    for message, denial in (("deny:over_limit", "over_limit"), ("deny", None)):
+        session_id = server.ask(message)
+        (refused,) = [
+            event["data"]
+            for event in server.events(session_id)
+            if event["data"].get("error_kind") == "boundary_denied"
+        ]
+        assert refused.get("denial") == denial
+        assert server.session(session_id)["status"] == "completed"
+
+
+def test_list_shows_my_sessions_by_their_latest_run(server: Server) -> None:
+    """가장 최근 실행이 시작된 순서다. 이름은 첫 질문에서 온다. header에는 others가 없다."""
+    assert server.call("GET", SESSIONS).json() == {"own": []}
+    first = server.ask("  첫\n질문 " + "가" * 100)
+    server.events(first)
+    second = server.ask("fail:model_unavailable")
+    server.events(second)
+    other = server.ask("fail:model_error", user="finance-02")
+    server.events(other)
+
+    def listed(user: str = "finance-01") -> list[dict[str, Any]]:
+        body = server.call("GET", SESSIONS, user=user).json()
+        assert list(body) == ["own"]
+        return body["own"]
+
+    assert [item["session_id"] for item in listed()] == [second, first]
+    assert [item["session_id"] for item in listed("finance-02")] == [other]
+    # 후속 질문을 하면 맨 앞으로 온다. 이름은 그대로다.
+    server.call("POST", SESSION + "/messages", session_id=first, json={"message": "hold"})
+    server.wait_for(first, "tool.started")
+    top, below = listed()
+    session = server.session(first)
+    assert top == {
+        "session_id": first,
+        "title": "첫 질문 " + "가" * 75,
+        "created_by": "finance-01",
+        "status": "running",
+        "created_at": session["created_at"],
+        "last_run_at": session["runs"][-1]["started_at"],
+    }
+    assert (below["session_id"], below["status"]) == (second, "failed")
+
+
 def test_stream_follows_a_run_and_reconnects_without_gaps(server: Server) -> None:
     session_id = server.ask("hold")
     server.wait_for(session_id, "tool.started")  # 여기서 연결을 끊어도 실행은 계속된다
@@ -525,6 +572,7 @@ def test_error_codes(server: Server) -> None:
         assert (
             code("POST", "/v1/sessions", user=user, content=b"\xff", headers=json_type) == missing
         )
+        assert code("GET", SESSIONS, user=user) == missing
         for method, path in (("GET", ""), ("GET", "/events"), ("POST", "/resume")):
             assert code(method, SESSION + path, user=user, session_id="nope") == missing
     twice = [("X-User-Id", "finance-01"), ("X-User-Id", "finance-02")]
@@ -727,6 +775,7 @@ def test_only_a_login_token_starts_a_session(secured: Server, login: Login) -> N
             ("POST", "/v1/sessions", b'{"message": "a"}'),
             ("POST", "/v1/sessions", b"{}"),
             ("POST", "/v1/sessions", b"{"),
+            ("GET", SESSIONS, None),
             ("GET", f"/v1/sessions/{uuid4()}", None),
             ("GET", "/v1/sessions/nope/events", None),
             ("POST", "/v1/sessions/nope/resume", None),
@@ -748,7 +797,7 @@ def test_only_a_login_token_starts_a_session(secured: Server, login: Login) -> N
         assert conn.execute("SELECT count(*) FROM app.sessions").fetchone() == (0,)
     lines = [json.loads(line) for line in secured.log().splitlines()]
     rejected = [line for line in lines if line["event"] == "identity.rejected"]
-    assert len(rejected) == 7 * len(refused)  # 요청 하나에 한 줄이다
+    assert len(rejected) == 8 * len(refused)  # 요청 하나에 한 줄이다
     # 받아들인 뒤에 본문이 틀린 요청은 400이다.
     assert secured.call("POST", "/v1/sessions", user="fin-kim", json={}).status_code == 400
     assert secured.client.get("/healthz").status_code == 200
@@ -851,6 +900,80 @@ def test_session_belongs_to_the_one_who_made_it(secured: Server) -> None:
     assert {c["sub"] for c in claims} == {"lead-choi"}
     full = (["finance_officer"], ["영업1팀"])
     assert [(c["roles"], c["owns"]) for c in claims] == [full, ([], []), full]
+
+
+def test_only_an_operator_lists_the_stopped_sessions_of_others(secured: Server) -> None:
+    """AC-M4-14. 남의 것은 운영자에게만, 가장 최근 실행이 중단되거나 실패한 것만 나온다."""
+
+    def ids(user: str, key: str = "own", **options: Any) -> list[str]:
+        body = secured.call("GET", SESSIONS, user=user, **options).json()
+        assert list(body) == (["own", "others"] if user == "ops-lee" else ["own"])
+        return [item["session_id"] for item in body[key]]
+
+    def ended(message: str, user: str) -> str:
+        session_id = secured.ask(message, user=user)
+        secured.events(session_id, user=user)
+        return session_id
+
+    interrupted = secured.ask("hold", user="lead-choi")
+    secured.wait_for(interrupted, "tool.started", user="lead-choi")
+    assert ids("ops-lee", "others") == []  # 도는 동안
+    secured.stop(signal.SIGKILL)
+    secured.start()
+    done = ended("질문", "lead-choi")
+    failed = ended("fail:model_error", "fin-kim")
+    mine = ended("fail:model_error", "ops-lee")
+    running = secured.ask("hold", user="fin-kim")
+    secured.wait_for(running, "tool.started", user="fin-kim")
+
+    assert ids("lead-choi") == [done, interrupted]
+    assert ids("fin-kim") == [running, failed]
+    assert ids("staff-jung") == []
+    # 운영자 자신의 실패한 세션은 own에만 있다.
+    assert ids("ops-lee") == [mine]
+    assert ids("ops-lee", "others") == [failed, interrupted]
+    others = secured.call("GET", SESSIONS, user="ops-lee").json()["others"]
+    assert [(item["created_by"], item["status"]) for item in others] == [
+        ("fin-kim", "failed"),
+        ("lead-choi", "interrupted"),
+    ]
+
+    # 요청에 적은 이름과 모르는 인자는 읽지 않는다.
+    asked = {"user": "lead-choi", "created_by": "lead-choi", "scope": "others", "limit": "1"}
+    asked |= {"role": "session_operator", "others": "true"}
+    for user, own in (("fin-kim", [running, failed]), ("staff-jung", []), ("ops-lee", [mine])):
+        assert ids(user, params=asked, headers={"X-User-Id": "lead-choi"}) == own
+    assert ids("ops-lee", "others", params=asked) == [failed, interrupted]
+
+    # 재개해서 끝나면 운영자의 목록에서 빠진다.
+    secured.release(interrupted)
+    secured.call("POST", SESSION + "/resume", user="ops-lee", session_id=interrupted)
+    secured.events(interrupted, user="ops-lee")
+    assert ids("ops-lee", "others") == [failed]
+    assert ids("ops-lee") == [mine]
+    assert ids("lead-choi") == [interrupted, done]
+
+
+def test_each_list_stops_at_fifty(secured: Server) -> None:
+    """남의 것이 많아도 자기 것이 밀리지 않는다. 넘으면 오래된 것이 빠진다."""
+    with psycopg.connect(secured.admin_url) as conn:
+        for user, count in (("lead-choi", 52), ("ops-lee", 51)):
+            conn.execute(
+                "WITH s AS (INSERT INTO app.sessions (session_id, agent_id, created_by)"
+                "  SELECT gen_random_uuid(), 'expense-agent', %(user)s"
+                "  FROM generate_series(1, %(count)s) RETURNING session_id),"
+                " n AS (SELECT session_id, row_number() OVER () AS n FROM s)"
+                " INSERT INTO app.runs (run_id, session_id, message, subject, requested_by,"
+                "  status, started_at, finished_at)"
+                " SELECT gen_random_uuid(), session_id, n::text, %(user)s, %(user)s,"
+                "  'interrupted', now() - n * interval '1 minute', now() FROM n",
+                {"user": user, "count": count},
+            )
+    body = secured.call("GET", SESSIONS, user="ops-lee").json()
+    newest = [str(n) for n in range(1, 51)]
+    assert [item["title"] for item in body["own"]] == newest
+    assert [item["title"] for item in body["others"]] == newest
+    assert {item["created_by"] for item in body["others"]} == {"lead-choi"}
 
 
 def test_owner_who_resumes_keeps_their_roles(secured: Server) -> None:
