@@ -16,6 +16,7 @@ import time
 import uuid
 from collections.abc import AsyncGenerator, Iterator
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -403,6 +404,7 @@ async def test_reads_one_request_the_way_the_desk_expects(shared: Writer, db: Da
         "decision_id": None,
         "rejection_reason": None,
         "failure_reason": None,
+        "finished_at": None,
         "applied": False,
     }
     # 승인 창구가 답을 받아들이는 바로 그 검사다(services/approvals의 ledger.py).
@@ -485,7 +487,10 @@ async def test_approval_executes_the_transfer_once(shared: Writer, db: Database)
     assert transfer["available_before"] == AVAILABLE
     assert transfer["contract_version"] == PACKAGE.version
     assert await db.available() == AVAILABLE - 500_000
-    assert db.row(request_id)["finished_at"] is not None
+    # 끝난 때는 신청 줄의 값이고 전용 줄의 때와 같다(contracts/approvals/openapi.yaml).
+    finished = datetime.fromisoformat(body["finished_at"])
+    assert finished == db.row(request_id)["finished_at"] == transfer["executed_at"]
+    assert stored(await get(shared, f"{BASE}/{request_id}")) == body
 
     # 같은 승인을 다시, 다른 사람의 승인도. 아무것도 바뀌지 않고 처음의 결정이 남는다(AC-M3-08).
     for again in (sent, decision("lead-choi")):
@@ -563,6 +568,8 @@ async def test_exact_balance_goes_through_and_the_next_fails(shared: Writer, db:
     failed = stored(await approve(shared, db.submit(amount=1)))
     assert (failed["status"], failed["applied"]) == ("failed", False)
     assert failed["failure_reason"] == "insufficient_balance"
+    finished = datetime.fromisoformat(failed["finished_at"])
+    assert finished == db.row(failed["request_id"])["finished_at"]
     # 받은 칸은 늘었다. 거기서는 보낼 수 있다.
     back = stored(await approve(shared, db.submit(amount=1, sender=RECEIVER, receiver=SENDER)))
     assert back["status"] == "executed"
@@ -579,6 +586,7 @@ async def test_rejection_keeps_the_reason_and_first_decision(shared: Writer, db:
     body = stored(await post(shared, request_id, "reject", sent))
     assert (body["status"], body["applied"]) == ("rejected", False)
     assert body["rejection_reason"] == REASON
+    assert body["finished_at"] is None  # 실행한 적이 없다
     assert (body["decided_by"], body["decision_id"]) == ("lead-park", sent["decision_id"])
 
     again = stored(
@@ -698,6 +706,7 @@ async def test_killed_after_approval_before_the_transfer(
         # 승인은 남았고 원장은 그대로다. 읽으면 그렇게 보인다.
         seen = stored(await get(writer, f"{BASE}/{request_id}"))
         assert (seen["status"], seen["applied"]) == ("approved", False)
+        assert seen["finished_at"] is None
         assert seen["decision_id"] == decision_id
         writer.kill()
     assert db.row(request_id)["status"] == "approved"

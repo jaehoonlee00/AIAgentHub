@@ -568,7 +568,12 @@ def test_the_lifetime_is_checked_by_the_receiver() -> None:
     now = int(time.time())
     _identity(iat=now + 50, exp=now + 350)  # 발급한 곳의 시계가 조금 앞섰다
     _identity(iat=now - 200, exp=now + 100)
-    for iat, exp in ((now, now + 301), (now - 200, now + 101), (now + 90, now + 390)):
+    for iat, exp in (
+        (now, now + 301),
+        (now - 200, now + 101),
+        (now + 90, now + 390),
+        (10**400, 10**400 + 300),  # 실수로 바꿀 수 없는 큰 정수도 오류가 아니라 거부다
+    ):
         with pytest.raises(identity.RejectedError) as caught:
             _identity(iat=iat, exp=exp)
         assert caught.value.reason == "token_lifetime"

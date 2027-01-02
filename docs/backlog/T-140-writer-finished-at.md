@@ -2,7 +2,7 @@
 id: T-140
 title: 실행 서비스의 답에 실행한 시각
 role: backend-dev
-status: todo
+status: done
 phase: 4
 milestone: M4
 depends_on: [T-135]
@@ -31,4 +31,8 @@ owns: [services/mcp-servers/expense-ledger/]
 
 ## 결과
 
-(끝낼 때 적는다)
+실행 서비스가 신청을 주는 답마다 `finished_at`을 싣는다. 실행됨과 실행 실패에는 신청 줄의 값이, 그 밖의 상태에는 null이 간다. 계약, DB의 표와 권한은 고치지 않았다.
+
+- 답은 한 벌의 열 목록(`writer/store.py`)에서 나와서 하나 읽기, 목록, 승인, 거절이 모두 같이 바뀐다. 상태 도구(`get_transfer_requests`)는 다른 문장(`transfers.py`)으로 읽어 모델에게 가는 결과가 그대로다.
+- 시험이 진짜 PostgreSQL에서 본다: 실행된 신청의 값이 신청 줄의 `finished_at`, 전용 줄의 `executed_at`과 같다. 실행 실패에도 값이 있다. 대기, 승인됨(실행하다 끊긴 사이), 거절에는 null이다. 그 답을 승인 창구의 검사(`TransferRequest`)가 받는다.
+- `identity.py`의 `iat`를 `iat > time.time() + 60`의 꼴로 바꿨다. 10의 400제곱인 `iat`가 `OverflowError`가 아니라 `token_lifetime` 거부다. 받는 토큰의 범위는 그대로다.
