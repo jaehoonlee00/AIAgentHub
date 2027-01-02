@@ -18,6 +18,7 @@ docs/04-module-map.md         경로별 내용과 담당 역할
 docs/decisions/               결정 기록 (ADR). 최상위 결정이 들어 있다
 docs/backlog/                 작업 파일. 첫 작업 5건이 들어 있다
 contracts/                    모듈 사이의 약속
+apps/console/                 운영 콘솔. 화면(Node로 만든다)과 서버(파이썬)
 services/, db/, evals/        파이썬 패키지 (uv 워크스페이스, uv.lock은 하나)
 prompts/                      프로젝트 지침과 시작 메시지
 scripts/, Makefile            검사와 로컬 실행 명령
@@ -27,7 +28,7 @@ scripts/, Makefile            검사와 로컬 실행 명령
 
 | 명령 | 도는 것 | 필요한 것 |
 |---|---|---|
-| `make check` | 키트 구조, 린트, 형식, 타입, 계약, 외부 구성요소가 필요 없는 시험 | uv |
+| `make check` | 키트 구조, 린트, 형식, 타입, 계약, 외부 구성요소가 필요 없는 시험 | uv, Node 22 |
 | `make check-integration` | 진짜 PostgreSQL이나 agentgateway가 필요한 시험. 컨테이너를 새로 띄우고 끝나면 지운다 | uv, Docker |
 
 시험 하나만 돌릴 때는 `uv run --all-packages pytest 경로`를 쓴다. `integration` 시험은 이 명령에서 빠진다. 폐쇄망에서는 `make check-integration`을 부르는 셸의 환경 변수 `POSTGRES_IMAGE`와 `AGENTGATEWAY_DOWNLOAD_BASE`로 내려받는 곳을 바꾼다(`.env`는 읽지 않는다).

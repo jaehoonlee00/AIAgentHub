@@ -18,6 +18,8 @@ dev = [
     "jsonschema==4.26.0",
     "mcp==2.4.1",
     "openapi-spec-validator>=0.9,<0.10",
+    # 브라우저 시험(evals/e2e/browser/). evals의 의존성에 두면 종단 시험의 이미지에 들어간다.
+    "playwright==1.66.1",
     "protobuf==7.37.1",
     "psycopg[binary]==3.3.11",
     "pyjwt[crypto]==2.15.1",
@@ -30,6 +32,7 @@ package = false
 
 [tool.uv.workspace]
 members = [
+    "apps/console/server",
     "libs/context",
     "services/api",
     "services/approvals",
