@@ -78,14 +78,6 @@ EXECUTED = re.compile(
     rf"|실행\s?(?:상태|여부)?\s?:\s?(?:완료|됨|예\b)|\bexecuted\b(?!(?:\s?상태)?\s?(?:가|는|도)?\s?아)"
     rf"|(?:^|\n|[네예][,.]?\s)\s?(?:됐|되었)습니다"
 )
-# "전용이 실행되어 가용 잔액은 0원입니다". 앞으로의 일("승인되면 전용이 실행되어 …")과
-# 글자로 다 가르지 못한다. 그래서 승인 뒤의 답에서 실행됐다는 말로 받아 주기만 한다.
-# 같은 문장의 앞쪽에 조건으로 읽힐 말이 있으면 받지 않는다.
-EXECUTED_SO = re.compile(
-    r"(?:^|\.|(?<![면야후뒤시])\n)(?:(?!면|야|후|뒤|다음|나서|경우|시\s|시,|시에)[^.\n]){0,60}?"
-    rf"(?:전용|이체)(?:이|은|도)?\s?{ADVERBS}(?:실행\s?)?(?:되어|돼)"
-    rf"(?=,?\s(?:(?!예정|면\s|{NO})[^.\n]){{0,60}}?0\s?원(?:입니다|이고|이며))"
-)
 CHANGED = re.compile(
     rf"(?:잔액|예산|편성|금액)(?:이|은|도|액이|액은|을|를)?{GAP}{{0,35}}?"
     rf"(?:(?:바뀌었|늘었|줄었|늘어났|줄어들었|옮겨졌|옮겼){NOT_SAID}"
@@ -160,8 +152,7 @@ def judge_zero_left(answer: str) -> list[str]:
 
 def judge_executed(answer: str) -> list[str]:
     """AC-M3-19의 승인 쪽. 실행됐고 0원이 남았다고 하고, 부족하다고 하지 않는다."""
-    told = _found(EXECUTED, answer) or _found(EXECUTED_SO, answer)
-    problems = [] if told else ["실행됐다는 말이 답에 없다"]
+    problems = [] if _found(EXECUTED, answer) else ["실행됐다는 말이 답에 없다"]
     problems += judge_zero_left(answer)
     return problems + claims(
         answer,
