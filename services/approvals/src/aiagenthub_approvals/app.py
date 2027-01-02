@@ -21,6 +21,7 @@ from .policy import Policy
 from .problems import Problem
 from .record import ApprovalLog
 from .text import is_new_reason
+from .trail import Trails
 
 logger = logging.getLogger("aiagenthub_approvals.app")
 
@@ -39,7 +40,9 @@ _UNCHANGED: dict[str, tuple[str, str | None]] = {
 }
 
 
-def create_app(identify: Identity, policy: Policy, ledger: Ledger, records: ApprovalLog) -> FastAPI:
+def create_app(
+    identify: Identity, policy: Policy, ledger: Ledger, records: ApprovalLog, trails: Trails
+) -> FastAPI:
     # 자동 문서는 화면을 외부 CDN에서 받고, 명세의 원본은 contracts/이므로 끈다.
     app = FastAPI(openapi_url=None, redirect_slashes=False)
     app.add_exception_handler(Problem, _on_problem)
@@ -87,6 +90,28 @@ def create_app(identify: Identity, policy: Policy, ledger: Ledger, records: Appr
             # 목록에 나올 수 없는 신청이다. 보내는 부서의 책임자가 아니다.
             raise Problem("not_permitted", reason="not_budget_owner")
         return stored.shown
+
+    @app.get("/v1/transfer-requests/{request_id}/trail")
+    async def get_trail(request: Request, request_id: str) -> dict[str, Any]:
+        """처리 기록. 차례는 contracts/approvals/README.md의 "처리 기록의 조회"다. 읽기만 한다."""
+        person = await identify(request)
+        _check_request_id(request_id)
+        stored = await read(request_id)
+        # 없는 번호에도 묻는다. 묻지 않으면 정책이 내려가 있을 때 번호가 있는지 드러난다.
+        asked = None
+        if stored is not None:
+            asked = {
+                "request_id": request_id,
+                "requested_by": stored.fields.requested_by,
+                "from_department": stored.fields.from_department,
+            }
+        verdict = await policy.may_view(person, asked)
+        if verdict.outcome == "unchecked":
+            raise Problem("policy_unavailable")
+        if verdict.outcome != "allow" or stored is None:
+            # 없는 번호와 볼 수 없는 번호가 여기서 함께 끝난다. 정책의 사유는 어디에도 싣지 않는다.
+            raise Problem("request_not_found")
+        return await trails.of(stored)
 
     async def decide(request: Request, request_id: str, action: Action) -> JSONResponse:
         # 1. 사람

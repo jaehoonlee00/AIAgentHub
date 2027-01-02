@@ -14,6 +14,7 @@ from .jwks import SigningKeys
 from .ledger import CONNECT_SECONDS, DECIDE_SECONDS, Ledger
 from .policy import Policy
 from .record import ApprovalLog
+from .trail import Sources, Trails
 
 logger = logging.getLogger("aiagenthub_approvals.server")
 
@@ -38,6 +39,13 @@ async def serve(settings: Settings, records: ApprovalLog, host: str, port: int) 
                 Policy(http, settings.policy_url),
                 Ledger(http, settings.writer_url),
                 records,
+                Trails(
+                    Sources(
+                        audit=settings.audit_log,
+                        decisions=settings.decision_log,
+                        approvals=settings.approval_log,
+                    )
+                ),
             )
             config = uvicorn.Config(
                 app,

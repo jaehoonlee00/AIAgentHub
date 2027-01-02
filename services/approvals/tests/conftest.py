@@ -15,6 +15,7 @@ from aiagenthub_approvals.jwks import SigningKeys
 from aiagenthub_approvals.ledger import Ledger
 from aiagenthub_approvals.policy import Policy
 from aiagenthub_approvals.record import ApprovalLog
+from aiagenthub_approvals.trail import Sources, Trails
 from jsonschema import Draft202012Validator
 
 from .fakes import ISSUER, FakeKeycloak, FakeOpa, FakeWriter
@@ -83,6 +84,8 @@ class Desk:
 
     client: httpx.AsyncClient
     log: Path
+    audit_log: Path
+    decision_log: Path
 
     async def call(
         self, method: str, path: str, user: str | None = "lead-park", **options: Any
@@ -105,6 +108,12 @@ class Desk:
     ) -> httpx.Response:
         path = f"/v1/transfer-requests/{request_id}/reject"
         return await self.call("POST", path, user, json={"reason": reason})
+
+    async def trail(self, request_id: str, user: str | None = "lead-park") -> httpx.Response:
+        response = await self.call("GET", f"/v1/transfer-requests/{request_id}/trail", user)
+        if response.status_code == 200:
+            matches(response.json(), "Trail")
+        return response
 
     async def decide(self, action: str, request_id: str, user: str) -> httpx.Response:
         return await (self.approve if action == "approve" else self.reject)(request_id, user)
@@ -137,10 +146,14 @@ async def open_desk(
         identify: Identity = from_header
         if jwks_url is not None:
             identify = LoginIdentity(ISSUER, SigningKeys(http, jwks_url))
-        app = create_app(identify, Policy(http, policy_url), Ledger(http, writer_url), records)
+        # 처리 기록이 읽을 두 파일. 만들지는 않는다. 있어야 하는 시험이 쓴다.
+        audit, decisions = log.with_name("audit.log"), log.with_name("decisions.jsonl")
+        trails = Trails(Sources(audit=audit, decisions=decisions, approvals=log))
+        policy, ledger = Policy(http, policy_url), Ledger(http, writer_url)
+        app = create_app(identify, policy, ledger, records, trails)
         transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
         async with httpx.AsyncClient(transport=transport, base_url="http://desk") as client:
-            yield Desk(client, log)
+            yield Desk(client, log, audit, decisions)
 
 
 @pytest.fixture
