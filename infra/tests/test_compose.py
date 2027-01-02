@@ -29,6 +29,9 @@ ROOT = Path(__file__).resolve().parents[2]
 COMPOSE = ROOT / "infra/tools/compose.sh"
 MODEL_KEY = "model-key-for-test"
 IMAGE = "aiagenthub-python:local"
+CONSOLE_IMAGE = "aiagenthub-console:local"
+# 감사 기록의 디렉터리를 읽는 그룹(contracts/approvals/README.md의 "기록 파일을 읽는 권한")
+AUDIT_READERS = "10004"
 
 # docs/architecture/m1.md 5절의 표와 루프백 포트용 네트워크
 NETWORKS = {
@@ -48,7 +51,7 @@ NETWORKS = {
     "postgres-port": {"postgres"},
 }
 NOT_INTERNAL = {"edge", "postgres-port", "approvals-port", "langfuse-ui", "fake-otlp-port"}
-NOT_INTERNAL |= {"identity-port"}
+NOT_INTERNAL |= {"identity-port", "console-port"}
 
 # 합칠 때 더 붙는 것. 여기에 없는 것이 플랫폼의 네트워크에 붙으면 실패한다.
 LANGFUSE = {"web", "worker", "postgres", "clickhouse", "valkey", "seaweedfs"}
@@ -73,6 +76,12 @@ ADDED = {
         "vault-ledger": {"openbao", "expense-ledger"},
         "vault-writer": {"openbao", "expense-ledger-writer"},
         "vault-db": {"openbao", "postgres"},
+        # 콘솔(M4). docs/architecture/m4.md 1절의 표
+        "console-port": {"console"},
+        "console-hop": {"console", "api-hop"},
+        "console-api": {"api-hop", "runtime"},
+        "console-approval": {"console", "approvals"},
+        "identity-console": {"console", "keycloak"},
     },
 }
 FULL = NETWORKS.keys() | ADDED["langfuse"].keys()
@@ -90,7 +99,7 @@ ADDED_PORTS = {
         "fake-otlp": [("127.0.0.1", 9202)],
     },
     # 금고의 포트는 열지 않는다.
-    "stage2": {"keycloak": [("127.0.0.1", 8080)]},
+    "stage2": {"keycloak": [("127.0.0.1", 8080)], "console": [("127.0.0.1", 8020)]},
 }
 
 # 컨텍스트 패키지를 읽는 서비스
@@ -109,6 +118,7 @@ USERS = {
     "expense-ledger-writer": {"실행 서비스"},
     "migrate": {"`migrate`"},
 }
+STAGE2_USERS = USERS | {"console": {"콘솔의 서버"}}
 
 
 # 금고의 토큰으로 자격증명을 읽는 서비스
@@ -250,11 +260,11 @@ def test_each_secret_reaches_only_its_users(
 
 def test_services_get_only_the_variables_in_the_contract(kind: str, config: dict[str, Any]) -> None:
     contract = (ROOT / "contracts/common.md").read_text(encoding="utf-8")
-    # M1의 표, M2에서 더한 표, M3에서 더한 표
+    # M1의 표와 M2, M3, M4에서 더한 표
     tables = [part.split("\n\n")[0] for part in contract.split("| 변수 | 쓰는 곳 |")[1:]]
-    assert len(tables) == 3
+    assert len(tables) == 4
     rows = [row.split("|")[1:3] for table in tables for row in table.splitlines()[2:]]
-    for service, users in USERS.items():
+    for service, users in (STAGE2_USERS if kind == "stage2" else USERS).items():
         allowed = {
             name
             for names, used_by in rows
@@ -267,6 +277,10 @@ def test_services_get_only_the_variables_in_the_contract(kind: str, config: dict
         # 계약의 표에 있어도 시험에서만 쓰는 것이다.
         if kind != "e2e":
             assert not {name for name in given if name.startswith("TEST_")}
+        # 처리 기록이 읽을 파일은 로그인이 있는 구성에만 준다.
+        trail = {name for name in given if name.startswith("TRAIL_")}
+        wanted = {"TRAIL_AUDIT_LOG_PATH", "TRAIL_DECISION_LOG_PATH"}
+        assert trail == (wanted if (kind, service) == ("stage2", "approvals") else set())
     # 정책 엔진은 변수를 받지 않는다(contracts/common.md의 "OPA에는 환경 변수로 주는 값이 없다").
     assert not config["services"]["opa"].get("environment")
     # 빈 글로 넘기면 하네스가 뜨지 않는다. 값을 주지 않은 구성에는 기본값이 간다.
@@ -421,9 +435,57 @@ def test_mounts_and_privileges(project: Project, kind: str, config: dict[str, An
         ("gateway", "gateway-audit"): "/var/log/agentgateway",
         ("contract-check", "contract-decisions"): "/var/log/contract-check",
         ("approvals", "approval-records"): "/var/log/approvals",
-    } | ({("openbao", "vault-audit"): "/openbao/logs"} if stage2 else {})
+    } | (
+        {
+            ("openbao", "vault-audit"): "/openbao/logs",
+            ("approvals", "gateway-audit"): "/var/log/trail/audit",
+            ("approvals", "contract-decisions"): "/var/log/trail/decisions",
+        }
+        if stage2
+        else {}
+    )
     environment = config["services"]["approvals"]["environment"]
     assert environment["APPROVAL_LOG_PATH"].startswith("/var/log/approvals/")
+    # 승인 창구는 남의 기록을 읽기만 한다. 감사 기록을 읽는 그룹은 승인 창구에만 있다.
+    read_only = {
+        (name, volume["source"])
+        for name, service in config["services"].items()
+        for volume in service.get("volumes", [])
+        if volume["type"] == "volume" and volume.get("read_only")
+    }
+    trail = {("approvals", "gateway-audit"), ("approvals", "contract-decisions")}
+    assert read_only == (trail if stage2 else set())
+    groups = {name: s["group_add"] for name, s in config["services"].items() if "group_add" in s}
+    assert groups == ({"approvals": [AUDIT_READERS]} if stage2 else {})
+    if stage2:
+        # 쓰는 쪽이 적는 파일과 같은 이름을 읽는다.
+        for name, writer, mine, theirs in (
+            ("gateway-audit", "gateway", "TRAIL_AUDIT_LOG_PATH", "AUDIT_LOG_PATH"),
+            (
+                "contract-decisions",
+                "contract-check",
+                "TRAIL_DECISION_LOG_PATH",
+                "CONTRACT_DECISION_LOG_PATH",
+            ),
+        ):
+            written = Path(config["services"][writer]["environment"][theirs])
+            assert str(written.parent) == named[writer, name]
+            assert environment[mine] == f"{named['approvals', name]}/{written.name}"
+
+
+def test_group_that_reads_the_audit_log_is_nobody_elses(config: dict[str, Any]) -> None:
+    """읽는 그룹의 번호를 다른 컨테이너의 사용자나 그룹이 쓰면 그 컨테이너에도 열린 것이 된다."""
+    used = []
+    for file in sorted((ROOT / "infra/images").glob("*.Dockerfile")):
+        text = file.read_text(encoding="utf-8")
+        used += [
+            part for user in re.findall(r"^USER (\S+)", text, re.M) for part in user.split(":")
+        ]
+    for service in config["services"].values():
+        used += str(service.get("user", "")).split(":")
+    assert "10003" in used and AUDIT_READERS not in used
+    gateway = (ROOT / "infra/images/gateway.Dockerfile").read_text(encoding="utf-8")
+    assert f"install -d -m 750 -o 10002 -g {AUDIT_READERS} /var/log/agentgateway" in gateway
 
 
 def test_stage2_shares_no_volume_with_stage1(project: Project) -> None:
@@ -481,6 +543,50 @@ def test_logins_return_to_the_port_of_the_console(project: Project) -> None:
     assert {name: place for name, place in places.items() if place} == dict.fromkeys(
         ("aiagenthub-chat", "aiagenthub-desk"), ["http://localhost:${CONSOLE_PORT}/callback"]
     )
+
+
+def test_console_is_given_addresses_and_no_secret(project: Project) -> None:
+    services = project.config("stage2")["services"]
+    console, hop = services["console"], services["api-hop"]
+    keycloak = f"http://127.0.0.1:{project.env['KEYCLOAK_PORT']}"
+    # 브라우저가 여는 주소, 여는 포트, 로그인한 뒤 돌아올 주소가 같은 변수에서 온다.
+    assert console["environment"] == {
+        "CONSOLE_ORIGIN": "http://localhost:18021",
+        "OIDC_ISSUER": f"{keycloak}/realms/aiagenthub",
+        "OIDC_BACKCHANNEL_URL": "http://keycloak:8080/realms/aiagenthub",
+        "CONSOLE_API_URL": "http://api-hop:8000",
+        "CONSOLE_APPROVALS_URL": "http://approvals:8010",
+    }
+    assert [port["published"] for port in console["ports"]] == ["18021"]
+    assert not hop.get("environment")
+    assert hop["command"][-2:] == ["--target", "runtime:8000"]
+    for service in (console, hop):
+        assert not {"volumes", "secrets", "configs", "env_file", "user"} & service.keys()
+    # 콘솔이 내려가도 나머지는 돈다. 기다리는 것도, 콘솔을 기다리는 것도 없다.
+    waiting = {
+        name
+        for name, service in services.items()
+        for other in service.get("depends_on", {})
+        if {name, other} & {"console", "api-hop"}
+    }
+    assert waiting == set()
+    # 넘긴 승인의 답을 35초까지 기다린 뒤에 끝난다(contracts/console/README.md의 "설정").
+    assert console["stop_grace_period"] == "45s"
+
+
+def test_console_image_is_built_once_with_the_node_of_the_screen(project: Project) -> None:
+    services = project.config("stage2")["services"]
+    sharing = {name for name, s in services.items() if s["image"] == CONSOLE_IMAGE}
+    assert sharing == {"console", "api-hop"}
+    assert {name for name in sharing if "build" in services[name]} == {"console"}
+    assert {services[name]["pull_policy"] for name in sharing} == {"never"}
+    node = (ROOT / "apps/console/web/.node-version").read_text(encoding="ascii").strip()
+    args = services["console"]["build"]["args"]
+    assert args["NODE_IMAGE"].startswith(f"node:{node}-")
+    # 이미지의 파일에 적은 기본값도 같다.
+    text = (ROOT / "infra/images/console.Dockerfile").read_text(encoding="utf-8")
+    for name, value in args.items():
+        assert f"ARG {name}={value}\n" in text, name
 
 
 def test_shared_image_is_built_by_one_service(config: dict[str, Any]) -> None:

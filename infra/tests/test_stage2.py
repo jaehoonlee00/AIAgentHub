@@ -7,8 +7,10 @@
 """
 
 import base64
+import html
 import json
 import os
+import re
 import secrets
 import socket
 import stat
@@ -20,6 +22,7 @@ import urllib.request
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 import httpx
 import pytest
@@ -89,7 +92,7 @@ class Stack:
             "MODEL_NAME": "fake",
             "MODEL_API_KEY": "model-key-for-test",
             "KEYCLOAK_PORT": self.keycloak.rsplit(":", 1)[1],
-            # 로그인한 뒤 돌아올 주소의 포트. 기본값이 아닌 것을 주고, 아무것도 띄우지 않는다.
+            # 콘솔을 여는 포트이고 로그인한 뒤 돌아올 주소의 포트다. 기본값이 아닌 것을 준다.
             "CONSOLE_PORT": str(free_port()),
         }
         self.env |= dict.fromkeys(("POSTGRES_PORT", "API_PORT", "APPROVALS_PORT"), "0")
@@ -227,6 +230,111 @@ class Stack:
         lines = self.run("logs", "--no-log-prefix", "--no-color", service).splitlines()
         found = [json.loads(line) for line in lines if line.startswith("{")]
         return [line for line in found if line.get("event") == name]
+
+
+class Console:
+    """콘솔을 거쳐 일하는 한 사람. 브라우저 대신 쿠키를 잇고 이동을 따라간다.
+
+    Keycloak의 쿠키에는 Secure가 붙어 httpx의 쿠키 상자로는 평문 HTTP에 실리지 않는다. login.py처럼
+    이름과 값만 호스트마다 잇는다. 콘솔은 localhost, Keycloak은 127.0.0.1이라 섞이지 않는다.
+    """
+
+    # 이 시험이 콘솔에서 받은 비밀 전부. 남은 기록에서 찾을 때 쓴다.
+    issued: dict[str, Secret] = {}
+
+    def __init__(self, stack: Stack, user: str) -> None:
+        self.origin = f"http://localhost:{stack.env['CONSOLE_PORT']}"
+        self._keycloak = stack.keycloak
+        self._cookies: dict[str, dict[str, Secret]] = {}
+        self._http = httpx.Client(trust_env=False, timeout=60)
+        self._user = user
+        self._page_key: Secret | None = None
+        passwords = json.loads((stack.local / "keycloak/user-passwords.json").read_bytes())
+        self._login(Secret(passwords[user]))
+        status, me = self._json("GET", "/me")
+        assert status == 200 and me.get("user") == user
+        self._page_key = Secret(me["page_key"])
+        self._remember("page_key", self._page_key)
+
+    def _remember(self, name: str, value: Secret) -> None:
+        self.issued[f"{self._user}의 {name} {len(self.issued)}"] = value
+
+    def _send(
+        self, method: str, url: Secret, form: dict[str, str | Secret] | None = None, **headers: str
+    ) -> tuple[int, Secret, Secret]:
+        """상태, 본문, 옮겨 갈 주소. 주소에 코드가 실려 감싼다."""
+        host = urlsplit(url.reveal()).netloc
+        jar = self._cookies.setdefault(host, {})
+        if jar:
+            headers["Cookie"] = "; ".join(f"{k}={v.reveal()}" for k, v in jar.items())
+        data = None if form is None else {name: reveal(value) for name, value in form.items()}
+        reply = self._http.request(method, url.reveal(), data=data, headers=headers)
+        for line in reply.headers.get_list("set-cookie"):
+            name, _, value = line.split(";")[0].partition("=")
+            jar.pop(name, None)
+            if value.strip('"'):
+                jar[name] = Secret(value)
+                if host in self.origin:
+                    self._remember(name, jar[name])
+        location = reply.headers.get("location", "")
+        for name in ("code", "state"):
+            for value in parse_qs(urlsplit(location).query).get(name, []):
+                self._remember(name, Secret(value))
+        return reply.status_code, Secret(reply.text), Secret(urljoin(url.reveal(), location))
+
+    def _login(self, password: Secret) -> None:
+        # 콘솔이 Keycloak의 로그인 화면으로 보낸다.
+        status, _, address = self._send("GET", Secret(f"{self.origin}/login?next=/approvals"))
+        assert status == 303
+        status, page, _ = self._send("GET", address)
+        found = re.search(r'<form id="kc-form-login"[^>]*action="([^"]+)"', page.reveal())
+        assert status == 200 and found
+        action = urlsplit(html.unescape(found[1]))
+        form = {"username": self._user, "password": password}
+        target = Secret(f"{self._keycloak}{action.path}?{action.query}")
+        status, _, address = self._send("POST", target, form)
+        # 첫째 코드로 콘솔에, 둘째 로그인은 묻지 않고 Keycloak을 거쳐 다시 콘솔로 온다.
+        hops = []
+        while status in (302, 303) and len(hops) < 6:
+            hops.append(urlsplit(address.reveal()).path.rpartition("/")[2])
+            if hops[-1] == "approvals":
+                break
+            status, _, address = self._send("GET", address)
+        assert hops == ["callback", "auth", "callback", "approvals"]
+
+    def _json(self, method: str, path: str, body: Any = None) -> tuple[int, Any]:
+        session = self._cookies[urlsplit(self.origin).netloc]["console_session"]
+        headers = {"Cookie": f"console_session={session.reveal()}", "Origin": self.origin}
+        if self._page_key:
+            headers["X-Console"] = self._page_key.reveal()
+        reply = self._http.request(method, f"{self.origin}{path}", json=body, headers=headers)
+        if reply.headers.get("content-type", "").startswith("text/event-stream"):
+            return reply.status_code, None
+        return reply.status_code, reply.json()
+
+    def get(self, path: str) -> Any:
+        status, answer = self._json("GET", path)
+        assert status == 200, (path, status)
+        return answer
+
+    def post(self, path: str, body: Any = None) -> Any:
+        status, answer = self._json("POST", path, body)
+        assert status in (200, 201, 202), (path, status, answer.get("code"))
+        return answer
+
+    def request(self, stack: Stack) -> str:
+        """T1을 신청하고 접수된 번호를 준다."""
+        stack.script("신청")
+        before = {row["request_id"] for row in stack.requests()}
+        session = self.post("/api/v1/sessions", {"message": QUESTIONS["신청"]})["session_id"]
+        self.get(f"/api/v1/sessions/{session}/events")  # 실행이 끝나면 닫힌다
+        assert self.get(f"/api/v1/sessions/{session}")["status"] == "completed"
+        [new] = [row for row in stack.requests() if row["request_id"] not in before]
+        assert (new["requested_by"], new["status"]) == (self._user, "pending")
+        return new["request_id"]
+
+    def trail(self, request_id: str) -> dict[str, Any]:
+        return self.get(f"/desk/v1/transfer-requests/{request_id}/trail")
 
 
 @pytest.fixture(scope="module")
@@ -542,6 +650,178 @@ def test_audit_log_says_who_read_what_without_the_values(stack: Stack) -> None:
     assert leaked == []
 
 
+# --- 콘솔
+
+
+def test_console_carries_a_question_an_approval_and_the_trail(stack: Stack) -> None:
+    """콘솔만 거쳐 묻고 승인한다. 처리 기록은 진짜 게이트웨이와 검사 서비스가 쓴 파일에서 온다."""
+    asker, owner = Console(stack, REQUESTER), Console(stack, APPROVER)
+    request_id = asker.request(stack)
+    waiting = asker.trail(request_id)
+    assert [waiting[step]["state"] for step in ("decision", "execution")] == ["not_yet", "not_yet"]
+
+    listed = owner.get("/desk/v1/transfer-requests?status=pending")
+    assert request_id in {row["request_id"] for row in listed["requests"]}
+    approved = owner.post(f"/desk/v1/transfer-requests/{request_id}/approve")
+    assert (approved["status"], approved["applied"]) == ("executed", True)
+
+    for person in (asker, owner):
+        trail = person.trail(request_id)
+        assert trail["request"]["request_id"] == request_id
+        assert (trail["judgement"]["state"], trail["judgement"]["outcome"]) == ("found", "pass")
+        call = trail["tool_call"]
+        assert (call["state"], call["allowed"], call["outcome"]) == ("found", True, "success")
+        assert trail["decision"]["state"] == "found"
+        assert trail["execution"]["state"] == "executed"
+    assert stack.events("approvals", "trail.unreadable") == []
+    # 신청한 사람은 콘솔을 거쳐도 승인하지 못한다.
+    status, _ = asker._json("POST", f"/desk/v1/transfer-requests/{asker.request(stack)}/approve")
+    assert status == 403
+
+
+TRY_TO_CONNECT = """
+import json, socket, sys
+found = {}
+for name, port in json.loads(sys.argv[1]):
+    try:
+        socket.create_connection((name, port), 2).close()
+        found[f"{name}:{port}"] = True
+    except OSError:
+        found[f"{name}:{port}"] = False
+print(json.dumps(found))
+"""
+
+
+def test_agent_side_cannot_reach_the_console(stack: Stack) -> None:
+    """runtime에서 콘솔과 승인 창구의 이름과 주소마다 연결해 본다."""
+
+    def reached(source: str, targets: list[tuple[str, int]]) -> dict[str, bool]:
+        command = ["python", "-c", TRY_TO_CONNECT, json.dumps(targets)]
+        return json.loads(stack.run("exec", "-T", source, *command))
+
+    def addresses(service: str) -> dict[str, str]:
+        container = stack.run("ps", "--quiet", service).strip()
+        [inspected] = json.loads(stack.call("docker", "inspect", container).stdout)
+        networks = inspected["NetworkSettings"]["Networks"]
+        return {n.removeprefix(f"{stack.name}_"): v["IPAddress"] for n, v in networks.items()}
+
+    console, desk = addresses("console"), addresses("approvals")
+    networks = {"console-hop", "console-approval", "identity-console", "console-port"}
+    assert console.keys() == networks and "console-approval" in desk
+    targets = [(address, 8020) for address in console.values()]
+    targets += [(address, 8010) for address in desk.values()]
+    names = [("console", 8020), ("approvals", 8010)]
+    # 게이트웨이의 이미지에는 파이썬이 없다. 붙는 네트워크는 test_compose.py가 본다.
+    for source in ("runtime", "contract-check", "expense-ledger"):
+        found = reached(source, targets + names)
+        assert len(found) == len(targets) + 2 and not any(found.values()), (source, found)
+    # 같은 방법으로 정해 둔 길은 이어진다.
+    assert reached("runtime", [("api-hop", 8000)]) == {"api-hop:8000": True}
+    assert reached("api-hop", [("console", 8020), ("runtime", 8000), ("approvals", 8010)]) == {
+        "console:8020": True,
+        "runtime:8000": True,
+        "approvals:8010": False,
+    }
+    assert reached("console", [("approvals", 8010), ("runtime", 8000), ("postgres", 5432)]) == {
+        "approvals:8010": True,
+        "runtime:8000": False,
+        "postgres:5432": False,
+    }
+
+
+def test_console_has_no_secret_and_no_volume(stack: Stack) -> None:
+    for service in ("console", "api-hop"):
+        environment = Secret(stack.run("exec", "-T", service, "env"))
+        names = {line.partition("=")[0] for line in environment.reveal().splitlines()}
+        known = re.compile("PASSWORD|SECRET|TOKEN|KEY|CREDENTIAL|DATABASE|AUTH|MODEL")
+        # GPG_KEY는 파이썬 공식 이미지가 넣는 공개 키의 지문이다.
+        assert {name for name in names if known.search(name)} == {"GPG_KEY"}
+        values = {**known_secrets(stack), **{k: Secret(v) for k, v in stack.secrets.items()}}
+        long = {name: value for name, value in values.items() if len(value.reveal()) >= 20}
+        leaked = [n for n, value in long.items() if value.reveal() in environment.reveal()]
+        assert leaked == []
+        container = stack.run("ps", "--quiet", service).strip()
+        [inspected] = json.loads(stack.call("docker", "inspect", container).stdout)
+        assert inspected["Mounts"] == []
+        assert inspected["HostConfig"]["ReadonlyRootfs"] is True
+        assert inspected["Config"]["User"] == "10001:10001"
+        # 도는 이미지에 Node와 npm이 없다.
+        tools = "command -v node npm || echo none"
+        assert stack.run("exec", "-T", service, "sh", "-c", tools).strip() == "none"
+
+
+def test_only_the_approval_desk_reads_the_audit_log(stack: Stack) -> None:
+    """볼륨을 잘못 붙여도 그룹이 없으면 읽지 못하고, 그룹이 있어도 쓰지 못한다."""
+    # 쓸 수 있게 붙여, 막는 것이 마운트가 아니라 권한임을 본다.
+    mount = ["-v", f"{stack.name}_gateway-audit:/audit"]
+    image = ["--entrypoint", "sh", "aiagenthub-python:local", "-c"]
+    script = (
+        "head -c 1 /audit/audit.log >/dev/null 2>&1 && echo read;"
+        " (: >>/audit/audit.log) 2>/dev/null && echo append;"
+        " (: >/audit/new) 2>/dev/null && echo create; true"
+    )
+    base = ["docker", "run", "--rm", "--network", "none", "--cap-drop", "ALL"]
+    for options, expected in (
+        (["--user", "10001:10001"], []),
+        # 정책 엔진의 번호. 처음에 읽는 그룹으로 적었던 것이다.
+        (["--user", "10003:10003"], []),
+        (["--user", "10001:10001", "--group-add", "10004"], ["read"]),
+    ):
+        result = stack.call(*base, *options, *mount, *image, script)
+        assert (result.returncode, result.stdout.split()) == (0, expected), options
+    # 승인 창구에서는 두 기록을 읽기만 한다. 권한이 있는 판정 기록도 마운트가 막는다.
+    script = (
+        'for f in "$TRAIL_AUDIT_LOG_PATH" "$TRAIL_DECISION_LOG_PATH"; do'
+        ' head -c 1 "$f" >/dev/null 2>&1 && echo read;'
+        ' (: >>"$f") 2>/dev/null && echo append; rm -f "$f" 2>/dev/null && echo removed; done; true'
+    )
+    assert stack.run("exec", "-T", "approvals", "sh", "-c", script).split() == ["read", "read"]
+
+
+def test_old_audit_volume_is_moved_by_the_written_command(stack: Stack) -> None:
+    """M4 전에 만든 볼륨(700, 그룹 10002)의 권한을 infra/README.md의 명령으로 옮긴다."""
+    place = "/var/log/agentgateway"
+
+    def as_writer(group: str, script: str) -> str:
+        user = ["--user", f"10002:{group}", "--entrypoint", "sh"]
+        return stack.run("run", "--rm", "--no-deps", "-T", *user, "gateway", "-c", script)
+
+    owner = Console(stack, APPROVER)
+    request_id = stack.request()
+    try:
+        as_writer("10002", f"chgrp 10002 {place} && chmod 700 {place}")
+        old = owner.trail(request_id)
+        # 못 읽는 단계만 "찾지 못함"이고 나머지와 승인은 그대로다.
+        assert old["tool_call"] == {"state": "not_found"}
+        assert old["judgement"]["state"] == "found"
+        assert stack.events("approvals", "trail.unreadable")[-1]["source"] == "audit"
+        approve = f"/desk/v1/transfer-requests/{request_id}/approve"
+        assert owner.post(approve)["status"] == "executed"
+    finally:
+        move = f"chgrp 10004 {place} && chmod 750 {place}"
+        as_writer("10004", move)
+    written = (ROOT / "infra/README.md").read_text(encoding="utf-8")
+    command = f"run --rm --no-deps --user 10002:10004 --entrypoint sh gateway -c '{move}'"
+    assert f"infra/tools/stage2.sh {command}" in written
+    # 아무것도 다시 띄우지 않아도 읽힌다. 게이트웨이는 이어 쓴다.
+    assert owner.trail(request_id)["tool_call"]["state"] == "found"
+    assert owner.trail(stack.request())["tool_call"]["state"] == "found"
+
+
+def test_rest_works_without_the_console(stack: Stack) -> None:
+    stack.run("stop", "console", "api-hop")
+    try:
+        stack.execute()
+        for service in ("runtime", "approvals", "keycloak"):
+            container = stack.run("ps", "--quiet", service).strip()
+            health = ["docker", "inspect", "--format", "{{.State.Health.Status}}", container]
+            assert stack.call(*health).stdout.strip() == "healthy"
+    finally:
+        stack.run("up", "--detach", "--wait", "--no-deps", "console", "api-hop")
+    # 로그인은 메모리에만 있었다. 다시 로그인하면 된다.
+    assert isinstance(Console(stack, APPROVER).get("/desk/v1/transfer-requests")["requests"], list)
+
+
 def known_secrets(stack: Stack) -> dict[str, Secret]:
     """이 구성이 아는 비밀. 어느 로그에도, 컨테이너의 설정에도 없어야 하는 것."""
     files = [stack.local / "keycloak/admin-password", *(stack.local / "vault").iterdir()]
@@ -564,6 +844,7 @@ def test_secrets_are_not_in_logs_or_container_settings(stack: Stack) -> None:
     # 토큰을 적어도 하나씩 쓴 뒤의 로그를 본다. 이 시험만 골라 돌려도 그렇다.
     stack.login("chat", REQUESTER)
     stack.decide(APPROVER, "list")
+    Console(stack, APPROVER).get("/desk/v1/transfer-requests")
     ids = stack.run("ps", "--all", "--quiet").split()
     places = {
         "로그": stack.run("-f", "evals/demo/fake-model.yaml", "logs", "--no-color"),
@@ -574,7 +855,10 @@ def test_secrets_are_not_in_logs_or_container_settings(stack: Stack) -> None:
     }
     seen = ["bao server" in places["프로세스의 인자"], "keycloak" in places["컨테이너의 설정"]]
     assert seen == [True, True]
-    known = known_secrets(stack)
+    known = known_secrets(stack) | Console.issued
+    # 콘솔에서 받은 세션, 확인값, 코드, state가 모두 들어 있다.
+    kinds = {name.split()[1] for name in Console.issued}
+    assert kinds == {"console_login", "console_session", "page_key", "code", "state"}
     leaked = [
         (place, name)
         for place, text in places.items()

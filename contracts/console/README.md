@@ -266,17 +266,7 @@
 
 ## 설정
 
-구성에 콘솔을 넣는 작업이 이 표를 `contracts/common.md`의 변수 표로 옮긴다. 그 표는 구성 시험이 읽어서, 아직 없는 프로세스의 변수를 미리 넣을 수 없다.
-
-| 이름 | 받는 프로세스 | 기본값 | 내용 |
-|---|---|---|---|
-| `CONSOLE_ORIGIN` | 콘솔의 서버 | 필수 | 브라우저가 여는 출처. 예: `http://localhost:8020`. 브라우저가 `Origin`에 적는 꼴이어야 한다. 경로나 끝의 `/`, 대문자, 기본 포트(`:80`, `:443`)가 있으면 `config.invalid` |
-| `OIDC_ISSUER` | 콘솔의 서버 | 필수 | 브라우저를 보낼 Keycloak의 주소. 두 서비스의 것과 같은 값 |
-| `OIDC_BACKCHANNEL_URL` | 콘솔의 서버 | 필수 | 콘솔의 서버가 부르는 Keycloak의 주소. 예: `http://keycloak:8080/realms/aiagenthub` |
-| `CONSOLE_API_URL` | 콘솔의 서버 | 필수 | `api-hop`의 주소. 예: `http://api-hop:8000` |
-| `CONSOLE_APPROVALS_URL` | 콘솔의 서버 | 필수 | 승인 창구의 주소. 예: `http://approvals:8010` |
-| `CONSOLE_WEB_DIR` | 콘솔의 서버 | `/app/console-web` | 화면의 빌드가 든 디렉터리. 이미지가 그 자리에 둔다 |
-| `TRAIL_AUDIT_LOG_PATH`, `TRAIL_DECISION_LOG_PATH` | 승인 창구 | 없음 | 처리 기록이 읽을 파일(`contracts/approvals/README.md`) |
+변수의 표는 `contracts/common.md`의 "M4에서 더하는 것"에 있다. 그 표와 구성(`infra/compose.stage2.yaml`)이 같은지는 구성 시험이 본다.
 
 - 설정에는 비밀이 없다. 필수인 것이 없거나 형식이 틀리면 `config.invalid`로 뜨지 않는다. Keycloak이나 두 서비스에 닿지 못하는 것은 시작 실패가 아니다.
 - 끝내라는 신호를 받으면 이벤트 스트림을 닫고 넘긴 요청의 답을 35초까지 기다린다. 그보다 먼저 죽이면 그때 넘긴 승인은 "결과를 모름"이 되므로, 띄우는 쪽은 35초보다 길게 기다린다(Compose의 `stop_grace_period`. 기본은 10초다).

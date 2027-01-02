@@ -1,0 +1,21 @@
+# 적은 것만 이미지를 만드는 곳에 보낸다. .env와 infra/.local/이 들어가지 않게 하려는 것이다.
+*
+!pyproject.toml
+!uv.lock
+!apps/console/server/pyproject.toml
+!apps/console/server/src
+!apps/console/web
+# 아래는 설치하지 않지만, 워크스페이스의 구성원이라 없으면 uv가 잠금 파일을 읽지 못한다.
+!db/pyproject.toml
+!evals/pyproject.toml
+!libs/context/pyproject.toml
+!services/api/pyproject.toml
+!services/approvals/pyproject.toml
+!services/gateway/contract-check/pyproject.toml
+!services/harness/pyproject.toml
+!services/mcp-servers/expense-ledger/pyproject.toml
+# 이 컴퓨터에서 받거나 만든 것은 쓰지 않는다. 이미지 안에서 새로 만든다.
+apps/console/web/node_modules
+apps/console/web/dist
+apps/console/web/.env*
+**/__pycache__
