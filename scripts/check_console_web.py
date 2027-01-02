@@ -65,15 +65,20 @@ def allowed(expression: str) -> bool:
         return result
 
     def one() -> bool:
-        if not tokens:
-            return False
-        token = tokens.pop(0)
-        if token != "(":
-            return token in ALLOWED
-        result = either()
-        return bool(tokens) and tokens.pop(0) == ")" and result
+        token = tokens.pop(0) if tokens else ""
+        if token == "(":
+            result = either()
+            if not tokens or tokens.pop(0) != ")":
+                raise ValueError
+            return result
+        if token in ("", ")", "AND", "OR", "WITH"):
+            raise ValueError
+        return token in ALLOWED
 
-    result = either()
+    try:
+        result = either()
+    except ValueError:
+        return False
     return result and not tokens
 
 
@@ -129,7 +134,9 @@ def build_problems(dist: Path) -> list[str]:
         elif not re.fullmatch(r"[A-Za-z0-9._-]+-[A-Za-z0-9_-]{8}\.[a-z0-9]+", path.name, re.ASCII):
             found.append(f"assets/{path.name}: 이름에 내용의 해시가 없거나 쓸 수 없는 글자가 있다")
         elif path.suffix == ".css":
-            urls = re.findall(r"""url\(\s*["']?([^"')]*)""", path.read_text("utf-8"))
+            urls = re.findall(
+                r"""(?:url\(\s*["']?|@import\s*["'])([^"')]*)""", path.read_text("utf-8"), re.I
+            )
             found += [
                 f"assets/{path.name}: {url[:80]!r}은 /assets/의 것이 아니다"
                 for url in urls
@@ -153,6 +160,8 @@ def main(args: list[str]) -> int:
         case ["packages", *rest] if len(rest) < 2:
             path = Path(*rest) if rest else WEB / "package-lock.json"
             found = package_problems(json.loads(path.read_text("utf-8")))
+            if path.with_name("npm-shrinkwrap.json").exists():
+                found.append("옆에 npm-shrinkwrap.json이 있다. npm ci가 이 파일 대신 그것을 쓴다")
         case ["build", *rest] if len(rest) < 2:
             path = Path(*rest) if rest else WEB / "dist"
             found = build_problems(path)

@@ -51,7 +51,8 @@ def test_allowed_licenses_are_the_ones_in_the_policy() -> None:
         ("UNLICENSED", False),
         ("SEE LICENSE IN LICENSE", False),
         ("LGPL-3.0", False),
-        ("MIT OR", True),
+        ("MIT OR", False),
+        ("MIT OR OR ISC", False),
         ("MIT AND", False),
         ("MIT ISC", False),
         ("(MIT", False),
@@ -101,6 +102,15 @@ def dist(tmp_path: Path) -> Path:
     return tmp_path
 
 
+def test_a_second_lock_file_is_refused(tmp_path: Path) -> None:
+    """npm ci는 npm-shrinkwrap.json이 있으면 검사한 package-lock.json 대신 그것을 쓴다."""
+    path = tmp_path / "package-lock.json"
+    path.write_text(json.dumps(lock()), "utf-8")
+    assert web.main(["packages", str(path)]) == 0
+    (tmp_path / "npm-shrinkwrap.json").write_text("{}", "utf-8")
+    assert web.main(["packages", str(path)]) == 1
+
+
 def test_a_right_build_passes(dist: Path) -> None:
     assert web.build_problems(dist) == []
 
@@ -114,6 +124,7 @@ def test_a_right_build_passes(dist: Path) -> None:
         ("assets/가-abcd1234.js", ""),
         ("assets/a-abcd1234.css", "a{background:url(data:image/png;base64,x)}"),
         ("assets/a-abcd1234.css", '@import url("https://example.com/a.css");'),
+        ("assets/a-abcd1234.css", '@import "https://example.com/a.css";'),
         ("index.html", INDEX + "<script>1</script>"),
         ("index.html", INDEX + "<style>a{}</style>"),
         ("index.html", INDEX + '<p style="color:red">글</p>'),
