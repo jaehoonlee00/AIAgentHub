@@ -13,7 +13,7 @@
 
 ```
 packages/policy/
-  transfer.rego            # package aiagenthub.transfer. 규칙 request, decide, list. M4에서 view를 더한다
+  transfer.rego            # package aiagenthub.transfer. 규칙 request, decide, list, view
   authz.rego               # package system.authz. OPA의 API 가운데 열어 둘 것
   data/aiagenthub/org/data.json   # 자료(org.schema.json). OPA는 디렉터리의 자리로 data.aiagenthub.org를 정한다
   data-token/aiagenthub/org/data.json   # 단계 2의 자료(identity_source: token, users는 빈 것). T-106이 만든다
@@ -30,10 +30,10 @@ packages/policy/
 | `request` | `subject`가 `finance_officer` 역할을 갖고, `arguments.amount`가 1 이상의 정수이며 한도 이하다 | 역할이 없으면 `not_requester`. 역할은 있는데 한도를 넘으면 `over_limit`. 금액이 수가 아니거나 그 밖이면 `not_permitted` |
 | `decide` | `request.transfer.from_department`가 `subject`가 책임지는 부서이고, `subject.id`가 `request.requested_by`와 다르다 | 책임지는 부서가 아니면 `not_budget_owner`. 책임자인데 자기 신청이면 `self_approval`. 그 밖이면 `not_permitted` |
 | `list` | `subject`가 책임지는 부서가 하나라도 있다. `departments`에 그 부서들을 돌려준다 | 책임지는 부서가 없으면 `not_budget_owner`. 그 밖이면 `not_permitted` |
-| `view` (M4부터) | `request`가 있고 다음 가운데 하나다. `subject.id`가 `request.requested_by`와 같다. `request.from_department`가 `subject`가 책임지는 부서다. `subject`가 `session_operator` 역할을 갖는다 | `request`가 `null`이거나 셋 다 아니면 `not_related`. 그 밖이면 `not_permitted` |
+| `view` | `request`가 있고 다음 가운데 하나다. `subject.id`가 `request.requested_by`와 같다. `request.from_department`가 `subject`가 책임지는 부서다. `subject`가 `session_operator` 역할을 갖는다 | `request`가 `null`이거나 셋 다 아니면 `not_related`. 그 밖이면 `not_permitted` |
 
-- **`view`는 처리 기록을 볼 사람을 정한다**(ADR-0019, ADR-T128-03). `packages/policy/`에는 아직 없다. 구현하는 작업이 규칙(`transfer.rego`), 열어 둘 경로(`authz.rego`의 `POST /v1/data/aiagenthub/transfer/view`), `opa test`를 한 PR에 넣는다. 승인 창구가 묻기 전에 병합한다.
-  - 신청한 사람인지는 글자로 견준다. 물음의 `requested_by`가 글이 아니거나 비어 있으면 맞지 않는 것이다. `subject.id`도 같다. 없는 값끼리 같다고 보지 않는다.
+- **`view`는 처리 기록을 볼 사람을 정한다**(ADR-0019, ADR-T128-03). 승인 창구만 묻는다.
+  - 신청한 사람인지는 글자로 견준다. 없는 값끼리 같다고 보지 않는다. `request`가 `null`이 아닌데 `requested_by`나 `from_department`가 빠졌거나, 글이 아니거나, 비어 있으면 물음이 틀린 것이고 운영자에게도 `not_permitted`다. `subject.id`가 글이 아니거나 비어 있을 때, 실린 `roles`나 `owns`가 목록이 아닐 때도 같다.
   - 자료의 방식을 확인하는 것(아래)은 `decide`, `list`와 같다. 승인 창구가 `oidc`이면 답의 `identity_source`가 `token`이어야 한다.
   - 없는 번호에도 묻는다. 묻지 않고 404를 주면 정책이 내려가 있을 때 있는 번호는 503, 없는 번호는 404가 되어 번호가 있는지 드러난다.
   - 사유는 로그에도 답에도 싣지 않는다. 부른 사람에게는 모두 404다.
@@ -41,7 +41,7 @@ packages/policy/
 - 승인과 거절은 같은 규칙으로 본다(`action`은 기록과 뒷날의 규칙을 위해 넘긴다).
 - 사유를 정하는 차례는 표에 적힌 차례다. 역할이 없는 사람이 한도를 넘겨 신청하면 `not_requester`다. 한도를 넘었는지를 권한이 없는 사람에게 알려 주지 않는다.
 - 금액은 수인지부터 본다. Rego에서 `null <= 3000000`은 참이다(OPA 1.23.3에서 확인). 수인지 보지 않으면 금액이 `null`인 신청이 한도를 지난다.
-- **정의되지 않은 것은 거부다.** 규칙마다 기본값을 `{"allow": false, "reason": "not_permitted"}`로 둔다. 자료에 없는 사용자, 모르는 `rule`, 빠진 항목이 모두 여기로 온다. 그래서 `not_requester`와 `not_budget_owner`는 아는 사용자에게만 나온다. 자료에 없는 이름은 세 규칙 모두 `not_permitted`다. 세부는 `docs/decisions/ADR-T087-01-policy-verdict-details.md`에 있다.
+- **정의되지 않은 것은 거부다.** 규칙마다 기본값을 `{"allow": false, "reason": "not_permitted"}`로 둔다. 자료에 없는 사용자, 모르는 `rule`, 빠진 항목이 모두 여기로 온다. 그래서 `not_requester`와 `not_budget_owner`는 아는 사용자에게만 나온다. 자료에 없는 이름은 네 규칙 모두 `not_permitted`다(`view`에서 `request`가 `null`이어도 같다). 세부는 `docs/decisions/ADR-T087-01-policy-verdict-details.md`에 있다.
 - 정책은 부서가 있는 부서인지, 두 칸이 같은 비목인지, 잔액이 충분한지를 보지 않는다. 그것은 행동 계약이 본다(`contracts/gateway/README.md`).
 
 ## 자료
@@ -92,7 +92,7 @@ T-106이 구현한다. 이유는 `docs/decisions/ADR-T120-01-policy-answer-carri
 - `packages/policy/`에서 `opa run --server --addr :8181 --authorization=basic --log-format=json --skip-version-check transfer.rego authz.rego data`로 띄운다. 세 경로는 읽기 전용으로 붙인다. `--watch`를 쓰지 않는다.
 - **OPA에는 `transfer.rego`, `authz.rego`, `data` 셋만 넘긴다. `packages/policy/` 전체를 넘기지 않는다.** 전체를 넘기면 `controls.yaml`이 OPA의 자료로 읽히고 자료가 `data.data.aiagenthub.org`가 되어, 모든 판정이 `data_version` 없는 기본값(`policy_invalid`)이 된다(OPA 1.23.3에서 확인).
 - `--skip-version-check`가 없으면 `opa run`은 뜰 때 GitHub에 새 판이 있는지 묻는다(OPA 1.23.3의 `opa run --help`). 모델 엔드포인트 말고는 바깥을 부르지 않으므로 끈다.
-- OPA의 REST API에는 기본으로 인증이 없고 정책과 자료를 고치는 API(`PUT /v1/policies`, `PUT /v1/data`)가 열려 있다. `--authorization=basic`과 `system.authz`로 **`POST /v1/data/aiagenthub/transfer/request`, `…/decide`, `…/list`와 `GET /health`만** 허용한다(M4의 구현이 `…/view`를 더한다). `aiagenthub` 아래를 접두사로 열지 않는다(`POST /v1/data/aiagenthub/org`가 자료 전체를 돌려주지 않게). 자료와 정책을 읽거나 고치는 요청, `POST /v1/query`, `POST /v1/data`는 401이다(확인했다).
+- OPA의 REST API에는 기본으로 인증이 없고 정책과 자료를 고치는 API(`PUT /v1/policies`, `PUT /v1/data`)가 열려 있다. `--authorization=basic`과 `system.authz`로 **`POST /v1/data/aiagenthub/transfer/request`, `…/decide`, `…/list`, `…/view`와 `GET /health`만** 허용한다. `aiagenthub` 아래를 접두사로 열지 않는다(`POST /v1/data/aiagenthub/org`가 자료 전체를 돌려주지 않게). 자료와 정책을 읽거나 고치는 요청, `POST /v1/query`, `POST /v1/data`는 401이다(확인했다).
 - OPA는 네트워크 `policy`와 `policy-approval`에만 붙이고 호스트에 포트를 열지 않는다. 앞의 것에는 검사 서비스만, 뒤의 것에는 승인 창구만 함께 붙는다(ADR-T095-01). `runtime`, 게이트웨이, 원장 MCP 서버에서는 닿지 않는다.
 - 부른 쪽을 인증하지 않는다. 그 두 네트워크에 붙은 것은 누구나 물을 수 있다. 물어서 알 수 있는 것은 판정과 자료의 판이다.
 

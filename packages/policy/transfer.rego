@@ -1,4 +1,4 @@
-# 전용의 신청(request), 승인과 거절(decide), 목록(list)을 판정한다.
+# 전용의 신청(request), 승인과 거절(decide), 목록(list), 처리 기록의 조회(view)를 판정한다.
 # 약속은 contracts/policy/README.md에 있다. 사용자와 부서의 이름, 한도는 자료(data.aiagenthub.org)에만 있다.
 # 정의되지 않은 것은 거부다. 허용은 조건을 모두 채운 가지에서만 나오고, 나머지는 거부로 끝난다.
 package aiagenthub.transfer
@@ -20,11 +20,15 @@ default decide := {"allow": false, "reason": "not_permitted"}
 
 default list := {"allow": false, "reason": "not_permitted"}
 
+default view := {"allow": false, "reason": "not_permitted"}
+
 request := object.union(request_verdict, stamp)
 
 decide := object.union(decide_verdict, stamp)
 
 list := object.union(list_verdict, stamp)
+
+view := object.union(view_verdict, stamp)
 
 # --- 신원. 역할과 책임지는 부서를 어디서 읽는지는 자료의 identity_source가 정한다. 둘을 섞지 않는다.
 
@@ -131,4 +135,43 @@ list_verdict := {"allow": true, "departments": sort(owns)} if {
 } else := {"allow": false, "reason": "not_budget_owner"} if {
 	input.rule == "list"
 	count(owns) == 0
+} else := {"allow": false, "reason": "not_permitted"}
+
+# --- 처리 기록의 조회. 신청한 사람, 보내는 부서의 책임자, 운영자가 본다(ADR-0019).
+# 없는 번호는 request가 null로 온다. 아는 사용자에게는 볼 수 없는 번호와 같은 사유를 준다.
+
+# 역할과 부서를 모두 읽을 수 있는 사용자. 하나라도 틀린 값이 실렸으면 아무 가지로도 허용하지 않는다.
+known_subject if {
+	is_set(roles)
+	is_set(owns)
+}
+
+# 견줄 두 값이 모두 비어 있지 않은 글일 때만 정의된다. 빠지거나 틀린 물음은 운영자에게도 거부다.
+viewed := {"requested_by": input.request.requested_by, "from_department": input.request.from_department} if {
+	every value in [input.request.requested_by, input.request.from_department] {
+		is_string(value)
+		value != ""
+	}
+}
+
+related if viewed.requested_by == subject_id
+
+related if viewed.from_department in owns
+
+related if "session_operator" in roles
+
+view_verdict := {"allow": true} if {
+	input.rule == "view"
+	known_subject
+	is_object(viewed)
+	related
+} else := {"allow": false, "reason": "not_related"} if {
+	input.rule == "view"
+	known_subject
+	input.request == null
+} else := {"allow": false, "reason": "not_related"} if {
+	input.rule == "view"
+	known_subject
+	is_object(viewed)
+	not related
 } else := {"allow": false, "reason": "not_permitted"}
