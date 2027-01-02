@@ -21,18 +21,25 @@ const CREATED: State = {
   tone: "good",
 };
 
-/** 만들어졌는지 모르는 대화. known은 보낼 때의 목록이다. */
-type Pending = { known: SessionList | null; message: string };
+/** 만들어졌는지 모르는 대화. known은 보낼 때의 목록, read는 답이 온 뒤에 시작한 조회로 목록을 읽었는지다. */
+type Pending = { known: SessionList | null; message: string; read: boolean };
 
-/** 보낼 때의 목록에 없던 대화 가운데 이름이 그 질문의 앞부분인 것이 있는지. 이름은 서버가 빈칸과 제어 문자를 다듬는다. */
-export function createdSince({ known, message }: Pending, now: SessionSummary[]): boolean {
+/** 질문에서 대화의 이름을 만드는 규칙. contracts/api/openapi.yaml의 title과 같다. */
+function titleOf(message: string): string {
+  return [...message.replace(/[\s\p{Cc}]+/gu, " ").trim()].slice(0, 80).join("");
+}
+
+/** 보낼 때의 목록에 없던 대화 가운데 그 질문의 이름을 가진 것이 있는지 */
+export function createdSince(
+  { known, message }: Omit<Pending, "read">,
+  now: SessionSummary[],
+): boolean {
   if (!known) return false;
   const before = new Set(known.own.map((session) => session.session_id));
-  const bare = (text: string) => text.replace(/[\s\p{Cc}]/gu, "");
-  return now.some(({ session_id, title }) => {
-    const name = bare(title);
-    return !before.has(session_id) && name !== "" && bare(message).startsWith(name);
-  });
+  const name = titleOf(message);
+  return now.some(
+    ({ session_id, title }) => name !== "" && title === name && !before.has(session_id),
+  );
 }
 
 /** 새 대화와 대화의 목록 */
@@ -59,7 +66,12 @@ export function Home() {
     setNotice(CREATED);
   }, [seen, pending]);
   // 목록을 다시 읽을 때까지 보내지 않는다.
-  const unsure = pending !== null && pending.known === body;
+  const unsure = pending !== null && !pending.read;
+
+  /** 앞의 조회를 버리고 새로 읽는다. */
+  const readAgain = async () => {
+    if (await reload()) setPending((now) => now && { ...now, read: true });
+  };
 
   const create = async (message: string) => {
     setNotice(null);
@@ -72,8 +84,8 @@ export function Home() {
     } else if (answer.kind === "problem") {
       setNotice(askProblem(answer));
     } else {
-      setPending({ known: body, message });
-      await reload();
+      setPending({ known: body, message, read: false });
+      await readAgain();
     }
   };
 
@@ -90,7 +102,7 @@ export function Home() {
       {notice && <StateView state={notice} />}
       {pending && !seen && <StateView state={CREATED_UNKNOWN} />}
       <p>
-        <button type="button" disabled={loading} onClick={reload}>
+        <button type="button" disabled={loading} onClick={readAgain}>
           목록 다시 읽기
         </button>
       </p>

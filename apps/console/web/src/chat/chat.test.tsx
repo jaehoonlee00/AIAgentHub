@@ -179,5 +179,9 @@ test("만들어졌는지 모르던 대화를 목록에서 찾는다", () => {
   expect(createdSince(pending, [named("s2", "얼마 남았어?"), ...known.own])).toBe(true);
   expect(createdSince(pending, [named("s2", "다른 질문"), ...known.own])).toBe(false);
   expect(createdSince(pending, [named("s2", ""), ...known.own])).toBe(false);
+  // 다른 탭에서 만든, 앞부분만 같은 대화
+  expect(createdSince(pending, [named("s2", "얼마"), ...known.own])).toBe(false);
+  const long = { known, message: `${"😀".repeat(80)}뒤는 잘린다` };
+  expect(createdSince(long, [named("s2", "😀".repeat(80))])).toBe(true);
   expect(createdSince({ ...pending, known: null }, [named("s2", "얼마 남았어?")])).toBe(false);
 });

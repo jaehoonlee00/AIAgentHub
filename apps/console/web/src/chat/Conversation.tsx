@@ -38,8 +38,9 @@ export function startedSince(
   );
 }
 
-/** 보냈고 그 실행을 아직 보지 못한 요청. known은 보낼 때의 대화, accepted는 받아들였다는 답을 받았는지다. */
-type Pending = { known: Session; message: string | null; accepted: boolean };
+/** 보냈고 그 실행을 아직 보지 못한 요청. known은 보낼 때의 대화, accepted는 받아들였다는 답을 받았는지,
+ * read는 답이 온 뒤에 시작한 조회로 대화를 읽었는지다. 보내기 전에 시작한 조회는 늦게 와도 세지 않는다. */
+type Pending = { known: Session; message: string | null; accepted: boolean; read: boolean };
 
 export function Conversation({ id }: { id: string }) {
   const { user, server } = useOpen();
@@ -60,6 +61,11 @@ export function Conversation({ id }: { id: string }) {
     setPending(null);
   }, [seen, pending]);
 
+  /** 앞의 조회를 끊고 새로 읽는다. */
+  const readAgain = async () => {
+    if (await refresh()) setPending((now) => now && { ...now, read: true });
+  };
+
   /** 질문이나 재개(message가 null)를 보내고 대화를 다시 읽는다. */
   const start = async (send: () => Promise<Answer<RunAccepted>>, message: string | null) => {
     if (!session) return;
@@ -69,9 +75,9 @@ export function Conversation({ id }: { id: string }) {
     const answer = await send();
     if (answer.kind === "ended") return;
     if (answer.kind === "problem") setNotice(askProblem(answer));
-    else setPending({ known: session, message, accepted: answer.kind === "ok" });
+    else setPending({ known: session, message, accepted: answer.kind === "ok", read: false });
     if (answer.kind === "ok" && message !== null) setText("");
-    await refresh();
+    await readAgain();
     setBusy(false);
   };
 
@@ -89,7 +95,7 @@ export function Conversation({ id }: { id: string }) {
   const status = last?.status ?? session.status;
   const waiting = seen ? null : pending;
   // 결과를 모르는 요청이 있으면 대화를 다시 읽을 때까지 보내지 않는다.
-  const unsure = waiting !== null && waiting.known === session;
+  const unsure = waiting !== null && !waiting.read;
   const mine = session.created_by === user;
   const locked =
     status === "completed"
@@ -137,7 +143,7 @@ export function Conversation({ id }: { id: string }) {
           disabled={busy}
           onClick={() => {
             setNotice(null);
-            refresh();
+            readAgain();
           }}
         >
           대화 다시 읽기

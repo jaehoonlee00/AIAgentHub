@@ -15,9 +15,12 @@ export function useConversation(id: string) {
   // 그린 것이 아니라 받은 것을 기준으로 이어 읽는다.
   const received = useRef<SessionEvent[]>([]);
   const following = useRef<AbortController | null>(null);
+  const here = useRef(false);
 
   const refresh = useCallback(() => {
     following.current?.abort();
+    // 답을 기다리다 떠난 화면이 이벤트를 새로 읽지 않게 한다.
+    if (!here.current) return Promise.resolve(null);
     const controller = new AbortController();
     following.current = controller;
     return new Promise<Session | null>((resolve) => {
@@ -43,8 +46,12 @@ export function useConversation(id: string) {
   }, [server, id]);
 
   useEffect(() => {
+    here.current = true;
     refresh();
-    return () => following.current?.abort();
+    return () => {
+      here.current = false;
+      following.current?.abort();
+    };
   }, [refresh]);
 
   return { session, events, trouble, refresh };

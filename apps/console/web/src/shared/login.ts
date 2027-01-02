@@ -1,6 +1,6 @@
 import { type Answer, askMe, type Ended, type Fate, Server } from "./server";
 
-/** 화면을 지운 까닭 */
+/** 화면을 지운 까닭. logout_refused는 로그아웃이 거절돼 로그인이 살아 있는 것이다. */
 export type Gone =
   | Ended
   | "elsewhere"
