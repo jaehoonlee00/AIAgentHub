@@ -46,6 +46,9 @@ def open_screen_login(stack: conftest.Stack) -> None:
 
 
 def main(action: str) -> None:
+    # drive.cjs가 로그인 화면에 넣을 비밀번호. 합성 사용자의 것이고 저장소 밖에 둔다.
+    path = Path(os.environ.get("SPIKE_DIR", "/tmp")) / "console-people.json"
+    path.unlink(missing_ok=True)
     stack = conftest.Stack(2)
     if action == "down":
         stack._run(*OVERLAY, "down", "--volumes", "--remove-orphans", "--timeout", "5")
@@ -58,9 +61,7 @@ def main(action: str) -> None:
     stack.delay_tool("get_budget_status", 2)  # 이벤트 사이를 벌려 모였다 오는지 본다
     script = scenarios_m3.conversation("조회", "신청")
     stack.model.write_script(script)
-    # drive.cjs가 로그인 화면에 넣을 비밀번호. 합성 사용자의 것이고 저장소 밖에 둔다.
-    path = Path(os.environ.get("SPIKE_DIR", "/tmp")) / "console-people.json"
-    path.touch(mode=0o600)
+    path.touch(mode=0o600, exist_ok=False)
     given = json.loads((stack.local / "keycloak/user-passwords.json").read_text(encoding="utf-8"))
     path.write_text(json.dumps(given), encoding="utf-8")
 
