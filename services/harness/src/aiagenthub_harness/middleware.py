@@ -39,6 +39,7 @@ from aiagenthub_harness.writes import (
     ONE_WRITE_PER_RESPONSE,
     WRITE_AFTER_HUMAN_TEXT,
     WRITE_UNKNOWN,
+    boundary_denial,
     boundary_phrase,
     human_text_given,
     is_write,
@@ -154,7 +155,7 @@ class BoundaryMiddleware(AgentMiddleware):
         with self._span("execute_tool", clean(name), attributes) as span:
             started = {"call_id": call_id, "tool": name, "arguments": request.tool_call["args"]}
             emit(HarnessEvent("tool.started", started))
-            error_kind, result = await self._call(request, handler, call_id)
+            error_kind, result, denial = await self._call(request, handler, call_id)
             if error_kind is None and self._context is not None:
                 checked = check_result(self._context, result)
                 if checked.matches:
@@ -172,6 +173,9 @@ class BoundaryMiddleware(AgentMiddleware):
         completed = {"call_id": call_id, "tool": name, "status": "ok", "result": result}
         if error_kind is not None:
             completed |= {"status": "error", "error_kind": error_kind}
+        if denial is not None:
+            # 화면이 거부의 까닭을 가르는 이름이다. 이벤트에만 싣는다(ADR-T128-05).
+            completed["denial"] = denial
         emit(HarnessEvent("tool.completed", completed))
         return ToolMessage(
             content=result,
@@ -185,13 +189,13 @@ class BoundaryMiddleware(AgentMiddleware):
         request: ToolCallRequest,
         handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]],
         call_id: str,
-    ) -> tuple[str | None, str]:
-        """게이트웨이로 부르고 (error_kind, 모델에게 돌려줄 글)을 준다."""
+    ) -> tuple[str | None, str, str | None]:
+        """게이트웨이로 부르고 (error_kind, 모델에게 돌려줄 글, 이벤트의 denial)을 준다."""
         name = request.tool_call["name"]
         fields = self._log_fields | {"call_id": call_id}
         refused = self._refused(request, call_id)
         if refused is not None:
-            return refused
+            return *refused, None
         definition = self._definitions[name]
         timeout = self._settings.tool_timeout
         try:
@@ -207,7 +211,7 @@ class BoundaryMiddleware(AgentMiddleware):
         except Exception as error:
             # 아직 보내지 않았다. 쓰기 도구여도 반영되지 않은 것이 분명하다.
             logger.warning("tool.failed", extra=fields | {"error_type": type(error).__name__})
-            return "call_failed", CALL_FAILED
+            return "call_failed", CALL_FAILED, None
         try:
             # 연결을 여는 시간까지 합쳐 제한한다.
             async with asyncio.timeout(timeout):
@@ -215,19 +219,20 @@ class BoundaryMiddleware(AgentMiddleware):
                 message = await handler(request.override(tool=tool))
             if not isinstance(message, ToolMessage):
                 raise TypeError("도구가 메시지가 아닌 것을 돌려줬다")
-            return None, message.text
+            return None, message.text, None
         except Exception as error:
             reported = reported_error(error)
-            denied = boundary_phrase(reported if reported is not None else rejection(error))
+            told = reported if reported is not None else rejection(error)
+            denied = boundary_phrase(told)
             if denied is not None:
                 # 조항, 해시, 판은 감사 기록과 판정 기록에 있다. 모델에게 주지 않는다.
                 logger.info("tool.boundary_denied", extra=fields)
-                return "boundary_denied", denied
+                return "boundary_denied", denied, boundary_denial(told)
             if reported is not None:
-                return "call_failed", reported
+                return "call_failed", reported, None
             logger.warning("tool.failed", extra=fields | {"error_type": type(error).__name__})
             # 쓰기 호출이 결과 없이 끝났다. 반영됐는지 알 수 없다.
-            return "call_failed", WRITE_UNKNOWN if is_write(definition) else CALL_FAILED
+            return "call_failed", WRITE_UNKNOWN if is_write(definition) else CALL_FAILED, None
 
     def _refused(self, request: ToolCallRequest, call_id: str) -> tuple[str, str] | None:
         """게이트웨이로 보내지 않을 호출이면 (error_kind, 모델에게 돌려줄 글)을 준다.

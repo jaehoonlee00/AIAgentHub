@@ -5,6 +5,7 @@ contracts/harness/README.md의 "쓰기 도구를 부를 때"와 "경계가 거�
 
 import asyncio
 import json
+import logging
 import os
 import re
 import sys
@@ -23,6 +24,7 @@ from aiagenthub_harness import (
     open_harness,
     writes,
 )
+from jsonschema import Draft202012Validator
 from mcp.server.mcpserver.exceptions import ToolError
 
 pytestmark = pytest.mark.integration
@@ -44,10 +46,21 @@ TRANSFER_ARGUMENTS = {
     "amount": 500_000,
 }
 SCRIPT = Path(__file__).with_name("run_harness.py")
+EVENT = Draft202012Validator(
+    json.loads(
+        (Path(__file__).resolve().parents[3] / "contracts/harness/event.schema.json").read_text(
+            encoding="utf-8"
+        )
+    )
+)
 
 
 async def collect(harness: Harness, request: RunRequest) -> list[HarnessEvent]:
-    return [event async for event in harness.run(request)]
+    events = [event async for event in harness.run(request)]
+    for event in events:
+        record = {"seq": 1, "run_id": request.run_id, "at": "2026-12-29T00:00:00Z"}
+        EVENT.validate({**record, "type": event.type, "data": event.data})
+    return events
 
 
 def results(events: list[HarnessEvent]) -> list[dict[str, Any]]:
@@ -324,28 +337,63 @@ async def test_call_without_a_step_id_is_not_sent(
 
 CLAUSE = "contract.transfer.source_has_balance@0123abcd finance-budget@9f8e7d6c"
 NOT_CHECKED = "지금은 확인할 수 없어 접수되지 않았다"
+# 모델에게 가는 글 그대로다. 한 글자라도 바꾸면 실제 모델의 회귀 묶음을 다시 돌려야 한다
+# (docs/prd/prd-m3.md 5.3절). 그래서 코드의 표를 부르지 않고 여기에 한 번 더 적는다.
+PHRASES = {
+    "not_requester": "이 사용자는 전용을 신청할 권한이 없다. 신청은 접수되지 않았다.",
+    "over_limit": "금액이 건당 한도를 넘는다. 신청은 접수되지 않았다.",
+    "policy_denied": "권한이 없어 거부됐다. 접수되지 않았다.",
+    "contract_violation": (
+        "업무 규칙에 맞지 않아 거부됐다. 없는 부서나 비목, 같은 부서, 보내는 쪽의 잔액 부족 "
+        "가운데 하나다. 접수되지 않았다."
+    ),
+    "unchecked": (
+        "지금은 확인할 수 없어 접수되지 않았다. 권한이나 규칙의 문제라고 말하지 않는다. "
+        "잠시 뒤에 다시 요청할 수 있다."
+    ),
+    "not_allowed": "이 도구는 쓸 수 없다. 접수되지 않았다.",
+    "rate_limited": (
+        "이 실행에서 낼 수 있는 신청의 수를 넘었다. 이 신청은 접수되지 않았다. "
+        "이 실행에서는 다시 신청하지 않는다."
+    ),
+}
+# 거부된 호출의 스팬에 있는 속성 전부와, 표준 logging이 기록마다 두는 항목.
+BOUNDARY_SPAN = {
+    "aiagenthub.call_id",
+    "aiagenthub.run_id",
+    "error.type",
+    "gen_ai.agent.name",
+    "gen_ai.operation.name",
+    "gen_ai.tool.call.arguments",
+    "gen_ai.tool.call.id",
+    "gen_ai.tool.call.result",
+    "gen_ai.tool.name",
+    "session.id",
+    "user.id",
+}
+LOG_FIELDS = set(vars(logging.makeLogRecord({}))) | {"message", "asctime"}
 
 
 @pytest.mark.parametrize(
-    ("text", "phrase"),
+    ("text", "denial"),
     [
-        ("policy_denied not_requester policy@abc123", "신청할 권한이 없다"),
-        ("policy_denied over_limit policy@abc123", "건당 한도를 넘는다"),
-        ("policy_denied not_owner policy@abc123", "권한이 없어 거부됐다"),
-        ("policy_denied", "권한이 없어 거부됐다"),
-        (f"contract_violation {CLAUSE}", "업무 규칙에 맞지 않아 거부됐다"),
-        ("policy_unchecked timeout", NOT_CHECKED),
-        (f"contract_unchecked lookup_failed {CLAUSE}", NOT_CHECKED),
-        ("contract_unchecked record_failed", NOT_CHECKED),
-        ("control_denied identity", "이 도구는 쓸 수 없다"),
-        ("control_denied not_allowed", "이 도구는 쓸 수 없다"),
+        ("policy_denied not_requester policy@abc123", "not_requester"),
+        ("policy_denied over_limit policy@abc123", "over_limit"),
+        ("policy_denied not_owner policy@abc123", "policy_denied"),
+        ("policy_denied", "policy_denied"),
+        (f"contract_violation {CLAUSE}", "contract_violation"),
+        ("policy_unchecked timeout", "unchecked"),
+        (f"contract_unchecked lookup_failed {CLAUSE}", "unchecked"),
+        ("contract_unchecked record_failed", "unchecked"),
+        ("control_denied identity", "not_allowed"),
+        ("control_denied not_allowed", "not_allowed"),
         # 게이트웨이가 스스로 낸 글. 실행 하나의 신청이 상한을 넘었다.
-        ("rate limit exceeded (retry after 3599s; limit 5, remaining 0)", "신청의 수를 넘었다"),
+        ("rate limit exceeded (retry after 3599s; limit 5, remaining 0)", "rate_limited"),
         # 낱말이 글의 어디에 있어도 찾는다.
-        (f"mcp: mcpGuardrails rejected: contract_violation {CLAUSE}", "업무 규칙에 맞지 않아"),
-        ("앞의 글\n둘째 줄 policy_denied over_limit 뒤의 글", "건당 한도를 넘는다"),
+        (f"mcp: mcpGuardrails rejected: contract_violation {CLAUSE}", "contract_violation"),
+        ("앞의 글\n둘째 줄 policy_denied over_limit 뒤의 글", "over_limit"),
         # 처음 나오는 낱말로 가린다.
-        ("policy_unchecked timeout; contract_violation x@y", NOT_CHECKED),
+        ("policy_unchecked timeout; contract_violation x@y", "unchecked"),
     ],
 )
 async def test_boundary_denial_becomes_a_fixed_phrase(
@@ -356,27 +404,40 @@ async def test_boundary_denial_becomes_a_fixed_phrase(
     collector: Any,
     ask: Ask,
     text: str,
-    phrase: str,
+    denial: str,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """AC-M3-04, 21. 경계가 거부한 글은 고정 문구로 간다. 조항, 해시, 판은 모델에게 가지 않는다."""
+    """AC-M3-04, 21. 경계가 거부한 글은 고정 문구로 간다. 조항, 해시, 판은 모델에게 가지 않는다.
+
+    거부의 이름(denial)은 이벤트에만 있다. 모델에게 간 글, 스팬, 로그는 M3와 같다(ADR-T128-05).
+    """
 
     def denied() -> str:
         raise ToolError(text)  # MCP 서버가 isError로 돌려준다
 
+    caplog.set_level(logging.INFO, logger="aiagenthub_harness")
     gateway.behavior[TRANSFER] = denied
     model.reply = script(response(TRANSFER))
     async with open_harness() as harness:
         events = await collect(harness, ask(agent=writer))
     [result] = results(events)
     assert (result["status"], result["error_kind"]) == ("error", "boundary_denied")
-    assert phrase in result["result"] and "접수되지 않았다" in result["result"]
+    assert result["denial"] == denial
+    assert result["result"] == PHRASES[denial]
     assert tool_messages(model) == [result["result"]]
     [span] = [span for span in collector.spans() if span.name.startswith("execute_tool")]
     assert span.attributes["gen_ai.tool.call.result"] == result["result"]
     assert span.attributes["error.type"] == "boundary_denied"
-    told = json.dumps([model.requests[-1], result, span.attributes], ensure_ascii=False)
+    told = json.dumps([model.requests[-1], result["result"], span.attributes], ensure_ascii=False)
     for word in ("policy_", "contract_", "control_", "@", "0123abcd", "abc123", "finance-budget"):
         assert word not in told
+    assert set(span.attributes) == BOUNDARY_SPAN
+    [logged] = [r for r in caplog.records if r.message == "tool.boundary_denied"]
+    assert set(logged.__dict__) - LOG_FIELDS == {"session_id", "run_id", "call_id"}
+    logs = "\n".join(str(r.__dict__) for r in caplog.records if r.name.startswith("aiagenthub"))
+    for shown in (told, logs):
+        # 이벤트에 더한 항목의 이름도 값도 밖으로 나가지 않는다.
+        assert "denial" not in shown and not re.search(rf"\b{denial}\b", shown)
     assert events[-1].data["text"] == DONE
 
 
@@ -389,6 +450,7 @@ async def test_unchecked_call_from_the_gateway_becomes_a_fixed_phrase(
     async with open_harness() as harness:
         events = await collect(harness, ask(agent=writer))
     assert {kind for _, kind in kinds(events)} == {"boundary_denied"}
+    assert {data["denial"] for data in results(events)} == {"unchecked"}
     [told] = set(tool_messages(model))
     assert NOT_CHECKED in told and "말하지 않는다" in told and "guardrail" not in told
 
@@ -415,6 +477,7 @@ async def test_other_rpc_errors_are_not_denials(
     async with open_harness() as harness:
         events = await collect(harness, ask(agent=writer))
     assert kinds(events) == [(QUERY, "call_failed"), (TRANSFER, "call_failed")]
+    assert not any("denial" in data for data in results(events))
     assert tool_messages(model) == [middleware.CALL_FAILED, writes.WRITE_UNKNOWN]
 
 
