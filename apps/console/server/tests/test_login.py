@@ -112,11 +112,20 @@ async def test_another_tab_that_starts_over_keeps_its_login(world: World) -> Non
 
 
 async def test_a_started_login_expires(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """시간이 지나면 다음 로그인이 없어도 지운다. 첫째의 토큰을 계속 쥐지 않는다."""
+    assert login.LOGIN_SECONDS == 600
+    monkeypatch.setattr(login, "LOGIN_SECONDS", 0.3)
     browser = await world.browser()
+    second = await browser.through_keycloak(await browser.send("GET", "/login"))
     started = await browser.send("GET", "/login")
-    monkeypatch.setattr(login, "LOGIN_SECONDS", 0)
-    assert (await browser.through_keycloak(started)).status_code == 400
-    assert world.keycloak.asked == []
+    held = world.console._logins._started
+    assert [one.first is not None for one in held.values()] == [True, False]
+    await asyncio.sleep(0.4)
+    assert held == {}
+    world.keycloak.asked.clear()
+    for late in (second, started):
+        assert (await browser.through_keycloak(late)).status_code == 400
+    assert world.keycloak.asked == world.keycloak.logged_out == []
 
 
 async def test_forgets_the_oldest_login_and_session(
@@ -210,8 +219,8 @@ async def test_a_login_screen_that_was_cancelled(world: World) -> None:
     check_problem(await browser.send("GET", "/me"), 401, "login_required")
 
 
-async def test_the_session_before_ends_when_the_first_token_comes(world: World) -> None:
-    """새 사람이 비밀번호를 넣은 뒤 둘째가 실패해도 앞사람의 화면이 나오지 않는다."""
+async def test_the_session_before_ends_when_the_first_code_comes(world: World) -> None:
+    """새 사람이 비밀번호를 넣은 뒤 어디서 실패해도 앞사람의 화면이 나오지 않는다."""
     browser = await world.logged_in("fin-kim")
     other = await world.logged_in("ops-han")
     before = dict(browser.cookies)
@@ -221,7 +230,8 @@ async def test_the_session_before_ends_when_the_first_token_comes(world: World) 
     # 같은 이름의 쿠키가 둘 이상 실려 오면 아는 것은 모두 끊는다.
     both = f"{before['console_session']}; console_session={other.cookies['console_session']}"
     browser.cookies["console_session"] = f"planted; console_session={both}"
-    await browser.through_keycloak(started)
+    world.keycloak.answers = {("authorization_code", "aiagenthub-chat"): broken}
+    assert (await browser.through_keycloak(started)).status_code == 503
     browser.cookies = before
     for known in (browser, other):
         check_problem(await known.send("GET", "/me"), 401, "login_required")

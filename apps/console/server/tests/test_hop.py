@@ -1,6 +1,8 @@
 """api-hop. 내용을 읽지 않고 정해진 한 곳으로만 잇는다."""
 
 import asyncio
+import socket
+import struct
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
@@ -66,10 +68,17 @@ async def test_either_side_breaking_closes_the_other() -> None:
         arrived.clear()
         reader, writer = await asyncio.open_connection("127.0.0.1", port)
         await arrived.wait()
+        # 온전히 닫는 것(FIN)이 아니라 끊는 것(RST)이 가게 한다.
+        reset = struct.pack("ii", 1, 0)
+        held[-1].get_extra_info("socket").setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, reset)
         held[-1].transport.abort()
+        # 보내는 쪽(reader)을 닫지 않았어도 끝난다.
+        assert await reader.read() == b""
         with pytest.raises(ConnectionError):
-            if await reader.read() == b"":
-                raise ConnectionError
+            while True:
+                writer.write(b"x")
+                await writer.drain()
+                await asyncio.sleep(0.01)
         writer.close()
 
 

@@ -44,8 +44,8 @@ owns: [apps/console/server/, contracts/console/, docs/architecture/m4.md]
 
 콘솔의 서버(`python -m aiagenthub_console`)와 `api-hop`(`python -m aiagenthub_console.hop`)을 만들었다. 코드의 자리와 이 코드가 정한 것은 `apps/console/server/README.md`에 있다.
 
-- **확인.** 가짜 Keycloak과 가짜 서비스 둘을 HTTP로 붙인 시험 152개가 통과한다. 완료 기준은 `test_gate.py`(규칙마다 서비스가 받은 것 0건), `test_login.py`, `test_renew.py`, `test_logout.py`, `test_relay.py`, `test_screens.py`(계약의 경로와 메서드), `test_startup.py`(로그와 접근 로그)가 본다. 비밀과 사람의 이름이 로그에 없는 것은 `conftest.py`가 시험마다 본다. 규칙을 하나씩 약하게 고친 사본 28가지에서 시험이 실패하는 것도 보았다.
+- **확인.** 가짜 Keycloak과 가짜 서비스 둘을 HTTP로 붙인 시험 155개가 통과한다. 완료 기준은 `test_gate.py`(규칙마다 서비스가 받은 것 0건), `test_login.py`, `test_renew.py`, `test_logout.py`, `test_relay.py`, `test_screens.py`(계약의 경로와 메서드), `test_startup.py`(로그와 접근 로그)가 본다. 비밀과 사람의 이름이 로그에 없는 것은 `conftest.py`가 시험마다 본다. 규칙을 하나씩 약하게 고친 사본 서른여섯 가지에서 시험이 실패하는 것도 보았다.
 - **PR 142의 남은 제안 다섯**을 계약에 적고, 앞의 셋을 구현하고 시험했다. 갱신의 답을 받지 못하면 5초 넘게 남은 토큰만 쓴다.
-- **계약에 더 적은 것.** 로그아웃하지 않고 버리기만 하는 토큰 둘(다른 탭의 새 로그인이 함께 끊긴다), 세션이 끝난 뒤의 답(조회 401, 넘긴 바꾸는 요청 504), `runtime`이 내려가 있으면 질문이 503이 아니라 504가 되는 까닭(`api-hop`이 연결을 먼저 받는다), `CONSOLE_ORIGIN`의 꼴, 로그의 사건, `api-hop`의 인자. `openapi.yaml`의 `/login`에서 내는 일이 없는 503을 뺐다. 화면이 다루는 값은 그대로다.
+- **계약에 더 적은 것.** 로그아웃하지 않고 버리기만 하는 토큰 셋(다른 탭의 새 로그인이 함께 끊긴다), 세션이 끝난 뒤의 답(조회 401, 넘긴 바꾸는 요청 504), `runtime`이 내려가 있으면 질문이 503이 아니라 504가 되는 까닭(`api-hop`이 연결을 먼저 받는다), `CONSOLE_ORIGIN`의 꼴, 로그의 사건, `api-hop`의 인자. `openapi.yaml`의 `/login`에서 내는 일이 없는 503을 뺐다. 화면이 다루는 값은 그대로다.
 - **확인하지 못한 것.** 진짜 Keycloak과 두 서비스에 붙이는 것은 T-141이, 진짜 브라우저로 보는 것은 브라우저 종단 시험이 한다.
-- **새로 생긴 일.** `docs/backlog/inbox/T-136-answers-wait-40ms.md`.
+- **새로 생긴 일.** `docs/backlog/inbox/T-136-answers-wait-40ms.md`, `docs/backlog/inbox/T-136-login-required-wording.md`.

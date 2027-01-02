@@ -49,7 +49,7 @@ class Hop:
                 both.create_task(_pump(reader, far_writer))
                 both.create_task(_pump(far_reader, writer))
         except* OSError:
-            # 한쪽이 끊겼다. 보내다 만 것을 온전히 끝난 것처럼 닫지 않는다.
+            # 한쪽이 끊겼다. 다른 쪽이 읽기를 기다리지 않고 바로 닫는다.
             writer.transport.abort()
             far_writer.transport.abort()
         finally:

@@ -1,9 +1,9 @@
 """한 번의 로그인으로 두 클라이언트의 인가 코드 흐름을 잇는다(ADR-T128-01)."""
 
+import asyncio
 import logging
 import secrets
-import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from .keycloak import SIDES, Keycloak, NoAnswer, Refused, Side, Tokens, WrongToken
 from .sessions import Session, Sessions
@@ -30,7 +30,7 @@ class _Started:
     verifier: str
     target: str  # 로그인한 뒤 열 화면
     first: Tokens | None  # 둘째 클라이언트의 차례면 첫째의 토큰
-    at: float = field(default_factory=time.monotonic)
+    expiry: asyncio.TimerHandle  # 시간이 지나면 지운다. 첫째의 토큰도 함께 사라진다
 
 
 class Logins:
@@ -51,8 +51,8 @@ class Logins:
 
         browsers와 before는 요청에 실려 온 console_login과 console_session의 값 모두다.
         """
-        started = self._started.pop(state, None)
-        if started is None or time.monotonic() - started.at > LOGIN_SECONDS:
+        started = self._forget(state)
+        if started is None:
             raise LoginFailed(400, "unknown_state")
         if len(browsers) != 1 or not _same(browsers[0], started.browser):
             # 둘째 차례여도 첫째 토큰을 로그아웃하지 않고 버린다. 다른 탭에서 새로 시작한
@@ -74,16 +74,16 @@ class Logins:
         side: Side = "api" if started.first is None else "desk"
         if not code or len(code) > MAX_CODE:
             raise LoginFailed(401, "denied")
+        # 새 사람이 비밀번호를 넣었다. 뒤가 실패해도 앞사람의 화면이 나오지 않게 먼저 끊는다.
+        for key in before:
+            if (session := self._sessions.find(key)) is not None:
+                self._sessions.end(session, "login")
         try:
             tokens = received[side] = await self._keycloak.exchange(side, code, started.verifier)
         except Refused:
             raise LoginFailed(401, "code_refused") from None
         except NoAnswer:
             raise LoginFailed(503, "identity_unavailable") from None
-        # 앞사람의 화면이 새 사람의 비밀번호 뒤에 나오지 않게 먼저 끊는다.
-        for key in before:
-            if (session := self._sessions.find(key)) is not None:
-                self._sessions.end(session, "login")
         try:
             tokens.check(side)
         except WrongToken:
@@ -99,9 +99,16 @@ class Logins:
     def _send(self, side: Side, browser: str, target: str, first: Tokens | None) -> str:
         state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(48)
         while len(self._started) >= MAX_LOGINS:
-            del self._started[next(iter(self._started))]
-        self._started[state] = _Started(browser, verifier, target, first)
+            self._forget(next(iter(self._started)))
+        expiry = asyncio.get_running_loop().call_later(LOGIN_SECONDS, self._forget, state)
+        self._started[state] = _Started(browser, verifier, target, first, expiry)
         return self._keycloak.authorize_url(side, state, verifier, silent=side == SIDES[1])
+
+    def _forget(self, state: str) -> _Started | None:
+        started = self._started.pop(state, None)
+        if started is not None:
+            started.expiry.cancel()
+        return started
 
 
 def _same(given: str, held: str) -> bool:

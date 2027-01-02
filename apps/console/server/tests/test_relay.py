@@ -2,12 +2,14 @@
 
 import asyncio
 import json
+import socket
 from collections.abc import AsyncIterator
 
 import httpx
 import pytest
 from aiagenthub_console import app as app_module
 from aiagenthub_console import relay
+from aiagenthub_console.app import open_client
 from starlette.responses import JSONResponse, RedirectResponse, Response
 
 from .conftest import REQUEST_ID, SESSION_ID, Browser, World, check_problem
@@ -123,6 +125,38 @@ async def test_a_service_that_is_down(world: World) -> None:
     assert [(line["upstream"], line["error_type"]) for line in lines] == [
         ("desk", "ConnectError")
     ] * 2
+
+
+async def test_a_service_that_cannot_be_connected_in_time(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """연결하지 못했으면 승인도 넘긴 것이 없다."""
+    browser = await world.logged_in()
+    monkeypatch.setattr(world.console.relay._http, "timeout", httpx.Timeout(5, connect=0.3))
+    with socket.create_server(("127.0.0.1", 0), backlog=0) as full:
+        # 받아 주지 않는 연결로 줄을 채우면 다음 연결은 답을 얻지 못한다.
+        waiting = [socket.socket() for _ in range(3)]
+        for one in waiting:
+            one.setblocking(False)
+            one.connect_ex(full.getsockname())
+        world.console._upstream["desk"] = f"http://127.0.0.1:{full.getsockname()[1]}"
+        check_problem(await browser.send("POST", APPROVE), 503, "service_unreachable")
+        for one in waiting:
+            one.close()
+    assert '"error_type": "ConnectTimeout"' in world.logs.lines[-2] + world.logs.lines[-1]
+
+
+async def test_does_not_use_a_proxy(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """환경 변수의 프록시로 사람의 토큰이 나가지 않는다."""
+    with listen() as probe:
+        proxy = f"http://127.0.0.1:{probe.getsockname()[1]}"
+    for name in ("HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+        monkeypatch.setenv(name, proxy)
+    for name in ("NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    async with open_client() as http:
+        answer = await http.get(f"{world.console._upstream['api']}/v1/sessions")
+    assert answer.status_code == 200
 
 
 async def dropping() -> AsyncIterator[str]:

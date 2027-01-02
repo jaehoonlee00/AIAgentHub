@@ -34,14 +34,14 @@
 
 1. `GET /login`은 `console_login` 값, `state`, PKCE의 verifier를 새로 만들고 `aiagenthub-chat`의 인가 주소로 보낸다. 지금의 세션은 아직 건드리지 않는다.
 2. `GET /callback`은 `state`를 한 번만 쓴다. 모르는 값, 10분이 지난 값, `console_login` 쿠키와 짝이 아닌 값이면 400이고 토큰을 받으러 가지 않는다. 남의 로그인으로 들어가게 하는 것을 이 짝이 막는다.
-3. 첫째 토큰을 받으면 **요청에 실려 온 앞 세션을 먼저 끊고**(아래 "끊는다". `console_session`이 둘 이상이면 아는 것을 모두 끊는다), 같은 `console_login`으로 `aiagenthub-desk`의 로그인을 `prompt=none`으로 잇는다. 사람에게 다시 묻지 않는다.
+3. 짝이 맞고 코드가 왔으면 첫째 토큰을 받으러 가기 전에 **요청에 실려 온 앞 세션을 끊는다**(아래 "끊는다". `console_session`이 둘 이상이면 아는 것을 모두 끊는다). 첫째 토큰을 받으면 같은 `console_login`으로 `aiagenthub-desk`의 로그인을 `prompt=none`으로 잇는다. 사람에게 다시 묻지 않는다.
 4. **두 접근 토큰의 `preferred_username`과 `sid`가 모두 같아야 한다.** 다르거나 없으면 401이다. `azp`와 `aud`도 `contracts/identity/README.md`의 표와 같은지 본다. 이 확인은 잘못 이은 것을 찾으려는 것이고, 권한의 확인은 두 서비스가 한다.
 5. **세션 값과 확인값을 새로 만들어** `console_session`을 심는다. 로그인 앞에 있던 값을 이어 쓰지 않는다. 같은 `sid`의 다른 세션을 끊는다.
 6. 303으로 `next`의 화면으로 보낸다. 인가 코드가 든 주소는 브라우저의 기록에 남지 않는다.
 
 - **첫째 토큰을 받은 뒤 어디서든 실패하면**(둘째가 거절됨, 이름이나 `sid`가 다름, Keycloak이 답하지 않음) 받은 토큰을 모두 Keycloak에서 로그아웃하고 버린다. 로그아웃이 실패해도 세션은 만들지 않는다. 앞 세션은 3번에서 이미 끊겼으므로, 새 사람이 비밀번호를 넣은 뒤 `/`를 열어도 앞사람의 화면이 나오지 않는다.
-- **로그아웃하지 않고 버리기만 하는 것이 둘 있다.** 둘째 차례에서 2번에 걸려 400이 된 것과, 둘째 차례로 돌아오지 않고 10분이 지난 것이다. 이때는 같은 브라우저가 다른 탭에서 새로 로그인했을 수 있고, 그 로그인은 Keycloak에서 같은 로그인이라 로그아웃하면 함께 끊긴다. 버린 토큰은 서버의 메모리에만 있던 것이라 아무도 갖고 있지 않다.
-- `/login`은 다른 페이지가 열게 할 수 있다. Keycloak의 로그인이 살아 있으면 묻지 않고 세션이 새로 나고, 열린 탭은 `page_outdated`가 된다. 사람은 바뀌지 않고 승인도 나가지 않아 불편으로 받아들인다.
+- **로그아웃하지 않고 버리기만 하는 것이 셋 있다.** 둘째 차례에서 2번에 걸려 400이 된 것, 둘째 차례로 돌아오지 않고 10분이 지난 것, 시작한 로그인이 너무 많아 밀려난 것이다. 이때는 같은 브라우저가 다른 탭에서 새로 로그인했을 수 있고, 그 로그인은 Keycloak에서 같은 로그인이라 로그아웃하면 함께 끊긴다. 버린 토큰은 서버의 메모리에만 있던 것이라 아무도 갖고 있지 않다.
+- `/login`은 다른 페이지가 열게 할 수 있다. Keycloak의 로그인이 살아 있으면 묻지 않고 세션이 새로 나고, 열린 탭은 `page_outdated`가 된다. 사람은 바뀌지 않고 승인도 나가지 않아 불편으로 받아들인다. 많이 열게 해서 아래의 1,000개를 채우면 진행 중인 로그인이 밀려나 400이 되는 것도 같다.
 - 화면의 이름은 `/me`의 `user`이고 진입 API에 낸 토큰의 `preferred_username`이다. 4번 때문에 대화의 사람, 승인의 사람과 같다.
 - `next`는 아래 "화면의 주소"의 꼴에 값 전체가 맞을 때만 쓴다. `//`나 `\`, 다른 출처는 맞지 않는다.
 - 로그인을 시작한 것(1번)은 1,000개, 세션은 500개까지 둔다. 넘으면 가장 오래된 것을 버린다.
@@ -63,7 +63,7 @@
 - **6번을 조회에도 건다.** 다른 탭에서 사람이 바뀌면 쿠키는 새 사람의 것이 되지만 앞 탭의 확인값은 그대로다. 앞 탭은 승인도 조회도 하지 못하고 `page_outdated`를 받아 내용을 지운다.
 - `GET`으로 바뀌는 것은 없다. `/login`과 `/callback`은 로그인만 한다.
 - 번호는 값 전체를 견준다. `session_id`는 소문자와 하이픈의 꼴(`[0-9a-f]{8}-[0-9a-f]{4}-…`)의 UUID, `request_id`는 `contracts/approvals/openapi.yaml`의 `RequestId`다. 라이브러리의 UUID 해석(`urn:uuid:`와 중괄호도 받는다)이나 끝의 줄바꿈을 받는 `$`에 기대지 않는다(파이썬이면 `fullmatch`).
-- **7번에서 기다린 뒤, 넘기기 직전에 세션이 아직 살아 있는지 다시 본다.** 기다리는 사이 로그아웃되거나 사람이 바뀌었으면 401 `login_required`이고 넘기지 않는다. 끝난 세션의 갱신 결과는 버린다. 갱신하는 사이에 로그아웃됐으면 새로 받은 갱신 토큰도 Keycloak에서 로그아웃한다.
+- **7번에서 기다린 뒤, 넘기기 직전에 세션이 아직 살아 있는지 다시 본다.** 기다리는 사이 로그아웃되거나 사람이 바뀌었으면 401 `login_required`이고 넘기지 않는다. 끝난 세션의 갱신 결과는 버린다. 갱신하는 사이에 로그아웃됐으면 새로 받은 갱신 토큰도 Keycloak에서 로그아웃한다. 그 뒤 서비스에 연결하는 동안(3초까지) 로그아웃되면 바꾸는 요청은 누른 사람의 토큰으로 나가고 답은 504 `result_unknown`이다.
 - CORS 헤더를 내지 않는다. `OPTIONS`는 405다.
 
 ### 화면의 파일
@@ -95,7 +95,7 @@
 | 기다리는 것 | 시간 | 넘기면 |
 |---|---|---|
 | 서비스에 연결하기 | 3초 | 503 `service_unreachable`. 넘긴 것이 없다 |
-| `/api`의 답(스트림은 첫 헤더까지) | 30초 | 바꾸는 요청이면 504 `result_unknown`, 조회면 503 `service_unreachable` |
+| `/api`의 답(스트림은 첫 헤더까지) | 30초. 연결과 합쳐 33초로 잰다 | 바꾸는 요청이면 504 `result_unknown`, 조회면 503 `service_unreachable` |
 | `/desk`의 답 | 30초. 승인 창구를 부르는 쪽은 25초 이상 기다린다(`contracts/common.md`) | 위와 같다 |
 | 스트림의 조각 사이 | 45초(진입 API는 15초마다 보낸다) | 닫는다. 화면이 이어 읽는다 |
 | Keycloak의 토큰(코드, 갱신) | 5초 | 503 `identity_unavailable`. 로그인 중이면 503의 고정 화면. 갱신이면 아래 "갱신"의 예외가 있다 |
@@ -123,7 +123,7 @@
 2. Keycloak의 로그아웃 주소에 두 클라이언트의 갱신 토큰을 보낸다. 실패해도 1번은 되돌리지 않는다.
 3. `console_session`을 지우고 200이다.
 
-- Keycloak 쪽에서 끊은 로그인(관리자가 끊기)은 콘솔이 바로 알지 못한다. 다음 갱신에서 안다. 길어야 접근 토큰의 남은 수명(290초)이다. Keycloak이 알려 주는 길(back-channel logout)은 쓰지 않는다. Keycloak에서 콘솔로 들어오는 길을 새로 내야 한다.
+- Keycloak 쪽에서 끊은 로그인(관리자가 끊기)은 콘솔이 바로 알지 못한다. 다음 갱신에서 안다. 새 요청은 길어야 접근 토큰의 남은 수명(290초)까지 된다. 이미 열린 이벤트 스트림은 다른 요청이 없으면 갱신도 없어 그 실행이 끝날 때까지 이어진다. Keycloak이 알려 주는 길(back-channel logout)은 쓰지 않는다. Keycloak에서 콘솔로 들어오는 길을 새로 내야 한다.
 - 로그아웃한 접근 토큰은 수명까지 맞는 토큰이지만 콘솔의 메모리에서 지워져 아무도 갖고 있지 않다. 그 앞에 시작한 실행은 계속 돈다.
 
 ## 화면이 지킬 것
@@ -279,10 +279,11 @@
 | `TRAIL_AUDIT_LOG_PATH`, `TRAIL_DECISION_LOG_PATH` | 승인 창구 | 없음 | 처리 기록이 읽을 파일(`contracts/approvals/README.md`) |
 
 - 설정에는 비밀이 없다. 필수인 것이 없거나 형식이 틀리면 `config.invalid`로 뜨지 않는다. Keycloak이나 두 서비스에 닿지 못하는 것은 시작 실패가 아니다.
-- 로그의 `service`는 `console`이다. 사건은 `login.completed`(`info`), `login.refused`(`warning`, `reason`), `session.ended`(`info`, `reason`), `relay.refused`(`warning`, `reason`), `relay.failed`(`warning`, `upstream`, `error_type`), `keycloak.failed`(`warning`, `step`), `request.crashed`(`error`, 예외의 종류와 위치)와 `service.started`, `service.stopped`다. **토큰, 코드, `state`, 쿠키, 확인값, 주소의 질의 인자, 본문, 사람의 이름을 넣지 않는다.** 접근 로그를 켜면 `/callback`의 코드가 남으므로 서버의 접근 로그(uvicorn의 `access_log`)를 끈다.
+- 끝내라는 신호를 받으면 이벤트 스트림을 닫고 넘긴 요청의 답을 35초까지 기다린다. 그보다 먼저 죽이면 그때 넘긴 승인은 "결과를 모름"이 되므로, 띄우는 쪽은 35초보다 길게 기다린다(Compose의 `stop_grace_period`. 기본은 10초다).
+- 로그의 `service`는 `console`이다. 사건은 `login.completed`(`info`), `login.refused`(`warning`, `reason`), `session.ended`(`info`, `reason`), `relay.refused`(`warning`, `reason`), `relay.failed`(`warning`, `upstream`, `error_type`), `keycloak.failed`(`warning`, `step`), `request.crashed`(`error`, 예외의 종류와 위치)와 공통의 것(`service.started`, `service.stopped`, `config.invalid`, `startup.failed`, `library.log`)이다. **토큰, 코드, `state`, 쿠키, 확인값, 주소의 질의 인자, 본문, 사람의 이름을 넣지 않는다.** 접근 로그를 켜면 `/callback`의 코드가 남으므로 서버의 접근 로그(uvicorn의 `access_log`)를 끈다.
 
 ## `api-hop`
 
 정해진 한 곳(`runtime:8000`)으로만 잇는 TCP 중계다. 콘솔과 `runtime`이 네트워크를 함께 쓰지 않게 하려고 둔다. 내용을 읽지 않고, 설정은 인자뿐이고, 비밀이 없고, 로그에 지나간 내용을 남기지 않는다. 한쪽이 보내기를 마치면 그쪽만 닫고, 어느 쪽이 끊겨도 다른 쪽을 닫는다. 한꺼번에 256개까지 잇는다.
 
-`python -m aiagenthub_console.hop [--host 127.0.0.1] [--port 8000] [--target runtime:8000]`로 띄운다. 로그의 `service`는 `api-hop`이고 사건은 `service.started`, `service.stopped`, `hop.unreachable`(`warning`, `error_type`. 3초 안에 잇지 못했다), `hop.full`(`warning`)뿐이다.
+`python -m aiagenthub_console.hop [--host 127.0.0.1] [--port 8000] [--target runtime:8000]`로 띄운다. 로그의 `service`는 `api-hop`이고 사건은 `hop.unreachable`(`warning`, `error_type`. 3초 안에 잇지 못했다), `hop.full`(`warning`)과 공통의 것(`service.started`, `service.stopped`, `startup.failed`, `library.log`)이다.

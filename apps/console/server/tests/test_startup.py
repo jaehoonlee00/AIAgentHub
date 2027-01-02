@@ -1,5 +1,6 @@
 """두 프로세스를 실제로 띄워 시작, 시작 실패, 로그, 끝내기를 본다."""
 
+import asyncio
 import json
 import os
 import re
@@ -15,7 +16,9 @@ from typing import Any
 import httpx
 import pytest
 
-from .fakes import listen
+from .conftest import Browser
+from .fakes import FakeKeycloak, FakeService, address, listen, quiet, running
+from .test_relay import APPROVE, open_stream
 from .test_screens import build
 
 
@@ -104,6 +107,42 @@ def test_starts_before_keycloak_and_keeps_no_access_log(launch: Callable[..., Pr
     written = process.output.read_text("utf-8")
     for hidden in ("SECRET", state[1], "callback", "http://"):
         assert hidden not in written
+
+
+async def test_stopping_waits_for_a_change_and_not_for_a_stream(
+    launch: Callable[..., Process],
+) -> None:
+    keycloak, api, desk = FakeKeycloak(), FakeService(), FakeService()
+    sockets = [listen() for _ in range(3)]
+    servers = [quiet(fake.app) for fake in (keycloak, api, desk)]
+    port = closed_port()
+    origin = f"http://localhost:{port}"
+    async with running(*zip(servers, sockets, strict=True)):
+        process = launch(
+            "aiagenthub_console",
+            "--port",
+            str(port),
+            CONSOLE_ORIGIN=origin,
+            OIDC_BACKCHANNEL_URL=f"{address(sockets[0])}/realms/aiagenthub",
+            CONSOLE_API_URL=address(sockets[1]),
+            CONSOLE_APPROVALS_URL=address(sockets[2]),
+        ).wait_started()
+        async with httpx.AsyncClient(base_url=origin, timeout=20, trust_env=False) as client:
+            browser = Browser(client, origin, keycloak)
+            await browser.log_in()
+            await browser.open_page()
+            stream = await open_stream(browser)
+            desk.hold = asyncio.Event()
+            approving = asyncio.create_task(browser.send("POST", APPROVE))
+            await desk.arrived.wait()
+            process.process.send_signal(signal.SIGTERM)
+            assert await stream.next() is None  # 답을 기다리는 사이에 먼저 닫힌다
+            await asyncio.sleep(1.5)
+            assert not approving.done()
+            desk.hold.set()
+            assert (await approving).status_code == 200
+        assert await asyncio.to_thread(process.process.wait, 10) == 0
+    assert process.lines()[-1]["event"] == "service.stopped"
 
 
 @pytest.mark.parametrize(

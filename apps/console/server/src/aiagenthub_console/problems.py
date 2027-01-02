@@ -7,7 +7,7 @@ from starlette.responses import HTMLResponse, JSONResponse
 # code: (상태, 제목)
 CODES = {
     "invalid_request": (400, "요청의 형식이 틀렸다"),
-    "login_required": (401, "로그인이 필요하다. 넘긴 것이 없다"),
+    "login_required": (401, "로그인이 필요하다. 바뀐 것이 없다"),
     "not_from_console": (403, "콘솔의 페이지가 보낸 요청이 아니다. 넘긴 것이 없다"),
     "page_outdated": (403, "이 페이지를 연 뒤에 다시 로그인했다. 넘긴 것이 없다"),
     "not_found": (404, "그런 경로가 없다"),
