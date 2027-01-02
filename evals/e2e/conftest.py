@@ -22,10 +22,11 @@ import tarfile
 import time
 import uuid
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Generator, Iterator, Mapping
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Literal
 
 import pytest
@@ -35,11 +36,14 @@ from aiagenthub_evals import ledger
 from aiagenthub_evals.api_client import ApiClient
 from aiagenthub_evals.approvals import ApprovalDesk, ApprovalRecord, read_approval_records
 from aiagenthub_evals.audit import AuditRecord, read_audit
+from aiagenthub_evals.browser import Browsers
+from aiagenthub_evals.console_tap import READ, Received, read_received
 from aiagenthub_evals.decisions import Decision, read_decisions
 from aiagenthub_evals.fake_model import FakeModel
 from aiagenthub_evals.fake_otlp import FakeOtlp
 from aiagenthub_evals.keycloak import Keycloak
 from aiagenthub_evals.logs import count_tool_received, log_events
+from aiagenthub_evals.other_site import OtherSite, other_site
 from aiagenthub_evals.parts import BOTH_STAGES, STAGE1_ONLY, STAGE2_ONLY, STAGES, part_of, runs_in
 from aiagenthub_evals.scenarios import REQUESTER, TRANSFER, TRANSFER_TOOL
 from aiagenthub_evals.scenarios import query as metric_query
@@ -47,6 +51,7 @@ from aiagenthub_evals.scenarios_m3 import ITEM, QUARTER, UNKNOWN_USER
 from aiagenthub_evals.secret import Secret, bearer, dump_json, reveal
 from aiagenthub_evals.tokens import KEY_FILE_VARIABLE, make_token, use_identities
 from aiagenthub_evals.transfer_trail import Trail, trail_of
+from playwright.sync_api import Browser, Error, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
 PROJECT = "aiagenthub-e2e"
@@ -60,6 +65,14 @@ DECISION_LOG = "/var/log/contract-check/decisions.jsonl"
 APPROVAL_LOG = "/var/log/approvals/approvals.jsonl"
 # 쓰지 못하게 할 수 있는 기록. 서비스와 그 기록 파일이다(AC-M3-15).
 RECORDS = {"contract-check": DECISION_LOG, "approvals": APPROVAL_LOG}
+# 읽지 못하게 할 수 있는 기록. 처리 기록(승인 창구)이 읽는 셋이고, 값은 기록을 쓰는 쪽의 파일과
+# 그때의 권한이다. 쓰는 것은 막지 않는다. 승인 창구는 판정 기록과 자기 기록을 주인으로, 감사
+# 기록을 그룹으로 읽는다(infra/images/gateway.Dockerfile).
+HIDDEN_RECORDS = {
+    "gateway": (AUDIT_LOG, "600"),
+    "contract-check": (DECISION_LOG, "200"),
+    "approvals": (APPROVAL_LOG, "200"),
+}
 WRITER = "expense-ledger-writer"
 CONTEXT_PACKAGES = ROOT / "infra/.local/e2e-context-packages"
 PACKAGE = "finance-budget"
@@ -76,6 +89,8 @@ RESTORED = (
     "gateway",
     "runtime",
 )
+# 단계 2에만 있는 것
+RESTORED_STAGE2 = (*RESTORED, "api-hop", "console")
 # DB에 이어 두고 쓰는 서비스. DB가 돌아오면 새로 이어지게 다시 띄운다.
 DATABASE_USERS = ("expense-ledger", WRITER, "runtime")
 # 서비스마다 시험이 바꾸는 환경 변수의 머리. 시험이 끝나면 처음 값으로 되돌린다.
@@ -106,6 +121,10 @@ LEDGER_URL = "http://expense-ledger:9101/mcp"
 
 # 이 구성을 고르는 docker compose의 공통 옵션
 FILES = ("-p", PROJECT, "-f", "infra/compose.e2e.yaml")
+# 콘솔과 서비스 사이에 요청을 적어 두는 중계를 끼울 때 덧붙이는 것
+TAP_FILES = ("-f", "evals/e2e/browser/console-tap.compose.yaml")
+# 클라우드 세션에 미리 깔린 Chromium. 거기서는 내려받는 곳(cdn.playwright.dev)이 막혀 있다.
+PREINSTALLED_CHROMIUM = Path("/opt/pw-browsers/chromium")
 
 # compose 명령 하나를 기다리는 시간. 이미지를 처음 만드는 때를 덮는다.
 COMPOSE_TIMEOUT_SECONDS = 900
@@ -332,6 +351,9 @@ class Stack:
         self._approvals_before = 0
         self._transfers_received = 0
         self._blocked: set[str] = set()
+        self._hidden: dict[str, str] = {}  # 읽지 못하게 한 기록의 처음 권한
+        self._tapped = False
+        self.restored = RESTORED_STAGE2 if stage == 2 else RESTORED
         # 금고가 이 구성에서 내준 비밀번호와 서비스 토큰 전부. 바뀌기 전의 것도 들어 있다.
         self.vault_passwords_issued: list[Secret] = []
         self.vault_tokens_issued: list[Secret] = []
@@ -387,6 +409,36 @@ class Stack:
     def policy_source(self) -> str:
         """띄운 정책 엔진이 역할과 부서를 읽는 곳. token이나 policy_data다."""
         return self._run("exec", "-T", "approvals", "python", "-c", ASK_POLICY).stdout.strip()
+
+    def sessions(self) -> list[dict[str, Any]]:
+        """저장된 대화 전부(app.sessions의 줄). 만든 순서다. created_by가 만든 사람이다."""
+        return json.loads(
+            self._psql(
+                "SELECT coalesce(jsonb_agg(s ORDER BY created_at), '[]') FROM app.sessions s"
+            )
+        )
+
+    def runs(self, session_id: str | None = None) -> list[dict[str, Any]]:
+        """저장된 실행(app.runs의 줄). 시작한 순서다. session_id를 주면 그 대화의 것만.
+
+        subject가 질문한 사람, requested_by가 실행을 요청한 사람이다.
+        """
+        rows = json.loads(
+            self._psql("SELECT coalesce(jsonb_agg(r ORDER BY started_at), '[]') FROM app.runs r")
+        )
+        return [row for row in rows if session_id is None or row["session_id"] == session_id]
+
+    def forget_sessions(self) -> None:
+        """대화를 모두 지운다. 목록에 앞의 시험의 것이 남지 않는다. 도는 실행이 없을 때만 부른다."""
+        assert all(run["status"] != "running" for run in self.runs()), "도는 실행이 있다"
+        self._psql("TRUNCATE app.sessions, app.runs, app.events")
+
+    def received(self, to: str | None = None) -> list[Received]:
+        """tap_console() 뒤에 콘솔이 서비스로 넘긴 요청. to는 api, desk, keycloak 가운데 하나다."""
+        assert self._tapped, "tap_console()을 먼저 부른다"
+        command = ("exec", "-T", "console-tap", "python", "-c", READ)
+        found = read_received(Secret(self._run(*TAP_FILES, *command).stdout))
+        return [received for received in found if to is None or received.to == to]
 
     def tool_calls(self) -> Counter[str]:
         """이 시험이 시작된 뒤 MCP 서버가 받은 호출 수. 컨테이너를 다시 만들어도 이어서 센다."""
@@ -689,11 +741,11 @@ class Stack:
         self.kill_service("runtime")
 
     def kill_service(self, service: str) -> None:
-        """RESTORED에 있는 서비스의 프로세스를 SIGKILL로 죽인다. start_service로 다시 띄운다.
+        """되돌릴 수 있는(restored) 서비스를 SIGKILL로 죽인다. start_service로 다시 띄운다.
 
         죽일 때는 잠들어 기다리지 않고 wait_for_event로 잡는다.
         """
-        assert service in RESTORED, f"되돌리지 못하는 서비스다: {service}"
+        assert service in self.restored, f"되돌리지 못하는 서비스다: {service}"
         self._changed = True
         if service == "postgres":
             self._database_stopped = True
@@ -772,6 +824,41 @@ class Stack:
         self._run("exec", "-T", service, "sh", "-c", restore)
         self._blocked.discard(service)
 
+    def hide_records(self, service: str) -> None:
+        """처리 기록이 이 기록을 읽지 못하게 한다. gateway(감사), contract-check(판정), approvals다.
+
+        파일의 권한만 바꾼다. 쓰는 것은 그대로 되고 시험의 도우미(trail 등)도 그대로 읽는다.
+        시험이 끝나면 풀린다. block_records(쓰지 못하게)와 같은 서비스에 함께 쓰지 않는다.
+        """
+        path, mode = HIDDEN_RECORDS[service]
+        assert service not in self._hidden, f"{service}의 기록은 이미 읽지 못한다"
+        before = self._run("exec", "-T", service, "stat", "-c", "%a", path).stdout.strip()
+        self._hidden[service] = before
+        self._run("exec", "-T", service, "chmod", mode, path)
+
+    def show_records(self, service: str) -> None:
+        """hide_records로 막은 기록을 다시 읽을 수 있게 한다."""
+        path, _ = HIDDEN_RECORDS[service]
+        self._run("exec", "-T", service, "chmod", self._hidden[service], path)
+        del self._hidden[service]
+
+    def tap_console(self) -> None:
+        """콘솔과 그 뒤의 서비스 사이에 중계를 끼워, 콘솔이 넘긴 요청을 received()로 읽게 한다.
+
+        콘솔을 새로 만들므로 로그인이 모두 풀린다. 로그인하기 전에 부른다. 시험이 끝나면 빠진다.
+        서비스를 내리면 콘솔은 닿지 못한 것이 아니라 502를 받으므로, 그런 시험에는 쓰지 않는다.
+        """
+        assert not self._tapped, "중계를 이미 끼웠다"
+        self._changed = True
+        self._remove("console")
+        self._tapped = True
+        self._up("console-tap", "console")
+
+    def _untap_console(self) -> None:
+        self._remove("console")  # 다시 띄우는 것은 restore()의 마지막이다
+        self._run(*TAP_FILES, "rm", "--force", "--stop", "console-tap")
+        self._tapped = False
+
     def start_runtime(self) -> None:
         self._up("runtime")
 
@@ -782,8 +869,8 @@ class Stack:
         self._up("gateway")
 
     def stop_service(self, service: str) -> None:
-        """RESTORED에 있는 서비스 하나를 멈춘다. 파일로 남는 기록은 멈춘 뒤에도 읽는다."""
-        assert service in RESTORED, f"되돌리지 못하는 서비스다: {service}"
+        """되돌릴 수 있는(restored) 서비스 하나를 멈춘다. 파일로 남는 기록은 멈춘 뒤에도 읽는다."""
+        assert service in self.restored, f"되돌리지 못하는 서비스다: {service}"
         self._changed = True
         if service == "postgres":
             self._database_stopped = True
@@ -965,7 +1052,9 @@ class Stack:
                     self._start_database()
                 for service in CONFIGURED:
                     self._configure(service, **self._defaults_of(service))
-                self._up(*RESTORED)
+                if self._tapped:
+                    self._untap_console()
+                self._up(*self.restored)
                 for service in sorted(self._blocked):
                     self.unblock_records(service)
                 if self._policy_changed:
@@ -977,6 +1066,8 @@ class Stack:
                 if stale := [service for service in READERS if read[service] != version]:
                     self.reload_context(*stale)
                 self._changed = False
+            for service in list(self._hidden):
+                self.show_records(service)
         finally:
             self._copy_agent_defs()
             for fake in (self.model, self.model_2, self.otlp):
@@ -1022,14 +1113,20 @@ class Stack:
         if all(self._settings.get(name, "") == value for name, value in settings.items()):
             return
         self._changed = True
-        # 다시 만들면 앞선 로그가 사라진다. 더 쓰지 않게 멈춘 뒤에 옮겨 두고 컨테이너를 지운다.
-        # 새 컨테이너가 뜨지 못해도 옮겨 둔 로그는 남는다.
+        self._remove(service)
+        self._settings |= settings
+        self._up(service)
+
+    def _remove(self, service: str) -> None:
+        """다시 만들 컨테이너를 지운다.
+
+        지우면 앞선 로그가 사라진다. 더 쓰지 않게 멈춘 뒤에 옮겨 두고 지운다. 새 컨테이너가 뜨지
+        못해도 옮겨 둔 로그는 남는다.
+        """
         self._run("stop", service)
         kept = self.logs(service)
         self._run("rm", "--force", service)
         self._old_logs[service] = kept
-        self._settings |= settings
-        self._up(service)
 
     def _start_database(self) -> None:
         """DB를 띄우고, 새로 이어지게 DB를 쓰는 서비스를 다시 띄운다.
@@ -1044,7 +1141,9 @@ class Stack:
 
     def _up(self, *services: str) -> None:
         # --no-deps가 없으면 migrate가 다시 돌고, 일부러 멈춘 서비스까지 뜬다.
-        self._run("up", "--detach", "--wait", "--no-deps", *services)
+        # 중계를 끼운 동안 콘솔을 다시 띄워도 중계를 거치게 한다.
+        files = TAP_FILES if self._tapped else ()
+        self._run(*files, "up", "--detach", "--wait", "--no-deps", *services)
 
     def _container_logs(self, service: str) -> str:
         return "".join(self._container_streams(service))
@@ -1208,3 +1307,86 @@ def stack(running_stack: Stack) -> Iterator[Stack]:
         yield running_stack
     finally:
         running_stack.restore()
+
+
+# --- 브라우저. 단계 2에서만 쓴다
+
+
+def chromium() -> str | None:
+    """띄울 Chromium. E2E_CHROMIUM, 미리 깔린 것, playwright가 받은 것(None)의 차례다."""
+    if given := os.environ.get("E2E_CHROMIUM"):
+        return given
+    return str(PREINSTALLED_CHROMIUM) if PREINSTALLED_CHROMIUM.exists() else None
+
+
+# 파일마다 닫는다. 열려 있는 동안에는 같은 프로세스에서 asyncio.run이 돌지 않는다.
+@pytest.fixture(scope="module")
+def browser() -> Iterator[Browser]:
+    with sync_playwright() as playwright:
+        try:
+            opened = playwright.chromium.launch(executable_path=chromium())
+        except Error as error:
+            pytest.fail(
+                "Chromium을 띄우지 못했다. "
+                "`uv run playwright install --only-shell chromium`으로 받거나 "
+                f"E2E_CHROMIUM에 실행 파일을 준다.\n{error.message}"
+            )
+        yield opened
+        opened.close()
+
+
+@pytest.fixture
+def people(stack: Stack, browser: Browser) -> Iterator[Browsers]:
+    """사람마다 따로인 브라우저를 여는 도구. 저장된 대화를 비우고 시작한다.
+
+    people.open("fin-kim")이 로그인한 창(aiagenthub_evals.browser.Window)이다.
+    """
+    stack.forget_sessions()
+    opened = Browsers(browser, stack.console_url, stack.keycloak)
+    try:
+        yield opened
+    finally:
+        opened.close()
+
+
+@pytest.fixture
+def elsewhere() -> Iterator[OtherSite]:
+    """콘솔과 출처가 다른 페이지를 여는 서버."""
+    with other_site() as site:
+        yield site
+
+
+class ScrubbedFailure:
+    """비밀을 지운 실패의 글. 끝의 요약에는 첫 오류 줄만 나온다."""
+
+    def __init__(self, text: str) -> None:
+        self._text = text
+        errors = [line[1:].strip() for line in text.splitlines() if line.startswith("E  ")]
+        self.reprcrash = SimpleNamespace(message=errors[0] if errors else "실패")
+
+    def toterminal(self, writer: Any) -> None:
+        writer.line(self._text)
+
+    def __str__(self) -> str:
+        return self._text
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(
+    item: pytest.Item,
+) -> Generator[None, pytest.TestReport, pytest.TestReport]:
+    """브라우저 시험이 실패하면 화면의 그림을 남기고, 출력에서 비밀을 지운다.
+
+    playwright의 오류 글에는 연 주소의 코드와 보낸 쿠키가 적힌다. 저장소가 공개라 출력도 공개된다.
+    """
+    report = yield
+    opened = getattr(item, "funcargs", {}).get("people")
+    if not isinstance(opened, Browsers) or not report.failed:
+        return report
+    pictures = opened.keep_pictures(FAILURE_LOGS, item.name) if report.when == "call" else []
+    # 그림을 남긴 뒤의 것까지 본다. 남길 때 쿠키를 한 번 더 읽는다.
+    report.longrepr = ScrubbedFailure(opened.scrub(report.longreprtext))  # ty: ignore[invalid-assignment]
+    report.sections = [(title, opened.scrub(text)) for title, text in report.sections]
+    if pictures:
+        report.sections.append(("화면의 그림(infra/.local/e2e-logs/)", "\n".join(pictures)))
+    return report

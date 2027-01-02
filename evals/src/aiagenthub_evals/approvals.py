@@ -81,6 +81,10 @@ class ApprovalDesk:
     def show(self, user: str, request_id: str) -> DeskAnswer:
         return self.call("GET", f"{PATH}/{request_id}", user)
 
+    def trail(self, user: str, request_id: str) -> DeskAnswer:
+        """처리 기록. 받아들여졌으면 body가 다섯 단계다. 견줄 값은 transfer_trail로 따로 잇는다."""
+        return self.call("GET", f"{PATH}/{request_id}/trail", user)
+
     def approve(self, user: str, request_id: str) -> DeskAnswer:
         """승인한다. 200이어도 실행됐는지는 답의 status와 applied로 본다."""
         return self.call("POST", f"{PATH}/{request_id}/approve", user)

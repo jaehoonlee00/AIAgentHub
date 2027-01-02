@@ -2,8 +2,8 @@
 # 종단 시험을 돌린다. make e2e가 부른다. 인자는 pytest에 넘긴다(예: scripts/e2e.sh evals/e2e/smoke).
 # 단계 1의 구성에서 모두 돌린 뒤, 단계 2의 구성(Keycloak의 로그인과 금고)에서 그 구성을 보는 것을 돌린다.
 # E2E_STAGE로 하나만 고른다. 1은 앞의 것, 2-own은 뒤의 것이고 2는 거의 모든 시험을 단계 2의 구성에서 돌린다.
-# E2E_PART=2/4이면 넷으로 나눈 것 가운데 둘째 몫만 돌린다. CI가 이렇게 나눠 함께 돌린다.
-# 띄우고 내리는 일은 evals/e2e/conftest.py가 한다. 실패하면 서비스 로그가 infra/.local/e2e-logs/에 남는다.
+# E2E_PART=2/5이면 다섯으로 나눈 것 가운데 둘째 몫만 돌린다. CI가 이렇게 나눠 함께 돌린다.
+# 띄우고 내리는 일은 evals/e2e/conftest.py가 한다. 실패하면 서비스 로그와 화면의 그림이 infra/.local/e2e-logs/에 남는다.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

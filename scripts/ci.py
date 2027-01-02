@@ -23,7 +23,7 @@ BASIC = "check-basic"
 # 둘 다 나눠 함께 돈다. GitHub는 나눈 작업의 이름 뒤에 몫의 번호를 붙인다.
 HEAVY = (
     *(f"check-integration ({part})" for part in (1, 2, 3)),
-    *(f"e2e ({part})" for part in (1, 2, 3, 4)),
+    *(f"e2e ({part})" for part in (1, 2, 3, 4, 5)),
 )
 # 전체 구성을 띄우는 통합 시험. 혼자 절반 가까이 걸리고 파일 하나가 구성을 함께 써서 따로 돌린다.
 COMPOSE_TESTS = "infra/"

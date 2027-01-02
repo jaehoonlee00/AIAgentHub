@@ -54,6 +54,10 @@ class ApiClient:
         """중단된 세션을 재개한다. 실행 ID를 돌려준다."""
         return self._send("POST", f"/v1/sessions/{session_id}/resume")["run_id"]
 
+    def sessions(self) -> dict[str, Any]:
+        """대화의 목록. own은 이 사람의 것, others는 운영자에게만 있는 남의 중단된 것이다."""
+        return self._send("GET", "/v1/sessions")
+
     def session(self, session_id: str) -> dict[str, Any]:
         return self._send("GET", f"/v1/sessions/{session_id}")
 

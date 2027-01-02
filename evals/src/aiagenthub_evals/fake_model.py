@@ -6,6 +6,7 @@
 실행: python -m aiagenthub_evals.fake_model --host 0.0.0.0
 """
 
+import asyncio
 import json
 from typing import Any
 
@@ -31,7 +32,7 @@ def call(tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
 
 # 각본. turns는 질문의 순서다. 질문이 더 많으면 마지막 것을 되풀이한다.
 # steps의 한 단계는 모델 응답 하나이고, 그 안의 도구를 한꺼번에 부른다.
-# 단계가 끝나면 answer로 답한다.
+# 단계가 끝나면 answer로 답한다. answer_after가 있으면 그 초만큼 기다렸다 답한다.
 # error_status가 있으면 모든 요청에 그 상태로 답한다. 받은 키를 오류 글에 되돌려준다.
 DEFAULT_SCRIPT: dict[str, Any] = {
     "turns": [
@@ -66,6 +67,8 @@ SCRIPT_SCHEMA = Draft202012Validator(
                     "additionalProperties": False,
                     "properties": {
                         "answer": {"type": "string", "minLength": 1},
+                        # 하네스는 모델을 120초까지 기다린다.
+                        "answer_after": {"type": "number", "minimum": 0, "maximum": 100},
                         "steps": {
                             "type": "array",
                             "items": {
@@ -109,7 +112,7 @@ def next_message(script: dict[str, Any], body: Any) -> dict[str, Any]:
     check_tool_results(messages)
 
     turn = len(questions) - 1
-    scripted = script["turns"][min(turn, len(script["turns"]) - 1)]
+    scripted = turn_of(script, messages)
     since = messages[questions[-1] + 1 :]
     step = sum(bool(item.get("tool_calls")) for item in since)
     if step >= len(scripted["steps"]):
@@ -129,6 +132,12 @@ def next_message(script: dict[str, Any], body: Any) -> dict[str, Any]:
             for index, item in enumerate(scripted["steps"][step])
         ],
     }
+
+
+def turn_of(script: dict[str, Any], messages: list[dict[str, Any]]) -> dict[str, Any]:
+    """마지막 질문에 답하는 각본의 차례."""
+    asked = sum(item.get("role") == "user" for item in messages)
+    return script["turns"][min(asked, len(script["turns"])) - 1]
 
 
 def check_tool_results(messages: list[dict[str, Any]]) -> None:
@@ -171,6 +180,9 @@ def create_app() -> Starlette:
                 "status": status,
             }
         )
+        answered = status == 200 and "tool_calls" not in content["choices"][0]["message"]
+        if answered and isinstance(body, dict):
+            await asyncio.sleep(turn_of(script, body["messages"]).get("answer_after", 0))
         # openai 클라이언트의 재시도가 시험을 늦추지 않게 한다.
         return JSONResponse(content, status, headers={"retry-after-ms": "1"})
 
