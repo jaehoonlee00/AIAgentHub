@@ -1,4 +1,5 @@
 import json
+import time
 from collections.abc import Iterator
 from typing import Any, cast
 
@@ -121,3 +122,17 @@ def test_other_paths_are_recorded(model: FakeModel) -> None:
 def test_bad_script_is_rejected(model: FakeModel) -> None:
     with pytest.raises(ValueError, match="turns"):
         model.write_script({"turns": []})
+
+
+def test_an_answer_can_be_held_back(client: openai.OpenAI, model: FakeModel) -> None:
+    """도구를 부르는 응답은 바로 오고 마지막 답만 늦는다."""
+    steps = [[call("get_budget_status", SALES_1)]]
+    model.write_script({"turns": [{"steps": steps, "answer": "늦은 답", "answer_after": 0.5}]})
+    started = time.monotonic()
+    reply = ask(client, [QUESTION])
+    assert time.monotonic() - started < 0.5
+    started = time.monotonic()
+    assert ask(client, [QUESTION, reply, *results(reply)])["content"] == "늦은 답"
+    assert time.monotonic() - started >= 0.5
+    with pytest.raises(ValueError, match="answer_after"):
+        model.write_script({"turns": [{"steps": [], "answer": "x", "answer_after": 121}]})

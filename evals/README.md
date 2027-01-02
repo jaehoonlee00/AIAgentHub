@@ -94,6 +94,42 @@
 - AC-M3-22의 자동 쪽은 M1과 M2의 자동 기준의 시험 전부다. 표에는 찾는 곳이 넓어지는 AC-16의 파일을 적었다. 이미 있는 파일이라 `evals/tests/test_definitions.py`는 T-100이 이 기준을 빠뜨려도 알리지 못한다(M2의 AC-M2-19와 같다).
 - 도구가 듣는지는 `evals/e2e/base/test_m3_tools.py`가 본다. 첫 시험이 시연의 흐름(조회, T1의 신청, 승인, 결과 질문, 신청 번호로 기록 잇기)이다.
 
+### M4
+
+`docs/prd/prd-m4.md` 5절의 기준이다. M3와 같게 기준 하나에 파일 하나이고 이름이 `test_ac_m4_<번호>_<내용>.py`다. 이 표는 고치지 않는다. 끝난 작업의 자리가 비어 있으면 `evals/tests/test_definitions.py`가 실패한다.
+
+| 기준 | 확인 | 파일 | 작업 | 주로 쓰는 도구 |
+|---|---|---|---|---|
+| AC-M4-01 | 브라우저 | `evals/e2e/console_chat/test_ac_m4_01_*.py` | T-143 | `people.open()`, `log_in`, `text`, `sent` |
+| AC-M4-02 | 브라우저 | `evals/e2e/console_chat/test_ac_m4_02_*.py` | T-143 | `log_in`, `tab`, `person`, `received("desk")` |
+| AC-M4-03 | 브라우저 | `evals/e2e/console_chat/test_ac_m4_03_*.py` | T-143 | `keycloak.shorten_tokens`, `keycloak.end_logins`, `received`, `runs` |
+| AC-M4-04 | 브라우저 | `evals/e2e/console_chat/test_ac_m4_04_*.py` | T-143 | 가짜 모델의 `answer_after` |
+| AC-M4-05 | 브라우저 | `evals/e2e/console_chat/test_ac_m4_05_*.py` | T-143 | `scenarios_m3.conversation`, `transfer_requests`, `cell`, `executions` |
+| AC-M4-06 | 브라우저 | `evals/e2e/console_transfer/test_ac_m4_06_*.py` | T-144 | `people` 둘, `cell`, `executions` |
+| AC-M4-07 | 브라우저 | `evals/e2e/console_transfer/test_ac_m4_07_*.py` | T-144 | `call`, `transfer_request`, `executions` |
+| AC-M4-08 | 브라우저 | `evals/e2e/console_transfer/test_ac_m4_08_*.py` | T-144 | `trail`, `hide_records` |
+| AC-M4-09 | 브라우저, 자동 | `evals/e2e/console_transfer/test_ac_m4_09_*.py` | T-144 | `desk.trail`, `people` |
+| AC-M4-10 | 브라우저 | `evals/e2e/console_transfer/test_ac_m4_10_*.py` | T-144 | `STAFF`, `transfer_requests` |
+| AC-M4-11 | 자동 | `evals/e2e/console_guard/test_ac_m4_11_*.py` | T-145 | `call`, `received`, `ApiClient`, `desk.call` |
+| AC-M4-12 | 브라우저 | `evals/e2e/console_guard/test_ac_m4_12_*.py` | T-145 | `elsewhere`, `received`, `sessions` |
+| AC-M4-13 | 자동 | `evals/e2e/console_guard/test_ac_m4_13_*.py` | T-145 | `can_connect`, `desk.call` |
+| AC-M4-14 | 브라우저 | `evals/e2e/console_transfer/test_ac_m4_14_*.py` | T-144 | `stop_service`, `block_records`, `pause_writer`, `delay_tool` |
+| AC-M4-15 | 브라우저 | `evals/e2e/console_chat/test_ac_m4_15_*.py` | T-143 | `page.reload`, `context.set_offline`, `tool_calls`, `runs` |
+| AC-M4-16 | 브라우저 | `evals/e2e/console_chat/test_ac_m4_16_*.py` | T-143 | `delay_tool`, `kill_runtime`, `start_runtime` |
+| AC-M4-17 | 브라우저 | `evals/e2e/console_chat/test_ac_m4_17_*.py` | T-143 | `stack.operator`, `call`, `runs` |
+| AC-M4-18 | 브라우저, 자동 | `evals/e2e/console_chat/test_ac_m4_18_*.py` | T-143 | `ApiClient.sessions`, `sessions` |
+| AC-M4-19 | 브라우저 | `evals/e2e/console_transfer/test_ac_m4_19_*.py` | T-144 | `tab`, `executions`, `reset_ledger` |
+| AC-M4-20 | 브라우저 | `evals/e2e/console_guard/test_ac_m4_20_*.py` | T-145 | `sent`, `messages`, `executions` |
+| AC-M4-21 | 브라우저 | `evals/e2e/console_guard/test_ac_m4_21_*.py` | T-145 | `context.route`, `sent` |
+| AC-M4-22 | 브라우저 | `evals/e2e/console_guard/test_ac_m4_22_*.py` | T-145 | `secrets`, `received("keycloak")`, `find_secrets` |
+| AC-M4-23 | 실모델 | `evals/real_model/` | T-147 | T-147이 정한다 |
+| AC-M4-24 | 자동 | `docs/prd/m4-verification.md` | T-146 | `E2E_STAGE=2 make e2e` |
+| AC-M4-25 | 시연 | `docs/prd/m4-demo.md` | T-146 | 콘솔 |
+
+- **화면의 글만 보고 통과시키지 않는다.** 저장소의 값(`sessions`, `runs`, `transfer_requests`, `cell`, `executions`)이나 서비스가 받은 요청(`received`)을 함께 단언한다. 쓰는 법은 아래의 "브라우저"에 있다.
+- AC-M4-23의 자리는 M1 때부터 있어 T-147이 빠뜨려도 그 시험이 알리지 못한다.
+- 도구가 듣는지는 `evals/e2e/base/test_m4_tools.py`가 본다. 첫 시험이 로그인해 조회 질문을 보내고 도구 호출과 답을 보는 것이다.
+
 시연에만 쓰는 것(가짜 모델을 띄우는 구성, 도구 지연, 실행 서비스를 커밋 앞에서 멈추기, 이벤트, 감사 기록, 원장 보기)은 `evals/demo/`에 있다. 쓰는 법은 `docs/prd/m1-demo.md`, `docs/prd/m2-demo.md`, `docs/prd/m3-demo.md`에 있다.
 
 기준 하나에 묶이지 않는 시험도 있다. `evals/e2e/context/test_answer_values.py`는 PRD 4.7절의 값을 두 판에서 모두 견준다. `evals/e2e/context/test_not_provided_metric.py`는 물은 지표를 주지 않는 도구의 호출이 게이트웨이에 닿지 않는지 본다(ADR-T079-01).
@@ -108,7 +144,10 @@
 | `fake_otlp` | 가짜 OTLP/HTTP 서버, 이를 다루는 `FakeOtlp`, 스팬을 계약에 비추어 보는 `span_problems`, 스팬에 남은 정의와 판을 읽는 `span_context` |
 | `serving` | `running(app)`은 시험 안에서 가짜 서버를 빈 포트에 띄운다 |
 | `api_client` | 진입 API의 `ApiClient`. 사용자마다 하나씩 만든다. `login`을 주면 이름이 아니라 로그인 토큰으로 부른다 |
-| `keycloak` | 단계 2의 로그인 서버 `Keycloak`. `login`과 `token`은 접근 토큰을, `person`과 `change`는 사용자 자료의 역할과 부서를 다룬다. `expired_token`, `foreign_token`, `with_claims_changed`는 믿지 말아야 할 토큰을 만든다. `issued`(받은 로그인 토큰 전부), `client_secrets`, `pieces_of`(토큰의 머리, 내용, 서명을 따로 찾게 나눈다)는 남은 기록에서 비밀을 찾을 때 쓴다 |
+| `keycloak` | 단계 2의 로그인 서버 `Keycloak`. `login`과 `token`은 접근 토큰을, `person`과 `change`는 사용자 자료의 역할과 부서를 다룬다. `expired_token`, `foreign_token`, `with_claims_changed`는 믿지 말아야 할 토큰을 만든다. `shorten_tokens`와 `end_logins`는 접근 토큰의 수명을 줄이고 로그인을 끊는다. `issued`(받은 로그인 토큰 전부), `client_secrets`, `pieces_of`(토큰의 머리, 내용, 서명을 따로 찾게 나눈다)는 남은 기록에서 비밀을 찾을 때 쓴다 |
+| `browser` | 진짜 브라우저로 콘솔을 쓰는 사람. `Browsers.open`은 사람마다 창(`Window`)을 열어 로그인한다. 아래의 "브라우저"를 본다 |
+| `console_tap` | 콘솔과 서비스 사이에 끼워 넘긴 요청을 적어 두는 중계. `read_received`가 그것을 읽는다 |
+| `other_site` | 콘솔과 출처가 다른 페이지를 여는 서버 |
 | `parts` | 구성마다 도는 시험(`E2E_STAGE`)과 나눠 돌릴 때의 한 몫(`E2E_PART`)을 고른다 |
 | `tokens` | `make_token`. 시험 키로 도구 토큰을 만든다. `omit`으로 클레임을 뺀다. 단계 2의 구성에서는 역할과 부서가 그 사람의 로그인 토큰에서 옮겨 실린다. `token_header`는 실행 중에 쓰인 토큰을 찾을 때 쓴다 |
 | `secret` | `Secret`은 실패한 시험의 출력에 값이 드러나지 않는 글이다. `bearer(토큰)`은 `Authorization` 헤더의 값을, `dump_json`은 비밀이 든 JSON의 글을 만든다. `lines_of`는 여러 비밀을 한 번에 찾게 줄로 모은다 |
@@ -117,7 +156,7 @@
 | `prompts` | `injected`는 모델이 받은 요청에 붙은 정의와 판을, `system_text`와 `tool_names`는 지침과 보인 도구를 준다 |
 | `scenarios` | M2의 질문(`QUESTIONS`)과 가짜 모델의 대본(`TURNS`, `CHANGED_TURNS`, `conversation`, `query`), 엉뚱한 근거를 적는 대본(`misled`), 통과하는 전용 신청(`TRANSFER`) |
 | `scenarios_m3` | M3의 신청(`T1`~`T4`), 사람(`APPROVER` 등), 정답 값(`INITIAL`, `AFTER_T1`, `TWICE_T1`), 질문과 대본(`QUESTIONS`, `conversation`), 하네스가 막는 응답의 대본(`requesting`, `many_calls`, `deciding`) |
-| `approvals` | `ApprovalDesk`는 승인 창구를 승인권자의 이름으로 부른다(목록, 하나, 승인, 거절, 승인권자의 명령). `read_approval_records`는 승인 창구의 기록을 읽고 `records_of`는 신청 번호로 잇는다 |
+| `approvals` | `ApprovalDesk`는 승인 창구를 승인권자의 이름으로 부른다(목록, 하나, 처리 기록, 승인, 거절, 승인권자의 명령). `read_approval_records`는 승인 창구의 기록을 읽고 `records_of`는 신청 번호로 잇는다 |
 | `transfer_trail` | `trail_of`는 신청 줄 하나에 감사 기록, 판정 기록, 승인 창구의 기록, 스팬을 잇고 `Trail.problems()`는 이어지지 않은 곳을 알린다. `python -m aiagenthub_evals.transfer_trail <신청 번호>`로도 부른다. 단계 2에서는 `--user` 대신 `--token-file`을 준다 |
 | `ledger` | 원장의 칸(`Cell`)과 신청 줄, 전용의 줄을 저장소에서 바로 읽는 문장 |
 | `logs` | `log_events`는 이벤트 하나의 줄을 모으고, `count_tool_received`는 MCP 서버가 받은 호출을 세고, `find_secrets`는 비밀 문자열을 찾는다 |
@@ -130,7 +169,7 @@
 
 | 명령 | 도는 것 |
 |---|---|
-| `make e2e` | 단계 1의 구성에서 `stage2_only`를 뺀 모두, 이어서 단계 2의 구성에서 `stage2_only`와 `both_stages`. **CI가 돌리는 것도 이것이다.** 네 몫이 저마다 두 구성을 차례로 띄운다 |
+| `make e2e` | 단계 1의 구성에서 `stage2_only`를 뺀 모두, 이어서 단계 2의 구성에서 `stage2_only`와 `both_stages`. **CI가 돌리는 것도 이것이다.** 다섯 몫이 저마다 두 구성을 차례로 띄운다 |
 | `E2E_STAGE=2 make e2e` | 단계 2의 구성에서 `stage1_only`를 뺀 모두(AC-M3-31). CI는 돌리지 않는다. 신원, 정책, 금고, 구성을 바꾸면 손으로 돌린다 |
 | `E2E_STAGE=1 make e2e`, `E2E_STAGE=2-own make e2e` | `make e2e`의 앞이나 뒤만 |
 
@@ -195,6 +234,38 @@
 - 같은 이름의 헤더를 두 번 싣는 호출은 `call_tool(..., repeated={"X-Tool-Call-Id": 값})`이다.
 - 게이트웨이의 설정을 바꾸는 도구는 없다. 바꾸는 시험을 만들면 `gateway`와 `contract-check`를 함께 다시 띄운다. 한쪽만 띄우면 모든 도구 호출이 막히거나 두 서비스가 다른 규칙을 든다(`contracts/gateway/README.md`).
 - 같은 키가 두 번 든 입력에서 MCP 서버가 실행한 값은 전용 신청의 결과로 볼 수 없다. 받은 값이 결과에 드러나는 조회 도구(`get_budget_status`)에 두 값이 다른 겹친 키를 보내 본다. `expense-tester`에게 허용돼 있다.
+
+### 브라우저
+
+콘솔(M4)의 시험은 진짜 Chromium으로 한다. 콘솔은 단계 2의 구성에만 있으므로 시험마다 `pytest.mark.stage2_only`를 붙인다. 픽스처는 `evals/e2e/conftest.py`에 있어 어느 디렉터리에서든 쓴다.
+
+```python
+def test_...(stack, people) -> None:
+    window = people.open("fin-kim")            # 따로인 창을 열어 로그인 화면으로 로그인한다
+    window.page.get_by_label("새 대화").fill("...")  # page는 playwright의 Page다
+```
+
+| 하는 일 | 부르는 것 |
+|---|---|
+| 사람마다 창 열기 | `people.open(이름, 경로)`. 창끼리 쿠키가 섞이지 않는다. 이름을 빼면 로그인하지 않은 빈 창이다. `window.tab(경로)`는 로그인을 나눠 쓰는 새 탭, `window.log_in(이름)`은 같은 창에서 다시 로그인하기다. `people`을 쓰면 저장된 대화를 모두 지우고 시작한다 |
+| 화면과 브라우저가 한 일 읽기 | `window.text()`(보이는 글), `window.person()`(로그인한 사람으로 나온 이름), `window.address`(질의를 뺀 주소), `window.sent`와 `window.sent_to(메서드, 경로)`(나간 요청. 다른 출처로 간 것과 보내지 못한 것도 있다), `window.messages`(브라우저의 콘솔에 남은 것과 잡히지 않은 오류. CSP가 막은 것이 여기에 나온다) |
+| 화면을 거치지 않고 부르기 | `window.call(메서드, 경로, 본문, headers={...})`. 이 창의 쿠키에 화면이 싣는 `Origin`과 확인값(`X-Console`)을 함께 싣는다. 헤더의 값을 `None`으로 주면 그 헤더를 뺀다 |
+| 저장소의 대화와 실행 읽기 | `stack.sessions()`, `stack.runs(세션)` |
+| 콘솔이 서비스로 넘긴 요청 읽기 | `stack.tap_console()`을 로그인하기 전에 부르고 `stack.received("api")`, `received("desk")`, `received("keycloak")`. 경로, 헤더의 이름, 토큰의 사람(`.user`), 상태가 있다. 콘솔과 두 서비스는 받은 조회를 로그에 남기지 않아서 사이에 중계를 끼운다 |
+| 접근 토큰의 수명 줄이기 | `stack.keycloak.shorten_tokens(10)`을 로그인하기 전에. 10초보다 짧으면 콘솔이 쓰지 못한다 |
+| Keycloak에서 로그인 끊기 | `stack.keycloak.end_logins(이름)` |
+| 다른 출처의 페이지 열기 | 픽스처 `elsewhere`. `path = elsewhere.put(html)`로 놓고 `elsewhere.other_host + path`(다른 호스트)나 `elsewhere.other_port + path`(같은 호스트의 다른 포트)를 연다. 받은 요청은 `elsewhere.visits`에 있다 |
+| 처리 기록이 기록을 못 읽게 하기 | `stack.hide_records("contract-check")`(판정), `"gateway"`(감사), `"approvals"`(승인). 쓰기는 그대로 되고 `stack.trail()`도 그대로 읽는다. 되돌리는 것은 `show_records`다 |
+| 콘솔을 멈추고 띄우기 | `stop_service("console")`, `kill_service("console")`, `start_service("console")`. `api-hop`도 된다. 콘솔의 로그인은 메모리에만 있어 모두 풀린다 |
+| 답을 늦추기 | 가짜 모델의 각본에서 차례에 `"answer_after": 초`. 도구를 부르는 응답은 바로 오고 마지막 답만 늦는다 |
+| 로그인하며 생긴 비밀 모으기 | `window.secrets()`(쿠키, 인가 코드, state, 확인값), `received("keycloak")`의 `.secrets`(토큰, 갱신 토큰, 코드), `stack.keycloak.passwords()` |
+
+- `tap_console()`을 쓰면 서비스를 내렸을 때 콘솔이 "닿지 못함"이 아니라 502를 받는다. 서비스를 멈추는 시험(AC-M4-14)과 네트워크를 보는 시험(AC-M4-13)에는 쓰지 않는다.
+- 브라우저의 일은 시험의 스레드에서만 부른다. 다른 스레드에서 부르면 실패한다. 둘이 함께 누르는 것은 두 탭에서 잇달아 누르거나 한 쪽을 `page.evaluate`로 누른다. 브라우저가 열린 동안에는 같은 프로세스에서 `asyncio.run`이 돌지 않는다.
+- 기다릴 때는 `time.sleep`이 아니라 `locator.wait_for()`를 쓴다. 기다리는 한도는 15초다.
+- **실패하면 열린 탭마다 화면의 그림이 `infra/.local/e2e-logs/`에 남고**, CI에서는 아티팩트 `e2e-screens-<몫>`으로 이레 동안 남는다. 누구나 내려받는다. 화면의 글에 이 창을 지나간 쿠키, 코드, 확인값이나 합성 사용자의 비밀번호가 있으면 남기지 않고 그렇게 적는다.
+- `people`을 쓴 시험의 실패 출력에서는 위의 비밀과 주소의 질의 인자를 지운다. `playwright`의 오류 글에는 연 주소와 채운 값이 그대로 적히기 때문이다. `received()`의 토큰은 `Secret`이라 찍히지 않지만 지우는 목록에는 없다. 꺼낸 값을 화면이나 주소에 넣지 않는다. 로그인은 `log_in`으로만 한다. 이것을 보는 시험은 `evals/e2e/browser/test_failure_leaves_no_secret.py`이고 구성 없이 돈다.
+- 브라우저는 `uv run playwright install --only-shell chromium`으로 받는다. 클라우드 세션에는 `/opt/pw-browsers/chromium`이 있어 그것을 쓴다. **`cdn.playwright.dev`에 닿지 못하는 곳에서는 `E2E_CHROMIUM=/경로/chromium make e2e`로 미리 둔 실행 파일을 준다.** CI가 받는 Chromium의 판은 `uv.lock`의 `playwright`가 정하지만, 받은 파일을 견줄 해시는 저장소에 없다. 시험용 구성과 합성 데이터만 여는 자리라 받아들였다.
 
 ### 컨테이너에서 띄우기
 

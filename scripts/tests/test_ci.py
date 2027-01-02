@@ -19,7 +19,7 @@ _spec.loader.exec_module(ci)
 
 WORKFLOW = yaml.safe_load((ROOT / ".github/workflows/check.yml").read_text(encoding="utf-8"))
 INTEGRATION = ("check-integration (1)", "check-integration (2)", "check-integration (3)")
-E2E = ("e2e (1)", "e2e (2)", "e2e (3)", "e2e (4)")
+E2E = ("e2e (1)", "e2e (2)", "e2e (3)", "e2e (4)", "e2e (5)")
 ALL = ("check-basic", *INTEGRATION, *E2E, "check")
 SHA = "a" * 40
 

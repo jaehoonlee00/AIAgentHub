@@ -186,3 +186,33 @@ def test_every_m3_criterion_has_a_place() -> None:
     # 기준의 이름을 단 시험은 그 기준의 자리에 있다. 표가 모르는 파일이 생기지 않는다.
     places = {path for _, place, _ in rows.values() for path in ROOT.glob(place)}
     assert set((ROOT / "evals").rglob("test_ac_m3_*.py")) <= places
+
+
+M4_ROW = re.compile(
+    r"^\| (AC-M4-\d\d) \| (브라우저|브라우저, 자동|자동|실모델|시연) \| `(\S+)` \| (T-\d{3}) \|",
+    re.MULTILINE,
+)
+
+
+def test_every_m4_criterion_has_a_place() -> None:
+    """기준(AC-M4-01~25)마다 자리가 있다. 끝난 작업의 자리에는 파일이 있다."""
+    prd = (ROOT / "docs/prd/prd-m4.md").read_text(encoding="utf-8")
+    kinds = dict(re.findall(r"^\| (AC-M4-\d\d) \|.*\| ([^|]+) \|$", prd, re.MULTILINE))
+    assert len(kinds) == 25
+    found = M4_ROW.findall((ROOT / "evals/README.md").read_text(encoding="utf-8"))
+    rows = {criterion: (kind, place, task) for criterion, kind, place, task in found}
+    assert len(rows) == len(found), "같은 기준의 줄이 둘이다"
+    assert {criterion: kind for criterion, (kind, _, _) in rows.items()} == kinds
+    assert unfilled(ROOT, rows) == []
+
+    # 시험의 자리는 만드는 작업이 맡은 디렉터리 안이다.
+    owned = {
+        "T-143": "evals/e2e/console_chat/",
+        "T-144": "evals/e2e/console_transfer/",
+        "T-145": "evals/e2e/console_guard/",
+    }
+    for criterion, (_, place, task) in rows.items():
+        if task in owned:
+            assert place == f"{owned[task]}test_ac_m4_{criterion[-2:]}_*.py", criterion
+    places = {path for _, place, _ in rows.values() for path in ROOT.glob(place)}
+    assert set((ROOT / "evals").rglob("test_ac_m4_*.py")) <= places

@@ -25,7 +25,7 @@ from aiagenthub_evals.secret import Secret, bearer, lines_of, reveal
 REALM = "aiagenthub"
 ROLES_CLIENT = "aiagenthub"  # 역할만 담는 클라이언트
 Client = Literal["chat", "desk"]  # chat의 토큰은 진입 API만, desk의 토큰은 승인 창구만 받는다
-REUSE_SECONDS = 60  # 토큰은 290초를 산다. 실행이 끝날 때까지 남도록 앞의 60초에만 다시 쓴다
+REUSE_SECONDS = 60.0  # 토큰은 290초를 산다. 실행이 끝날 때까지 남도록 앞의 60초에만 다시 쓴다
 
 
 @dataclass(frozen=True)
@@ -50,9 +50,19 @@ class Keycloak:
         self._admin, self._passwords = admin, dict(passwords)
         self._kept: dict[tuple[Client, str], tuple[float, Secret]] = {}
         self._before: dict[str, Person] = {}
+        self._lifespan_before: int | None = None
+        self._reuse = REUSE_SECONDS
         self.issued: list[Secret] = []  # login()이 받은 토큰 전부. 남은 기록에서 찾을 때 쓴다
 
     # --- 로그인
+
+    def password(self, user: str) -> Secret:
+        """로그인 화면에 넣을 비밀번호. 브라우저로 로그인할 때 쓴다."""
+        return self._passwords[user]
+
+    def passwords(self) -> list[Secret]:
+        """합성 사용자 전부의 비밀번호. 남은 기록에서 찾을 때 쓴다."""
+        return list(self._passwords.values())
 
     def login(self, user: str, client: Client = "chat") -> Secret:
         """새로 로그인해 받은 접근 토큰."""
@@ -67,7 +77,7 @@ class Keycloak:
     def token(self, user: str, client: Client = "chat") -> Secret:
         """방금 받은 것이 있으면 그것을, 없으면 새로 로그인한 것을 준다."""
         at, token = self._kept.get((client, user), (float("-inf"), Secret("")))
-        if time.monotonic() - at > REUSE_SECONDS:
+        if time.monotonic() - at > self._reuse:
             at, token = time.monotonic(), self.login(user, client)
             self._kept[client, user] = at, token
         return token
@@ -139,8 +149,32 @@ class Keycloak:
         assert self.person(user) == wanted, f"{user}의 자료가 바뀌지 않았다"
         self._kept = {key: kept for key, kept in self._kept.items() if key[1] != user}
 
+    def shorten_tokens(self, seconds: int) -> None:
+        """이 뒤에 나오는 접근 토큰의 수명을 바꾼다. 갱신으로 받는 것도 든다. 시험 뒤에 되돌아간다.
+
+        이미 나간 토큰은 그대로다. 이 시험이 쓰는 토큰(token)도 짧아지므로 그만큼 자주 새로 받는다.
+        콘솔은 30초가 남지 않은 토큰을 넘기기 전에 갱신하고, 새로 받은 것이 5초도 남지 않으면
+        쓰지 않는다. 그래서 10초보다 짧게 줄이지 않는다.
+        """
+        assert seconds >= 10, "콘솔이 쓰지 못하는 수명이다"
+        before = self._manage("GET", "")["accessTokenLifespan"]
+        if self._lifespan_before is None:
+            self._lifespan_before = before
+        self._manage("PUT", "", {"accessTokenLifespan": seconds})
+        self._reuse = min(REUSE_SECONDS, seconds / 2)
+        self._kept.clear()
+
+    def end_logins(self, user: str) -> None:
+        """이 사람의 로그인을 Keycloak에서 모두 끊는다. 이미 나간 접근 토큰은 수명까지 통한다."""
+        self._manage("POST", f"/users/{self._user(user)['id']}/logout")
+        self._kept = {key: kept for key, kept in self._kept.items() if key[1] != user}
+
     def restore(self) -> None:
-        """change()로 바꾼 사람을 처음으로 되돌린다."""
+        """change()로 바꾼 사람과 shorten_tokens()로 바꾼 수명을 처음으로 되돌린다."""
+        if self._lifespan_before is not None:
+            self._manage("PUT", "", {"accessTokenLifespan": self._lifespan_before})
+            self._lifespan_before, self._reuse = None, REUSE_SECONDS
+            self._kept.clear()
         for user, person in list(self._before.items()):
             self.change(user, roles=person.roles, owns=person.owns)
             del self._before[user]

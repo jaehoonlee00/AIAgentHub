@@ -1,0 +1,32 @@
+# 콘솔과 그 뒤의 서비스 사이에 요청을 적어 두는 중계를 끼운다. infra/compose.e2e.yaml 위에 덧붙인다(단계 2만).
+# evals/e2e/conftest.py의 tap_console()이 부른다. 이 파일 없이 콘솔을 다시 띄우면 서비스로 바로 간다.
+# 중계는 받은 로그인 토큰을 메모리에 그대로 둔다. 포트를 열지 않고, 시험은 컨테이너 안에서 읽는다.
+services:
+  console-tap:
+    image: aiagenthub-python-test:local
+    pull_policy: never
+    command: [python, -m, aiagenthub_evals.console_tap, --host, 0.0.0.0]
+    # 콘솔이 받은 쪽마다 다른 이름으로 부른다. 어느 서비스로 넘길지가 이름으로 갈린다.
+    networks:
+      console-hop: { aliases: [tap-api] }
+      console-approval: { aliases: [tap-desk] }
+      identity-console: { aliases: [tap-keycloak] }
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # 열린 이벤트 스트림을 기다리지 않는다.
+    stop_grace_period: 1s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 9203), 2)"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+      start_interval: 300ms
+
+  console:
+    environment:
+      OIDC_BACKCHANNEL_URL: http://tap-keycloak:9203/realms/aiagenthub
+      CONSOLE_API_URL: http://tap-api:9203
+      CONSOLE_APPROVALS_URL: http://tap-desk:9203

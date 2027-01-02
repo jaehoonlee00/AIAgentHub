@@ -43,6 +43,7 @@ import httpx
 import pytest
 from aiagenthub_evals.api_client import ApiClient
 from aiagenthub_evals.approvals import ApprovalDesk
+from aiagenthub_evals.console_tap import read_received
 from aiagenthub_evals.keycloak import Keycloak, pieces_of, read_claims, with_claims_changed
 from aiagenthub_evals.logs import find_secrets
 from aiagenthub_evals.secret import Secret, bearer, dump_json
@@ -216,6 +217,22 @@ CASES = {
         'made = keycloak(httpx.Response(200, json=[{"secret": PASSWORD.reveal()}]))\n    '
         "made.foreign_token = lambda: TOKEN\n    made.client_secrets()",
         ["def client_secrets(", "KeyError"],
+    ),
+    # 중계가 적어 둔 것에는 로그인 토큰이 그대로 있다.
+    "received_is_not_json": (
+        "read_received(Secret(TOKEN.reveal() + PASSWORD.reveal()))",
+        ["def read_received(", f"text = {HIDDEN}", "읽을 수 없다"],
+    ),
+    "received_is_not_expected": (
+        'line = {"to": "api", "method": "GET", "path": "/", "query": "", "headers": []}\n    '
+        'line |= {"authorization": TOKEN.reveal(), "secrets": {"code": KEY.reveal()}}\n    '
+        "read_received(dump_json([line]))",
+        ["def read_received(", f"text = {HIDDEN}", "읽을 수 없다"],
+    ),
+    "ending_logins_is_refused": (
+        "made = keycloak(httpx.Response(403))\n    made.foreign_token = lambda: TOKEN\n    "
+        'made.end_logins("fin-kim")',
+        ["def _send(", f"token = {HIDDEN}", "HTTP 403"],
     ),
     "pieces_of_text": ("pieces_of([TOKEN.reveal()])", ["AttributeError"]),
     "claims_of_a_broken_token": ("read_claims(TOKEN)", [f"token = {HIDDEN}", "JWT가 아니다"]),

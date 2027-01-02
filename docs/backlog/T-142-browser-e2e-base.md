@@ -2,7 +2,7 @@
 id: T-142
 title: 브라우저 종단 시험의 기반
 role: qa-engineer
-status: todo
+status: done
 phase: 5
 milestone: M4
 depends_on: [T-134, T-137, T-141]
@@ -34,4 +34,15 @@ owns: [evals/src/, evals/tests/, evals/README.md, evals/e2e/conftest.py, evals/e
 
 ## 결과
 
-(끝낼 때 적는다)
+브라우저 기준을 맡을 셋이 쓸 도구를 `evals/`에 두었다. 쓰는 법과 기준 25개의 자리는 `evals/README.md`의 "M4"와 "브라우저"에 있다.
+
+- **기반의 시험.** `evals/e2e/base/test_m4_tools.py`의 첫 시험이 `fin-kim`으로 로그인해 조회 질문을 보내고 도구 호출과 답을 본다. 같은 것을 저장소의 대화와 실행, 콘솔이 넘긴 요청, MCP 서버가 받은 호출과 견준다. 나머지는 도구마다 듣는지 본다.
+- **픽스처는 `evals/e2e/conftest.py`에 있다**(`people`, `elsewhere`, `browser`). 셋이 저마다 다른 디렉터리를 맡아서 `evals/e2e/browser/`에 두면 보이지 않는다.
+- **받은 요청은 중계로 본다.** 콘솔, 진입 API, 승인 창구는 받은 조회를 로그에 남기지 않는다. 그래서 콘솔과 서비스 사이에 중계를 끼운다(`stack.tap_console()`). 구성 파일은 `evals/e2e/browser/console-tap.compose.yaml`이고 부를 때만 덧붙는다. 서비스를 내리면 콘솔이 502를 받으므로 AC-M4-13과 AC-M4-14에는 쓰지 않는다.
+- **접근 토큰의 수명은 10초까지만 줄인다.** 콘솔은 새로 받은 토큰에 5초가 남지 않으면 쓰지 않는다.
+- **실패하면** 탭마다 화면의 그림이 남고 CI에서는 아티팩트 `e2e-screens-<몫>`으로 올라간다. 화면의 글에 아는 비밀이 있으면 남기지 않는다. 출력에서는 그 비밀과 주소의 질의 인자를 지운다. 일부러 실패하는 브라우저 시험 일곱으로 본다(`evals/e2e/browser/test_failure_leaves_no_secret.py`). Chromium의 오류 화면이 연 주소를 질의까지 품고 있는 것을 이 시험이 찾았다.
+- **앞선 작업이 남긴 것 둘.** 운영자의 목록에서 남이 쓴 대화의 이름은 방향을 바꾸는 글자가 풀려 제자리에 그려진다(PR 150). 보낸 질문의 결과를 모를 때 늦게 온 조회가 다시 보내기를 열지 않는다(T-137). 둘 다 시험으로 남겼다. 승인 화면은 조회와 결정이 함께 돌지 않아 늦은 조회가 생기지 않는다. 대신 승인은 반영됐는데 답만 끊긴 경우를 본다.
+- **CI의 시간.** 넷으로 나눈 몫이 PR 150에서 11분 29초~18분 48초, PR 151에서 11분 49초~14분 33초였다. 제한은 30분이다. 셋이 기준 20개의 시험을 더하므로 몫을 다섯으로 늘렸다. 몫마다 두 구성을 띄우는 시간이 들어 더 잘게 나누는 이득은 작다.
+- `evals/e2e/browser/test_browser_reaches_console.py`는 진짜 콘솔을 여는 시험이 대신해 지웠다.
+- `infra/README.md`의 "넷으로 나눈 몫"은 이 작업의 경로 밖이라 `docs/backlog/inbox/T-142-infra-readme-e2e-parts.md`로 넘긴다.
+- 확인하지 못한 것: 아티팩트가 진짜 CI에서 올라가는 것. 종단 시험이 실패해야 도는 단계라 통과하는 실행에서는 볼 수 없다.
