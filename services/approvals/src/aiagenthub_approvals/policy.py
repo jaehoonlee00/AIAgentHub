@@ -20,7 +20,7 @@ logger = logging.getLogger("aiagenthub_approvals.policy")
 TIMEOUT_SECONDS = 1.0
 MAX_DEPARTMENTS = 32  # 실행 서비스가 한 번에 받는 보내는 부서의 수
 
-Rule = Literal["decide", "list"]
+Rule = Literal["decide", "list", "view"]
 _VERSION = re.compile(r"[0-9a-f]{64}")
 _KEYS = {"allow", "reason", "departments", "data_version", "identity_source"}
 # 판정에 쓴 자료가 역할과 부서를 어디서 읽었는가. TOKEN이면 물음에 실린 값이다.
@@ -30,6 +30,7 @@ IDENTITY_SOURCES = {"policy_data", TOKEN}
 _DENIALS = {
     "decide": {"not_budget_owner", "self_approval", "not_permitted"},
     "list": {"not_budget_owner", "not_permitted"},
+    "view": {"not_related", "not_permitted"},
 }
 
 
@@ -104,6 +105,16 @@ class Policy:
     async def may_list(self, person: Person) -> Verdict:
         """목록을 보아도 되는가. 허용이면 볼 수 있는 보내는 부서가 함께 온다."""
         return await self._ask("list", {}, person)
+
+    async def may_view(self, person: Person, request: dict[str, str] | None) -> Verdict:
+        """처리 기록을 보아도 되는가. request는 저장된 신청의 값이고, 없는 번호면 None이다.
+
+        없는 번호는 언제나 거부다. 허용이 왔으면 판정이 틀린 것이고 받지 못한 것으로 본다.
+        """
+        verdict = await self._ask("view", {"request": request}, person)
+        if request is None and verdict.outcome == "allow":
+            return _unchecked("view", "policy_invalid")
+        return verdict
 
     async def _ask(self, rule: Rule, question: dict[str, Any], person: Person) -> Verdict:
         # subject에는 인증에서 얻은 것만 넣는다. 단계 1에서 역할과 부서는 정책의 자료에 있다.

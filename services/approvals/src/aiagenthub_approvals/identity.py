@@ -149,7 +149,7 @@ class LoginIdentity:
             raise _Rejected("expired")
         if (
             expires - issued > MAX_LIFETIME_SECONDS
-            or issued - time.time() > MAX_AHEAD_SECONDS
+            or issued > time.time() + MAX_AHEAD_SECONDS
             or not _same(claims.get("typ"), TYPE)
         ):
             raise _Rejected("claims")
