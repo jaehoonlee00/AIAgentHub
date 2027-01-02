@@ -8,7 +8,7 @@ const TIME = new Intl.DateTimeFormat("ko-KR", {
   hourCycle: "h23",
 });
 
-/** 이 컴퓨터의 시간대로 적는다. 시각이 아니면 온 글을 그대로 준다(믿지 않는 글로 그린다). */
+/** 이 컴퓨터의 시간대로 적는다. 시각이 아니면 온 글을 그대로 준다. 그릴 때는 Time을 쓴다. */
 export function time(at: string): string {
   const date = new Date(at);
   return Number.isNaN(date.getTime()) ? at : TIME.format(date);

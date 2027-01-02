@@ -1,8 +1,9 @@
-import { indentJson, time } from "../shared/format";
+import { indentJson } from "../shared/format";
 import { StateLabel, StateView } from "../shared/StateView";
 import { runState, toolState, unknownState } from "../shared/states";
+import { Time } from "../shared/Time";
 import { Untrusted } from "../shared/Untrusted";
-import { TransferCard } from "./TransferCard";
+import { TransferCard, transferState } from "./TransferCard";
 import { type Call, type RunView, transferOf } from "./timeline";
 
 /** 실행 하나. 질문, 도구 호출, 답이 일어난 차례대로 나온다. */
@@ -27,7 +28,11 @@ export function RunSteps({ view }: { view: RunView }) {
           )}
         </h2>
       )}
-      {run && <p className="when">{time(run.started_at)} 시작</p>}
+      {run && (
+        <p className="when">
+          <Time at={run.started_at} /> 시작
+        </p>
+      )}
       {steps.map((step) => {
         switch (step.kind) {
           case "call":
@@ -50,8 +55,11 @@ export function RunSteps({ view }: { view: RunView }) {
 }
 
 function CallView({ call, view }: { call: Call; view: RunView }) {
-  const state = toolState(call, { ...view.run, status: view.status });
   const transfer = transferOf(call);
+  const state =
+    transfer === undefined
+      ? toolState(call, { ...view.run, status: view.status })
+      : transferState(transfer);
   return (
     <div className="call">
       <details>
@@ -63,10 +71,10 @@ function CallView({ call, view }: { call: Call; view: RunView }) {
         <h3>결과</h3>
         <Untrusted text={call.result === undefined ? "아직 없음" : indentJson(call.result)} block />
       </details>
-      {transfer === undefined ? (
-        state.text && <p className="why">{state.text}</p>
+      {transfer ? (
+        <TransferCard transfer={transfer} />
       ) : (
-        <TransferCard transfer={transfer} state={state} />
+        state.text && <p className="why">{state.text}</p>
       )}
     </div>
   );

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { RunAccepted, Session } from "../shared/contract";
 import { Link } from "../shared/Link";
 import { useOpen } from "../shared/open";
@@ -22,12 +22,12 @@ import { useConversation } from "./useConversation";
 
 /** 답을 받지 못한 요청이 그사이 실행을 만들었는지. 앞에 알던 실행에 없고 보낸 것과 같은 실행을 찾는다. */
 export function startedSince(
-  known: Session | null,
+  known: Session,
   now: Session,
   user: string,
   message: string | null,
 ): boolean {
-  const before = new Set(known?.runs.map((run) => run.run_id));
+  const before = new Set(known.runs.map((run) => run.run_id));
   return now.runs.some(
     (run) =>
       !before.has(run.run_id) &&
@@ -38,35 +38,41 @@ export function startedSince(
   );
 }
 
-/** 보냈고 그 실행을 아직 보지 못한 요청. 대화를 다시 읽을 때까지 더 보내지 않는다. */
-type Pending = { known: Session | null; message: string | null; read: boolean };
+/** 보냈고 그 실행을 아직 보지 못한 요청. known은 보낼 때의 대화, accepted는 받아들였다는 답을 받았는지다. */
+type Pending = { known: Session; message: string | null; accepted: boolean };
 
 export function Conversation({ id }: { id: string }) {
   const { user, server } = useOpen();
   const { session, events, trouble, refresh } = useConversation(id);
   const [notice, setNotice] = useState<State | null>(null);
   const [busy, setBusy] = useState(false);
+  const [text, setText] = useState("");
   const [pending, setPending] = useState<Pending | null>(null);
 
-  const readAgain = async () => {
-    const read = await refresh();
-    if (read) setPending((before) => before && { ...before, read: true });
-    return read;
-  };
+  const seen =
+    pending !== null &&
+    session !== null &&
+    startedSince(pending.known, session, user, pending.message);
+  // 언제 읽은 것이든 보낸 것의 실행이 보이면 받아들여진 것이다. 그때 적은 글을 비운다.
+  useEffect(() => {
+    if (!seen || !pending) return;
+    setText((now) => (now === pending.message ? "" : now));
+    setPending(null);
+  }, [seen, pending]);
 
-  /** 질문이나 재개(message가 null)를 보낸다. 받아들여졌으면 true */
+  /** 질문이나 재개(message가 null)를 보내고 대화를 다시 읽는다. */
   const start = async (send: () => Promise<Answer<RunAccepted>>, message: string | null) => {
+    if (!session) return;
     setBusy(true);
     setNotice(null);
     setPending(null);
     const answer = await send();
-    if (answer.kind === "ended") return false;
+    if (answer.kind === "ended") return;
     if (answer.kind === "problem") setNotice(askProblem(answer));
-    else setPending({ known: session, message, read: false });
-    const now = await readAgain();
+    else setPending({ known: session, message, accepted: answer.kind === "ok" });
+    if (answer.kind === "ok" && message !== null) setText("");
+    await refresh();
     setBusy(false);
-    if (answer.kind !== "unknown") return answer.kind === "ok";
-    return now !== null && startedSince(session, now, user, message);
   };
 
   if (!session) {
@@ -81,9 +87,9 @@ export function Conversation({ id }: { id: string }) {
   const views = timeline(session.runs, events);
   const last = views.at(-1);
   const status = last?.status ?? session.status;
-  const waiting =
-    pending && !startedSince(pending.known, session, user, pending.message) ? pending : null;
-  const unsure = waiting !== null && !waiting.read;
+  const waiting = seen ? null : pending;
+  // 결과를 모르는 요청이 있으면 대화를 다시 읽을 때까지 보내지 않는다.
+  const unsure = waiting !== null && waiting.known === session;
   const mine = session.created_by === user;
   const locked =
     status === "completed"
@@ -110,7 +116,9 @@ export function Conversation({ id }: { id: string }) {
       )}
       {trouble?.kind === "problem" && <StateView state={readProblem(trouble, "session")} />}
       {notice && <StateView state={notice} />}
-      {waiting && !busy && <StateView state={waiting.read ? RUN_STILL_UNKNOWN : RUN_UNKNOWN} />}
+      {waiting && !waiting.accepted && !busy && (
+        <StateView state={unsure ? RUN_UNKNOWN : RUN_STILL_UNKNOWN} />
+      )}
       {canResume(status) && (
         <p>
           <button
@@ -124,13 +132,22 @@ export function Conversation({ id }: { id: string }) {
         </p>
       )}
       <p>
-        <button type="button" disabled={busy} onClick={readAgain}>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            setNotice(null);
+            refresh();
+          }}
+        >
           대화 다시 읽기
         </button>
       </p>
       {mine && (
         <Ask
           label="이어서 질문하기"
+          text={text}
+          onText={setText}
           locked={
             unsure
               ? "대화를 다시 읽은 뒤에 보낼 수 있습니다."

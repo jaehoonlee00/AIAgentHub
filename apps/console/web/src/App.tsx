@@ -80,10 +80,12 @@ function Screen({ path }: { path: string }) {
 const GONE: Record<Gone, string> = {
   login: "로그인이 끝났습니다. 로그인이 필요합니다.",
   outdated: "이 화면을 연 뒤에 로그인이 바뀌었습니다. 이 화면으로는 로그인이 필요합니다.",
-  elsewhere: "다른 탭에서 로그아웃했습니다. 로그인이 필요합니다.",
+  elsewhere: "다른 탭에서 로그아웃을 눌러 이 화면을 지웠습니다. 계속하려면 로그인이 필요합니다.",
   logged_out: "로그아웃했습니다.",
   logged_out_keycloak_unknown:
     "콘솔에서는 로그아웃했습니다. 로그인 서버에서도 끝났는지는 모릅니다. 이 브라우저에서 다시 로그인하면 비밀번호 없이 들어갈 수 있습니다.",
+  logout_refused:
+    "로그아웃되지 않았습니다. 이 브라우저의 로그인은 살아 있습니다. 아래를 눌러 다시 열고 로그아웃해 주세요.",
   logout_unknown:
     "로그아웃이 끝났는지 모릅니다. 아래를 눌러 다시 열었을 때 이름이 보이면 한 번 더 로그아웃해 주세요.",
 };
@@ -95,8 +97,8 @@ const FATE = {
 
 /** 내용을 지운 뒤의 화면. 링크는 모두 페이지를 새로 연다. */
 function GoneView({ why, fate, path }: { why: Gone; fate: Fate; path: string }) {
-  // 로그인이 살아 있을 수 있는 둘은 그 로그인으로 다시 연다. 새 로그인은 다른 탭의 화면을 끊는다.
-  const reopen = why === "outdated" || why === "logout_unknown";
+  // 로그인이 살아 있을 수 있는 것은 그 로그인으로 다시 연다. 새 로그인은 다른 탭의 화면을 끊는다.
+  const reopen = ["outdated", "logout_refused", "logout_unknown"].includes(why);
   return (
     <Plain>
       {GONE[why]} {fate && FATE[fate]}{" "}
@@ -124,6 +126,6 @@ class Broken extends Component<{ children: ReactNode }, { broken: boolean }> {
 
   override render() {
     if (!this.state.broken) return this.props.children;
-    return <p role="alert">이 화면을 그리지 못했습니다. 새로 고쳐 주세요. 바뀐 것은 없습니다.</p>;
+    return <p role="alert">이 화면을 그리지 못했습니다. 새로 고쳐 지금의 상태를 확인해 주세요.</p>;
   }
 }

@@ -82,6 +82,18 @@ const TRANSFER_UNKNOWN: State = {
   tone: "unsure",
 };
 
+export const TRANSFER_SUBMITTED: State = {
+  label: "승인 대기",
+  text: "접수한 때의 상태입니다. 아직 실행되지 않았습니다.",
+  tone: "waiting",
+};
+
+/** 접수됐다는 답이 왔지만 결과의 꼴이 계약과 다르다. */
+export const TRANSFER_UNREADABLE: State = {
+  ...unknownState("결과의 형식이 다름"),
+  text: "접수됐다는 답이 왔지만 신청의 내용을 읽지 못했습니다. 다시 신청하지 말고 “내 신청이 접수됐는지” 먼저 물어 확인해 주세요.",
+};
+
 // 실행을 시작할 때의 로그인 토큰은 240초 넘게 남아 있다. 이보다 늦은 호출이면 그사이 끝났을 수 있다(계약의 200초).
 const LOGIN_MAY_HAVE_ENDED_MS = 200_000;
 
@@ -109,11 +121,7 @@ export function toolState(call: ToolCall, run: RunOfCall): State {
   }
   if (completed.status === "ok") {
     if (!transfer) return { label: "도구 호출 끝남", tone: "good" };
-    return {
-      label: "승인 대기",
-      text: "접수한 때의 상태입니다. 아직 실행되지 않았습니다.",
-      tone: "waiting",
-    };
+    return TRANSFER_SUBMITTED;
   }
   if (completed.status !== "error") return unknownState(completed.status);
   const kind = typeof completed.error_kind === "string" ? completed.error_kind : undefined;
@@ -201,7 +209,7 @@ export function askProblem(problem: Problem): State {
     case "run_in_progress":
       return {
         label: "이미 답하는 중",
-        text: `이 대화는 이미 답하는 중입니다. 보낸 것은 ${NOT_ACCEPTED}`,
+        text: `이 대화는 이미 답하는 중이어서 보낸 것은 ${NOT_ACCEPTED}`,
         tone: "blocked",
       };
     case "resume_required":

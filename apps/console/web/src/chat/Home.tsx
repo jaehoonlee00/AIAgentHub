@@ -1,11 +1,11 @@
-import { useState } from "react";
-import type { SessionSummary } from "../shared/contract";
-import { time } from "../shared/format";
+import { useEffect, useRef, useState } from "react";
+import type { SessionList, SessionSummary } from "../shared/contract";
 import { Link } from "../shared/Link";
 import { useOpen, useReading } from "../shared/open";
 import { isSessionId, navigate } from "../shared/route";
 import { StateLabel, StateView } from "../shared/StateView";
 import { askProblem, readProblem, runState, type State } from "../shared/states";
+import { Time } from "../shared/Time";
 import { Untrusted } from "../shared/Untrusted";
 import { Ask } from "./Ask";
 
@@ -15,33 +15,66 @@ const CREATED_UNKNOWN: State = {
   tone: "unsure",
 };
 
+const CREATED: State = {
+  label: "대화가 만들어짐",
+  text: "보낸 질문으로 만들어진 대화가 아래의 목록에 있습니다.",
+  tone: "good",
+};
+
+/** 만들어졌는지 모르는 대화. known은 보낼 때의 목록이다. */
+type Pending = { known: SessionList | null; message: string };
+
+/** 보낼 때의 목록에 없던 대화 가운데 이름이 그 질문의 앞부분인 것이 있는지. 이름은 서버가 빈칸과 제어 문자를 다듬는다. */
+export function createdSince({ known, message }: Pending, now: SessionSummary[]): boolean {
+  if (!known) return false;
+  const before = new Set(known.own.map((session) => session.session_id));
+  const bare = (text: string) => text.replace(/[\s\p{Cc}]/gu, "");
+  return now.some(({ session_id, title }) => {
+    const name = bare(title);
+    return !before.has(session_id) && name !== "" && bare(message).startsWith(name);
+  });
+}
+
 /** 새 대화와 대화의 목록 */
 export function Home() {
   const { server } = useOpen();
   const { body, problem, loading, reload } = useReading(server.sessions);
   const [notice, setNotice] = useState<State | null>(null);
-  // 결과를 모르는 질문이 있으면 목록을 다시 읽을 때까지 보내지 않는다.
-  const [unsure, setUnsure] = useState(false);
+  const [text, setText] = useState("");
+  const [pending, setPending] = useState<Pending | null>(null);
+  const here = useRef(false);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
 
-  const readAgain = async () => {
-    if (await reload()) setUnsure(false);
-  };
+  // 결과를 모르던 질문의 대화가 목록에 보이면 받아들여진 것이다. 그때 적은 글을 비운다.
+  const seen = pending !== null && body !== null && createdSince(pending, body.own);
+  useEffect(() => {
+    if (!seen || !pending) return;
+    setText((now) => (now === pending.message ? "" : now));
+    setPending(null);
+    setNotice(CREATED);
+  }, [seen, pending]);
+  // 목록을 다시 읽을 때까지 보내지 않는다.
+  const unsure = pending !== null && pending.known === body;
 
   const create = async (message: string) => {
     setNotice(null);
+    setPending(null);
     const answer = await server.createSession(message);
+    // 기다리는 사이 다른 화면으로 갔으면 그 화면을 빼앗지 않는다. 대화는 목록에 있다.
+    if (!here.current || answer.kind === "ended") return;
     if (answer.kind === "ok" && isSessionId(answer.body.session_id)) {
       navigate(`/sessions/${answer.body.session_id}`);
-      return true;
-    }
-    if (answer.kind === "problem") {
+    } else if (answer.kind === "problem") {
       setNotice(askProblem(answer));
-    } else if (answer.kind !== "ended") {
-      setNotice(CREATED_UNKNOWN);
-      setUnsure(true);
-      await readAgain();
+    } else {
+      setPending({ known: body, message });
+      await reload();
     }
-    return false;
   };
 
   return (
@@ -49,12 +82,15 @@ export function Home() {
       <h1>대화</h1>
       <Ask
         label="새 대화"
+        text={text}
+        onText={setText}
         locked={unsure ? "목록을 다시 읽은 뒤에 보낼 수 있습니다." : null}
         onAsk={create}
       />
       {notice && <StateView state={notice} />}
+      {pending && !seen && <StateView state={CREATED_UNKNOWN} />}
       <p>
-        <button type="button" disabled={loading} onClick={readAgain}>
+        <button type="button" disabled={loading} onClick={reload}>
           목록 다시 읽기
         </button>
       </p>
@@ -102,7 +138,7 @@ function Sessions({
                   <Untrusted text={session.created_by} />,{" "}
                 </>
               )}
-              {time(session.last_run_at)}
+              <Time at={session.last_run_at} />
             </span>
           </li>
         ))}

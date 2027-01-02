@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 
 // 믿지 않는 글이 HTML이 되거나 내용이 브라우저에 남는 길. 린트는 dangerouslySetInnerHTML만 잡는다.
 const FORBIDDEN =
-  /dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML|setHTML|parseHTML|DOMParser|createContextualFragment|srcdoc|document\.write|\beval\b|new Function|localStorage|sessionStorage|indexedDB/i;
+  /dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML|setHTML|parseHTML|DOMParser|createContextualFragment|srcdoc|document\.write|\beval\b|new Function|localStorage|sessionStorage|indexedDB|document\.cookie|window\.open|\bcaches\b/i;
 
 const sources = import.meta.glob<string>(["/src/**/*.{ts,tsx}", "!/src/rules.test.ts"], {
   query: "?raw",
@@ -26,6 +26,7 @@ test.each([
   "<p dangerouslySetInnerHTML={{ __html: text }} />",
   "node.insertAdjacentHTML('beforeend', text)",
   "localStorage.setItem('a', text)",
+  "document.cookie = text",
 ])("막는 꼴: %s", (line) => {
   expect(FORBIDDEN.test(line)).toBe(true);
 });

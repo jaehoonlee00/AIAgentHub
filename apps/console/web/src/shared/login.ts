@@ -1,14 +1,19 @@
-import { askMe, type Ended, type Fate, Server } from "./server";
+import { type Answer, askMe, type Ended, type Fate, Server } from "./server";
 
 /** 화면을 지운 까닭 */
 export type Gone =
-  Ended | "elsewhere" | "logged_out" | "logged_out_keycloak_unknown" | "logout_unknown";
+  | Ended
+  | "elsewhere"
+  | "logged_out"
+  | "logged_out_keycloak_unknown" // 거절됐다. 로그인은 살아 있다
+  | "logout_refused"
+  | "logout_unknown";
 
 export type View =
   | { kind: "checking" }
   | { kind: "unavailable" }
   | { kind: "open"; user: string; pageKey: string; server: Server }
-  | { kind: "leaving" }
+  | { kind: "leaving"; server: Server; fate: Fate }
   | { kind: "gone"; why: Gone; fate?: Fate };
 
 export type Browser = {
@@ -68,9 +73,19 @@ export class Login {
       return;
     }
     if (before.kind === "open" && before.user === me.user && before.pageKey === me.page_key) return;
+    // 답을 기다리던 것이 있으면 조용히 새로 시작하지 않고, 그 결과를 모른다고 알린다.
+    if (before.kind === "open" && before.server.fate)
+      return this.#show({ kind: "gone", why: "outdated", fate: before.server.fate });
     const server: Server = new Server(this.#browser.fetch, me.page_key, (why, fate) => {
-      if (this.view.kind === "open" && this.view.server === server)
-        this.#show({ kind: "gone", why, fate });
+      const { view } = this;
+      if (view.kind === "open" && view.server === server) this.#show({ kind: "gone", why, fate });
+      // 로그아웃의 답이다. 확인값만 낡은 것이면 서버의 로그인은 살아 있다.
+      if (view.kind === "leaving" && view.server === server)
+        this.#show({
+          kind: "gone",
+          why: why === "outdated" ? "logout_refused" : why,
+          fate: view.fate,
+        });
     });
     this.#show({ kind: "open", user: me.user, pageKey: me.page_key, server });
   }
@@ -80,12 +95,12 @@ export class Login {
     if (this.view.kind !== "open") return;
     const { server } = this.view;
     const { fate } = server;
-    this.#show({ kind: "leaving" });
+    this.#show({ kind: "leaving", server, fate });
     const answer = await server.logout();
-    this.#browser.tellTabs();
-    if (answer.kind === "ended") return this.#show({ kind: "gone", why: "login", fate });
-    if (answer.kind !== "ok") return this.#show({ kind: "gone", why: "logout_unknown", fate });
-    const why = answer.body.keycloak === "ended" ? "logged_out" : "logged_out_keycloak_unknown";
+    const after = this.current();
+    const why = after.kind === "gone" ? after.why : outcome(answer);
+    // 로그인이 살아 있는데 다른 탭까지 로그아웃됐다고 여기게 하지 않는다.
+    if (why !== "logout_refused") this.#browser.tellTabs();
     this.#show({ kind: "gone", why, fate });
   }
 
@@ -101,4 +116,10 @@ export class Login {
     this.view = view;
     for (const listener of this.#listeners) listener();
   }
+}
+
+function outcome(answer: Answer<{ keycloak: string }>): Gone {
+  if (answer.kind === "problem") return "logout_refused";
+  if (answer.kind !== "ok") return "logout_unknown";
+  return answer.body.keycloak === "ended" ? "logged_out" : "logged_out_keycloak_unknown";
 }

@@ -1,7 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
-import type { Run, Session, SessionEvent } from "../shared/contract";
+import type { Run, Session, SessionEvent, SessionSummary } from "../shared/contract";
 import { startedSince } from "./Conversation";
+import { createdSince } from "./Home";
 import { RunSteps } from "./RunSteps";
 import { timeline } from "./timeline";
 
@@ -81,7 +82,7 @@ test.each([
   const html = draw([run()], events(["tool.started", started], submitted(result)));
   expect(html).toContain("신청의 내용을 읽지 못했습니다");
   expect(html).not.toContain("<a ");
-  expect(html).not.toContain("신청 번호</dt>");
+  expect(html).not.toMatch(/신청 번호<\/dt>|승인 대기/);
 });
 
 test("접수의 모르는 상태를 승인 대기로 적지 않는다", () => {
@@ -89,9 +90,8 @@ test("접수의 모르는 상태를 승인 대기로 적지 않는다", () => {
     [run()],
     events(["tool.started", started], submitted({ ...TRANSFER, status: "x-new" })),
   );
-  const card = html.slice(html.indexOf('class="card"'));
-  expect(card).toContain("알 수 없는 상태: x-new");
-  expect(card).not.toContain("승인 대기");
+  expect(html.match(/알 수 없는 상태: x-new/g)).toHaveLength(2);
+  expect(html).not.toContain("승인 대기");
 });
 
 test("다른 도구의 결과나 거부된 신청은 카드가 되지 않는다", () => {
@@ -169,4 +169,15 @@ test("답을 받지 못한 요청이 만든 실행을 가린다", () => {
   expect(startedSince(known, session(run(), theirs), "fin-kim", "다시")).toBe(false);
   expect(startedSince(known, session(run(), resumed), "fin-kim", null)).toBe(true);
   expect(startedSince(known, session(run(), mine), "fin-kim", null)).toBe(false);
+});
+
+test("만들어졌는지 모르던 대화를 목록에서 찾는다", () => {
+  const named = (session_id: string, title: string) => ({ session_id, title }) as SessionSummary;
+  const known = { own: [named("s1", "얼마 남았어?")] };
+  const pending = { known, message: "얼마\n남았어?" };
+  expect(createdSince(pending, known.own)).toBe(false);
+  expect(createdSince(pending, [named("s2", "얼마 남았어?"), ...known.own])).toBe(true);
+  expect(createdSince(pending, [named("s2", "다른 질문"), ...known.own])).toBe(false);
+  expect(createdSince(pending, [named("s2", ""), ...known.own])).toBe(false);
+  expect(createdSince({ ...pending, known: null }, [named("s2", "얼마 남았어?")])).toBe(false);
 });

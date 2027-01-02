@@ -62,6 +62,14 @@ test.each([
   expect(await server.sessions()).toEqual({ kind: "ended" });
 });
 
+test("보내던 것이 있는데 로그인이 바뀌었으면 결과를 모른다고 알린다", async () => {
+  const never: Step = () => new Promise(() => {});
+  const { login, server } = await opened(never, me("fin-kim", "new-key"));
+  server.approve("TRQ-7K2M9QXA");
+  await login.check();
+  expect(login.view).toEqual({ kind: "gone", why: "outdated", fate: "unknown" });
+});
+
 test("탭이 다시 보일 때 로그인이 끝났으면 지운다", async () => {
   const { login, browser } = await opened(refused);
   await login.check();
@@ -93,11 +101,13 @@ test.each([
   [() => reply(200, { keycloak: "unknown" }), "logged_out_keycloak_unknown"],
   [down, "logout_unknown"],
   [refused, "login"],
-] as [Step, string][])("로그아웃의 답(%#)", async (step, why) => {
+  [() => reply(403, { code: "page_outdated" }), "logout_refused", 0],
+  [() => reply(403, { code: "not_from_console" }), "logout_refused", 0],
+] as [Step, string, number?][])("로그아웃의 답(%#)", async (step, why, told = 1) => {
   const { login, browser } = await opened(step);
   await login.logOut();
   expect(login.view).toMatchObject({ kind: "gone", why });
-  expect(browser.tellTabs).toHaveBeenCalledTimes(1);
+  expect(browser.tellTabs).toHaveBeenCalledTimes(told);
 });
 
 test("다른 탭이 로그아웃했으면 지우고, 묻고 있던 답으로 되살리지 않는다", async () => {
