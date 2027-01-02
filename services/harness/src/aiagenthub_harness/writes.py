@@ -56,6 +56,18 @@ _BOUNDARY = {
         "이 실행에서는 다시 신청하지 않는다."
     ),
 }
+# 같은 낱말의 이름. 이벤트의 denial에만 싣는다. 모델에게 주는 글, 스팬, 로그에는 넣지 않는다.
+_DENIAL = {
+    "policy_denied not_requester": "not_requester",
+    "policy_denied over_limit": "over_limit",
+    "policy_denied": "policy_denied",
+    "contract_violation": "contract_violation",
+    "policy_unchecked": "unchecked",
+    "contract_unchecked": "unchecked",
+    "guardrail check failed": "unchecked",
+    "control_denied": "not_allowed",
+    "rate limit exceeded": "rate_limited",
+}
 # 사유는 낱말 전체가 맞을 때만 본다. "policy_denied over_limit_x"는 그 밖의 거부다.
 _WORD = re.compile(
     r"policy_denied(?: (?:not_requester|over_limit)(?![0-9A-Za-z_]))?"
@@ -75,6 +87,12 @@ def boundary_phrase(text: str) -> str | None:
     """도구 경계가 거부한 글이면 고정 문구를, 아니면 None을 준다. 낱말이 어디에 있어도 찾는다."""
     found = _WORD.search(text)
     return None if found is None else _BOUNDARY[found.group()]
+
+
+def boundary_denial(text: str) -> str | None:
+    """boundary_phrase가 고른 줄의 이름(event.schema.json의 denial). 거부한 글이 아니면 None이다."""
+    found = _WORD.search(text)
+    return None if found is None else _DENIAL[found.group()]
 
 
 def is_write(tool: Tool) -> bool:

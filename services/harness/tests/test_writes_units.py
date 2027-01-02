@@ -2,6 +2,7 @@
 
 import json
 import logging
+import re
 from pathlib import Path
 from typing import Any
 
@@ -197,6 +198,7 @@ def test_step_id_is_read_and_never_made_up(config: dict[str, Any], expected: str
 )
 def test_other_texts_are_not_boundary_denials(text: str) -> None:
     assert writes.boundary_phrase(text) is None
+    assert writes.boundary_denial(text) is None
 
 
 def test_the_reason_must_be_a_whole_word() -> None:
@@ -205,6 +207,27 @@ def test_the_reason_must_be_a_whole_word() -> None:
     assert writes.boundary_phrase("policy_denied over_limit_x") == general
     assert writes.boundary_phrase("policy_denied  over_limit") == general
     assert writes.boundary_phrase("policy_denied not_requester.") != general
+
+
+def test_denial_names_match_the_contract() -> None:
+    """낱말마다의 이름이 계약의 표와 같고, 이벤트의 스키마에 있는 값을 모두 쓴다."""
+    readme = (ROOT / "contracts/harness/README.md").read_text("utf-8")
+    table = readme.split("| 낱말 | `denial` |\n|---|---|\n")[1].split("\n\n")[0]
+    agreed = {}
+    for row in table.splitlines():
+        words, name = row.strip("| ").split(" | ")
+        agreed |= dict.fromkeys(re.findall(r"`([^`]+)`", words), name.strip("`"))
+    assert {word: writes.boundary_denial(word) for word in agreed} == agreed
+    event = json.loads((ROOT / "contracts/harness/event.schema.json").read_text("utf-8"))
+    [completed] = [
+        case["properties"]["data"]
+        for case in event["oneOf"]
+        if case["properties"]["type"].get("const") == "tool.completed"
+    ]
+    assert set(agreed.values()) == set(completed["properties"]["denial"]["enum"])
+    # 사유는 낱말 전체가 맞을 때만 본다. 문구와 같은 줄을 고른다.
+    assert writes.boundary_denial("policy_denied over_limit_x") == "policy_denied"
+    assert writes.boundary_denial("policy_unchecked; contract_violation") == "unchecked"
 
 
 def test_fixed_phrases_carry_no_values() -> None:
