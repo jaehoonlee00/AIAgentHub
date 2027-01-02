@@ -2,6 +2,8 @@
 *
 !pyproject.toml
 !uv.lock
+# 이 이미지에 설치하지 않지만, 워크스페이스의 구성원이라 없으면 uv가 잠금 파일을 읽지 못한다.
+!apps/console/server/pyproject.toml
 !db/pyproject.toml
 !db/src
 !evals/pyproject.toml
