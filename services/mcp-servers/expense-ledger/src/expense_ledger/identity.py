@@ -120,7 +120,8 @@ class Verifier:
             raise RejectedError("token_claims")
         if (
             claims["exp"] - claims["iat"] > MAX_LIFETIME_SECONDS
-            or claims["iat"] - time.time() > MAX_AHEAD_SECONDS
+            # 빼지 않고 견준다. 아주 큰 정수를 실수로 바꾸면 넘친다.
+            or claims["iat"] > time.time() + MAX_AHEAD_SECONDS
         ):
             raise RejectedError("token_lifetime")
         return Identity(claims["sub"], claims["act"]["sub"], claims["sid"], claims["run_id"])

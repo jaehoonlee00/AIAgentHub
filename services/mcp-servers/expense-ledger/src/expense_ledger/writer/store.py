@@ -64,12 +64,14 @@ FIELDS = (
     "decision_id",
     "rejection_reason",
     "failure_reason",
+    "finished_at",
 )
 _COLUMNS: LiteralString = (
     "r.request_id, r.status, r.requested_by, r.agent, r.session_id, r.run_id, r.call_id,"
     " r.from_department, r.to_department, r.expense_item, r.quarter, r.amount,"
     " r.available_at_intake, r.contract_package, r.contract_version, r.requested_at,"
-    " r.decided_by, r.decided_at, r.decision_id, r.rejection_reason, r.failure_reason"
+    " r.decided_by, r.decided_at, r.decision_id, r.rejection_reason, r.failure_reason,"
+    " r.finished_at"
 )
 # 반영됐는지는 상태의 글자가 아니라 전용의 줄로 본다.
 _SELECT: LiteralString = (

@@ -186,12 +186,14 @@ def test_shown_request_has_zoned_times_and_plain_uuids() -> None:
         "decided_at": None,
         "decision_id": uuid.UUID("0F8FAD5B-D9CB-469F-A165-70867728950E"),
         "applied": False,
-        "finished_at": "답에 싣지 않는 열",
+        "finished_at": datetime(2026, 12, 30, 10, 5, tzinfo=seoul),
+        "step_id": "답에 싣지 않는 열",
     }
     body = store.shown(row)
     assert list(body) == [*store.FIELDS, "applied"]
     assert body["requested_at"] == "2026-12-30T01:00:00.123000+00:00"
     assert body["decided_at"] is None
+    assert body["finished_at"] == "2026-12-30T01:05:00+00:00"
     assert body["decision_id"] == "0f8fad5b-d9cb-469f-a165-70867728950e"
     assert body["session_id"] == str(identifiers["session_id"])
     json.dumps(body)
