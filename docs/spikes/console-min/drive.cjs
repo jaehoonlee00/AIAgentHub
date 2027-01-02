@@ -27,8 +27,15 @@ async function person(browser, user, start) {
   return { context, page, hops };
 }
 
+// 페이지가 처음 부를 때 /me에서 자기 값을 받아 두고 계속 쓴다.
 const act = (page, method, path, body) =>
-  page.evaluate(([m, p, b]) => window.spike.call(m, p, b, { "X-Console": "1" }), [method, path, body]);
+  page.evaluate(
+    async ([m, p, b]) => {
+      window.mine ??= (await (await fetch("/me")).json()).page;
+      return window.spike.call(m, p, b, { "X-Console": window.mine });
+    },
+    [method, path, body],
+  );
 
 const listen = (page, url, after, stopAt, headers = {}) =>
   page.evaluate(
@@ -55,6 +62,7 @@ async function main() {
     cookieOn[request.headers.host] = (request.headers.cookie ?? "").includes("console_session");
     answer.setHeader("content-type", "text/html");
     const [, kind, id] = request.url.split("/");
+    if (kind === "frame") return answer.end(`<iframe src="${ORIGIN}/"></iframe>`);
     answer.end(`<form method="post" action="${ORIGIN}/desk/v1/transfer-requests/${id}/${kind}"></form>
       <script>document.forms[0].submit()</script>`);
   });
@@ -67,7 +75,7 @@ async function main() {
   });
   await fin.page.waitForURL(`${ORIGIN}/`);
   show("가 로그인의 이동", fin.hops.join(" -> "));
-  show("가 두 토큰", await fin.page.evaluate(() => fetch("/me").then((r) => r.json())));
+  show("가 두 토큰", await fin.page.evaluate(() => fetch("/me").then((r) => r.json()).then(({ page, ...rest }) => rest)));
   show("가 스크립트에서 보이는 쿠키", JSON.stringify(await fin.page.evaluate(() => document.cookie)));
 
   const made = await act(fin.page, "POST", "/api/v1/sessions", { message: "영업3팀 2026년 4분기 국내출장비 얼마나 남았어?" });
@@ -110,6 +118,24 @@ async function main() {
     await bad.close();
   }
   show("가 헤더 없는 승인", await lead.page.evaluate((u) => fetch(u, { method: "POST" }).then((r) => r.status), `${path}/approve`));
+  const framing = await lead.context.newPage();
+  await framing.goto("http://127.0.0.1:18099/frame");
+  show("가 끼워 넣은 콘솔의 주소와 글", [framing.frames()[1]?.url(), await framing.frames()[1]?.evaluate(() => document.title)]);
+  await framing.close();
+  // 다른 탭에서 로그아웃하고 다른 책임자로 로그인한다. 앞의 탭은 그대로 열려 있다.
+  const tab = await lead.context.newPage();
+  await tab.goto(`${ORIGIN}/`);
+  await act(tab, "POST", "/logout");
+  await tab.goto(`${ORIGIN}/login`);
+  await signIn(tab, "lead-choi");
+  await tab.waitForURL(`${ORIGIN}/`);
+  show("가 사람이 바뀐 뒤 앞의 탭에서 누른 승인", await act(lead.page, "POST", `${path}/approve`));
+  show("가 그때 쿠키의 사람", await lead.page.evaluate(() => fetch("/me").then((r) => r.json()).then((m) => m.desk.preferred_username)));
+  await act(tab, "POST", "/logout");
+  await tab.close();
+  await lead.page.goto(`${ORIGIN}/login`);
+  await signIn(lead.page, "lead-park");
+  await lead.page.waitForURL(`${ORIGIN}/`);
   const approved = await act(lead.page, "POST", `${path}/approve`);
   show("가 승인", [approved.status, approved.body.status, approved.body.applied]);
 

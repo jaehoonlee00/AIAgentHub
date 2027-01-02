@@ -91,7 +91,7 @@ async def callback(request: Request) -> Response:
     got = await token(asked["name"], form)
     if got is None:
         return JSONResponse({"code": "exchange_failed"}, 401)
-    held = sessions.setdefault(asked["cookie"], {})
+    held = sessions.setdefault(asked["cookie"], {"page": secrets.token_urlsafe(24)})
     held[asked["name"]] = got
     if asked["name"] == "api":
         # 둘째 클라이언트는 이미 있는 로그인으로 받는다. 사람에게 다시 묻지 않는다.
@@ -115,11 +115,16 @@ async def fresh(held: dict[str, Any], name: str) -> str | None:
         return held[name]["access_token"]
 
 
-def same_origin(request: Request) -> bool:
-    """다른 사이트가 시킨 요청을 막는다. 쿠키는 브라우저가 스스로 붙이기 때문이다."""
+def trusted(request: Request, held: dict[str, Any]) -> bool:
+    """다른 사이트가 시킨 요청을 막는다. 쿠키는 브라우저가 스스로 붙이기 때문이다.
+
+    바꾸는 요청은 페이지가 /me에서 받은 값도 실어야 한다. 다른 탭에서 사람이 바뀌면 쿠키는 새 사람의
+    것이 되지만 옛 탭의 값은 그대로라 여기서 걸린다.
+    """
     if request.method == "GET":
         return request.headers.get("sec-fetch-site", "same-origin") == "same-origin"
-    return request.headers.get("origin") == ORIGIN and request.headers.get("x-console") == "1"
+    given = request.headers.get("x-console", "")
+    return request.headers.get("origin") == ORIGIN and secrets.compare_digest(given, held["page"])
 
 
 async def relay(request: Request, name: str, bearer: str) -> Response:
@@ -149,8 +154,8 @@ async def by_cookie(request: Request) -> Response:
     held = sessions.get(request.cookies.get(COOKIE, ""))
     if held is None or "desk" not in held:
         return JSONResponse({"code": "login_required"}, 401)
-    if not same_origin(request):
-        return JSONResponse({"code": "cross_site"}, 403)
+    if not trusted(request, held):
+        return JSONResponse({"code": "not_from_this_page"}, 403)
     name = request.path_params["name"]
     access = await fresh(held, name)
     if access is None:
@@ -170,19 +175,23 @@ async def me(request: Request) -> Response:
         return JSONResponse({"code": "login_required"}, 401)
     seen = {name: claims(held[name]["access_token"]) for name in CLIENTS}
     keys = ("preferred_username", "azp", "aud", "iat", "exp", "sid")
-    return JSONResponse({n: {k: c.get(k) for k in keys} for n, c in seen.items()})
+    shown = {n: {k: c.get(k) for k in keys} for n, c in seen.items()}
+    return JSONResponse(shown | {"page": held["page"]})
 
 
 async def logout(request: Request) -> Response:
-    if not same_origin(request):
-        return JSONResponse({"code": "cross_site"}, 403)
-    held = sessions.pop(request.cookies.get(COOKIE, ""), None)
+    cookie = request.cookies.get(COOKIE, "")
+    held = sessions.get(cookie)
+    if held is None or "desk" not in held:
+        return JSONResponse({"code": "login_required"}, 401)
+    if not trusted(request, held):
+        return JSONResponse({"code": "not_from_this_page"}, 403)
+    del sessions[cookie]
     statuses = []
-    if held:
-        for name in CLIENTS:
-            form = {"client_id": CLIENTS[name], "refresh_token": held[name]["refresh_token"]}
-            got = await http.post(f"{BACK}/protocol/openid-connect/logout", data=form, timeout=10)
-            statuses.append(got.status_code)
+    for name in CLIENTS:
+        form = {"client_id": CLIENTS[name], "refresh_token": held[name]["refresh_token"]}
+        got = await http.post(f"{BACK}/protocol/openid-connect/logout", data=form, timeout=10)
+        statuses.append(got.status_code)
     answer = JSONResponse({"keycloak": statuses})
     answer.delete_cookie(COOKIE, path="/")
     return answer
